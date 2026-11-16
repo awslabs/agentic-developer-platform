@@ -35,6 +35,12 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
             return False
         if continuum.OCCURRENCE in scope:
             occurrence = continuum.occurrence_source(grant)
+    from src.auth import l5_continuum_branch_scope as branch
+
+    if branch.OCCURRENCE in scope:
+        if OCCURRENCE in scope or continuum.OCCURRENCE in scope or not await branch.current(db, grant):
+            return False
+        occurrence = branch.occurrence_source(grant)
     config = await db.get(Configuration, (grant.tenant_id, scope["configuration_id"]), populate_existing=True)
     if (
         config is None
@@ -62,6 +68,14 @@ async def current_execution_scope(db, grant, *, check_binding=False, binding_id=
                 return False
         except HTTPException:
             return False
+    for capability in branch.BRANCH_SELECTORS:
+        key = branch.consent_key(capability)
+        if key in scope:
+            try:
+                if service != "security" or scope[key] != branch.branch_selection(settings, grant.tenant_id, grant.project_id, capability):
+                    return False
+            except (ValueError, TypeError):
+                return False
     selected = settings.get(service, {}) if service in {"devops", "transform"} else settings
     connection = selected.get("hosting_connection_ref" if service == "devops" else "connection_ref")
     if (

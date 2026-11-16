@@ -168,6 +168,14 @@ def assess_readiness(
             ContinuumSettings.model_validate(settings.get("continuum") or {})
         except ValidationError:
             gaps.append("continuum.integration_ref")
+    from l5_services.continuum_target import BRANCH_SELECTORS, branch_selection
+    for capability, field in BRANCH_SELECTORS.items():
+        if field not in settings:
+            continue
+        selected = settings[field]
+        if not isinstance(selected, dict):
+            raise ValueError("Security branch must be a typed repository branch reference")
+        branch_selection(settings, selected.get("tenant_id"), selected.get("project_id"), capability)
     if not delegation_active:
         gaps.append("execution_delegation")
     available_bindings = {binding["binding_id"]: binding for binding in bindings}

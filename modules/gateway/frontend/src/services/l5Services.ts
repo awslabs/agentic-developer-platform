@@ -10,6 +10,8 @@ export interface SecurityOptions {
 }
 
 export interface SecuritySettings {
+  code_review_branch_selector?: RecordReference;
+  continuum_branch_selector?: RecordReference;
   continuum_delivery_mode?: 'pull_request' | 'auto_merge';
   continuum_auto_rescan?: boolean;
   limits?: SecurityLimits;
@@ -330,6 +332,35 @@ export const getSecurityOptions = (productId: string, projectId: string) =>
 export const getSecurityConfiguration = (productId: string, projectId: string) =>
   apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`);
 
+export interface SecurityContinuumBranches {
+  source_connection_id: string;
+  repository_id: string;
+  repository: string;
+  default_branch: string;
+  branches: { name: string; commit_sha: string }[];
+  page: number;
+  next_page: number | null;
+}
+export const getSecurityContinuumBranches = (productId: string, projectId: string, source: RecordReference, page = 1, branch?: string, capability?: 'code_review' | 'vulnerability_remediation') =>
+  apiClient.get<SecurityContinuumBranches>(`${securityPath(productId, projectId)}/continuum/branches?${new URLSearchParams({
+    source_connection_id: source.source_connection_id, repository_id: source.record_id, page: String(page),
+    ...(branch ? { branch } : {}), ...(capability ? { capability } : {}),
+  })}`);
+
+export interface SecurityContinuumTarget {
+  capability?: 'code_review' | 'vulnerability_remediation';
+  target_id: string;
+  selector: RecordReference;
+  source_ref: RecordReference;
+  configuration_revision: number;
+  binding_id: string;
+}
+export const prepareSecurityContinuumTarget = (productId: string, projectId: string,
+  request: { configuration_revision: number; binding_id: string; capability?: 'code_review' | 'vulnerability_remediation' }, receipt: string, signal?: AbortSignal) =>
+  apiClient.request<{ input: SecurityRunInput; target: SecurityContinuumTarget }>(`${securityPath(productId, projectId)}/continuum/targets`, {
+    method: 'POST', body: request, headers: { 'Idempotency-Key': receipt }, ...(signal ? { signal } : {}),
+  });
+
 export interface SourceCapturePreflightResult {
   configuration_id: string;
   configuration_revision: number;
@@ -483,6 +514,7 @@ export interface SecurityRunInput {
   sources: RecordReference[];
   pr_base?: string;
   pr_head?: string;
+  continuum_target?: { target_id: string; target_sha256: string };
 }
 
 export interface SecurityRunMonitoring {
@@ -508,6 +540,7 @@ export interface SecurityRunMonitoring {
 }
 
 export interface SecurityRun {
+  continuum_target_detail?: SecurityContinuumTarget;
   scope: SecurityScope;
   run_id: string;
   revision: number;
@@ -610,8 +643,10 @@ export interface SecurityPublication {
 const resultPath = (productId: string, projectId: string, resultId: string) =>
   `${securityPath(productId, projectId)}/results/${encodeURIComponent(resultId)}`;
 
-export const listSecurityResults = (productId: string, projectId: string, cursor?: string) =>
-  apiClient.get<{ items: SecurityResult[]; next_cursor?: string }>(`${securityPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const listSecurityResults = (productId: string, projectId: string, cursor?: string, runId?: string) => {
+  const query = [cursor ? `cursor=${encodeURIComponent(cursor)}` : '', runId ? `run_id=${encodeURIComponent(runId)}` : ''].filter(Boolean).join('&');
+  return apiClient.get<{ items: SecurityResult[]; next_cursor?: string }>(`${securityPath(productId, projectId)}/results${query ? `?${query}` : ''}`);
+};
 export const getSecurityResult = (productId: string, projectId: string, resultId: string) =>
   apiClient.get<SecurityResult>(resultPath(productId, projectId, resultId));
 export const listSecurityFindings = (productId: string, projectId: string, resultId: string, cursor?: string) =>
@@ -813,6 +848,7 @@ export interface SecurityRemediationCi {
   reason_codes: string[];
 }
 export interface SecurityRemediationReceipt {
+  continuum_target_detail?: SecurityContinuumTarget;
   ci?: SecurityRemediationCi;
   publication_phase?: SecurityPublicationPhase;
   publication_recovery_available?: boolean;
@@ -863,6 +899,7 @@ export interface SecurityRemediationAttempts {
   attempts: SecurityRemediationAttempt[];
 }
 export interface SecurityRemediationContext {
+  continuum_target_detail?: SecurityContinuumTarget;
   delivery_mode?: 'pull_request' | 'auto_merge';
   auto_merge_allowed?: boolean;
   auto_rescan?: boolean;

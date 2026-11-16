@@ -206,6 +206,43 @@ class AtomicAdmissionTests(unittest.IsolatedAsyncioTestCase):
         publish.assert_not_awaited()
         self.assertEqual(await self.counts(), [1, 1, 1])
 
+    async def test_code_scan_retains_verified_branch_target_through_admission(self):
+        from hashlib import sha256
+        from unittest.mock import AsyncMock
+
+        inputs, verified = self.submission()
+        source = {**inputs["sources"][0], "record_type": "repository_commit", "record_revision": "a" * 40}
+        target = {"target_id": str(uuid4()), "capability": "code_review", "source_ref": source,
+                  "selector": {**source, "record_type": "repository_branch", "record_revision": "release"}}
+        proof = {"target_id": target["target_id"], "target_sha256": sha256(
+            json.dumps(target, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}
+        inputs.update(capability="code_review", sources=[source], continuum_target=proof)
+        verified["trigger"].update(capability="code_review", source_refs=[source])
+        verified["continuum_target"] = target
+        captured = []
+
+        class Capturer:
+            async def pin_source(self, product_id, project_id, request, *, idempotency_key):
+                captured.append(deepcopy(request["source_ref"]))
+                artifact = {"artifact_id": "snapshot-example", "version": "1", "sha256": "a" * 64,
+                            "media_type": "application/json", "bytes": 10}
+                return {"snapshot_id": "snapshot-example", "source_ref": request["source_ref"],
+                        "content": artifact, "file_manifest": artifact, "file_count": 1,
+                        "exclusions": request["exclusions"], "expires_at": request["retain_until"]}
+
+        publish = AsyncMock()
+        async with self.sessions() as session:
+            admitted = await submit_and_dispatch(session, self.sessions, Capturer(), publish,
+                                                 inputs, verified, "code-branch-admission-001", now=self.now)
+        async with self.sessions() as session:
+            stored = await session.get(Run, ("tenant-a", admitted.run_id))
+            self.assertEqual(stored.admission["continuum_target"], target)
+            self.assertEqual(stored.input["continuum_target"], proof)
+            self.assertEqual(stored.admission["source_snapshots"][0]["source_ref"], source)
+            self.assertNotIn("continuum", stored.admission)
+        self.assertEqual(captured, [source])
+        publish.assert_awaited_once()
+
     async def test_replay_only_missing_receipt_cannot_create_native_work(self):
         from unittest.mock import AsyncMock
 

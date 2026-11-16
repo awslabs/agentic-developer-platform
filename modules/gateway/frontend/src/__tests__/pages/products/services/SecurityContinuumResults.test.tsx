@@ -55,7 +55,11 @@ it.each(['resolved', 'rejected'])('shows the selected saved Task board while def
   const defaults = await vi.mocked(api.getContinuumRemediationContext)('product', 'project', 'result', 'patch');
   const pending = deferred<SecurityRemediationContext>();
   vi.mocked(api.getContinuumRemediationContext).mockReturnValue(pending.promise);
-  const saved = { ...serverReceipt(), attempt_id: 'successor', attempt_number: 2, task_board_enabled: true,
+  const sourceRef = { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'connection',
+    record_type: 'repository_commit', record_id: 'repo', record_revision: 'a'.repeat(40) };
+  const target = { target_id: 'original-target', selector: { ...sourceRef, record_type: 'repository_branch', record_revision: 'release/stable' },
+    source_ref: sourceRef, configuration_revision: 4, binding_id: 'original-binding' };
+  const saved = { ...serverReceipt(), continuum_target_detail: target, attempt_id: 'successor', attempt_number: 2, task_board_enabled: true,
     auto_rescan: false, delivery_mode: 'pull_request' as const };
   vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: 'successor', attempts: [
     { attempt_id: null, attempt_number: 1, predecessor_task_id: null, task_id: 'old-task', state: 'failed', retry_allowed: false, retry_blocker: null },
@@ -76,15 +80,22 @@ it.each(['resolved', 'rejected'])('shows the selected saved Task board while def
   expect(screen.getByText(/Repair attempt 2/)).toBeVisible();
   expect(screen.getByText('Delivery: Create a PR for review.')).toBeVisible();
   expect(screen.getByText(/Verification rescan not selected/)).toBeVisible();
+  const source = screen.getByRole('region', { name: 'Scan source and repair target' });
+  expect(source).toHaveTextContent('Scan source commit' + 'a'.repeat(40));
+  expect(source).toHaveTextContent('PR target branchrelease/stable');
   expect(screen.queryByText('Loading saved repair settings…')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Repair and|Continue repair/ })).not.toBeInTheDocument();
   await act(async () => {
-    if (outcome === 'resolved') pending.resolve({ ...defaults, auto_rescan: true, delivery_mode: 'auto_merge', auto_merge_allowed: true });
+    if (outcome === 'resolved') pending.resolve({ ...defaults, auto_rescan: true, delivery_mode: 'auto_merge', auto_merge_allowed: true,
+      continuum_target_detail: { ...target, selector: { ...target.selector, record_revision: 'new-default' } } });
     else pending.reject({ status: 503 });
   });
   expect(screen.getByRole('region', { name: 'Task board' })).toBe(board);
   expect(screen.getByText('Delivery: Create a PR for review.')).toBeVisible();
   expect(screen.getByText(/Verification rescan not selected/)).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Scan source and repair target' })).toBe(source);
+  expect(source).toHaveTextContent('PR target branchrelease/stable');
+  expect(screen.queryByText('new-default')).not.toBeInTheDocument();
   expect(screen.queryByText(/Repair settings or saved progress could not be loaded/)).not.toBeInTheDocument();
   expect(readTaskEvents).toHaveBeenCalledTimes(1);
   expect(signal.aborted).toBe(false);
@@ -94,6 +105,21 @@ it.each(['resolved', 'rejected'])('shows the selected saved Task board while def
   expect(api.planContinuumRemediationRescan).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
   expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it('does not invent a source branch for a legacy repair using current defaults', async () => {
+  const source = { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'connection',
+    record_type: 'repository_commit', record_id: 'repo', record_revision: 'a'.repeat(40) };
+  const defaults = await vi.mocked(api.getContinuumRemediationContext)('product', 'project', 'result', 'patch');
+  vi.mocked(api.getContinuumRemediationContext).mockResolvedValue({ ...defaults, continuum_target_detail: {
+    target_id: 'new-target', selector: { ...source, record_type: 'repository_branch', record_revision: 'new-default' },
+    source_ref: source, configuration_revision: 9, binding_id: 'new-binding',
+  } });
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(serverReceipt());
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  await screen.findByRole('region', { name: 'Repair Task progress' });
+  expect(screen.queryByRole('region', { name: 'Scan source and repair target' })).not.toBeInTheDocument();
+  expect(screen.queryByText('new-default')).not.toBeInTheDocument();
 });
 
 it.each(['resolved', 'rejected'])('requires confirmed defaults for a new repair after confirmed absence when defaults are %s', async outcome => {
@@ -465,6 +491,7 @@ it('uses a newly saved product choice while the same result remains open', async
 
 it('does not trust a Task completion event as proof of repository or security validation', async () => {
   await start();
+  await waitFor(() => expect(readTaskEvents).toHaveBeenCalled());
   vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({status: 503});
   const send = vi.mocked(readTaskEvents).mock.calls.at(-1)![3];
   act(() => send({kind: 'event', cursor: 'task:1', event: {

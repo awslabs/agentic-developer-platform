@@ -62,10 +62,12 @@ def parser():
                          ("check", "update", "suspend", "resume", "unlink", "cleanup")),
                        ("reconcile", {"target": "operation_id", "input_file": True, "key": True})):
         command(binding, name, **opts)
-    for name, opts in (("run", {"input_file": True, "key": True}),
+    for name, opts in (("run", {"key": True}),
                        ("runs", {}), ("status", {"target": "run_id"}),
                        ("results", {}), ("findings", {"target": "result_id"})):
         command(groups, name, **opts)
+    groups.choices["results"].add_argument("--run-id", help="Show results for one selected run")
+    groups.choices["run"].add_argument("--input", help="Run JSON; omitted uses the saved Continuum branch selection")
     for name in ("runs", "results"):
         leaf = groups.choices[name]
         leaf.add_argument("--limit", type=int, default=25)
@@ -114,6 +116,14 @@ def parser():
             leaf.add_argument("--wait-seconds", type=int, required=name == "wait",
                               help="Watch for up to 3600 seconds; defaults to 3600 with saved settings, 0 with --input")
             leaf.add_argument("--poll-seconds", type=int, default=5)
+    continuum = groups.add_parser("continuum").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
+    command(continuum, "branches")
+    continuum.choices["branches"].add_argument("--source-connection-id", required=True)
+    continuum.choices["branches"].add_argument("--repository-id", required=True)
+    continuum.choices["branches"].add_argument("--page", type=int, default=1)
+    continuum.choices["branches"].add_argument("--branch")
+    for name in ("prepare", "run"):
+        command(continuum, name, input_file=True, key=True)
     prevention = groups.add_parser("prevention").add_subparsers(dest="verb", required=True, parser_class=common.Parser)
     command(prevention, "status", target="binding_id")
     command(prevention, "configure", target="binding_id", input_file=True, key=True, match=True)
@@ -730,6 +740,69 @@ def retained_remediation_request(receipt, artifact_id):
     return body
 
 
+def prepare_continuum_target(args, client, path, request):
+    request_headers = headers(args)
+    if hasattr(client, "last_etag"):
+        common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
+    prepared = client.request("POST", path + "/continuum/targets", request, extra_headers=request_headers)
+    body = prepared.get("input") if isinstance(prepared, dict) else None
+    target = prepared.get("target") if isinstance(prepared, dict) else None
+    if (not isinstance(body, dict) or not isinstance(target, dict) or body.get("service_id") != "security"
+            or body.get("capability") != request.get("capability", "vulnerability_remediation")
+            or body.get("configuration_revision") != request["configuration_revision"]
+            or body.get("binding_id") != request["binding_id"] or not isinstance(body.get("continuum_target"), dict)
+            or body["continuum_target"].get("target_id") != target.get("target_id")
+            or body.get("sources") != [target.get("source_ref")]):
+        raise common.CliError("Branch preparation was not confirmed. Reuse the original request and idempotency key.", "invalid_response", 5)
+    return body
+
+
+def configured_run(args, client, path):
+    body = input_json(args.input) if args.input else None
+    if args.service != "security":
+        if body is None:
+            raise common.CliError("This service requires --input with its run request.", "usage_error", 2)
+        return body
+    if body is not None and (body.get("capability", "vulnerability_remediation") not in {"vulnerability_remediation", "code_review"}
+                             or body.get("continuum_target") is not None or body.get("continuum_verification") is not None):
+        return body
+    if hasattr(client, "last_etag"):
+        common.ensure_can_mutate("service.mutate", refresh=True, request=client.request, require_known=True)
+    configuration = client.request("GET", path + "/configuration")
+    settings = configuration.get("settings", {}) if isinstance(configuration, dict) else {}
+    capability = body.get("capability", "vulnerability_remediation") if body is not None else "vulnerability_remediation"
+    selector = settings.get("code_review_branch_selector" if capability == "code_review" else "continuum_branch_selector")
+    if not selector:
+        if body is None:
+            raise common.CliError("Select and save a Continuum repository branch, or provide --input for a fixed-source run.", "usage_error", 2)
+        return body
+    if body is None:
+        triggers = [item for item in settings.get("triggers", []) if item.get("kind") == "manual" and item.get("enabled") is True
+                    and item.get("capability") == "vulnerability_remediation"]
+        if len(triggers) != 1:
+            raise common.CliError(
+                "Select one enabled manual Continuum trigger, or provide its configuration_revision and binding_id in --input.", "usage_error", 2)
+        body = {"configuration_revision": configuration["revision"], "binding_id": triggers[0]["binding_id"]}
+    if (set(body) - {"configuration_revision", "binding_id", "service_id", "capability", "sources"}
+            or body.get("service_id", "security") != "security" or body.get("capability", "vulnerability_remediation") != capability
+            or type(body.get("configuration_revision")) is not int or body["configuration_revision"] < 1
+            or not isinstance(body.get("binding_id"), str) or not body["binding_id"]):
+        raise common.CliError("Use the saved Continuum configuration_revision and binding_id for this branch run.", "usage_error", 2)
+    if "sources" in body and (not isinstance(body["sources"], list) or len(body["sources"]) != 1
+            or not isinstance(body["sources"][0], dict)
+            or set(body["sources"][0]) != {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
+            or body["sources"][0].get("record_type") != "repository_commit"
+            or not isinstance(body["sources"][0].get("record_revision"), str)
+            or not re.fullmatch(r"[a-f0-9]{40}", body["sources"][0]["record_revision"])
+            or any(body["sources"][0].get(key) != selector.get(key)
+            for key in ("tenant_id", "project_id", "source_connection_id", "record_id"))):
+        raise common.CliError("Run source differs from the saved Continuum repository branch.", "usage_error", 2)
+    request = {key: body[key] for key in ("configuration_revision", "binding_id")}
+    if capability != "vulnerability_remediation":
+        request["capability"] = capability
+    return prepare_continuum_target(args, client, path, request)
+
+
 def execute(args, client):
     base = "/v1/products/" + identifier(args.product) + "/projects/" + identifier(args.project)
     path = base + ("/services" if args.category == "list" else "/services/" + args.service)
@@ -772,6 +845,29 @@ def execute(args, client):
         elif args.verb == "refresh":
             method, body = "POST", input_json(args.input)
             path += "/refresh"
+    elif args.category == "continuum":
+        if args.service != "security":
+            raise common.CliError("Continuum requires --service security.", "usage_error", 2)
+        if args.verb == "branches":
+            if not 1 <= args.page <= 100 or not re.fullmatch(r"[0-9]+", args.repository_id):
+                raise common.CliError("Use a numeric repository ID and page 1–100.", "usage_error", 2)
+            query = {"source_connection_id": args.source_connection_id, "repository_id": args.repository_id, "page": args.page}
+            if args.branch:
+                query["branch"] = args.branch
+            path += "/continuum/branches?" + urlencode(query)
+        else:
+            request = input_json(args.input)
+            if (set(request) - {"configuration_revision", "binding_id", "capability"}
+                    or request.get("capability", "vulnerability_remediation") not in {"vulnerability_remediation", "code_review"}
+                    or type(request.get("configuration_revision")) is not int
+                    or request["configuration_revision"] < 1 or not isinstance(request.get("binding_id"), str) or not request["binding_id"]):
+                raise common.CliError("Continuum branch run input requires the saved configuration_revision and binding_id.", "usage_error", 2)
+            method, body = "POST", request
+            if args.verb == "run":
+                body = prepare_continuum_target(args, client, path, request)
+                path += "/runs"
+            else:
+                path += "/continuum/targets"
     elif args.category == "remediation":
         if args.service != "security":
             raise common.CliError("Continuum remediation requires --service security.", "usage_error", 2)
@@ -842,8 +938,8 @@ def execute(args, client):
             raise common.CliError("Run retry is unavailable for this service; reconcile the original run.",
                                   "unsupported_operation", 5)
         if args.category == "run":
+            method, body = "POST", configured_run(args, client, path)
             path += "/runs"
-            method, body = "POST", input_json(args.input)
             if args.service in {"devops", "finops", "transform", "well_architected"} and body.get("service_id") != args.service:
                 raise common.CliError("Run input service_id must match --service.", "usage_error", 2)
         elif args.category == "runs":
@@ -857,6 +953,8 @@ def execute(args, client):
                 method, body = "POST", input_json(args.input)
         elif args.category == "results":
             path += "/results" + page(args)
+            if args.run_id:
+                path += "&run_id=" + identifier(args.run_id)
         elif args.category == "result":
             path += "/results/" + identifier(args.result_id)
             if args.verb == "publication":

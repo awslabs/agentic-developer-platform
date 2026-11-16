@@ -53,11 +53,48 @@ selected integration. Configuration changes and stale readbacks block admission.
 
 ## Trigger, review, deliver and verify
 
-The Product must select Code Review so configuration options include the additional
-Continuum capability. Select a saved repository commit, then trigger vulnerability
-remediation through the Product Security UI or the ordinary `adp service run`
-command with `capability: vulnerability_remediation`. Pull-request base/head pairs
-are not accepted for this capability. Each admitted run stages an isolated source
+ADP supplies source to Continuum through the Product's private S3 integration.
+It reads the selected immutable commit through the existing GitHub App, captures
+the source within the configured scan scope, and stages a `source.zip` with a
+recorded file manifest and archive checksum. Continuum reads that snapshot from
+S3. The scan does not follow subsequent GitHub pushes: its findings and proposed
+repairs remain tied to the recorded commit.
+
+In Product → Security, choose the assessment, repository, branch, AWS account,
+region, and **Run once** or **Daily schedule**. Code vulnerabilities use AWS
+Continuum; code scanning uses the Security code-review capability. Threat modeling
+uses a Product architecture document. Penetration testing is shown as coming soon
+and cannot be selected. Connected Product sources and AWS accounts supply the
+choices; access or workspace requirements appear before execution.
+
+The Product must enable Code Review so configuration options include the
+additional Continuum capability. For code vulnerabilities, the selected branch
+is both the scan source and the repair PR destination. The picker suggests the
+repository's default branch; saving makes that branch an explicit choice. ADP
+resolves its latest commit when preparing each new scan and retains that commit
+for the scan, findings and repair. The repair PR targets the same branch. Changing
+the Product setting affects new scans; it cannot retarget a retained repair.
+
+The setting is stored as `continuum_branch_selector`, a `repository_branch`
+reference. Code scanning saves its independent selection in
+`code_review_branch_selector`. Existing configurations without these settings
+continue to use their saved immutable commits. Branch selection still requires the Product's execution
+delegation and an enrolled Task repository policy for that branch, source scope
+and checks for Continuum repairs. Selecting a branch does not expand repository
+permissions.
+
+Each scheduled occurrence captures the selected branch once. Retrying that
+occurrence keeps its captured commit. Schedules run only while the saved
+execution consent remains current. The run view shows stages and current updates;
+the previous-run selector opens each run's retained inputs, findings and repair
+progress. Advanced settings contain additional source choices, execution limits,
+repair delivery and the optional Continuum verification rescan.
+
+Trigger vulnerability remediation through the Product Security UI or the ordinary
+`adp service run` command with `capability: vulnerability_remediation`. A retry of
+the same prepared request retains its original commit even if the branch has
+advanced. Pull-request base/head pairs are not accepted for this capability.
+Each admitted run stages an isolated source
 prefix and creates one native environment. AWS automatically starts its initial
 scan, including when the scan frequency is `PT0H` (Manual only). ADP adopts that
 single `SCHEDULED` scan and never calls `CreateCodeScan`, which would start another

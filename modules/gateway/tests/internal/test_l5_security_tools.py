@@ -133,6 +133,27 @@ def test_unsupported_server_contract_does_not_dispatch(monkeypatch, tmp_path):
         tools_l5.l5_operations.cache_clear()
 
 
+def test_result_run_filter_maps_assessment_reference_to_query(monkeypatch):
+    monkeypatch.setattr(tools_l5, "files", lambda package: CONTRACT.parents[4] / "docs/l5-services")
+    tools_l5.l5_tool_catalogue.cache_clear()
+    tools_l5.l5_operations.cache_clear()
+    scope = {"product_id": "product", "project_id": "project", "service_id": "security"}
+    try:
+        method, path, query, headers, body = tools_l5.l5_http_request(
+            "l5___list_results", {**scope, "assessment_ref": "run/one", "limit": 20, "cursor": "next-page"}
+        )
+        assert method == "GET" and path == "/v1/products/product/projects/project/services/security/results"
+        assert query == {"run_id": "run/one", "limit": 20, "cursor": "next-page"}
+        assert headers == {} and body is None
+        assert tools_l5.l5_http_request("l5___list_results", scope)[2] == {}
+        with pytest.raises(HTTPException) as error:
+            tools_l5.l5_http_request("l5___list_results", {**scope, "run_id": "forged"})
+        assert error.value.status_code == 422
+    finally:
+        tools_l5.l5_tool_catalogue.cache_clear()
+        tools_l5.l5_operations.cache_clear()
+
+
 def test_linked_repair_selectors_are_forwarded_as_queries(monkeypatch):
     monkeypatch.setattr(tools_l5, "files", lambda package: CONTRACT.parents[4] / "docs/l5-services")
     tools_l5.l5_tool_catalogue.cache_clear()

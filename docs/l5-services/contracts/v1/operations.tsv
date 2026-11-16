@@ -1,4 +1,6 @@
 operation_id	method	path	input	output	effect	UI	CLI (adp service)	MCP
+listContinuumBranches	GET	/continuum/branches	-	ContinuumBranches	read	Discover branches of an authorized Product repository	continuum branches	-
+prepareContinuumTarget	POST	/continuum/targets	ContinuumTargetInput	ContinuumTargetPrepared	receipt	Resolve one consented branch commit for an idempotent initial scan	continuum prepare	-
 listServices	GET	../services	-	ServiceList	read	Available services	list	l5___list_services
 getConfiguration	GET	/configuration	-	Configuration	read	Configuration	config show	l5___get_configuration
 listConfigurationVersions	GET	/configuration/versions	-	ConfigurationList	read	Configuration history	config history	l5___list_configuration_versions

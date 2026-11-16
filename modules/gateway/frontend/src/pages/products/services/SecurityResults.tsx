@@ -5,11 +5,15 @@ import { productReceipt, type RecordReference } from '@/services/products';
 import { SecurityBadge, securityDate, securityResultName, securitySeverityRank, securityLocationLabel } from './SecurityPresentation';
 import { ServiceDisclosure } from './L5ServiceJourney';
 
-interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void }
+interface Props { productId: string; projectId: string; configuration: Versioned<SecurityConfiguration> | null; onAccessDenied?: () => void; selectedRunId?: string; selectedRunRevision?: number }
 const denied = (error: unknown) => typeof error === 'object' && error !== null && 'status' in error && (error.status === 403 || error.status === 404);
 const label = (source: RecordReference) => `${source.record_type} ${source.record_id} (revision ${source.record_revision})`;
 
-export default function SecurityResults({ productId, projectId, configuration, onAccessDenied }: Props) {
+export default function SecurityResults(props: Props) {
+  return <ScopedSecurityResults key={JSON.stringify([props.productId, props.projectId, props.configuration?.value.scope.tenant_id, props.selectedRunId])} {...props} />;
+}
+
+function ScopedSecurityResults({ productId, projectId, configuration, onAccessDenied, selectedRunId, selectedRunRevision }: Props) {
   const [results, setResults] = useState<SecurityResult[]>([]);
   const [resultCursor, setResultCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState('');
@@ -21,6 +25,10 @@ export default function SecurityResults({ productId, projectId, configuration, o
   const [decision, setDecision] = useState<SecurityTriageInput['decision']>('open');
   const [triageReason, setTriageReason] = useState('');
   const [baselineId, setBaselineId] = useState('');
+  const [baselineResults, setBaselineResults] = useState<SecurityResult[] | null>(null);
+  const [baselineCursor, setBaselineCursor] = useState<string | null>(null);
+  const [loadingBaselines, setLoadingBaselines] = useState(false);
+  const [baselineError, setBaselineError] = useState('');
   const [comparison, setComparison] = useState<SecurityComparison | null>(null);
   const [publication, setPublication] = useState<SecurityPublication | null>(null);
   const [publicationReason, setPublicationReason] = useState('');
@@ -34,39 +42,53 @@ export default function SecurityResults({ productId, projectId, configuration, o
   const resultGeneration = useRef(0);
   const triageGeneration = useRef(0);
   const comparisonGeneration = useRef(0);
+  const baselineGeneration = useRef(0);
+  const inspectRef = useRef<((id: string) => Promise<void>) | null>(null);
+  const observedRunRevision = useRef(selectedRunRevision);
 
   const clearDetail = useCallback(() => {
-    resultGeneration.current++; triageGeneration.current++; comparisonGeneration.current++;
+    resultGeneration.current++; triageGeneration.current++; comparisonGeneration.current++; baselineGeneration.current++;
     setResult(null); setFindings([]); setFindingCursor(null); setFindingId(''); setTriage(null); setLoadingFindings(false);
     setComparison(null); setPublication(null); setPending(null); setBaselineId('');
+    setBaselineResults(null); setBaselineCursor(null); setLoadingBaselines(false); setBaselineError('');
   }, []);
   const revoke = useCallback(() => {
     revoked.current = true; listGeneration.current++; clearDetail(); setResults([]); setResultCursor(null); setSelectedId(''); setLoadingResults(false); onAccessDenied?.();
   }, [clearDetail, onAccessDenied]);
-  const matchesScope = (item: SecurityResult) => matchesSecurityScope(item.scope, configuration?.value.scope, productId, projectId);
+  const matchesScope = (item: SecurityResult) => matchesSecurityScope(item.scope, configuration?.value.scope, productId, projectId)
+    && (!selectedRunId || item.run_id === selectedRunId);
   const matchesFindings = (items: SecurityFinding[]) => items.every(item => item.source_refs.every(source =>
     source.tenant_id === configuration?.value.scope.tenant_id && source.project_id === projectId));
   const refresh = useCallback(async () => {
     if (revoked.current) return;
     const generation = ++listGeneration.current;
-    setLoadingResults(false);
+    setLoadingResults(Boolean(configuration));
     clearDetail(); setSelectedId(''); setResults([]); setResultCursor(null);
     if (!configuration) return;
     try {
-      const page = await listSecurityResults(productId, projectId);
+      const page = await listSecurityResults(productId, projectId, ...(selectedRunId ? [undefined, selectedRunId] as const : []));
       if (revoked.current || generation !== listGeneration.current) return;
-      if (page.items.some(item => !matchesSecurityScope(item.scope, configuration.value.scope, productId, projectId))) throw { status: 403 };
+      if (page.items.some(item => !matchesSecurityScope(item.scope, configuration.value.scope, productId, projectId)
+        || selectedRunId && item.run_id !== selectedRunId)) throw { status: 403 };
       setResults(page.items); setResultCursor(page.next_cursor ?? null); setError('');
+      if (selectedRunId && page.items.length) await inspectRef.current?.(page.items[0].result_id);
     } catch (readError) {
       if (revoked.current || generation !== listGeneration.current) return;
       if (denied(readError)) revoke();
       setError('Security results are unavailable for this workspace. No finding count or coverage is confirmed.');
-    }
-  }, [productId, projectId, configuration, clearDetail, revoke]);
+    } finally { if (generation === listGeneration.current) setLoadingResults(false); }
+  }, [productId, projectId, configuration, clearDetail, revoke, selectedRunId]);
   useEffect(() => {
     void refresh();
-    return () => { listGeneration.current += 1; resultGeneration.current += 1; triageGeneration.current += 1; comparisonGeneration.current += 1; };
+    return () => { listGeneration.current += 1; resultGeneration.current += 1; triageGeneration.current += 1; comparisonGeneration.current += 1; baselineGeneration.current += 1; };
   }, [refresh]);
+
+  useEffect(() => {
+    if (observedRunRevision.current === selectedRunRevision || loadingResults) return;
+    observedRunRevision.current = selectedRunRevision;
+    // Once a result is selected, retain its repair board while run polls continue.
+    if (selectedRunId && !selectedId) void refresh();
+  }, [selectedRunRevision, selectedRunId, selectedId, loadingResults, refresh]);
 
   async function inspect(id: string) {
     clearDetail(); setSelectedId(id);
@@ -97,12 +119,14 @@ export default function SecurityResults({ productId, projectId, configuration, o
     }
   }
 
+  inspectRef.current = inspect;
+
   async function loadMoreResults() {
     if (!resultCursor || loadingResults || revoked.current) return;
     const generation = listGeneration.current;
     setLoadingResults(true);
     try {
-      const page = await listSecurityResults(productId, projectId, resultCursor);
+      const page = await listSecurityResults(productId, projectId, resultCursor, ...(selectedRunId ? [selectedRunId] : []));
       if (revoked.current || generation !== listGeneration.current) return;
       if (page.items.some(item => !matchesScope(item))) throw { status: 403 };
       setResults(current => [...current.filter(item => !page.items.some(next => next.result_id === item.result_id)), ...page.items]);
@@ -170,6 +194,23 @@ export default function SecurityResults({ productId, projectId, configuration, o
     } finally { setBusy(false); }
   }
 
+  async function loadBaselines(cursor?: string) {
+    if (!selectedRunId || !configuration || loadingBaselines || revoked.current) return;
+    const generation = ++baselineGeneration.current;
+    setLoadingBaselines(true);
+    try {
+      const page = await listSecurityResults(productId, projectId, cursor);
+      if (revoked.current || generation !== baselineGeneration.current) return;
+      if (page.items.some(item => !matchesSecurityScope(item.scope, configuration.value.scope, productId, projectId))) throw { status: 403 };
+      setBaselineResults(current => cursor ? [...(current ?? []).filter(item => !page.items.some(next => next.result_id === item.result_id)), ...page.items] : page.items);
+      setBaselineCursor(page.next_cursor ?? null); setBaselineError('');
+    } catch (readError) {
+      if (revoked.current || generation !== baselineGeneration.current) return;
+      if (denied(readError)) revoke();
+      setBaselineError('Previous result choices could not be read. Retry before comparing.');
+    } finally { if (generation === baselineGeneration.current) setLoadingBaselines(false); }
+  }
+
   async function compare() {
     if (!result || !baselineId || baselineId === result.result_id || busy) return;
     const generation = ++comparisonGeneration.current;
@@ -212,10 +253,11 @@ export default function SecurityResults({ productId, projectId, configuration, o
     </div>
     {error && <p role="alert">{error}</p>}
     {!configuration ? <p>Security configuration is unavailable for this workspace.</p> : <>
-      <label className="block">Visible results <select value={selectedId} onChange={event => void inspect(event.target.value)}>
+      {(!selectedRunId || results.length > 1) && <label className="block">Previous run results <select value={selectedId} onChange={event => void inspect(event.target.value)}>
         <option value="">Select a result</option>{results.map(item => <option key={item.result_id} value={item.result_id}>{securityResultName(item)} · {securityDate(item.observed_at)} · {item.finding_count ?? "Unknown"} findings · {item.result_id.length > 16 ? item.result_id.slice(0, 8) : item.result_id}</option>)}
-      </select></label>
-      {!results.length && <p className="security-empty">No Security results are visible. This does not establish a completed or passed scan.</p>}
+      </select></label>}
+      {selectedRunId && <p className="product-muted">Showing findings and repair progress for the selected run.</p>}
+      {!results.length && <p className="security-empty">{loadingResults ? 'Loading results for the selected assessment…' : selectedRunId ? 'No result has been registered for this run yet. Its latest assessment status is shown above.' : 'No Security results are visible. This does not establish a completed or passed scan.'}</p>}
       {resultCursor && <button type="button" disabled={busy || loadingResults} onClick={() => void loadMoreResults()}>Load more results</button>}
       {result && <div aria-label="Security result detail" className="space-y-4">
         <div className="security-panel-heading"><div><h3>{securityResultName(result)}</h3><p>{securityDate(result.observed_at)}</p></div>{result.provider_outcome && <SecurityBadge value={result.provider_outcome} />}</div>
@@ -246,11 +288,15 @@ export default function SecurityResults({ productId, projectId, configuration, o
             void retry(attempt.reason, attempt.receipt);
           }}>{pending ? 'Retry original publication receipt' : 'Retry publication only'}</button>
         </div>}
-        <ServiceDisclosure title="Compare with a previous result" hint="Check new, unchanged and resolved findings">
+        <ServiceDisclosure title="Compare with a previous result" hint="Check new, unchanged and resolved findings"
+          onOpen={() => { if (selectedRunId && baselineResults === null) void loadBaselines(); }}>
+        {loadingBaselines && <p role="status">Loading previous result choices…</p>}
+        {baselineError && <p role="alert">{baselineError} <button type="button" onClick={() => void loadBaselines(baselineCursor ?? undefined)}>Retry previous results</button></p>}
         <label className="block">Baseline result <select value={baselineId} onChange={event => { comparisonGeneration.current++; setBaselineId(event.target.value); setComparison(null); }}>
-          <option value="">Select a previous result</option>{results.filter(item => item.result_id !== result.result_id).map(item =>
+          <option value="">Select a previous result</option>{(selectedRunId ? baselineResults ?? [] : results).filter(item => item.result_id !== result.result_id).map(item =>
             <option key={item.result_id} value={item.result_id}>{securityResultName(item)} · {securityDate(item.observed_at)} · {item.result_id.slice(0, 8)}</option>)}
         </select></label>
+        {baselineCursor && <button type="button" disabled={loadingBaselines} onClick={() => void loadBaselines(baselineCursor)}>Load more previous results</button>}
         <button type="button" disabled={!baselineId || busy} onClick={() => void compare()}>Compare results</button>
         {comparison && <div aria-label="Result comparison">
           <p>Comparability: {comparison.comparability}. {comparison.reasons.join('; ') || 'No reasons returned.'}</p>

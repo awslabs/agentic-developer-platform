@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from fastapi import HTTPException
 from l5_services.continuum_verification import ContinuumVerification
+from l5_services.continuum_target import ContinuumTarget
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
 Identifier = Annotated[str, Field(min_length=1, max_length=255)]
@@ -64,8 +65,9 @@ class RunInput(BaseModel):
     pr_head: Revision | None = None
     parent_task_ref: RecordRef | None = None
     continuum_verification: ContinuumVerification | None = None
+    continuum_target: ContinuumTarget | None = None
 
-    @field_validator("pr_base", "pr_head", "parent_task_ref", "continuum_verification", mode="before")
+    @field_validator("pr_base", "pr_head", "parent_task_ref", "continuum_verification", "continuum_target", mode="before")
     @classmethod
     def non_null_reference(cls, value):
         if value is None or isinstance(value, str) and value in {"latest", "null", "HEAD"}:
@@ -76,6 +78,10 @@ class RunInput(BaseModel):
     def source_types(self):
         if self.continuum_verification is not None and (self.capability != "vulnerability_remediation" or len(self.sources) != 1):
             raise ValueError("Continuum verification requires one vulnerability-remediation source")
+        if self.continuum_target is not None and (self.capability not in {"vulnerability_remediation", "code_review"}
+                                                or self.continuum_verification is not None or len(self.sources) != 1
+                                                or self.pr_base is not None or self.pr_head is not None):
+            raise ValueError("Security branch target requires one full-revision code scan without PR overrides or verification")
         expected = "document" if self.capability == "threat_model" else "repository_commit"
         if any(source.record_type != expected for source in self.sources):
             raise ValueError("source type does not match capability")

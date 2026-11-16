@@ -189,8 +189,8 @@ export function ProfileSetupSummary({ configuration, productId, projectId }: { c
 }
 
 /** Details stay mounted so folding a panel cannot reset edits, receipts or pending work. */
-export function ServiceDisclosure({ title, hint, open, children }: { title: string; hint?: string; open?: boolean; children: ReactNode }) {
-  return <details className="l5-disclosure" open={open}><summary>{title}{hint && <span>{hint}</span>}</summary><div className="l5-disclosure-content">{children}</div></details>;
+export function ServiceDisclosure({ title, hint, open, onOpen, children }: { title: string; hint?: string; open?: boolean; onOpen?: () => void; children: ReactNode }) {
+  return <details className="l5-disclosure" open={open} onToggle={event => { if (event.currentTarget.open) onOpen?.(); }}><summary>{title}{hint && <span>{hint}</span>}</summary><div className="l5-disclosure-content">{children}</div></details>;
 }
 
 interface Capability { id: string; title: string; description: string; requirements: string; unavailable?: boolean }

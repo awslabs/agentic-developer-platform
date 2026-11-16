@@ -80,7 +80,7 @@ async def selected(backend, product_id, project_id, plan, journal):
     from src.auth import l5_continuum_scope as continuum
 
     verification = (workflow.get("initial") or {}).get(continuum.CONSENT)
-    expected_source = verification["original_source_ref"] if workflow.get("mode") == continuum.MODE and verification else plan["source_ref"]
+    expected_source = continuum.parent_source(verification) if workflow.get("mode") == continuum.MODE and verification else plan["source_ref"]
     if workflow.get("mode") == continuum.MODE:
         if (
             not verification

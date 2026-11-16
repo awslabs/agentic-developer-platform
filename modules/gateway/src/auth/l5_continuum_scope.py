@@ -40,12 +40,24 @@ def selector(result_id, artifact_id, attempt_id, plan):
     )
 
 
+def parent_source(consent):
+    return consent.get("product_source_ref", consent.get("original_source_ref"))
+
+
 def selection(initial, plan, original, ref):
     return {
         "schema_version": "1.0",
         "selector": deepcopy(ref),
         "plan": deepcopy(plan),
         "original_source_ref": deepcopy(original),
+        **(
+            {
+                "product_source_ref": deepcopy(initial["continuum_target"]["original_source_ref"]),
+                "continuum_target": {"target_id": initial["continuum_target"]["target_id"], "target_sha256": digest(initial["continuum_target"])},
+            }
+            if initial.get("continuum_target")
+            else {}
+        ),
         "source_binding_id": initial["source_binding_id"],
         "source_binding_generation": initial["source_binding_generation"],
         "configuration_id": initial["configuration_id"],
@@ -93,7 +105,7 @@ def occurrence_source(grant):
 def occurrence_binding(grant, binding):
     source = occurrence_source(grant)
     consent = (grant.execution_scope or {}).get(CONSENT, {})
-    original = consent.get("original_source_ref", {})
+    original = parent_source(consent) or {}
     revision = (binding.observed or {}).get("source_revision") or (binding.desired or {}).get("source_revision")
     return bool(
         source
@@ -195,7 +207,22 @@ async def resolve(db, *, tenant_id, product_id, project_id, owner_id, ref, lock=
                 raise denied()
         source = await db.get(ProductSourceBinding, (tenant_id, consent["source_binding_id"]), with_for_update=lock, populate_existing=True)
         project = await db.get(Project, (tenant_id, project_id), populate_existing=True)
-        expected = consent["original_source_ref"]
+        expected = parent_source(consent)
+        if consent.get("continuum_target") is not None:
+            from src.auth import l5_continuum_branch_scope as branch
+
+            target = await branch.resolve(
+                db, tenant_id=tenant_id, product_id=product_id, project_id=project_id, owner_id=owner_id, ref=consent["continuum_target"]
+            )
+            if (
+                original.input.get(branch.TARGET) != consent["continuum_target"]
+                or original.admission.get(branch.TARGET) != target
+                or target["source_ref"] != consent["original_source_ref"]
+                or target["original_source_ref"] != expected
+            ):
+                raise denied()
+        elif "product_source_ref" in consent or original.input.get("continuum_target") is not None:
+            raise denied()
         if (
             source is None
             or source.tenant_id != tenant_id
@@ -227,7 +254,7 @@ async def current(db, grant):
         if (
             not isinstance(consent, dict)
             or any(consent.get(k) != scope.get(k) for k in ("configuration_id", "configuration_revision", "configuration_hash"))
-            or consent.get("original_source_ref") not in scope.get("sources", [])
+            or parent_source(consent) not in scope.get("sources", [])
             or scope.get("binding_id") != consent.get("plan", {}).get("binding_id")
         ):
             return False

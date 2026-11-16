@@ -50,6 +50,8 @@ async def start(backend, product_id, project_id, result_id, artifact_id, receipt
                 "configuration_hash",
             )
         }
+        if checked.get("continuum_target"):
+            initial["continuum_target"] = checked["continuum_target"]
         initial["desired_settings"] = deepcopy(version.settings)
         initial[continuum.CONSENT] = continuum.selection(initial, plan, original.input["sources"][0], ref)
         initial = await journal.once("initial", initial)

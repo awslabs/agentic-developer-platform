@@ -9,6 +9,8 @@ from starlette.concurrency import run_in_threadpool
 
 from src.agentauth.task_completion_service import KEY, completion_policy, require_completion_receipt, required_acceptance
 from src.agentauth.task_repository_publication import observe_task_change
+from src.l5_continuum_task_source import ensure_continuum_branch_enrollment as ensure_continuum_branch_enrollment
+from src.l5_continuum_task_source import run_target
 from src.tasks.records import payload_digest, task_artifact_partition, task_ops_partition
 from src.tasks.store import TaskStore, TaskStoreError
 
@@ -22,6 +24,7 @@ async def remediation_defaults(actor, run, *, db, policy_store=None, repository_
     if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
         raise HTTPException(404, detail={"code": "not_found"})
     expected = await (repository_reader or source_repository)(db, actor, run, lock=lock_sources)
+    target = await run_target(db, actor, run, lock=lock_sources)
     try:
         policy = await run_in_threadpool(
             (policy_store or TaskServicePolicyStore()).get,
@@ -40,6 +43,10 @@ async def remediation_defaults(actor, run, *, db, policy_store=None, repository_
         for alias, binding in repositories(policy).items():
             if any(binding.get(key) != value for key, value in expected.items()):
                 continue
+            if target is not None and (not binding.get("continuum_branch_source") or binding["base_branch"] != target["selector"]["record_revision"]):
+                continue
+            if target is None and binding.get("continuum_branch_source"):
+                continue
             if binding.get("source_revision") and binding["source_revision"] != source["record_revision"]:
                 continue
             if binding.get("path_prefixes") and any(not selected(entry["path"], binding["path_prefixes"]) for entry in run.manifest.get("files", [])):
@@ -55,6 +62,7 @@ async def remediation_defaults(actor, run, *, db, policy_store=None, repository_
         "repository_alias": alias,
         "auto_merge_allowed": binding.get("remediation_auto_merge") is True,
         "repository": {key: binding[key] for key in ("provider", "repository_id", "repository")},
+        "target_branch": binding["base_branch"],
         **binding["remediation_defaults"],
         "validation_checks": [{"name": check["name"]} for check in binding["validation_checks"]],
     }
@@ -69,6 +77,7 @@ async def remediation_replan_policy(actor, run, alias, paths, criteria, exclusio
     if actor.account_type != "human" or actor.user_id != run.admission["scope"].get("owner_id"):
         raise HTTPException(404, detail={"code": "not_found"})
     expected = await (repository_reader or source_repository)(db, actor, run)
+    target = await run_target(db, actor, run)
     try:
         policy = await run_in_threadpool(
             (policy_store or TaskServicePolicyStore()).get, tenant_id=actor.org_id, canonical_principal_id="human:" + actor.user_id
@@ -81,6 +90,10 @@ async def remediation_replan_policy(actor, run, alias, paths, criteria, exclusio
         ):
             raise HTTPException(409, detail={"code": "remediation_task_not_enrolled"})
         binding = repositories(policy).get(alias) or {}
+        if binding.get("continuum_branch_source"):
+            from src.agentauth.task_repository_policy import freeze_continuum_source
+
+            binding = freeze_continuum_source({"alias": alias, "binding": binding}, {"target": target, "repository": expected})["binding"]
         prefixes = binding.get("path_prefixes", [])
         if (
             not prefixes
@@ -123,6 +136,7 @@ async def source_repository(db, actor, run, *, github_client=None, lock=True):
     from src.products.source_routes import connection_access
 
     source = run.input["sources"][0]
+    target = await run_target(db, actor, run, lock=lock)
     denied = HTTPException(404, detail={"code": "not_found"})
     if source.get("tenant_id") != actor.org_id or source.get("project_id") != run.project_id or source.get("record_type") != "repository_commit":
         raise denied
@@ -149,6 +163,8 @@ async def source_repository(db, actor, run, *, github_client=None, lock=True):
     if len(matches) != 1:
         raise denied
     binding = matches[0]
+    if target is not None and (binding.id != target["source_binding_id"] or binding.generation != target["source_binding_generation"]):
+        raise HTTPException(409, detail={"code": "continuum_target_mismatch"})
     mapping = await connection_access(db, actor, binding, lock=lock, refresh=True)
     if mapping is None or not github_account_id(mapping.installation_id) or not github_account_id(binding.native_id):
         raise denied
@@ -178,6 +194,7 @@ async def source_repository(db, actor, run, *, github_client=None, lock=True):
             "repository_id": binding.native_id,
             "repository": name,
             "connection_id": f"installation:{mapping.installation_id}",
+            **({"base_branch": target["selector"]["record_revision"]} if target is not None else {}),
         }
     except HTTPException:
         raise

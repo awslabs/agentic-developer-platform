@@ -617,6 +617,10 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
 
     if isinstance(grant.execution_scope, dict) and continuum.OCCURRENCE in grant.execution_scope:
         return continuum.occurrence_source(grant) if continuum.occurrence_binding(grant, binding) else None
+    from src.auth import l5_continuum_branch_scope as branch
+
+    if isinstance(grant.execution_scope, dict) and branch.OCCURRENCE in grant.execution_scope:
+        return branch.occurrence_source(grant) if branch.occurrence_binding(grant, binding) else None
     revision = (binding.observed or {}).get("source_revision") or (binding.desired or {}).get("source_revision")
     required_fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
     for ref in grant.sources:
@@ -671,6 +675,7 @@ def source_ref_authorized(grant, binding, reference):
 
 
 async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
+    from src.auth import l5_continuum_branch_scope as branch
     from src.auth import l5_continuum_scope as continuum
     from src.auth.l5_devops_knowledge_scope import current_knowledge_scope, is_knowledge_scope
     from src.auth.l5_transform_branch_scope import OCCURRENCE
@@ -687,7 +692,7 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
 
     if (
         isinstance(grant.execution_scope, dict)
-        and (OCCURRENCE in grant.execution_scope or continuum.OCCURRENCE in grant.execution_scope)
+        and (OCCURRENCE in grant.execution_scope or continuum.OCCURRENCE in grant.execution_scope or branch.OCCURRENCE in grant.execution_scope)
         and not await current_l5_parent(db, grant)
     ):
         return []

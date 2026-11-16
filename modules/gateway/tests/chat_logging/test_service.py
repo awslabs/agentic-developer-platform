@@ -715,7 +715,13 @@ class TestComprehendFailureIsLoudAndStillRedacts:
         from src.chat_logging.scrubber import ScrubPipeline
 
         writer = MagicMock()
-        writer.write_log = AsyncMock(return_value=True)
+        written = asyncio.Event()
+
+        async def record_write(**kwargs):
+            written.set()
+            return True
+
+        writer.write_log = AsyncMock(side_effect=record_write)
         comprehend_client = MagicMock()
         comprehend_client.detect_pii_entities.side_effect = ClientError(
             {"Error": {"Code": "AccessDeniedException", "Message": "denied"}},
@@ -747,7 +753,7 @@ class TestComprehendFailureIsLoudAndStillRedacts:
             request_body={"messages": [{"role": "user", "content": "Alice Example"}]},
             response_body={"content": [{"type": "text", "text": "123 Example Street"}]},
         )
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(written.wait(), timeout=5)
 
         assert comprehend_client.detect_pii_entities.call_count >= 2
         log_data = writer.write_log.call_args.kwargs["log_data"]

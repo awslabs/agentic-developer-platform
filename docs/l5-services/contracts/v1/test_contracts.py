@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from jsonschema import Draft202012Validator, FormatChecker
 
-from catalog import OPERATIONS, artifacts, compact_mcp_definitions, compact_mcp_schema, pack_mcp_schema
+from catalog import MCP_UNAVAILABLE, OPERATIONS, artifacts, compact_mcp_definitions, compact_mcp_schema, pack_mcp_schema
 from schema_equivalence import expanded_mcp_schema
 
 ROOT = Path(__file__).resolve().parent
@@ -256,7 +256,7 @@ class ReviewContractChecks(unittest.TestCase):
         original_tools = json.loads(original["mcp-tools.json"])
         before_tools = json.loads(before_packing["mcp-tools.json"])
         packed_tools = json.loads(packed["mcp-tools.json"])
-        self.assertEqual(len(packed_tools), len(OPERATIONS) - 1)
+        self.assertEqual(len(packed_tools), len(OPERATIONS) - len(MCP_UNAVAILABLE))
         self.assertEqual(len(packed_tools), len(original_tools))
         for source, before, after in zip(original_tools, before_tools, packed_tools, strict=True):
             self.assertEqual({k: v for k, v in source.items() if k not in {"inputSchema", "outputSchema"}},
@@ -269,11 +269,14 @@ class ReviewContractChecks(unittest.TestCase):
                     # Shipped request parsing directly inspects these nodes.
                     self.assertEqual({k: v for k, v in before[direction].items() if k != "$defs"},
                                      {k: v for k, v in after[direction].items() if k != "$defs"})
-                    self.assertEqual(before[direction].get("$defs", {}).keys(), after[direction].get("$defs", {}).keys())
-                    # Definition bodies/properties remain inspectable. The
+                    self.assertLessEqual(after[direction].get("$defs", {}).keys(), before[direction].get("$defs", {}).keys())
+                    # Public definitions remain inspectable; private definitions
+                    # may be inlined without changing their expanded contracts. The
                     # only removable private root keyword is an all-fields
                     # required list replaced by its exact minimum count.
                     for name, definition in before[direction].get("$defs", {}).items():
+                        if name not in after[direction].get("$defs", {}):
+                            continue
                         packed_definition = after[direction]["$defs"][name]
                         removed = definition.keys() - packed_definition.keys()
                         if removed:
@@ -366,13 +369,49 @@ class ReviewContractChecks(unittest.TestCase):
             packed = pack_mcp_schema(schema)
             self.assertEqual(json.dumps(schema, sort_keys=True), frozen)
             self.assertEqual(packed["$defs"]["PublicRoot"]["required"], ["item"])
-            self.assertEqual(packed["$defs"]["PrivateLeaf"]["default"], literal)
-            self.assertEqual(packed["$defs"]["PrivateLeaf"]["examples"], [literal])
+            expanded = expanded_mcp_schema(packed)[0]["properties"]["item"]
+            self.assertEqual(expanded["default"], literal)
+            self.assertEqual(expanded["examples"], [literal])
             before, after = Draft202012Validator(schema), Draft202012Validator(packed)
             for instance in instances:
                 self.assertEqual(before.is_valid({"item": instance}), after.is_valid({"item": instance}), (private, instance))
             self.assertFalse(after.is_valid({}))
             self.assertFalse(after.is_valid({"item": {"name": "ok", "count": 1, "literal": literal}, "extra": 1}))
+
+    def test_mcp_private_inlining_keeps_public_roots_cycles_and_reference_siblings(self):
+        literal = {"$ref": "#/$defs/Leaf", "$defs": {"private": False}}
+        schema = {"$ref": "#/$defs/Public", "$defs": {
+            "Public": {"type": "object", "properties": {
+                "single": {"$ref": "#/$defs/Leaf"}, "left": {"$ref": "#/$defs/Shared"},
+                "right": {"$ref": "#/$defs/Shared"}, "node": {"$ref": "#/$defs/Node"},
+                "bounded": {"$ref": "#/$defs/Sibling", "minimum": 3},
+                "denied": {"$ref": "#/$defs/False"}},
+                "required": ["single", "left", "right"], "additionalProperties": False},
+            "Leaf": {"type": "string", "minLength": 2, "default": literal},
+            "Shared": {"type": "object", "properties": {"value": {"type": "integer"}},
+                       "required": ["value"], "additionalProperties": False, "examples": [literal]},
+            "Node": {"type": "object", "properties": {"name": {"type": "string"}, "next": {"$ref": "#/$defs/Node"}},
+                     "required": ["name"], "additionalProperties": False},
+            "Sibling": {"type": "integer", "maximum": 5}, "False": False,
+            "CycleA": {"$ref": "#/$defs/CycleB"}, "CycleB": {"$ref": "#/$defs/CycleA"}}}
+        frozen = json.dumps(schema, sort_keys=True)
+        packed = pack_mcp_schema(schema)
+        self.assertEqual(json.dumps(schema, sort_keys=True), frozen)
+        self.assertEqual(packed["$ref"], schema["$ref"])
+        self.assertEqual(packed["$defs"]["Public"]["required"], schema["$defs"]["Public"]["required"])
+        self.assertEqual(set(packed["$defs"]), {"Public", "Node", "Sibling", "CycleA", "CycleB"})
+        self.assertEqual(packed["$defs"]["Public"]["properties"]["single"]["default"], literal)
+        self.assertLess(len(json.dumps(packed)), len(json.dumps(schema)))
+        Draft202012Validator.check_schema(packed)
+        good = {"single": "ok", "left": {"value": 1}, "right": {"value": 2}}
+        cases = [(good, True), ({**good, "node": {"name": "root", "next": {"name": "leaf"}}}, True),
+                 ({**good, "bounded": 3}, True), ({**good, "bounded": 2}, False), ({**good, "bounded": 6}, False),
+                 ({**good, "single": "x"}, False), ({**good, "right": {"value": True}}, False),
+                 ({**good, "node": {"next": {"name": "leaf"}}}, False), ({**good, "denied": None}, False),
+                 ({**good, "extra": 1}, False), ({}, False), ([], False)]
+        for instance, expected in cases:
+            self.assertEqual(Draft202012Validator(schema).is_valid(instance), expected)
+            self.assertEqual(Draft202012Validator(packed).is_valid(instance), expected)
 
     def test_mcp_reference_audit_rejects_missing_and_ambiguous_anchors(self):
         from referencing.exceptions import NoSuchAnchor

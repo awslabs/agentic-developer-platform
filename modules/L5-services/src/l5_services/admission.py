@@ -547,6 +547,8 @@ async def admit_run(
         admission["native_space_ref"] = verified["native_space_ref"]
         admission["provider_identity"] = verified["provider_identity"]
         if run_input["capability"] in {"code_review", "vulnerability_remediation"}:
+            if run_input.get("continuum_target") is not None:
+                admission["continuum_target"] = verified["continuum_target"]
             if run_input["capability"] == "vulnerability_remediation":
                 admission["continuum"] = verified["continuum"]
                 if run_input.get("continuum_verification") is not None:

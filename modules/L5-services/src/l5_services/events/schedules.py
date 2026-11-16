@@ -16,7 +16,7 @@ from l5_services.events.cron import matches as cron_matches
 from l5_services.events.observations import observe
 
 
-SCHEDULE_CAPABILITIES = {"security": {"threat_model", "code_review"},
+SCHEDULE_CAPABILITIES = {"security": {"threat_model", "code_review", "vulnerability_remediation"},
                          "finops": {"cost_inquiry"},
                          "transform": {"refactor", "dependency_upgrade"},
                          "well_architected": {"architecture_review"}}

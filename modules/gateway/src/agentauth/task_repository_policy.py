@@ -82,10 +82,13 @@ class TaskRepositoryBinding(BaseModel):
     acceptance_checks: dict[str, str] = Field(default_factory=dict, max_length=100)
     remediation_defaults: TaskRemediationDefaults | None = None
     remediation_auto_merge: bool = False
+    continuum_branch_source: bool = False
 
     @model_validator(mode="after")
     def scoped_source(self):
-        if bool(self.path_prefixes) != bool(self.source_revision):
+        if self.continuum_branch_source and (self.provider != "github" or self.remediation_defaults is None):
+            raise ValueError("Continuum branch source requires GitHub repair enrollment")
+        if not self.continuum_branch_source and bool(self.path_prefixes) != bool(self.source_revision):
             raise ValueError("scoped source requires both paths and an immutable revision")
         if self.path_prefixes and self.provider != "github":
             raise ValueError("scoped source provider is unavailable")
@@ -148,7 +151,7 @@ class TaskRepositoryBinding(BaseModel):
         return value
 
 
-def repositories(policy):
+def repositories(policy, *, derived=False):
     raw = policy.get("repositories", {})
     if not isinstance(raw, dict) or len(raw) > 32:
         raise TaskRepositoryPolicyError("invalid repository policy")
@@ -158,6 +161,8 @@ def repositories(policy):
             raise TaskRepositoryPolicyError("invalid repository alias")
         # Preserve existing bindings without checks, including their grant digest.
         binding = TaskRepositoryBinding.model_validate(value)
+        if binding.continuum_branch_source and bool(binding.source_revision) != derived:
+            raise TaskRepositoryPolicyError("branch source revision must come from a verified repair target")
         excluded = {
             name
             for name in (
@@ -167,6 +172,7 @@ def repositories(policy):
                 "path_prefixes",
                 "remediation_defaults",
                 "remediation_auto_merge",
+                "continuum_branch_source",
             )
             if not getattr(binding, name)
         }
@@ -174,7 +180,7 @@ def repositories(policy):
     return result
 
 
-def freeze_repository(inputs, policy):
+def freeze_repository(inputs, policy, *, continuum_source=None):
     selector = inputs.get("repository_binding")
     if selector is None:
         if "expected_repository_binding_sha256" in inputs:
@@ -186,9 +192,42 @@ def freeze_repository(inputs, policy):
     if selector not in allowed:
         raise TaskRepositoryPolicyError("repository is not authorized")
     frozen = {"alias": selector, "binding": allowed[selector]}
+    if frozen["binding"].get("continuum_branch_source"):
+        frozen = freeze_continuum_source(frozen, continuum_source)
     if "expected_repository_binding_sha256" in inputs and inputs["expected_repository_binding_sha256"] != repository_digest(frozen):
         raise TaskRepositoryPolicyError("repository policy changed since preparation")
     return frozen
+
+
+def freeze_continuum_source(frozen, source):
+    """Derive a run pin only from the host's verified original Security target."""
+    binding = frozen["binding"]
+    if not isinstance(source, dict) or set(source) != {"target", "repository"}:
+        raise TaskRepositoryPolicyError("verified Continuum source required")
+    target = source["target"]
+    if (
+        not isinstance(target, dict)
+        or not isinstance(source["repository"], dict)
+        or not {"provider", "repository_id", "repository", "connection_id"}.issubset(source["repository"])
+        or not isinstance(target.get("source_ref"), dict)
+        or not isinstance(target.get("selector"), dict)
+    ):
+        raise TaskRepositoryPolicyError("verified Continuum source required")
+    ref, branch = target.get("source_ref", {}), target.get("selector", {})
+    if (
+        not binding.get("continuum_branch_source")
+        or binding.get("source_revision") is not None
+        or any(binding.get(key) != value for key, value in source["repository"].items())
+        or ref.get("record_type") != "repository_commit"
+        or branch.get("record_type") != "repository_branch"
+        or ref.get("record_id") != binding["repository_id"]
+        or branch.get("record_revision") != binding["base_branch"]
+        or any(not ref.get(key) or ref.get(key) != branch.get(key) for key in ("tenant_id", "project_id", "source_connection_id", "record_id"))
+        or not isinstance(ref.get("record_revision"), str)
+        or re.fullmatch(r"[a-f0-9]{40}", ref["record_revision"]) is None
+    ):
+        raise TaskRepositoryPolicyError("Continuum source differs from enrolled repository branch")
+    return {"alias": frozen["alias"], "binding": {**binding, "source_revision": ref["record_revision"]}}
 
 
 def repository_digest(frozen):
@@ -198,11 +237,14 @@ def repository_digest(frozen):
 def validate_frozen_repository(value):
     if not isinstance(value, dict) or set(value) != {"alias", "binding"}:
         raise TaskRepositoryPolicyError("invalid frozen repository")
-    repositories({"repositories": {value["alias"]: value["binding"]}})
+    repositories({"repositories": {value["alias"]: value["binding"]}}, derived=True)
     return value
 
 
 def require_current_repository(frozen, policy):
     validate_frozen_repository(frozen)
-    if repositories(policy).get(frozen["alias"]) != frozen["binding"]:
+    binding = frozen["binding"]
+    if binding.get("continuum_branch_source"):
+        binding = {key: value for key, value in binding.items() if key != "source_revision"}
+    if repositories(policy).get(frozen["alias"]) != binding:
         raise TaskRepositoryPolicyError("repository policy was revoked or changed")

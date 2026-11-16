@@ -156,10 +156,16 @@ async def require_current_security_admission(db, run):
             raise _denied()
     if not await current_l5_parent(db, grant):
         raise _denied()
+    from src.auth import l5_continuum_branch_scope as branch
     from src.auth import l5_continuum_scope as continuum
 
-    if not continuum.matches_run(grant, run):
+    if not continuum.matches_run(grant, run) or not branch.matches_run(grant, run):
         raise _denied()
     visible = await service_visible_bindings(db, grant)
     if any(not any(source_ref_authorized(grant, binding, source) for binding in visible) for source in sources):
         raise _denied()
+
+    if run.input.get(branch.TARGET) is not None and run.input.get("capability") == "vulnerability_remediation":
+        from src.l5_security_remediation import require_target_repair_scope
+
+        await require_target_repair_scope(db, run)

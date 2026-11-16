@@ -21,6 +21,9 @@ export default function ProductServices({ productId, projectId, tenantId, active
   const chooseService = (value: Service) => { setService(value); onServiceChange?.(value); };
 
   const [configuration, setConfiguration] = useState<Versioned<Configuration> | null>(null);
+  const [selectedSecurityRun, setSelectedSecurityRun] = useState({ runId: '', revision: 0 });
+  const onRunSelected = useCallback((runId: string, revision: number) => setSelectedSecurityRun(current =>
+    current.runId === runId && current.revision === revision ? current : { runId, revision }), []);
   const [revoked, setRevoked] = useState(false);
   const [accessEpoch, setAccessEpoch] = useState(0);
   const accessDenied = useRef(false);
@@ -41,8 +44,9 @@ export default function ProductServices({ productId, projectId, tenantId, active
       <ServiceJourney service="security">
         <SecurityConfiguration productId={productId} projectId={projectId} tenantId={tenantId} onRead={onRead} onAccessDenied={onAccessDenied}
           bindingsPanel={<SecurityBindings productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />}
-          assessmentsPanel={<SecurityRuns productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />}
-          resultsPanel={<SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} />} />
+          assessmentsPanel={<SecurityRuns productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied} onRunSelected={onRunSelected} />}
+          resultsPanel={<SecurityResults productId={productId} projectId={projectId} configuration={configuration} onAccessDenied={onAccessDenied}
+            selectedRunId={selectedSecurityRun.runId} selectedRunRevision={selectedSecurityRun.revision} />} />
       </ServiceJourney>
     </div>}
     </>}

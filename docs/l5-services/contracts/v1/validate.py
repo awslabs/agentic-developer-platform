@@ -9,7 +9,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 from openapi_spec_validator import validate
 
-from catalog import HOME, OPERATIONS, artifacts
+from catalog import HOME, MCP_UNAVAILABLE, OPERATIONS, artifacts
 
 
 def walk_refs(value, definitions):
@@ -90,7 +90,7 @@ def main():
     names = [operation[0] for operation in OPERATIONS]
     assert len(names) == len(set(names))
     tools = json.loads((HOME / "mcp-tools.json").read_text())
-    assert {tool["x-http-operation"] for tool in tools} == set(names) - {"launchNativeBrowser"}
+    assert {tool["x-http-operation"] for tool in tools} == set(names) - MCP_UNAVAILABLE
     for tool in tools:
         assert re.fullmatch(r"[a-z][a-z0-9_]{0,63}___[a-z][a-z0-9_]{0,63}", tool["name"])
         Draft202012Validator.check_schema(tool["inputSchema"])

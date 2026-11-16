@@ -66,6 +66,23 @@ async def prepared(store):
     return await remediation.prepare(store, 'original','patch', {'repository_alias':'product-repo','acceptance_criteria':['vulnerability regression passes']})
 
 
+async def test_branch_repair_receipt_retains_original_target_and_selected_base(store):
+    run = store.runs['original']
+    proof = {'target_id': '00000000-0000-5000-8000-000000000001', 'target_sha256': 'c' * 64}
+    target = {'target_id': proof['target_id'], 'selector': {**run.input['sources'][0], 'record_type': 'repository_branch', 'record_revision': 'release/current'},
+              'source_ref': run.input['sources'][0], 'configuration_revision': 1, 'binding_id': 'binding', 'capability': 'vulnerability_remediation'}
+    run.input['continuum_target'] = proof
+    run.admission['continuum_target'] = target
+    first = await prepared(store)
+    assert first['task_request']['inputs']['continuum_remediation']['continuum_target'] == proof
+    assert first['continuum_target_detail'] == target
+    # A subsequent selection cannot rewrite the retained task or board receipt.
+    version = await store.session.get(ConfigurationVersion, ('tenant', 'config', 1))
+    version.settings = {'continuum_branch_selector': {**target['selector'], 'record_revision': 'next'}}
+    await store.session.commit()
+    assert (await prepared(store))['continuum_target_detail'] == target
+
+
 async def test_board_keeps_full_evidence_and_requires_both_upload_stages(store):
     from l5_services.continuum_review_context import encoded
     first = store.results['original']['continuum']['artifacts'][0]

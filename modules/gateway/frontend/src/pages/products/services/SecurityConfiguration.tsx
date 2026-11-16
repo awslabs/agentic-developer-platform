@@ -1,4 +1,5 @@
 import SecurityContinuumFields from "./SecurityContinuumFields";
+import SecurityContinuumBranch from './SecurityContinuumBranch';
 import { SecurityBadge, securityCapabilityName } from './SecurityPresentation';
 import L5OwnerConsent from './L5OwnerConsent';
 import { useCallback, useEffect, useRef, useState, useId, type FormEvent, type ReactNode } from 'react';
@@ -32,8 +33,8 @@ const failure = (error: unknown) => {
 
 type ScheduleRow = { triggerId: string; enabled: boolean; time: string; binding: string; sources: string[] };
 
-const scheduleCapabilities: Capability[] = ['threat_model', 'code_review'];
-const assessmentCapabilities: Capability[] = [...scheduleCapabilities, 'vulnerability_remediation'];
+const assessmentCapabilities: Capability[] = ['threat_model', 'vulnerability_remediation', 'code_review'];
+const scheduleCapabilities: Capability[] = [...assessmentCapabilities];
 const emptySchedule = (): ScheduleRow => ({ triggerId: '', enabled: false, time: '', binding: '', sources: [] });
 // Schedules are plain daily UTC cron expressions; the saved trigger identity never changes.
 const utcTimeOf = (expression?: string) => {
@@ -54,11 +55,16 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const hadConfiguration = useRef(false);
   const [configuration, setConfiguration] = useState<Versioned<Configuration> | null>(null);
   const [capabilities, setCapabilities] = useState<Capability[]>([]);
+  const [activity, setActivity] = useState<Capability | ''>('');
   const [connection, setConnection] = useState('');
   const [region, setRegion] = useState('');
   const [continuum, setContinuum] = useState<Configuration['settings']['continuum']>();
   const [autoRescan, setAutoRescan] = useState(false);
   const [deliveryMode, setDeliveryMode] = useState<'pull_request' | 'auto_merge'>('pull_request');
+  const [codeReviewBranch, setCodeReviewBranch] = useState<RecordReference>();
+  const [codeReviewBranchReady, setCodeReviewBranchReady] = useState(false);
+  const [continuumBranch, setContinuumBranch] = useState<RecordReference>();
+  const [continuumBranchReady, setContinuumBranchReady] = useState(false);
   const [sources, setSources] = useState<string[]>([]);
   const [sourceSelectionTouched, setSourceSelectionTouched] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
@@ -114,6 +120,8 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setConfiguration(current);
       onRead?.(current, choices);
       const manual = current?.value.settings.triggers.find(item => item.kind === 'manual');
+      setActivity(isSecurityCapability(manual?.capability) && current?.value.settings.capabilities.includes(manual.capability) ? manual.capability
+        : (current?.value.settings.capabilities ?? []).filter(isSecurityCapability)[0] ?? '');
       setManualEnabled(manual?.enabled ?? false);
       setManualCapability(isSecurityCapability(manual?.capability) ? manual.capability : '');
       setManualBinding(manual?.binding_id ?? '');
@@ -142,6 +150,8 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setContinuum(current?.value.settings.continuum);
       setAutoRescan(current?.value.settings.continuum_auto_rescan === true);
       setDeliveryMode(current?.value.settings.continuum_delivery_mode ?? 'pull_request');
+      setContinuumBranch(current?.value.settings.continuum_branch_selector);
+      setCodeReviewBranch(current?.value.settings.code_review_branch_selector);
       setVisibility(current?.value.settings.visibility ?? 'only_me');
       setEnabled(current?.value.settings.enabled ?? false);
       setLimits(limitsDraft(current?.value.settings.limits));
@@ -181,9 +191,17 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
     if (challenge) { setRegion(challenge.region); setOverrideReason(challenge.reason); setEditedSinceRefresh(true); }
   }, [evidenceChallenge]);
 
+  const selectedBranch = activity === 'code_review' ? codeReviewBranch : continuumBranch;
+  const savedBranch = activity === 'code_review' ? configuration?.value.settings.code_review_branch_selector : configuration?.value.settings.continuum_branch_selector;
+  const selectedBranchReady = activity !== 'code_review' && activity !== 'vulnerability_remediation'
+    || !capabilities.includes(activity)
+    || (activity === 'code_review' ? codeReviewBranchReady : continuumBranchReady)
+    || Boolean(!enabled && configuration && referenceKey(selectedBranch) === referenceKey(savedBranch));
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!options || busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)) return;
+    if (!options || busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)
+      || !selectedBranchReady) return;
     const previous = configuration?.value.settings;
     let selectedLimits;
     try {
@@ -199,23 +217,23 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
     };
     const selectedSources = manualSources.map(index => options.sources[Number(index)]).filter(item => item !== undefined);
     const configuredSources = 'source_refs' in changedFields ? chosenSources : previous?.source_refs ?? [];
-    if (manualEnabled && (!enabled || !manualCapability || !manualBinding || !selectedSources.length
+    if (manualEnabled && (!manualCapability || !manualBinding || !selectedSources.length
       || !selectedSources.every(item => configuredSources.some(source => referenceKey(source) === referenceKey(item))
         && item.record_type === (manualCapability === 'threat_model' ? 'document' : 'repository_commit'))
       || !bindings.some(binding => binding.binding_id === manualBinding && binding.state === 'ready'
         && binding.configuration_id === configuration?.value.configuration_id))) {
-      setError('An enabled manual trigger needs an enabled configuration, ready binding, capability and matching pinned sources.');
+      setError('A manual trigger needs a ready binding, capability and matching approved sources.');
       return;
     }
     const scheduleRows = scheduleCapabilities.map(capability => ({ capability, row: schedules[capability] ?? emptySchedule() }));
-    if (scheduleRows.filter(({ row }) => row.enabled).some(({ capability, row }) => !enabled || !capabilities.includes(capability)
+    if (scheduleRows.filter(({ row }) => row.enabled).some(({ capability, row }) => !capabilities.includes(capability)
       || !cronOf(row.time) || !row.sources.length
       || !bindings.some(binding => binding.binding_id === row.binding && binding.state === 'ready'
         && binding.configuration_id === configuration?.value.configuration_id)
       || !row.sources.map(index => options.sources[Number(index)]).every(item => item !== undefined
         && configuredSources.some(source => referenceKey(source) === referenceKey(item))
         && item.record_type === (capability === 'threat_model' ? 'document' : 'repository_commit')))) {
-      setError('An enabled nightly schedule needs an enabled configuration, its selected capability, a ready binding, a UTC time and matching pinned sources.');
+      setError('A daily schedule needs its selected capability, a ready binding, a UTC time and matching approved sources.');
       return;
     }
     if (Object.keys(changedFields).length && !overrideReason.trim()) {
@@ -253,14 +271,18 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             source_refs: existing?.source_refs ?? [], debounce_seconds: existing?.debounce_seconds ?? 0 });
         scheduleIds[capability] = identifier;
       }
+      const removedCapabilities = new Set<string>((previous?.capabilities ?? []).filter(item => isSecurityCapability(item) && !capabilities.includes(item)));
       const saved = await saveSecurityConfiguration(productId, projectId, {
         capabilities, enabled, visibility,
         continuum_auto_rescan: autoRescan,
         continuum_delivery_mode: deliveryMode,
+        ...(capabilities.includes('vulnerability_remediation') && continuumBranch ? { continuum_branch_selector: continuumBranch } : {}),
+        ...(capabilities.includes('code_review') && codeReviewBranch ? { code_review_branch_selector: codeReviewBranch } : {}),
         ...(continuum ? { continuum } : {}),
         exclusions: previous?.exclusions ?? [],
         overrides,
-        triggers,
+        triggers: triggers.map(trigger => (trigger.kind === 'manual' || trigger.kind === 'schedule') && trigger.capability && removedCapabilities.has(trigger.capability)
+          ? { ...trigger, enabled: false } : trigger),
         monitoring: { poll_interval_seconds: pollInterval, poll_grace_seconds: pollGrace,
           ...(stallAfter.trim() ? { stall_after_seconds: Number(stallAfter) } : {}) },
         ...('source_refs' in changedFields ? { source_refs: chosenSources } : {}),
@@ -280,9 +302,13 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setRegion(saved.value.settings.region ?? '');
       setSources(options.sources.flatMap((source, index) => saved.value.settings.source_refs.some(item => referenceKey(item) === referenceKey(source)) ? [String(index)] : []));
       setCapabilities(saved.value.settings.capabilities.filter(isSecurityCapability));
+      setActivity(current => current && saved.value.settings.capabilities.includes(current) ? current
+        : saved.value.settings.capabilities.filter(isSecurityCapability)[0] ?? '');
       setContinuum(saved.value.settings.continuum);
       setAutoRescan(saved.value.settings.continuum_auto_rescan === true);
       setDeliveryMode(saved.value.settings.continuum_delivery_mode ?? 'pull_request');
+      setContinuumBranch(saved.value.settings.continuum_branch_selector);
+      setCodeReviewBranch(saved.value.settings.code_review_branch_selector);
       setEnabled(saved.value.settings.enabled);
       setVisibility(saved.value.settings.visibility);
       setLimits(limitsDraft(saved.value.settings.limits));
@@ -299,7 +325,11 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setNeedFreshEdit(false);
       setEditedSinceRefresh(false);
       setLimitsTouched(false);
-      setMessage('Security setup saved. Open Runs & schedules to start an assessment.');
+      setMessage(saved.value.settings.enabled
+        ? bindings.some(item => item.configuration_id === saved.value.configuration_id && item.state === 'ready')
+          ? 'Security setup saved. Open Runs & schedules to check access and start an assessment.'
+          : 'Security setup saved. Approve workspace access, then connect a Security workspace to continue.'
+        : 'Security setup saved. Security remains disabled.');
     } catch (saveError) {
       if (request !== generation.current) return;
       if (typeof saveError === 'object' && saveError !== null && 'status' in saveError && saveError.status === 412) {
@@ -338,7 +368,36 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const origin = (field: string) => previous?.overrides.some(item => item.field === field) ? 'Chosen for Security'
     : configuration?.value.inherited_fields.includes(field) ? 'From Product profile' : 'Saved for Security';
   const profileUrl = `/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}`;
-  const saveDisabled = editingLocked || !capabilities.length || (needFreshEdit && !editedSinceRefresh);
+  const saveDisabled = editingLocked || !capabilities.length || (needFreshEdit && !editedSinceRefresh)
+    || !selectedBranchReady;
+  const primaryType = activity === 'threat_model' ? 'document' : 'repository_commit';
+  const matchingSources = options?.sources.map((source, index) => ({ source, index: String(index) }))
+    .filter(({ source }) => source.record_type === primaryType) ?? [];
+  const savedPrimarySources = matchingSources.filter(({ index }) => sources.includes(index));
+  const primarySources = manualCapability === activity && manualSources.length ? manualSources
+    : activity && schedules[activity]?.sources.length ? schedules[activity].sources
+      : savedPrimarySources.length === 1 ? [savedPrimarySources[0].index]
+        : matchingSources.length === 1 ? [matchingSources[0].index] : [];
+  const primarySchedule = activity ? schedules[activity] ?? emptySchedule() : emptySchedule();
+  const primaryBinding = (next: Capability) => bindings.find(item => item.state === 'ready'
+    && item.configuration_id === configuration?.value.configuration_id
+    && item.binding_id === (manualCapability === next ? manualBinding : schedules[next]?.binding))?.binding_id ?? savedBinding?.binding_id ?? '';
+  function choosePrimary(next: Capability, selected: string[], frequency?: 'once' | 'daily') {
+    setActivity(next); setCapabilities(current => current.includes(next) ? current : [...current, next]);
+    const nextBinding = primaryBinding(next);
+    setManualCapability(next); setManualBinding(nextBinding); setManualSources(selected); setManualEnabled(Boolean(nextBinding && selected.length));
+    if (selected.some(index => !sources.includes(index))) {
+      setSources(current => [...new Set([...current, ...selected])]);
+      if (configuration) {
+        setSourceSelectionTouched(true);
+        setOverrideReason(current => current || 'Selected assessment inputs in Security setup.');
+      }
+    }
+    if (frequency || schedules[next]?.enabled) setSchedules(current => ({ ...current, [next]: {
+      ...(current[next] ?? emptySchedule()), enabled: frequency ? frequency === 'daily' : true,
+      time: current[next]?.time || '09:00', binding: nextBinding, sources: selected,
+    } }));
+  }
   return <ProductSourceNameContext.Provider value={sourceName}><section aria-label="Security configuration" className="security-workspace space-y-5">
       {error && <p role="alert">{error}</p>}
       {message && <p role="status">{message}</p>}
@@ -348,7 +407,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       <div className="security-setup-intro">
         <p>{editedSinceRefresh ? 'You have unsaved changes. Save setup before starting a run.'
           : !configuration ? 'Start with the three sections below. ADP uses the sources already connected to your Product.'
-            : !previous?.enabled ? 'Your setup is saved. Turn on Security below and save when you are ready.'
+            : !previous?.enabled ? 'Security is disabled. Enable it below and save when you are ready; ADP checks workspace access before running.'
               : !savedBindings.length ? 'Your choices are saved. Connect a Security workspace to finish setup.'
                 : 'Your saved setup is shown below. Start an assessment from Runs & schedules; ADP checks access before it runs.'}</p>
         <button type="button" className="product-text-button" onClick={() => void load()} disabled={busy}>Reload setup</button>
@@ -357,11 +416,95 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       {options && <form id={formId} onSubmit={event => void save(event)} onChangeCapture={markEdited}
         onInvalidCapture={event => { if (event.target instanceof Element && event.target.closest('dialog')) setPanel('advanced'); }}>
         <fieldset disabled={editingLocked} className="security-setup-steps">
+          <label className="security-enable"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Enable Security for this Product</label>
+          {!enabled && <p className="security-note">Security is disabled. Saved schedules and run settings are retained; assessments require Security to be enabled and access approved.</p>}
           <section className="security-setup-step" aria-labelledby="security-activities-title">
-            <header><span className="security-step-number">1</span><div><h3 id="security-activities-title">What do you want to check?</h3><p>Choose the assessments for this Product.</p></div></header>
+            <header><div><h3 id="security-activities-title">What do you want to check?</h3><p>Choose an assessment and its Product source.</p></div></header>
+            <label>Assessment type<select aria-label="Assessment type" value={activity} onChange={event => {
+              if (!isSecurityCapability(event.target.value)) return;
+              const next = event.target.value;
+              const type = next === 'threat_model' ? 'document' : 'repository_commit';
+              const candidates = options.sources.map((source, index) => ({ source, index: String(index) })).filter(({ source }) => source.record_type === type);
+              const available = candidates.filter(({ index }) => sources.includes(index));
+              const selected = next === manualCapability && manualSources.length ? manualSources
+                : schedules[next]?.sources.length ? schedules[next].sources : available.length === 1 ? [available[0].index]
+                  : candidates.length === 1 ? [candidates[0].index] : [];
+              choosePrimary(next, selected);
+            }}>
+              <option value="">Choose an assessment</option>
+              {assessmentCapabilities.map(capability => <option key={capability} value={capability} disabled={!options.capabilities.includes(capability)}>
+                {capability === 'vulnerability_remediation' ? 'Code vulnerabilities (AWS Continuum)' : securityCapabilityName(capability)}
+              </option>)}
+              <option value="penetration_testing" disabled>Penetration testing — Coming soon</option>
+            </select></label>
+            {(activity === 'vulnerability_remediation' || activity === 'code_review') && <SecurityContinuumBranch key={`${configuration?.etag ?? 'new'}:${activity}`} capability={activity}
+              productId={productId} projectId={projectId} sources={options.sources} value={activity === 'code_review' ? codeReviewBranch : continuumBranch}
+              disabled={editingLocked} sourceName={sourceName} onReadyChange={activity === 'code_review' ? setCodeReviewBranchReady : setContinuumBranchReady}
+              onChange={(selector, userChoice) => {
+                if (activity === 'code_review') setCodeReviewBranch(selector); else setContinuumBranch(selector);
+                if (!selector) return;
+                const selected = options.sources.findIndex(source => source.record_type === 'repository_commit'
+                  && source.source_connection_id === selector.source_connection_id && source.record_id === selector.record_id);
+                if (selected >= 0 && userChoice) choosePrimary(activity, [String(selected)]);
+              }} />}
+            {activity === 'threat_model' && <>
+              {matchingSources.length > 1 ? <label>Architecture input<select aria-label="Architecture input" value={primarySources.length === 1 ? primarySources[0] : ''}
+                onChange={event => choosePrimary(activity, event.target.value ? [event.target.value] : [])}>
+                <option value="">Choose a Product architecture document</option>{matchingSources.map(({ source, index }) => <option key={index} value={index}>{sourceName(source)}</option>)}
+              </select></label> : <p>{primarySources.length === 1
+                ? <>Uses Product architecture: <strong>{sourceName(options.sources[Number(primarySources[0])])}</strong>.</>
+                : 'Add an architecture document to the Product profile, then reload setup.'}</p>}
+            </>}
+          </section>
+          <section className="security-setup-step" aria-labelledby="security-location-title">
+            <header><div><h3 id="security-location-title">AWS target</h3></div></header>
+            <div className="security-form-grid">
+              <label>AWS account<select aria-label="AWS account" value={connection} onChange={event => { setConnection(event.target.value); setOverrideReason(current => current || 'Selected the AWS target in Security setup.'); }}>
+                <option value="">Choose an AWS account</option>
+                {options.connections.map((item, index) => <option key={referenceKey(item)} value={index}>{accountName(item)}</option>)}
+              </select><small>{previous?.connection_ref ? origin('connection_ref') : 'Available through your Product’s AWS connections.'}</small></label>
+              <label>AWS region{options.regions.length ? <select aria-label="AWS region" value={region} onChange={event => { setRegion(event.target.value); setOverrideReason(current => current || 'Selected the AWS target in Security setup.'); }}>
+                <option value="">Choose an AWS region</option>{options.regions.map(item => <option key={item} value={item}>{item}</option>)}
+                </select> : <input aria-label="AWS region" value={region} onChange={event => { setRegion(event.target.value); setOverrideReason(current => current || 'Selected the AWS target in Security setup.'); }} placeholder="For example, us-east-1" />}<small>{previous?.region ? origin('region') : 'Use the region for your Security workspace.'}</small></label>
+            </div>
+            {!options.connections.length && <p className="security-missing-input">No AWS account is available. Connect an AWS account in the Product profile before connecting the Security workspace.</p>}
+            <div className="security-workspace-connection"><div><strong>Security workspace</strong><p>{savedBindings.length ? 'An existing workspace is saved. ADP uses it for assessments.' : 'Save your choices, approve access, then create or connect a workspace.'}</p></div>
+              <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('workspace')}>{savedBindings.length ? 'Manage workspace' : 'Connect workspace'}</button>
+              {!savedBinding && <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('access')}>Approve workspace access</button>}
+              {configuration && savedBinding && previous?.enabled && <RunAccess service="security" configuration={configuration} bindingId={savedBinding.binding_id} disabled={editingLocked || editedSinceRefresh} onReady={() => { void load(); }} />}
+            </div>
+
+          </section>
+          <section className="security-setup-step" aria-label="Assessment timing">
+            <h3>When should it run?</h3>
+            <label>Run frequency<select aria-label="Run frequency" value={primarySchedule.enabled ? 'daily' : 'once'} disabled={!activity}
+              onChange={event => { if (activity) choosePrimary(activity, primarySources, event.target.value as 'once' | 'daily'); }}>
+              <option value="once">Run once</option>
+              <option value="daily" disabled={!activity || !scheduleCapabilities.includes(activity)}>Daily schedule</option>
+            </select></label>
+            {primarySchedule.enabled && activity && <label>Daily time (UTC)<input type="time" aria-label="Daily time (UTC)" value={primarySchedule.time}
+              onChange={event => setSchedules(current => ({ ...current, [activity]: { ...primarySchedule, time: event.target.value } }))} /></label>}
+            <p>{primarySchedule.enabled ? 'Runs use the selected sources while approved access is current.' : 'Save setup, then start the assessment from Runs.'}</p>
+            {activity === 'vulnerability_remediation' && primarySchedule.enabled && <p>Each occurrence captures the selected branch’s current commit. Existing scans and repairs keep their recorded commit and PR target branch.</p>}
+          </section>
+        </fieldset>
+        <footer className="security-setup-footer"><div className="security-actions">
+          <button className="product-primary" type="submit" disabled={saveDisabled}>{busy ? 'Saving…' : 'Save setup'}</button>
+          {configuration && !editedSinceRefresh && <a href="#l5-security-runs">Go to Runs & schedules →</a>}
+        </div><button type="button" className="product-text-button" disabled={busy} onClick={() => setPanel('advanced')}>Advanced settings</button></footer>
+        <DevOpsSetupPanel title="Advanced Security settings" open={panel === 'advanced'} onClose={() => setPanel(null)} busy={busy}>
+          <p>Repair delivery, additional assessment capabilities, source choices, access and run limits.</p>
+          <fieldset disabled={editingLocked}>
             <div className="security-assessment-choices">{assessmentCapabilities.map(capability => <label key={capability} className="security-assessment-choice">
               <input type="checkbox" aria-label={securityCapabilityName(capability)} checked={capabilities.includes(capability)} disabled={editingLocked || !options.capabilities.includes(capability)}
-                onChange={event => setCapabilities(current => event.target.checked ? [...current, capability] : current.filter(item => item !== capability))} />
+                onChange={event => {
+                  const checked = event.target.checked;
+                  setCapabilities(current => checked ? [...current, capability] : current.filter(item => item !== capability));
+                  if (!checked) {
+                    if (manualCapability === capability) setManualEnabled(false);
+                    setSchedules(current => current[capability] ? { ...current, [capability]: { ...current[capability], enabled: false } } : current);
+                  }
+                }} />
               <span><strong>{securityCapabilityName(capability)}</strong><small>{capability === 'threat_model' ? 'Find risks in your architecture. Uses a design document.' : 'Find vulnerabilities in your code. Uses a saved repository revision.'}</small>
                 {!options.capabilities.includes(capability) && <small>Not enabled for this Product.</small>}</span>
             </label>)}</div>
@@ -376,8 +519,6 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                 onChange={event => setAutoRescan(event.target.checked)} /> Run a Continuum verification rescan after each repair</label>
               <p>Optional: adds one paid scan of the validated PR revision using the original scan scope and existing limits. Off by default. Without it, the same Task completes its repair through CI and automatic merge, with no additional agent or Continuum scan. Existing repairs retain their saved choice.</p>
             </div>}
-            <p className="security-unavailable">Pen testing · Not available yet</p>
-          </section>
           <section className="security-setup-step" aria-labelledby="security-inputs-title">
             <header><span className="security-step-number">2</span><div><h3 id="security-inputs-title">Which Product inputs should it use?</h3><p>Saved inputs are selected. Add missing repositories or documents in the Product profile.</p></div></header>
             <div className="security-product-context">
@@ -398,70 +539,18 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             <div className="security-setup-links"><a href={profileUrl}>Open Product profile</a>
               {configuration && <button type="button" className="product-text-button" onClick={() => setPanel('profile')}>Review profile updates</button>}</div>
           </section>
-          <section className="security-setup-step" aria-labelledby="security-location-title">
-            <header><span className="security-step-number">3</span><div><h3 id="security-location-title">Where should Security run?</h3><p>Choose an AWS account connected to your Product. Each setup uses one account and region.</p></div></header>
-            <div className="security-form-grid">
-              <label>AWS account<select aria-label="AWS account" value={connection} onChange={event => setConnection(event.target.value)}>
-                <option value="">Choose an AWS account</option>
-                {options.connections.map((item, index) => <option key={referenceKey(item)} value={index}>{accountName(item)}</option>)}
-              </select><small>{previous?.connection_ref ? origin('connection_ref') : 'Available through your Product’s AWS connections.'}</small></label>
-              <label>AWS region{options.regions.length ? <select aria-label="AWS region" value={region} onChange={event => setRegion(event.target.value)}>
-                <option value="">Choose an AWS region</option>{options.regions.map(item => <option key={item} value={item}>{item}</option>)}
-                </select> : <input aria-label="AWS region" value={region} onChange={event => setRegion(event.target.value)} placeholder="For example, us-east-1" />}<small>{previous?.region ? origin('region') : 'Use the region for your Security workspace.'}</small></label>
               <label>Who can see results?<select value={visibility} onChange={event => setVisibility(event.target.value as typeof visibility)}><option value="only_me">Only me</option><option value="product_team">Product team</option></select></label>
-            </div>
-            {!options.connections.length && <p className="security-missing-input">No AWS account is available. Connect an AWS account in the Product profile before connecting the Security workspace.</p>}
-            <label className="security-enable"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Turn on Security for this Product</label>
-            <div className="security-workspace-connection"><div><strong>Security workspace</strong><p>{savedBindings.length ? 'An existing workspace is saved. ADP uses it for assessments.' : 'Save your choices, approve access, then create or connect a workspace.'}</p></div>
-              <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('workspace')}>{savedBindings.length ? 'Manage workspace' : 'Connect workspace'}</button>
-              {!savedBinding && <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('access')}>Approve workspace access</button>}
-              {configuration && savedBinding && previous?.enabled && <RunAccess service="security" configuration={configuration} bindingId={savedBinding.binding_id} disabled={editingLocked || editedSinceRefresh} onReady={() => { void load(); }} />}
-            </div>
-
-          </section>
           {needsReason && <label className="security-change-reason">Why use these Security settings?<input aria-label="Why use these Security settings?" name="override-reason" value={overrideReason} onChange={event => setOverrideReason(event.target.value)} placeholder="For example, assess the production account using the reviewed design" /><small>Explain your connection, region or source change. Other services keep their existing settings.</small></label>}
-        </fieldset>
-        <footer className="security-setup-footer"><div className="security-actions">
-          <button className="product-primary" type="submit" disabled={saveDisabled}>{busy ? 'Saving…' : 'Save setup'}</button>
-          {configuration && !editedSinceRefresh && <a href="#l5-security-runs">Go to Runs & schedules →</a>}
-        </div><button type="button" className="product-text-button" disabled={busy} onClick={() => setPanel('advanced')}>Advanced settings</button></footer>
-        <DevOpsSetupPanel title="Advanced Security settings" open={panel === 'advanced'} onClose={() => setPanel(null)} busy={busy}>
-          <p>Saved run limits and diagnostic tools. These are not needed for everyday setup changes.</p>
-          <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('access')}>Advanced access controls</button>
-          <fieldset disabled={editingLocked}><SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} /></fieldset>
-          <button type="submit" className="product-primary" disabled={saveDisabled}>Save advanced settings</button>
-          <div className="security-setup-diagnostics" onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); }}><details><summary>Saved references and diagnostics</summary>
-            <p>Configuration: {configuration?.value.state ?? 'Not saved'}. Missing requirements: {configuration?.value.gaps.join(', ') || 'None reported'}.</p>
-            <p>AWS connection: {previous?.connection_ref?.record_id ?? 'Not saved'}</p>
-            <ul>{previous?.source_refs.map(source => <li key={referenceKey(source)}>{source.record_type}: {source.record_id} · revision {source.record_revision}</li>)}</ul>
-          </details>
-          {configuration && <SourceCapturePreflight productId={productId} projectId={projectId} configurationId={configuration.value.configuration_id} configurationRevision={configuration.value.revision} disabled={editingLocked || editedSinceRefresh} />}
-          <fieldset disabled={busy}><SecurityEvidencePanel productId={productId} projectId={projectId} tenantId={tenantId} onReconciled={handleEvidenceReconciled} onChallenge={handleEvidenceChallenge} /></fieldset></div>
-        </DevOpsSetupPanel>
-      </form>}
-      <DevOpsSetupPanel title="Security workspace" open={panel === 'workspace'} onClose={() => setPanel(null)}>
-        {bindingsPanel ?? <p>Save setup before connecting a Security workspace.</p>}
-      </DevOpsSetupPanel>
-      <DevOpsSetupPanel title="Security access" open={panel === 'access'} onClose={() => setPanel(null)}>
-        <L5OwnerConsent service="security" guided productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={editingLocked || editedSinceRefresh} />
-      </DevOpsSetupPanel>
-      <DevOpsSetupPanel title="Product profile updates" open={panel === 'profile'} onClose={() => setPanel(null)} busy={busy}>
-        {configuration && <SecurityProfileRefresh key={`${productId}:${projectId}:${configuration.value.hash}`} productId={productId} projectId={projectId}
-          configuration={configuration} disabled={editingLocked} dirty={editedSinceRefresh} onBusy={value => { setBusy(value); if (value) onRead?.(null, null); }} onApplied={load}
-          onUncertain={() => { setConflicted(true); onRead?.(null, null); }} onAccessDenied={() => { setOptions(null); setConfiguration(null); onRead?.(null, null); onAccessDenied?.(); }} />}
-      </DevOpsSetupPanel>
-    </ServiceSection>
-    <ServiceSection service="security" step="runs" description="Start an assessment, follow progress, or manage daily schedules.">
-      {assessmentsPanel ?? <p className="security-empty">Save configuration and prepare a binding before starting assessments. Run history will appear here.</p>}
+          </fieldset>
       <div className="security-panel">
-      <div className="security-panel-heading"><div><h3>Daily schedules</h3><p>Run assessments at a fixed time using the saved source revisions.</p></div></div>
+      <div className="security-panel-heading"><div><h3>Daily schedules</h3><p>Run assessments at a fixed time using their saved source selection.</p></div></div>
       {options && <fieldset disabled={editingLocked} onChangeCapture={markEdited} className="space-y-4">
         <fieldset className="space-y-2"><legend>Scheduled assessments (daily UTC)</legend>
           <p className="security-note">Schedules require current owner consent, which expires within 24 hours. Renew it in Setup before it expires.</p>
           <details className="border rounded p-3">
             <summary>Schedule details and authorization</summary>
             <p>Each capability keeps one schedule with a stable identity. Manual assessments remain available separately. Disabling a schedule keeps its identity and retained receipts.</p>
-            <p>Schedules use the selected source revisions until you change them. Saving does not start an assessment or grant execution consent. Expired or revoked consent blocks that occurrence with schedule_consent_required.</p>
+            <p>Threat modeling uses its saved document revision. Code assessments capture their selected branch for each occurrence; older setups without a branch selection retain their pinned source revision. Saving does not start an assessment or grant execution consent. Expired or revoked consent blocks that occurrence with schedule_consent_required.</p>
             <p>Review execution consent in Setup for the selected binding and sources. Each new grant requires an explicit owner action. Advanced release verification only permits evidence sharing.</p>
             <p>Next-run and last-tick status are not available in this editor.</p>
           </details>
@@ -526,9 +615,36 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
           <p>A suspected stall is advisory and never starts another assessment.</p>
         </fieldset>
         </ServiceDisclosure>
-        <div className="security-actions"><button form={formId} className="product-primary" type="submit" disabled={busy || evidenceUncertain || !capabilities.length || conflicted || (needFreshEdit && !editedSinceRefresh)}>Save run settings</button><span className="product-muted">Saves setup and schedule edits together.</span></div>
+        <div className="security-actions"><button form={formId} className="product-primary" type="submit" disabled={saveDisabled}>Save run settings</button><span className="product-muted">Saves setup and schedule edits together.</span></div>
       </fieldset>}
       </div>
+
+          <button type="button" disabled={!configuration || editingLocked || editedSinceRefresh} onClick={() => setPanel('access')}>Advanced access controls</button>
+          <fieldset disabled={editingLocked}><SecurityLimits value={limits} onChange={value => { setLimits(value); setLimitsTouched(true); }} /></fieldset>
+          <button type="submit" className="product-primary" disabled={saveDisabled}>Save advanced settings</button>
+          <div className="security-setup-diagnostics" onKeyDown={event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); }}><details><summary>Saved references and diagnostics</summary>
+            <p>Configuration: {configuration?.value.state ?? 'Not saved'}. Missing requirements: {configuration?.value.gaps.join(', ') || 'None reported'}.</p>
+            <p>AWS connection: {previous?.connection_ref?.record_id ?? 'Not saved'}</p>
+            <ul>{previous?.source_refs.map(source => <li key={referenceKey(source)}>{source.record_type}: {source.record_id} · revision {source.record_revision}</li>)}</ul>
+          </details>
+          {configuration && <SourceCapturePreflight productId={productId} projectId={projectId} configurationId={configuration.value.configuration_id} configurationRevision={configuration.value.revision} disabled={editingLocked || editedSinceRefresh} />}
+          <fieldset disabled={busy}><SecurityEvidencePanel productId={productId} projectId={projectId} tenantId={tenantId} onReconciled={handleEvidenceReconciled} onChallenge={handleEvidenceChallenge} /></fieldset></div>
+        </DevOpsSetupPanel>
+      </form>}
+      <DevOpsSetupPanel title="Security workspace" open={panel === 'workspace'} onClose={() => setPanel(null)}>
+        {bindingsPanel ?? <p>Save setup before connecting a Security workspace.</p>}
+      </DevOpsSetupPanel>
+      <DevOpsSetupPanel title="Security access" open={panel === 'access'} onClose={() => setPanel(null)}>
+        <L5OwnerConsent service="security" guided productId={productId} projectId={projectId} configuration={configuration?.value ?? null} disabled={editingLocked || editedSinceRefresh} />
+      </DevOpsSetupPanel>
+      <DevOpsSetupPanel title="Product profile updates" open={panel === 'profile'} onClose={() => setPanel(null)} busy={busy}>
+        {configuration && <SecurityProfileRefresh key={`${productId}:${projectId}:${configuration.value.hash}`} productId={productId} projectId={projectId}
+          configuration={configuration} disabled={editingLocked} dirty={editedSinceRefresh} onBusy={value => { setBusy(value); if (value) onRead?.(null, null); }} onApplied={load}
+          onUncertain={() => { setConflicted(true); onRead?.(null, null); }} onAccessDenied={() => { setOptions(null); setConfiguration(null); onRead?.(null, null); onAccessDenied?.(); }} />}
+      </DevOpsSetupPanel>
+    </ServiceSection>
+    <ServiceSection service="security" step="runs" description="Start an assessment, follow progress, or manage daily schedules.">
+      {assessmentsPanel ?? <p className="security-empty">Save configuration and prepare a binding before starting assessments. Run history will appear here.</p>}
     </ServiceSection>
     <ServiceSection service="security" step="results" description="Review findings and mitigations from completed or partial assessments.">
       {resultsPanel ?? <p>Results appear here after an assessment produces output.</p>}

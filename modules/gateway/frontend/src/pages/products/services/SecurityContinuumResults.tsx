@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TaskEventStream } from '@/components/TaskEventStream';
 import { confirmedPublicationAmendment, hasPublicationAmendment, SecurityContinuumAmendment } from './SecurityContinuumAmendment';
 import { confirmedRemediationCi, ciNeedsAttention, SecurityContinuumCi } from './SecurityContinuumCi';
+import SecurityContinuumSource from './SecurityContinuumSource';
 import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
   prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
   verifyContinuumRemediation, uploadContinuumPatchArtifacts, mergeContinuumRemediation,
@@ -456,8 +457,11 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   const criteria = receipt ? receipt.task_request.acceptance_criteria as string[] | undefined : context?.acceptance_criteria;
   const constraints = receipt ? receipt.review_constraints ?? [] : context?.review_constraints;
   const prUrl = receipt && pullRequestUrl(receipt);
+  const target = receipt ? receipt.continuum_target_detail : context?.continuum_target_detail;
   const repairChoices = <>
     {!loading && <p>Delivery: {deliveryMode === 'auto_merge' ? 'Automatically merge this Task’s pull request after CI passes.' : 'Create a PR for review.'}</p>}
+    {!loading && target && <SecurityContinuumSource branch={target.selector.record_revision}
+      sourceCommit={target.source_ref.record_revision} targetBranch={target.selector.record_revision} />}
     {!loading && <p>{autoRescan
       ? 'Verification rescan selected: this repair includes one additional paid scan under the Product’s existing limits. ADP scans the published PR commit for this verification.'
       : deliveryMode === 'auto_merge'

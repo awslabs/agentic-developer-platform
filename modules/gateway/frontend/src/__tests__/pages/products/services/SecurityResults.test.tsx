@@ -14,7 +14,7 @@ const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: '
 const publication = { publication_id: 'publication-one', result_id: 'result-one', state: 'retry_wait' as const, contribution_hash: 'hash-one', invalidation_watermark: 0 };
 const mount = (onAccessDenied?: () => void) => render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
 const selectResult = async () => {
-  const select = await screen.findByLabelText('Visible results');
+  const select = await screen.findByLabelText('Previous run results');
   await within(select).findByRole('option', { name: /result-one$/ });
   await userEvent.selectOptions(select, 'result-one');
 };
@@ -28,6 +28,71 @@ describe('Security results', () => {
     vi.mocked(getSecurityPublication).mockResolvedValue(publication);
     vi.mocked(listSecurityTriage).mockResolvedValue({ value: { items: [] }, etag: '"empty-triage-head"' });
     vi.mocked(setSecurityTriage).mockResolvedValue({ value: { finding_id: 'finding-one', revision: 1, actor_id: 'actor-one', observed_at: '2026-10-27T12:01:00Z', decision: { decision: 'open', reason: 'Needs evidence' } }, etag: '"triage-one"' });
+  });
+
+  it('automatically opens the result for the selected previous run with a scoped list request', async () => {
+    vi.mocked(listSecurityResults).mockResolvedValue({ items: [partial] });
+    render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" selectedRunRevision={3} />);
+    expect(await screen.findByLabelText('Security result detail')).toHaveTextContent('Reported finding count: 1');
+    expect(listSecurityResults).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', undefined, 'run-one');
+    expect(getSecurityResult).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', 'result-one');
+    expect(screen.queryByLabelText('Previous run results')).not.toBeInTheDocument();
+  });
+
+  it('finds a result after the active run advances and retains its detail while later run updates arrive', async () => {
+    vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({ items: [partial] });
+    const view = render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" selectedRunRevision={2} />);
+    await screen.findByText(/No result has been registered for this run yet/);
+    view.rerender(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" selectedRunRevision={3} />);
+    const detail = await screen.findByLabelText('Security result detail');
+    view.rerender(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" selectedRunRevision={4} />);
+    expect(screen.getByLabelText('Security result detail')).toBe(detail);
+    expect(listSecurityResults).toHaveBeenCalledTimes(2);
+    expect(getSecurityResult).toHaveBeenCalledTimes(1);
+  });
+
+  it('removes the prior run result immediately when another run is selected and never falls back to unrelated results', async () => {
+    vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [partial] }).mockResolvedValueOnce({ items: [] });
+    const view = render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" selectedRunRevision={3} />);
+    await screen.findByLabelText('Security result detail');
+    view.rerender(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-two" selectedRunRevision={1} />);
+    expect(screen.queryByLabelText('Security result detail')).not.toBeInTheDocument();
+    await screen.findByText(/No result has been registered for this run yet/);
+    expect(listSecurityResults).toHaveBeenLastCalledWith('product-one', 'project-one', undefined, 'run-two');
+    expect(getSecurityResult).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads comparison choices from earlier runs without replacing the selected run findings', async () => {
+    const baseline = { ...partial, result_id: 'baseline-one', run_id: 'previous-run' };
+    vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [partial] }).mockResolvedValueOnce({ items: [baseline] });
+    render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" />);
+    const detail = await screen.findByLabelText('Security result detail');
+    await userEvent.click(screen.getByText('Compare with a previous result'));
+    await within(screen.getByLabelText('Baseline result')).findByRole('option', { name: /baseline/ });
+    expect(listSecurityResults).toHaveBeenLastCalledWith('product-one', 'project-one', undefined);
+    expect(screen.getByLabelText('Security result detail')).toBe(detail);
+    expect(getSecurityResult).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', 'result-one');
+  });
+
+  it('rechecks an empty result response when run progress arrives during its first list request', async () => {
+    let release!: (value: { items: SecurityResult[] }) => void;
+    vi.mocked(listSecurityResults).mockReturnValueOnce(new Promise(resolve => { release = resolve; })).mockResolvedValueOnce({ items: [partial] });
+    const view = render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" selectedRunRevision={2} />);
+    await waitFor(() => expect(listSecurityResults).toHaveBeenCalledTimes(1));
+    view.rerender(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" selectedRunRevision={3} />);
+    await act(async () => release({ items: [] }));
+    await screen.findByLabelText('Security result detail');
+    expect(listSecurityResults).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['list', 'detail'])('rejects a result belonging to another run in the selected run %s response', async response => {
+    const onAccessDenied = vi.fn();
+    vi.mocked(listSecurityResults).mockResolvedValue({ items: [response === 'list' ? { ...partial, run_id: 'unrelated' } : partial] });
+    vi.mocked(getSecurityResult).mockResolvedValue({ ...partial, run_id: 'unrelated' });
+    render(<SecurityResults productId="product-one" projectId="project-one" configuration={configuration} selectedRunId="run-one" onAccessDenied={onAccessDenied} />);
+    await waitFor(() => expect(onAccessDenied).toHaveBeenCalledOnce());
+    expect(screen.queryByLabelText('Security result detail')).not.toBeInTheDocument();
+    expect(listSecurityFindings).not.toHaveBeenCalled();
   });
 
   it('keeps incomplete coverage, candidate evidence and publication failure separate from triage', async () => {
@@ -124,11 +189,11 @@ describe('Security results', () => {
     mount(); await selectResult();
     await userEvent.selectOptions(await screen.findByLabelText('Visible findings'), 'finding-one');
     expect(screen.queryByRole('button', { name: 'Save triage decision' })).not.toBeInTheDocument();
-    if (selectionKind === 'result') await userEvent.selectOptions(screen.getByLabelText('Visible results'), secondResultId);
+    if (selectionKind === 'result') await userEvent.selectOptions(screen.getByLabelText('Previous run results'), secondResultId);
     await userEvent.selectOptions(await screen.findByLabelText('Visible findings'), secondFindingId);
     expect(await screen.findByLabelText('Triage decision')).toHaveValue('open');
     await act(async () => { finishPrevious({ value: { items: [oldDecision] }, etag: '"1"' }); });
-    expect(screen.getByLabelText('Visible results')).toHaveValue(secondResultId);
+    expect(screen.getByLabelText('Previous run results')).toHaveValue(secondResultId);
     expect(screen.getByLabelText('Visible findings')).toHaveValue(secondFindingId);
     expect(screen.getByLabelText('Triage decision')).toHaveValue('open');
     await userEvent.type(screen.getByLabelText('Triage reason'), 'Review current finding');
@@ -142,7 +207,7 @@ describe('Security results', () => {
     const previous = new Promise<SecurityResult>(resolve => { finishPrevious = resolve; });
     vi.mocked(getSecurityResult).mockResolvedValue({ ...partial, result_id: 'baseline-one', publication_id: undefined }).mockReturnValueOnce(previous);
     mount(); await selectResult();
-    await userEvent.selectOptions(screen.getByLabelText('Visible results'), 'baseline-one');
+    await userEvent.selectOptions(screen.getByLabelText('Previous run results'), 'baseline-one');
     await screen.findByLabelText('Visible findings');
     await act(async () => { finishPrevious(partial); });
     expect(listSecurityFindings).toHaveBeenCalledExactlyOnceWith('product-one', 'project-one', 'baseline-one');
@@ -235,7 +300,7 @@ describe('Security results', () => {
     mount();
     await userEvent.click(await screen.findByRole('button', { name: 'Load more results' }));
     expect(listSecurityResults).toHaveBeenLastCalledWith('product-one', 'project-one', 'results-next');
-    const choices = screen.getByLabelText('Visible results');
+    const choices = screen.getByLabelText('Previous run results');
     expect(within(choices).getAllByRole('option')).toHaveLength(3);
     expect(screen.queryByRole('button', { name: 'Load more results' })).not.toBeInTheDocument();
     await selectResult();
@@ -270,7 +335,7 @@ describe('Security results', () => {
     const onAccessDenied = vi.fn();
     mount(onAccessDenied); await selectResult();
     await userEvent.click(await screen.findByRole('button', { name: 'Load more findings' }));
-    await userEvent.selectOptions(screen.getByLabelText('Visible results'), 'baseline-one');
+    await userEvent.selectOptions(screen.getByLabelText('Previous run results'), 'baseline-one');
     await screen.findByRole('option', { name: /current-finding/ });
     await act(async () => {
       if (outcome === 'denial') reject({ status: 403 });
@@ -289,7 +354,7 @@ describe('Security results', () => {
     mount(); await selectResult();
     await userEvent.selectOptions(await screen.findByLabelText('Baseline result'), 'baseline-one');
     await userEvent.click(screen.getByRole('button', { name: 'Compare results' }));
-    await userEvent.selectOptions(screen.getByLabelText(selection === 'result' ? 'Visible results' : 'Baseline result'), selection === 'result' ? 'baseline-one' : '');
+    await userEvent.selectOptions(screen.getByLabelText(selection === 'result' ? 'Previous run results' : 'Baseline result'), selection === 'result' ? 'baseline-one' : '');
     await act(async () => { finish({ comparability: 'partial', reasons: ['Previous comparison only'] }); });
     expect(screen.queryByText(/Previous comparison only/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Result comparison')).not.toBeInTheDocument();
@@ -302,7 +367,7 @@ describe('Security results', () => {
     mount(); await selectResult();
     await userEvent.type(await screen.findByLabelText('Publication retry reason'), 'Recover delivery');
     await userEvent.click(screen.getByRole('button', { name: 'Retry publication only' }));
-    await userEvent.selectOptions(screen.getByLabelText('Visible results'), 'baseline-one');
+    await userEvent.selectOptions(screen.getByLabelText('Previous run results'), 'baseline-one');
     await screen.findByText(/Publication state: not requested/);
     await act(async () => { finish({ ...publication, state: 'published', receipt_id: 'previous-receipt', consumer_revision: '9' }); });
     expect(screen.queryByText(/previous-receipt/)).not.toBeInTheDocument();

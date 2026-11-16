@@ -300,6 +300,13 @@ async def delegation_scope(
         branches = branch_selections(settings, backend.actor.org_id, project_id)
         if branches:
             scope[BRANCHES] = branches
+    if service_id == "security" and not for_control:
+        from src.auth.l5_continuum_branch_scope import BRANCH_SELECTORS, branch_selection, consent_key
+
+        for capability in BRANCH_SELECTORS:
+            selection = branch_selection(settings, backend.actor.org_id, project_id, capability)
+            if selection:
+                scope[consent_key(capability)] = selection
     if continuum_verification is not None:
         from src.auth import l5_continuum_scope as continuum
 
@@ -316,7 +323,7 @@ async def delegation_scope(
         if (
             any(selected_verification[k] != scope[k] for k in ("configuration_id", "configuration_revision", "configuration_hash"))
             or selected_verification["plan"]["binding_id"] != binding_id
-            or selected_verification["original_source_ref"] not in sources
+            or continuum.parent_source(selected_verification) not in sources
         ):
             raise _error(409, "continuum_verification_scope_changed", "The retained verification selection changed.")
         scope[continuum.CONSENT] = selected_verification

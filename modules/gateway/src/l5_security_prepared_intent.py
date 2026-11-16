@@ -98,6 +98,14 @@ async def authorize(backend, run, request, delivery, *, policies=None, repositor
         ):
             raise ValueError()
         binding = repositories(policy).get(request["inputs"]["repository_binding"]) or {}
+        if binding.get("continuum_branch_source"):
+            from src.agentauth.task_repository_policy import freeze_continuum_source
+            from src.l5_continuum_task_source import run_target
+
+            target = await run_target(backend.db, backend.actor, run)
+            binding = freeze_continuum_source(
+                {"alias": request["inputs"]["repository_binding"], "binding": binding}, {"target": target, "repository": expected}
+            )["binding"]
         if (
             any(binding.get(key) != value for key, value in expected.items())
             or binding.get("source_revision") != run.input["sources"][0]["record_revision"]

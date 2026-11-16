@@ -165,7 +165,7 @@ describe('production Product routes', () => {
     }
     await userEvent.click(sections.getByRole('link', { name: 'Setup' }));
     expect(screen.queryByRole('navigation', { name: 'Product services' })).not.toBeInTheDocument();
-    if (id === 'security') expect(screen.getByText('Pen testing · Not available yet')).toBeVisible();
+    if (id === 'security') expect(screen.getByRole('option', { name: 'Penetration testing — Coming soon' })).toBeDisabled();
     if (id === 'finops') expect(within(screen.getByRole('article', { name: 'Cost inquiry' })).getByText('Not available yet')).toBeVisible();
     assertNoRuns();
   });

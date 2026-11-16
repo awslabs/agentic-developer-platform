@@ -61,10 +61,23 @@ class TaskAdmission:
             tool_grants = freeze_tools(submit["persona"], policy)
         except TaskToolPolicyError:
             raise TaskAdmissionError("prerequisite_unavailable", 503) from None
-        from src.agentauth.task_repository_policy import TaskRepositoryPolicyError, freeze_repository
+        from src.agentauth.task_repository_policy import TaskRepositoryPolicyError, freeze_repository, repositories
 
         try:
-            repository_binding = freeze_repository(submit.get("inputs", {}), policy)
+            inputs = submit.get("inputs", {})
+            selector = inputs.get("repository_binding")
+            selected = repositories(policy).get(selector, {}) if isinstance(selector, str) else {}
+            continuum_source = None
+            if selected.get("continuum_branch_source"):
+                from fastapi import HTTPException
+
+                from src.l5_continuum_task_source import task_source
+
+                try:
+                    continuum_source = await task_source(caller=caller, submit=submit, idempotency_key=idempotency_key, db=db)
+                except HTTPException as error:
+                    raise TaskAdmissionError("disallowed_repository", 403 if error.status_code < 500 else 503) from None
+            repository_binding = freeze_repository(inputs, policy, continuum_source=continuum_source)
         except (TaskRepositoryPolicyError, ValueError, TypeError):
             raise TaskAdmissionError("disallowed_repository", 403) from None
 

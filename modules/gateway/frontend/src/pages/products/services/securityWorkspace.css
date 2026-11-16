@@ -80,6 +80,16 @@
 .security-workspace .security-list-row small { margin-top: 3px; }
 .security-workspace .security-phases { display: flex; flex-wrap: wrap; gap: 12px; padding: 0; list-style: none; }
 .security-workspace .security-phases li { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.security-workspace .security-run-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 0; list-style: none; }
+.security-workspace .security-run-stages li { display: flex; align-items: flex-start; gap: 10px; padding: 14px 12px; border: 1px solid var(--security-line); border-radius: 8px; background: var(--security-surface); min-width: 0; }
+.security-workspace .security-stage-number { display: grid; place-items: center; width: 24px; height: 24px; flex: 0 0 24px; border-radius: 50%; font-size: 12px; font-weight: 650; color: var(--security-muted); background: var(--security-subtle); }
+.security-workspace .security-run-stages strong { display: block; font-size: 12px; line-height: 1.5; }
+.security-workspace .security-run-stages li > div > span { display: block; margin-top: 4px; font-size: 12px; color: var(--security-muted); }
+.security-workspace .security-run-stages li[data-state=active] { border-color: #739ce0; background: #eff6ff; }
+.security-workspace .security-run-stages li[data-state=active] .security-stage-number { background: #2563eb; color: #fff; }
+.security-workspace .security-run-stages li[data-state=complete] .security-stage-number { background: #dcfce7; color: #166534; }
+.security-workspace .security-run-stages li[data-state=failed] { border-color: #fca5a5; }
+.security-workspace .security-run-stages li[data-state=failed] .security-stage-number { background: #fee2e2; color: #991b1b; }
 .security-workspace .security-finding-list { max-height: 420px; overflow-y: auto; padding: 3px; }
 .security-workspace .security-claim { font-size: 16px; line-height: 1.6; font-weight: 500; }
 .security-workspace .security-mitigations { padding: 16px 20px; border-left: 3px solid #3b82f6; background: var(--security-subtle); border-radius: 0 8px 8px 0; }
@@ -90,6 +100,7 @@
 .security-workspace .security-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .security-workspace .security-actions button { margin: 0; }
 @media (max-width: 700px) {
+  .security-workspace .security-run-stages { grid-template-columns: minmax(0, 1fr); }
   .security-workspace .l5-setup-overview, .security-workspace .security-form-grid { grid-template-columns: minmax(0, 1fr); }
   .security-workspace .security-panel, .security-workspace .l5-setup-overview > section, .security-workspace .l5-capability { padding: 16px; }
   .security-workspace .l5-disclosure > summary, .security-workspace .l5-disclosure > .l5-disclosure-content { padding: 16px; }

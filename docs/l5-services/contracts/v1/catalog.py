@@ -775,6 +775,45 @@ def schemas():
         "integration_ref": {"allOf": [ref("RecordRef"), {"properties": {"record_type": {"const": "continuum_integration"}}}]},
         "source_bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},
     })
+    definitions["ContinuumBranchSelector"] = obj({**definitions["RecordRef"]["properties"],
+        "record_type": {"const": "repository_branch"}, "record_revision": {**text(255), "pattern": r"^[!-~]+$",
+            "not": {"anyOf": [{"pattern": r"^(?:[Hh][Ee][Aa][Dd]|[Ll][Aa][Tt][Ee][Ss][Tt]|[Nn][Uu][Ll][Ll]|@)$"},
+                {"pattern": r"[~^:?*\[\\]|\.\.|@\{|//|^[/\.]|[/\.]$|\.lock$|/\.|\.lock/"}]}}})
+    definitions["ContinuumTarget"] = obj({"target_id": {"type": "string", "pattern": "^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$"}, "target_sha256": ref("Hash")})
+    definitions["ContinuumTargetDetail"] = obj({"target_id": ref("Id"), "selector": ref("ContinuumBranchSelector"),
+        "source_ref": {"allOf": [ref("RepositorySourceRef"),
+                                 {"properties": {"record_revision": {"pattern": "^[a-f0-9]{40}$"}}}]},
+        "configuration_revision": ref("Version"), "binding_id": ref("Id"),
+        "capability": enum("vulnerability_remediation", "code_review")}, optional=("capability",))
+    definitions["ContinuumTargetSelection"] = obj({**definitions["ContinuumTargetDetail"]["properties"],
+        "original_source_ref": ref("RepositorySourceRef"), "source_binding_id": ref("Id"), "source_binding_generation": ref("Version"),
+        "configuration_id": ref("Id"), "configuration_hash": ref("Hash"), "parent_delegation_id": ref("Id"),
+        "idempotency_key": text(128), "owner_id": ref("Id"),
+        "repair_enrollment": obj({"repository_alias": text(64), "repository": obj({"provider": {"const": "github"},
+            "connection_id": ref("Id"), "repository_id": ref("Id"), "repository": text(512)}),
+            "base_branch": text(255), "path_prefixes": array(text(1024), 1000), "auto_merge_allowed": {"type": "boolean"},
+            "repository_policy_sha256": ref("Hash")})}, optional=("capability",))
+    definitions["ContinuumTargetSelection"]["properties"]["repair_enrollment"] = {"anyOf": [definitions["ContinuumTargetSelection"]["properties"]["repair_enrollment"], {"type": "null"}]}
+    definitions["ContinuumTargetInput"] = obj({"configuration_revision": ref("Version"), "binding_id": ref("Id"),
+        "capability": enum("vulnerability_remediation", "code_review")}, optional=("capability",))
+    definitions["ContinuumTargetPrepared"] = obj({"input": ref("LegacyRunInput"), "target": ref("ContinuumTargetDetail")})
+    definitions["ContinuumBranches"] = obj({"source_connection_id": ref("Id"), "repository_id": ref("Id"),
+        "repository": text(512), "default_branch": text(255), "branches": array(obj({"name": text(255),
+            "commit_sha": {"type": "string", "pattern": "^[a-f0-9]{40}$"}}), 102),
+        "page": {"type": "integer", "minimum": 1, "maximum": 100},
+        "next_page": {"type": ["integer", "null"], "minimum": 2, "maximum": 101}})
+    definitions["LegacyConfigurationInput"]["properties"]["continuum_branch_selector"] = ref("ContinuumBranchSelector")
+    definitions["LegacyConfigurationInput"]["properties"]["code_review_branch_selector"] = ref("ContinuumBranchSelector")
+    definitions["LegacyConfigurationInput"]["allOf"].append({"if": {"required": ["code_review_branch_selector"]},
+        "then": {"properties": {"service_id": {"const": "security"}, "capabilities": {"contains": {"const": "code_review"}}}}})
+    definitions["LegacyConfigurationInput"]["allOf"].append({"if": {"required": ["continuum_branch_selector"]},
+        "then": {"properties": {"service_id": {"const": "security"}, "capabilities": {"contains": {"const": "vulnerability_remediation"}}}}})
+    definitions["LegacyRunInput"]["properties"]["continuum_target"] = ref("ContinuumTarget")
+    definitions["LegacyRunInput"]["allOf"].append({"if": {"required": ["continuum_target"]},
+        "then": {"properties": {"service_id": {"const": "security"}, "capability": enum("vulnerability_remediation", "code_review")},
+                 "not": {"required": ["continuum_verification"]}}})
+    definitions["LegacyAdmission"]["properties"]["continuum_target"] = ref("ContinuumTargetSelection")
+    definitions["Run"]["properties"]["continuum_target_detail"] = ref("ContinuumTargetDetail")
     definitions["LegacyConfigurationInput"]["properties"]["continuum"] = ref("ContinuumSettings")
     definitions["LegacyConfigurationInput"]["properties"]["continuum_auto_rescan"] = {"type": "boolean", "default": False}
     definitions["LegacyConfigurationInput"]["properties"]["continuum_delivery_mode"] = {**enum("pull_request", "auto_merge"), "default": "pull_request"}
@@ -806,9 +845,10 @@ def schemas():
         "remediation_state": enum("unfixed", "review_required"), "fixed": {"const": False}}, optional=("source_path_mapping",))
     definitions["LegacyResult"]["properties"]["continuum"] = ref("ContinuumResult")
     definitions["ContinuumRemediationDefaults"] = obj({
+        "target_branch": text(255),
         "acceptance_criteria": {**array({**text(1000), "pattern": r"\S"}, 10), "minItems": 1},
         "review_constraints": array({**text(2000), "pattern": r"\S"}, 20),
-    })
+    }, optional=("target_branch",))
     definitions["ContinuumRemediationContext"] = obj({
         **definitions["ContinuumRemediationDefaults"]["properties"],
         "auto_rescan": {"type": "boolean"},
@@ -818,7 +858,8 @@ def schemas():
         "validation_checks": array(obj({"name": text(64)}), 32),
         "patch_artifact_ids": {**array(text(255), 20), "minItems": 1, "uniqueItems": True},
         "source_ref": ref("RepositorySourceRef"),
-    })
+    }, optional=("target_branch",))
+    definitions["ContinuumRemediationContext"]["properties"]["continuum_target_detail"] = ref("ContinuumTargetDetail")
     definitions["ContinuumRemediationPublication"] = obj({
         "provider": {"const": "github"},
         "url": {**text(2048), "pattern": r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"},
@@ -855,6 +896,8 @@ def schemas():
         "configuration_id": ref("Id"), "configuration_revision": ref("Version"),
         "configuration_hash": ref("Hash"), "exclusions": array(text(1024), 512),
     })
+    definitions["ContinuumVerificationSelection"]["properties"].update({"continuum_target": ref("ContinuumTarget"), "product_source_ref": ref("RepositorySourceRef")})
+    definitions["ContinuumVerificationSelection"]["dependentRequired"] = {"continuum_target": ["product_source_ref"], "product_source_ref": ["continuum_target"]}
     definitions["LegacyRunInput"]["properties"]["continuum_verification"] = ref("ContinuumVerification")
     definitions["LegacyRunInput"]["allOf"].append({
         "if": {"required": ["continuum_verification"]},
@@ -984,6 +1027,7 @@ def schemas():
         "attempt_id": {"type": ["string", "null"], "format": "uuid"}, "attempt_number": {"type": "integer", "minimum": 1, "maximum": 32},
         "predecessor_task_id": {"type": ["string", "null"], "maxLength": 255},
     }, optional=("ci", "prepared_intent", "prepared_intent_correction", "continuation", "task_id", "patch_upload", "task_board_enabled", "board_upload", "evidence_artifact_ids", "task_observation", "candidate_result_id", "verified_revision", "rescan_native_ref", "deployment_verified", "merge_verified", "patch_artifact_ids", "review_constraints", "auto_rescan", "publication", "candidate_run_id", "candidate_run_state", "rescan_plan", "rescan_readiness", "delivery_mode", "merge", "attempt_id", "attempt_number", "predecessor_task_id", "attempt_kind", "scope_amendment_sha256"))
+    definitions["ContinuumRemediationReceipt"]["properties"]["continuum_target_detail"] = ref("ContinuumTargetDetail")
     definitions["ContinuumRemediationReceipt"]["allOf"] = [{
         "if": {"required": ["merge"]},
         "then": {"required": ["delivery_mode", "publication", "task_id"],
@@ -1013,6 +1057,8 @@ def schemas():
 
 
 OPERATIONS = [
+    ("listContinuumBranches", "get", "/continuum/branches", None, "ContinuumBranches", "read", "continuum branches", "Discover branches of an authorized Product repository"),
+    ("prepareContinuumTarget", "post", "/continuum/targets", "ContinuumTargetInput", "ContinuumTargetPrepared", "receipt", "continuum prepare", "Resolve one consented branch commit for an idempotent initial scan"),
     ("listServices", "get", "", None, "ServiceList", "read", "list", "Available services"),
     ("getConfiguration", "get", "/configuration", None, "Configuration", "read", "config show", "Configuration"),
     ("listConfigurationVersions", "get", "/configuration/versions", None, "ConfigurationList", "read", "config history", "Configuration history"),
@@ -1066,6 +1112,8 @@ OPERATIONS = [
 SERVER_IDEMPOTENT = {"prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
 ATTEMPT_SCOPED = {"prepareContinuumRemediation", "getContinuumRemediationStatus", "prepareContinuumRemediationRescan",
                   "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
+# These use Gateway's human Product routes, outside the installed L5 MCP router.
+MCP_UNAVAILABLE = {"launchNativeBrowser", "listContinuumBranches", "prepareContinuumTarget"}
 
 
 def compact_mcp_schema(value):
@@ -1165,6 +1213,7 @@ def pack_mcp_schema(value):
     """Share identical private schemas within one flat Draft 2020-12 resource.
 
     Public parameter bodies and public definition roots remain directly inspectable.
+    Private definitions are inlined and identical bodies shared at their first use.
     Closed private objects requiring every named property use the equivalent
     minimum property count, without repeating every field name a second time.
     Only later copies of identical inline schemas under $defs become local
@@ -1254,6 +1303,57 @@ def pack_mcp_schema(value):
             public_roots(child)
 
     public_roots({key: node for key, node in value.items() if key != "$defs"})
+    # Private definition labels are implementation details. Place their bodies
+    # at the first use; the sharing pass below replaces repeated bodies with
+    # anchors without another definition label. Preserve public roots, reference
+    # siblings and cycles.
+    reference_counts, plain_references = Counter(), Counter()
+
+    def collect_references(node):
+        if not isinstance(node, dict):
+            return
+        reference = node.get("$ref", "")
+        if reference.startswith("#/$defs/"):
+            name = reference[len("#/$defs/"):]
+            reference_counts[name] += 1
+            if set(node) == {"$ref"}:
+                plain_references[name] += 1
+        for child in children(node):
+            collect_references(child)
+
+    collect_references(value)
+    candidates = {name for name in definitions if name not in public
+                  and reference_counts[name] > 0 and reference_counts[name] == plain_references[name]}
+
+    def dependencies(node):
+        if not isinstance(node, dict):
+            return set()
+        reference = node.get("$ref", "")
+        names = {reference[len("#/$defs/"):]} if reference.startswith("#/$defs/") else set()
+        for child in children(node):
+            names.update(dependencies(child))
+        return names
+
+    edges = {name: dependencies(definitions[name]) & candidates for name in candidates}
+    acyclic_cache = {}
+
+    def acyclic(name, visiting=frozenset()):
+        if name in visiting:
+            return False
+        if name not in acyclic_cache:
+            acyclic_cache[name] = all(acyclic(child, visiting | {name}) for child in edges[name])
+        return acyclic_cache[name]
+
+    inline_names = {name for name in candidates if acyclic(name)}
+
+    def inline_private(node):
+        if isinstance(node, dict) and set(node) == {"$ref"} and node["$ref"].startswith("#/$defs/"):
+            name = node["$ref"][len("#/$defs/"):]
+            if name in inline_names:
+                return inline_private(definitions[name])
+        return rewrite(node, inline_private)
+
+    definitions = {name: inline_private(node) for name, node in definitions.items() if name not in inline_names}
     definitions = {name: rewrite(node, compact_closed) if name in public else compact_closed(node)
                    for name, node in definitions.items()}
     # Keep the first body at its original schema location. A local anchor lets
@@ -1264,7 +1364,7 @@ def pack_mcp_schema(value):
     def collect(node):
         if not isinstance(node, dict):
             return
-        if "$ref" not in node:
+        if set(node) != {"$ref"}:
             counts[encode(node)] += 1
         for child in children(node):
             collect(child)
@@ -1353,9 +1453,18 @@ def artifacts():
     matrix = [["operation_id", "method", "path", "input", "output", "effect", "UI", "CLI (adp service)", "MCP"]]
     prefix = "/v1/products/{product_id}/projects/{project_id}/services/{service_id}"
     for name, method, suffix, request, response, effect, cli, ui in OPERATIONS:
-        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name in {"retryContinuumRemediation", "replanContinuumRemediation", "revisePreparedContinuumIntent"} else text(255)
+        key_schema = {"type": "string", "pattern": r"^[A-Za-z0-9_-]{16,128}$"} if name in {"retryContinuumRemediation", "replanContinuumRemediation", "revisePreparedContinuumIntent", "prepareContinuumTarget"} else text(255)
         path = prefix.rsplit("/", 1)[0] if name == "listServices" else prefix + suffix
+        if name in {"listContinuumBranches", "prepareContinuumTarget"}:
+            path = path.replace("{service_id}", "security")
         parameters = [{"name": field, "in": "path", "required": True, "schema": text(255)} for field in re.findall(r"{([^}]+)}", path)]
+        if name == "listContinuumBranches":
+            parameters += [{"name": "source_connection_id", "in": "query", "required": True, "schema": text(255)},
+                {"name": "repository_id", "in": "query", "required": True, "schema": {**text(32), "pattern": "^[0-9]+$"}},
+                {"name": "page", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 1}},
+                {"name": "branch", "in": "query", "schema": text(255)}]
+        if name == "listResults":
+            parameters.append({"name": "run_id", "in": "query", "required": False, "schema": text(255)})
         if response.endswith("List"):
             parameters += [{"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 25}}, {"name": "cursor", "in": "query", "schema": text(2048)}]
         if name in ATTEMPT_SCOPED:
@@ -1370,7 +1479,7 @@ def artifacts():
         status = "202" if effect in {"mutate", "binding"} else "200"
         operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
                      "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
-        if name == "getResultPublicationStatus" or "ContinuumRemediation" in name:
+        if name in {"getResultPublicationStatus", "listContinuumBranches", "prepareContinuumTarget"} or "ContinuumRemediation" in name:
             operation["responses"][status].pop("headers")
         if name == "saveConfiguration":
             operation["responses"]["201"] = operation["responses"]["200"]
@@ -1381,9 +1490,15 @@ def artifacts():
         for code in (401, 403, 404, 409, 410, 412, 422, 429, 503):
             operation["responses"][str(code)] = {"description": "See architecture error contract", "content": {"application/json": {"schema": {"$ref": "./schemas.json#/$defs/Error"}}}}
         paths.setdefault(path, {})[method] = operation
-        tool_name = "-" if effect == "launch" else "l5___" + re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+        tool_name = "-" if name in MCP_UNAVAILABLE else "l5___" + re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
         arguments = {("assessment_ref" if parameter["name"] == "run_id" else parameter["name"]): parameter["schema"] for parameter in parameters if parameter["in"] == "path"}
         optional = []
+        if name == "listResults":
+            arguments["assessment_ref"] = text(255)
+            optional.append("assessment_ref")
+        if name == "listContinuumBranches":
+            arguments.update({parameter["name"]: parameter["schema"] for parameter in parameters if parameter["in"] == "query"})
+            optional.extend(["page", "branch"])
         if name in ATTEMPT_SCOPED:
             arguments["attempt_id"] = {"type": "string", "format": "uuid"}
             optional.append("attempt_id")
@@ -1411,7 +1526,7 @@ def artifacts():
             }, optional=("content_base64",))}
             description = "Return an authorized artifact reference; Transform also returns at most 256 KiB of verified original patch bytes as base64. Larger artifacts require scoped CLI download"
         output_schema = with_definitions(obj({"data": ref(response), "http_status": {"enum": [200, 201]} if name == "saveConfiguration" else {"const": int(status)}, "etag": ref("ETag")}, optional=() if response in {"Configuration", "Binding", "Triage", "TriageList"} else ("etag",)), output_definitions)
-        if effect != "launch":
+        if name not in MCP_UNAVAILABLE:
             tools.append({"name": tool_name, "description": description, "inputSchema": input_schema, "outputSchema": output_schema, "annotations": {"readOnlyHint": effect == "read", "destructiveHint": name in {"startBindingOperation", "cancelRun"}}, "x-http-operation": name})
         matrix.append([name, method.upper(), suffix or "../services", request or "-", "binary" if name == "downloadArtifact" else response, effect, ui, cli, tool_name])
     openapi = {"openapi": "3.1.0", "info": {"title": "Proposed ADP L5 API", "version": "1.0.0"}, "servers": [{"url": "https://api.example.org"}], "security": [{"platformAuth": []}], "components": {"securitySchemes": {"platformAuth": {"type": "http", "scheme": "bearer", "description": "Existing gateway identity middleware; verified internal IAM transport is separately enforced for service callers."}}}, "paths": paths}

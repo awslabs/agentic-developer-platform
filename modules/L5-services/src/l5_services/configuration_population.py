@@ -16,7 +16,7 @@ SOURCE_TYPES = frozenset({"document", "repository", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring", "continuum", "continuum_auto_rescan", "continuum_delivery_mode", "service_id", "devops", "finops", "well_architected", "transform",
+    "purpose", "classification", "monitoring", "continuum", "continuum_auto_rescan", "continuum_delivery_mode", "continuum_branch_selector", "code_review_branch_selector", "service_id", "devops", "finops", "well_architected", "transform",
 })
 
 
@@ -362,6 +362,11 @@ def populate_settings(
     for field in ("connection_ref", "region", "limits", "monitoring", "continuum_auto_rescan", "continuum_delivery_mode"):
         if field in choices:
             settings[field] = deepcopy(choices[field])
+    from l5_services.continuum_target import BRANCH_SELECTORS, branch_selection
+    for capability, field in BRANCH_SELECTORS.items():
+        if field in choices:
+            settings[field] = deepcopy(choices[field])
+            branch_selection({**settings, "service_id": service_id}, tenant_id, project_id, capability)
     if service_id == "devops":
         settings["service_id"] = "devops"
         settings["devops"] = deepcopy(choices["devops"])

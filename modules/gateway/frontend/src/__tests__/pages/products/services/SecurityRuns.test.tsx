@@ -37,9 +37,9 @@ async function selectSource(label: RegExp) {
   if (!checkbox.checked) await userEvent.click(checkbox);
 }
 async function selectRecordedAssessment() {
-  const select = await screen.findByLabelText('Visible assessments');
+  const select = await screen.findByLabelText('Previous run');
   // The control mounts before the history request resolves, especially on CI.
-  await waitFor(() => expect(select).toHaveTextContent('run-one'));
+  await waitFor(() => expect(select.querySelector('option[value="run-one"]')).toBeInTheDocument());
   await userEvent.selectOptions(select, 'run-one');
 }
 
@@ -54,6 +54,23 @@ describe('Security assessment lifecycle', () => {
     vi.mocked(listSecurityRuns).mockResolvedValue({ items: [] });
     vi.mocked(getSecurityRun).mockResolvedValue({ value: observed, etag: '"run-three"' });
     vi.mocked(submitSecurityRun).mockResolvedValue({ value: { ...observed, state: 'admitted', provider_state: 'not_started' }, etag: '"run-one"' });
+  });
+
+  it.each(['code_review', 'vulnerability_remediation'] as const)('shows the recorded branch and commit for a previous %s run', async capability => {
+    const source = { ...documentRef, record_type: 'repository_commit', record_id: 'repo', record_revision: 'a'.repeat(40) };
+    const run = { ...observed, input: { configuration_revision: 2, binding_id: 'original-binding', capability, sources: [source] },
+      continuum_target_detail: { target_id: 'original-target', capability,
+        selector: { ...source, record_type: 'repository_branch', record_revision: 'release/stable' }, source_ref: source,
+        configuration_revision: 2, binding_id: 'original-binding' } };
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [run] });
+    vi.mocked(getSecurityRun).mockResolvedValue({ value: run, etag: '"original-run"' });
+    mount(); await selectRecordedAssessment();
+    const evidence = await screen.findByRole('region', { name: capability === 'code_review' ? 'Scan source' : 'Scan source and repair target' });
+    expect(evidence).toHaveTextContent('Source branchrelease/stable');
+    expect(evidence).toHaveTextContent('Scan source commit' + 'a'.repeat(40));
+    if (capability === 'code_review') expect(evidence).not.toHaveTextContent('PR target');
+    else expect(evidence).toHaveTextContent('PR target branchrelease/stable');
+    expect(submitSecurityRun).not.toHaveBeenCalled();
   });
 
   it('starts from the saved manual selection and checks access before admission', async () => {
@@ -119,6 +136,7 @@ describe('Security assessment lifecycle', () => {
   });
 
   async function chooseAssessment() {
+    await userEvent.click(screen.getByText('Change run inputs'));
     await userEvent.selectOptions(await screen.findByLabelText('Assessment capability'), 'threat_model');
     await userEvent.selectOptions(screen.getByLabelText('Security workspace'), 'binding-one');
     await selectSource(/security-strategy \(revision 17\)/);
@@ -129,10 +147,10 @@ describe('Security assessment lifecycle', () => {
     mount(); await chooseAssessment();
     await checkAccess();
     await userEvent.click(screen.getByRole('button', { name: 'Start Security assessment' }));
-    expect(await screen.findByRole('option', { name: 'run-one — admitted' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: /Security assessment.*admitted/ })).toBeInTheDocument();
     await checkAccess();
     expect(screen.getByRole('button', { name: 'Start Security assessment' })).toBeDisabled();
-    expect(screen.getAllByRole('option', { name: 'run-one — admitted' })).toHaveLength(1);
+    expect(screen.getAllByRole('option', { name: /Security assessment.*admitted/ })).toHaveLength(1);
   });
 
   it.each([
@@ -326,7 +344,7 @@ describe('Security assessment lifecycle', () => {
     vi.mocked(getSecurityRun).mockResolvedValue({ value: running, etag: '"running"' });
     const view = render(<SecurityRuns productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={onAccessDenied} />);
     await act(async () => {});
-    await act(async () => { fireEvent.change(screen.getByLabelText('Visible assessments'), { target: { value: 'run-one' } }); });
+    await act(async () => { fireEvent.change(screen.getByLabelText('Previous run'), { target: { value: 'run-one' } }); });
     expect(screen.getByText(`Local run state: ${running.state}`)).toBeInTheDocument();
     return view;
   }
@@ -339,7 +357,7 @@ describe('Security assessment lifecycle', () => {
       const bindingReads = vi.mocked(listSecurityBindings).mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(screen.getByText('Local run state: succeeded')).toBeInTheDocument();
-      expect(screen.getByLabelText('Visible assessments')).toHaveValue('run-one');
+      expect(screen.getByLabelText('Previous run')).toHaveValue('run-one');
       const completedReads = vi.mocked(getSecurityRun).mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
       expect(getSecurityRun).toHaveBeenCalledTimes(completedReads);
@@ -373,7 +391,7 @@ describe('Security assessment lifecycle', () => {
       expect(screen.getByRole('status')).toHaveTextContent('Showing the last confirmed status');
       await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
       expect(screen.queryByText(/Progress could not be refreshed/)).not.toBeInTheDocument();
-      expect(screen.getByLabelText('Visible assessments')).toHaveValue('run-one');
+      expect(screen.getByLabelText('Previous run')).toHaveValue('run-one');
     } finally { view.unmount(); vi.useRealTimers(); }
   });
 
@@ -471,11 +489,26 @@ describe('Security assessment lifecycle', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Threat modeling.*security-strategy.*running/ }));
     expect(await screen.findByLabelText('Observed task progress')).toHaveTextContent('Tasks completed');
     expect(screen.getByText('Local run state: running')).not.toBeVisible();
-    expect(screen.getByLabelText('Assessment capability')).toBeVisible();
+    expect(screen.getByLabelText('Assessment capability')).not.toBeVisible();
     await userEvent.click(screen.getByText('Monitoring details'));
     expect(screen.getByText('Local run state: running')).toBeVisible();
     expect(submitSecurityRun).not.toHaveBeenCalled();
     expect(getSecurityBinding).not.toHaveBeenCalled();
+  });
+
+  it('ignores a delayed detail response after the user selects a different previous run', async () => {
+    const newer = { ...observed, run_id: 'run-two', revision: 8 };
+    let release!: (value: { value: SecurityRun; etag: string }) => void;
+    const older = new Promise<{ value: SecurityRun; etag: string }>(resolve => { release = resolve; });
+    vi.mocked(listSecurityRuns).mockResolvedValue({ items: [observed, newer] });
+    vi.mocked(getSecurityRun).mockImplementation(async (_product, _project, id) => id === observed.run_id ? older : { value: newer, etag: '"eight"' });
+    mount();
+    await selectRecordedAssessment();
+    await userEvent.selectOptions(screen.getByLabelText('Previous run'), newer.run_id);
+    await screen.findByText('Assessment run-two, revision 8');
+    await act(async () => release({ value: observed, etag: '"three"' }));
+    expect(screen.getByText('Assessment run-two, revision 8')).toBeInTheDocument();
+    expect(screen.queryByText('Assessment run-one, revision 3')).not.toBeInTheDocument();
   });
 
 });

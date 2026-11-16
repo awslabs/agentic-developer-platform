@@ -196,6 +196,32 @@ async def test_normalization_and_readback(results_scenario):
     assert len(foreign) == 1 and foreign[0]["run_id"] == "run-foreign"
 
 
+async def test_selected_run_filters_before_paging_without_expanding_visibility(results_scenario):
+    scenario = results_scenario
+    path = "/v1/products/product-one/projects/project-one/services/security/results"
+    for name in ("first", "second", "third"):
+        await collect_result(scenario, f"run-{name}", capability="code_review", findings=[])
+    await collect_result(scenario, "run-other-product", capability="code_review", findings=[],
+                         product_id="product-other", owner_id="owner-other")
+    all_results = (await scenario["client"].get(path)).json()["items"]
+    assert len(all_results) == 3
+    # Deliberately choose a result outside the first unfiltered page.
+    expected = all_results[-1]
+    response = await scenario["client"].get(path, params={"run_id": expected["run_id"], "limit": 1})
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"items": [expected]}
+    for run_id in ("run-other-product", "unknown-run"):
+        response = await scenario["client"].get(path, params={"run_id": run_id})
+        assert response.status_code == 200 and response.json() == {"items": []}
+    response = await scenario["client"].get(path, params={"run_id": expected["run_id"], "cursor": all_results[0]["result_id"]})
+    assert response.status_code == 400 and response.json()["detail"]["code"] == "invalid_cursor"
+    response = await scenario["client"].get(path, params={"run_id": expected["run_id"], "cursor": expected["result_id"]})
+    assert response.status_code == 200 and response.json() == {"items": []}
+    scenario["current"]["sources_allowed"] = False
+    assert (await scenario["client"].get(path, params={"run_id": expected["run_id"]})).json() == {"items": []}
+
+
 async def test_comparison_and_triage(results_scenario):
     scenario = results_scenario
     client = scenario["client"]

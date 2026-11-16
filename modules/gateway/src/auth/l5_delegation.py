@@ -43,6 +43,7 @@ async def issue_l5_work_delegation(
     *,
     source_occurrence=None,
     continuum_occurrence=None,
+    continuum_branch_occurrence=None,
 ):
     from src.auth.l5_devops_report_scope import is_report_recovery
 
@@ -83,19 +84,24 @@ async def issue_l5_work_delegation(
         raise denied
     execution_scope = deepcopy(template.execution_scope)
     source_authority = template
-    if source_occurrence is not None or continuum_occurrence is not None:
+    if source_occurrence is not None or continuum_occurrence is not None or continuum_branch_occurrence is not None:
+        from src.auth import l5_continuum_branch_scope as branch
         from src.auth import l5_continuum_scope as continuum
 
         if (
             not isinstance(execution_scope, dict)
             or OCCURRENCE in execution_scope
             or continuum.OCCURRENCE in execution_scope
-            or source_occurrence is not None
-            and continuum_occurrence is not None
+            or branch.OCCURRENCE in execution_scope
+            or sum(value is not None for value in (source_occurrence, continuum_occurrence, continuum_branch_occurrence)) != 1
         ):
             raise denied
-        occurrence_key = continuum.OCCURRENCE if continuum_occurrence is not None else OCCURRENCE
-        selected_occurrence = continuum_occurrence if continuum_occurrence is not None else source_occurrence
+        if continuum_branch_occurrence is not None:
+            occurrence_key, selected_occurrence = branch.OCCURRENCE, continuum_branch_occurrence
+        elif continuum_occurrence is not None:
+            occurrence_key, selected_occurrence = continuum.OCCURRENCE, continuum_occurrence
+        else:
+            occurrence_key, selected_occurrence = OCCURRENCE, source_occurrence
         execution_scope[occurrence_key] = deepcopy(selected_occurrence)
         source_authority = SimpleNamespace(
             **{
@@ -119,7 +125,11 @@ async def issue_l5_work_delegation(
             sources=[session_ref, *sources],
         )
         current_source = (
-            await continuum.current(db, source_authority) if continuum_occurrence is not None else await current_occurrence(db, source_authority)
+            await branch.current(db, source_authority)
+            if continuum_branch_occurrence is not None
+            else await continuum.current(db, source_authority)
+            if continuum_occurrence is not None
+            else await current_occurrence(db, source_authority)
         )
         if not current_source or selected_occurrence.get("idempotency_key") != idempotency_key:
             raise denied

@@ -23,6 +23,9 @@ from l5_services.continuum_review_context import encoded, review_constraints, re
 def public_receipt(receipt):
     """Keep internal configuration/CAS journal details off the client boundary."""
     result = deepcopy({key: value for key, value in receipt.items() if key not in {"rescan_workflow", "merge_workflow", "merge_history", "task_board_request_sha256", "prepared_intent_correction", "prepared_intent"}})
+    payload = receipt.get("task_request", {}).get("inputs", {}).get("continuum_remediation", {})
+    if payload.get("continuum_target_detail") is not None:
+        result["continuum_target_detail"] = deepcopy(payload["continuum_target_detail"])
     if receipt.get("prepared_intent"):
         result["prepared_intent"] = {key: deepcopy(value) for key, value in receipt["prepared_intent"].items()
                                      if key in {"revision", "operation_key", "request_digest", "reason", "original_receipt_sha256",
@@ -131,6 +134,10 @@ async def prepare(store, result_id, artifact_id, body, *, attempt_id=None):
     multiple = len(patches) > 1
     patch = patches[0]
     remediation = {"result_id": result_id, "artifact_id": artifact_id, "source_ref": run.input["sources"][0]}
+    if run.input.get("continuum_target") is not None:
+        from l5_services.continuum_target import target_detail
+        remediation["continuum_target"] = deepcopy(run.input["continuum_target"])
+        remediation["continuum_target_detail"] = target_detail(run.admission["continuum_target"])
     if mapping is not None:
         remediation["source_path_mapping"] = mapping
     context = None
@@ -489,7 +496,10 @@ async def context(store, result_id, artifact_id):
     ids = sorted(item["artifactId"] for item in selected.values())
     if artifact_id not in ids or not 1 <= len(ids) <= 20:
         raise HTTPException(409, detail={"code": "remediation_patch_selection_ambiguous"})
-    return {**defaults, "auto_merge_allowed": defaults.get("auto_merge_allowed") is True, **await product_preferences(store, run),
+    from l5_services.continuum_target import target_detail
+    target = (run.admission or {}).get("continuum_target")
+    return {**defaults, **({"continuum_target_detail": target_detail(target)} if target else {}),
+            "auto_merge_allowed": defaults.get("auto_merge_allowed") is True, **await product_preferences(store, run),
             "patch_artifact_ids": ids, "source_ref": run.input["sources"][0]}
 
 

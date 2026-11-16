@@ -185,7 +185,23 @@ async def initial_state(backend, product_id, project_id, run, plan):
         )
     original = run.input["sources"][0]
     _, product, project = await scoped_product(backend.db, backend.actor, product_id, project_id)
-    choices, project_configuration = transition(settings, project.configuration or {}, original, plan["source_ref"], plan["binding_id"])
+    source_anchor = original
+    target = None
+    if run.input.get("continuum_target") is not None:
+        from src.auth import l5_continuum_branch_scope as branch
+
+        target = await branch.resolve(
+            backend.db,
+            tenant_id=run.tenant_id,
+            product_id=product_id,
+            project_id=project_id,
+            owner_id=backend.actor.user_id,
+            ref=run.input[branch.TARGET],
+        )
+        if run.admission.get(branch.TARGET) != target or target["source_ref"] != original:
+            raise branch.denied()
+        source_anchor = target["original_source_ref"]
+    choices, project_configuration = transition(settings, project.configuration or {}, source_anchor, plan["source_ref"], plan["binding_id"])
     if plan.get("rescan_coverage"):
         expanded = plan["rescan_coverage"]
         if expanded["source_ref"] != original or expanded["original_exclusions"] != settings.get("exclusions", []):
@@ -207,12 +223,13 @@ async def initial_state(backend, product_id, project_id, run, plan):
     ).all()
     if (
         len(rows) != 1
-        or ((rows[0].observed or {}).get("source_revision") or (rows[0].desired or {}).get("source_revision")) != original["record_revision"]
+        or ((rows[0].observed or {}).get("source_revision") or (rows[0].desired or {}).get("source_revision")) != source_anchor["record_revision"]
     ):
         raise conflict("remediation_source_changed", "The current repository binding no longer matches the original scan.")
     explicit_fields = {"source_refs", "exclusions"} if plan.get("rescan_coverage") else {"source_refs"}
     return {
         "plan_sha256": digest(plan),
+        **({"continuum_target": target} if target else {}),
         "profile_revision": product.revision,
         "source_binding_id": rows[0].id,
         "source_binding_generation": rows[0].generation,
@@ -482,7 +499,7 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
         from src.l5_security_continuum_verification import start as start_detached
 
         return await start_detached(backend, product_id, project_id, result_id, artifact_id, receipt, original_run, journal, attempt_id=attempt_id)
-    if mode is not None:
+    if mode is not None or original_run.input.get("continuum_target") is not None:
         raise conflict("remediation_rescan_mode_changed", "Unknown verification mode cannot advance source or scans.")
     if workflow.get("run_input"):
         existing = await retained_run(backend, product_id, project_id, plan, workflow["run_input"])

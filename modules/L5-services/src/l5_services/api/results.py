@@ -49,11 +49,16 @@ def create_results_router(backend_dependency):
     async def list_results(product_id: str, project_id: str, service_id: str, response: Response,
                            limit: int = Query(25, ge=1, le=100),
                            cursor: str | None = Query(None, min_length=1, max_length=2048),
+                           run_id: str | None = Query(None, min_length=1, max_length=255),
                            backend=Depends(backend_dependency)):
         store = await scoped(backend, product_id, project_id, service_id, cost_read=True)
-        if service_id == "finops" and cursor is not None:
-            await store.get(cursor)
+        if cursor is not None and (service_id == "finops" or run_id is not None):
+            cursor_result = await store.get(cursor)
+            if run_id is not None and cursor_result.get("run_id") != run_id:
+                raise HTTPException(400, detail={"code": "invalid_cursor"})
         records = await store.list(cursor)
+        if run_id is not None:
+            records = [record for record in records if record.get("run_id") == run_id]
         page = records[:limit]
         response.headers["Cache-Control"] = "no-store"
         output = {"items": page}
