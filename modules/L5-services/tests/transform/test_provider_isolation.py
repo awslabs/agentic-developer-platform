@@ -4,6 +4,7 @@ import ctypes
 import base64
 import json
 import platform
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -149,6 +150,12 @@ rl.on('line', line => {
     provider_runner.run_provider({"intent": intent, "manifest": manifest,
                                  "files": {"src/example.py": base64.b64encode(contents).decode()}})
     emitted = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    # The wrapper returned normally, while the actual provider child was still
+    # reading stdin and was terminated locally. Neither status is native success.
+    assert emitted[-1]["local_child_outcomes"] == {"schema": "transform-local-child-outcomes/v1", "children": [{
+        "returncode_before_cleanup": None, "returncode_after_cleanup": -signal.SIGTERM,
+        "checkpoint_sigterm_sent": False, "cleanup_sigterm_sent": True, "cleanup_sigkill_sent": False}]}
+    assert all("local_child_outcomes" not in record for record in emitted[:-1])
     if stop in {"error_before", "input_before"}:
         assert len(emitted) == 1
         assert emitted[0]["readback"] is None

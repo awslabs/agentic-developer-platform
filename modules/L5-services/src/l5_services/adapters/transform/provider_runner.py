@@ -15,6 +15,7 @@ from pathlib import Path
 from l5_services.adapters.transform.ndjson import TransformConversation, TransformProtocolError, source_path
 from l5_services.adapters.transform.provider_job import NDJSON_BINARY_SHA256
 from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
+from l5_services.adapters.transform.provider_diagnostics import CHILD_OUTCOMES_SCHEMA, validate_local_child_outcomes
 from l5_services.adapters.transform.continuation import continuation_request, prepare_continuation
 from l5_services.adapters.transform.qualification_exercise import exercise_receipt, selected_exercise
 
@@ -98,7 +99,7 @@ def emit(intent, readback, **extra):
 
 
 def run_session(intent, conversation, *, interpreter, executable, workspace, home,
-                environment, allowed_writes, baseline_commit):
+                environment, allowed_writes, baseline_commit, child_outcomes=None):
     """Use one allowance/deadline for the initial child and one continuation."""
     job = intent["provider_job"]
     request = job["session_request"]
@@ -121,9 +122,9 @@ def run_session(intent, conversation, *, interpreter, executable, workspace, hom
             process.stdin.write((json.dumps(frame) + "\n").encode())
             process.stdin.flush()
 
+        deliberate_stop = False
         try:
             send(request)
-            deliberate_stop = False
             while time.monotonic() < deadline and not conversation.finished:
                 readable = selector.select(timeout=min(0.1, max(0, deadline - time.monotonic())))
                 if not readable:
@@ -180,15 +181,25 @@ def run_session(intent, conversation, *, interpreter, executable, workspace, hom
         finally:
             # Reap/terminate the original process group before any continuation.
             # This is local termination, never a claim of remote cancellation.
+            # Observe the status already collected by the existing loop/wait;
+            # diagnostics must not add a poll that reaps the child earlier.
+            before_cleanup = process.returncode
+            cleanup_sigterm_sent = cleanup_sigkill_sent = False
             try:
                 os.killpg(process.pid, signal.SIGTERM)
+                cleanup_sigterm_sent = True
             except ProcessLookupError:
                 pass
             try:
                 process.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 os.killpg(process.pid, signal.SIGKILL)
+                cleanup_sigkill_sent = True
                 process.wait(timeout=2)
+            if child_outcomes is not None:
+                child_outcomes.append({"returncode_before_cleanup": before_cleanup,
+                    "returncode_after_cleanup": process.returncode, "checkpoint_sigterm_sent": deliberate_stop,
+                    "cleanup_sigterm_sent": cleanup_sigterm_sent, "cleanup_sigkill_sent": cleanup_sigkill_sent})
             selector.close()
             process.stdin.close()
             process.stdout.close()
@@ -265,14 +276,17 @@ def run_provider(payload):
     environment = provider_environment(home, credentials)
     minutes = int(job["session_request"]["params"]["agentMinutesLimit"])
     conversation = TransformConversation(intent, workspace=workspace, agent_minutes=minutes)
+    child_outcomes = []
     exercise = run_session(intent, conversation, interpreter=interpreter, executable=executable, workspace=workspace,
-                           home=home, environment=environment, allowed_writes=allowed_writes, baseline_commit=baseline_commit)
+                           home=home, environment=environment, allowed_writes=allowed_writes,
+                           baseline_commit=baseline_commit, child_outcomes=child_outcomes)
     exercise_fields = {"qualification_exercise": exercise} if exercise is not None else {}
+    local_child_outcomes = validate_local_child_outcomes({"schema": CHILD_OUTCOMES_SCHEMA, "children": child_outcomes})
     if conversation.buffer or not conversation.finished:
         raise TransformProtocolError("Transform ended without a complete bounded conversation")
     if conversation.state != "completed":
         emit(intent, conversation.readback(), capability_trace=conversation.capability_trace(),
-             provider_stop=conversation.stop_diagnostic, **exercise_fields)
+             provider_stop=conversation.stop_diagnostic, local_child_outcomes=local_child_outcomes, **exercise_fields)
         return
     candidate = {}
     candidate_modes = {}
@@ -304,7 +318,8 @@ def run_provider(payload):
     git("add", "--intent-to-add", "--all", "--", ".")
     patch = git("diff", "--binary", "--no-ext-diff", "--no-textconv", baseline_commit, "--")
     emit(intent, conversation.readback(), patch=base64.b64encode(patch).decode(),
-         candidate_files=candidate, candidate_modes=candidate_modes, capability_trace=conversation.capability_trace(), **exercise_fields)
+         candidate_files=candidate, candidate_modes=candidate_modes, capability_trace=conversation.capability_trace(),
+         local_child_outcomes=local_child_outcomes, **exercise_fields)
 
 
 def main():

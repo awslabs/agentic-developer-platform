@@ -853,6 +853,19 @@ emitting the session-start event. Missing original evidence or unavailable
 Product/installation gates leaves inspection incomplete. This command does not
 extend execution authority or bypass the original candidate admission guard.
 
+New terminal provider observations retain `local_child_outcomes` with one bounded
+record per CLI child (at most two). Each records the observed return code before cleanup,
+the reaped return code afterward, and whether ADP sent checkpoint SIGTERM,
+cleanup SIGTERM or cleanup SIGKILL. A null pre-cleanup code means no exit code had
+yet been observed; negative codes identify local signals. Signal flags
+describe sends to the original process group, without proving that the child
+received or acted on a signal. These records contain no provider text. The Python
+wrapper can return successfully after
+terminating a child that emitted `error` or `input_required`, so its Pod exit code
+must not be substituted for the child result. Neither local result establishes
+remote acceptance, completion, cancellation or no effect. Historical observations
+without this optional diagnostic remain readable; missing data is not inferred.
+
 Only independent review of real submit/read/resume/tool-isolation observations
 can produce the normal immutable qualification catalog. Missing continuation or
 negative tool controls remain unproved. This operator path never writes a ready

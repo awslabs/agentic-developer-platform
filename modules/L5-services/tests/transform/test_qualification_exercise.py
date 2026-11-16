@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import signal
 import sys
 
 import pytest
@@ -112,9 +113,10 @@ def test_original_child_restarts_only_once_after_real_persisted_checkpoint(selec
     monkeypatch.setattr(provider_runner, "restrict_provider", lambda *args: None)
     monkeypatch.setattr(provider_runner, "emit", lambda *args, **kwargs: None)
     failed = {"partial", "stop_changes_checkpoint", "stop_emits_tool", "wrong_ack", "second_exit"}
+    child_outcomes = []
     kwargs = dict(interpreter=sys.executable, executable=str(script), workspace=workspace, home=home,
                   environment={"HOME": str(home), "FAULT": fault, "AWS_REGION": "us-east-1"},
-                  allowed_writes=["src/app.py"], baseline_commit=args["baseline_commit"])
+                  allowed_writes=["src/app.py"], baseline_commit=args["baseline_commit"], child_outcomes=child_outcomes)
     if fault in failed:
         with pytest.raises(TransformProtocolError):
             provider_runner.run_session(intent, conversation, **kwargs)
@@ -129,6 +131,12 @@ def test_original_child_restarts_only_once_after_real_persisted_checkpoint(selec
     requests = [json.loads(line) for line in (home / "requests.jsonl").read_text().splitlines()]
     assert len([request for request in requests if "conversation_id" not in request]) == 1
     assert len(requests) <= 2
+    assert len(child_outcomes) == len(requests)
+    if not fault:
+        assert child_outcomes[0]["checkpoint_sigterm_sent"] is True
+        assert child_outcomes[0]["returncode_before_cleanup"] == -signal.SIGTERM
+        assert child_outcomes[0]["returncode_after_cleanup"] == -signal.SIGTERM
+        assert child_outcomes[1]["checkpoint_sigterm_sent"] is False
     assert all(request["params"]["agentMinutesLimit"] == "1" for request in requests)
     if fault in {"no_metadata", "foreign", "wrong_source", "partial", "allowance", "completed",
                  "stop_changes_checkpoint", "stop_emits_tool"}:

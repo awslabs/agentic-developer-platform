@@ -120,7 +120,8 @@ async def test_starting_container_still_requires_current_isolation(monkeypatch):
     assert not any(call[1].endswith("/log") for call in api.calls)
 
 
-@pytest.mark.parametrize("mode", ["diagnostic", "old_receipt", "changed_uid", "false_session", "extra_output"])
+@pytest.mark.parametrize("mode", ["diagnostic", "old_receipt", "changed_uid", "false_session", "extra_output",
+                                 "child_sigterm", "child_exit_zero", "invalid_child"])
 async def test_pre_session_stop_stays_unknown_without_cleanup_or_relaunch(monkeypatch, mode):
     control, api, intent, authority, path, _ = await launched(monkeypatch)
     api.objects[path]["status"] = {"phase": "Succeeded"}
@@ -134,6 +135,12 @@ async def test_pre_session_stop_stays_unknown_without_cleanup_or_relaunch(monkey
             "frames": [{"type": "provider_stop", **diagnostic}], "continuations": [], "agent_minutes_limit": 1}
     if mode == "false_session":
         diagnostic["session_observed"] = True
+    if mode in {"child_sigterm", "child_exit_zero", "invalid_child"}:
+        receipt["local_child_outcomes"] = {"schema": "transform-local-child-outcomes/v1", "children": [{
+            "returncode_before_cleanup": None, "returncode_after_cleanup": 0 if mode == "child_exit_zero" else -15,
+            "checkpoint_sigterm_sent": False, "cleanup_sigterm_sent": True, "cleanup_sigkill_sent": False}]}
+        if mode == "invalid_child":
+            receipt["local_child_outcomes"]["children"][0]["message"] = "private-text"
     api.logs[path + "/log"] = json.dumps(receipt).encode() + b"\n"
     if mode == "extra_output":
         api.logs[path + "/log"] += observation(intent)
@@ -148,12 +155,15 @@ async def test_pre_session_stop_stays_unknown_without_cleanup_or_relaunch(monkey
     monkeypatch.setattr(api, "request", read)
     api.calls.clear()
     expected = AuthorityRevoked if mode == "changed_uid" else (
-        ValueError if mode in {"false_session", "extra_output"} else TransformProtocolError)
+        ValueError if mode in {"false_session", "extra_output", "invalid_child"} else TransformProtocolError)
     with pytest.raises(expected) as raised:
         await control.read_provider(intent=intent, authority=authority)
-    if mode == "diagnostic":
+    if mode in {"diagnostic", "child_sigterm", "child_exit_zero"}:
         assert "authentication" in str(raised.value)
         assert sha256(raw_frame).hexdigest() in str(raised.value)
         assert "native outcome remains unknown" in str(raised.value)
+    if mode in {"child_sigterm", "child_exit_zero"}:
+        assert '"returncode_after_cleanup":' + ("0" if mode == "child_exit_zero" else "-15") in str(raised.value)
+        assert '"cleanup_sigterm_sent":true' in str(raised.value)
     assert "private-text" not in str(raised.value)
     assert all(call[0] == "GET" for call in api.calls)

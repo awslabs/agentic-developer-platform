@@ -5,6 +5,7 @@ from hashlib import sha256
 
 
 SCHEMA = "transform-provider-stop/v1"
+CHILD_OUTCOMES_SCHEMA = "transform-local-child-outcomes/v1"
 CATEGORIES = {"authentication", "access_denied", "network", "timeout", "request_validation", "unknown"}
 
 
@@ -46,4 +47,27 @@ def validate_provider_stop(value):
             or not isinstance(value["frame_sha256"], str)
             or re.fullmatch(r"[a-f0-9]{64}", value["frame_sha256"]) is None):
         raise ValueError("Transform provider stop diagnostic is invalid")
+    return value
+
+
+def validate_local_child_outcomes(value):
+    """Local process diagnostics are never evidence of remote acceptance or cancellation."""
+    if (not isinstance(value, dict) or set(value) != {"schema", "children"}
+            or value["schema"] != CHILD_OUTCOMES_SCHEMA
+            or not isinstance(value["children"], list) or not 1 <= len(value["children"]) <= 2):
+        raise ValueError("Transform local child diagnostic is invalid")
+    for child in value["children"]:
+        if not isinstance(child, dict) or set(child) != {
+                "returncode_before_cleanup", "returncode_after_cleanup", "checkpoint_sigterm_sent",
+                "cleanup_sigterm_sent", "cleanup_sigkill_sent"}:
+            raise ValueError("Transform local child diagnostic is invalid")
+        before, after = child["returncode_before_cleanup"], child["returncode_after_cleanup"]
+        # The pinned Linux executor reports exit statuses 0..255 or negative
+        # signal numbers. Null means no exit code was observed before cleanup;
+        # it does not prove the child was still live at that instant.
+        if (type(after) is not int or not -64 <= after <= 255
+                or before is not None and (type(before) is not int or before != after)
+                or any(type(child[key]) is not bool for key in (
+                    "checkpoint_sigterm_sent", "cleanup_sigterm_sent", "cleanup_sigkill_sent"))):
+            raise ValueError("Transform local child diagnostic is invalid")
     return value

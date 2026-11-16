@@ -10,7 +10,7 @@ from hashlib import sha256
 from l5_services.adapters.transform.cleanup import cleanup_resources, snapshot_resources, termination
 from l5_services.adapters.transform.provider_runner import MAX_PAYLOAD_BYTES
 from l5_services.adapters.transform.provider_endpoint import TransformProviderEndpoint
-from l5_services.adapters.transform.provider_diagnostics import validate_provider_stop
+from l5_services.adapters.transform.provider_diagnostics import validate_local_child_outcomes, validate_provider_stop
 from l5_services.adapters.transform.ndjson import TransformProtocolError
 from l5_services.adapters.transform.pod_isolation import input_sources, pod_manifest, validate_node, validate_pod
 from l5_services.workers.execution import AuthorityRevoked
@@ -228,6 +228,7 @@ class TransformPodControl:
         observed = None
         stopped_before_session = False
         diagnostic = None
+        child_outcomes = None
         for line in raw.splitlines():
             receipt = json.loads(line)
             if (not isinstance(receipt, dict) or receipt.get("kind") != "transform-provider-observation-v1"
@@ -237,6 +238,8 @@ class TransformPodControl:
                 raise ValueError("Transform provider observation differs from the sealed work")
             if stopped_before_session:
                 raise ValueError("Transform provider emitted output after its pre-session stop")
+            if "local_child_outcomes" in receipt:
+                child_outcomes = validate_local_child_outcomes(receipt["local_child_outcomes"])
             if receipt.get("readback") is None:
                 if observed is not None or any(key in receipt for key in ("patch", "candidate_files", "candidate_modes")):
                     raise ValueError("Transform provider conversation identity changed")
@@ -266,6 +269,10 @@ class TransformPodControl:
         if stopped_before_session:
             detail = (f"{diagnostic['category']} (frame SHA256 {diagnostic['frame_sha256']})"
                       if diagnostic is not None else "diagnostic unavailable")
+            if child_outcomes is not None:
+                # Validated bounded values only; neither a zero local exit nor
+                # an ADP signal settles the native outcome or authorizes retry.
+                detail += "; local child outcomes " + json.dumps(child_outcomes, sort_keys=True, separators=(",", ":"))
             raise TransformProtocolError("Transform provider stopped before a native session was observed: "
                                          + detail + "; native outcome remains unknown")
         if observed is not None:
