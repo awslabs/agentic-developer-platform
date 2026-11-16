@@ -1554,4 +1554,8 @@ def lambda_handler(event, context, *, service=None):
 
     if isinstance(event, dict) and CANDIDATE_KEY in event:
         return asyncio.run(dispatch_candidate(event, selected, context))
+    from l5_services.workers.well_architected_dispatch import REQUEST_KEY as WA_DISPATCH_KEY, dispatch_selected_work
+
+    if isinstance(event, dict) and WA_DISPATCH_KEY in event:
+        return asyncio.run(dispatch_selected_work(event, selected, context))
     return asyncio.run(process_batch(event, selected, request_id=getattr(context, "aws_request_id", None)))

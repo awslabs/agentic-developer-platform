@@ -176,6 +176,7 @@ UNIT_MODULES = [
     "src.products.project_routes",
     "src.products.budget_routes",
     "src.products.transform_budget_routes",
+    "src.products.well_architected_budget_routes",
     "src.products.work_scope_routes",
     "src.insights_results.routes",
     "src.products.source_routes",

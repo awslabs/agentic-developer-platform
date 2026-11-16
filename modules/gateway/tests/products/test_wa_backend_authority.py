@@ -26,6 +26,8 @@ from l5_services.source_manifest import package_architecture_sources
 from sqlalchemy import select
 
 from src.auth.aws_connection_authority import connection_binding
+from src.budget.native_service_budget import policy_reference
+from src.budget.well_architected_budget import entity_id
 from src.internal.assume_role_routes import get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.l5_credential_routes import ConnectionRef, CredentialSessionRequest, get_l5_work_authorizer
@@ -146,6 +148,11 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
         current_revision=1,
         handoff_state="linked",
     )
+    budget = BudgetConfig(
+        id="wa-budget", org_id=tenant, entity_type="native_service",
+        entity_id=entity_id({"tenant_id": tenant, "product_id": product_id, "project_id": project_id}),
+        period_type="monthly", budget_amount_usd=Decimal("2000"), enforcement_mode="hard", updated_at=now,
+    )
     settings = {
         "service_id": "well_architected",
         "enabled": True,
@@ -174,7 +181,7 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
             "concurrency": 5,
             "max_polls": 20,
             "max_provider_attempts": 1,
-            "policy_ref": {**connection_ref, "record_type": "policy", "record_id": "wa-budget"},
+            "policy_ref": policy_reference(budget, project_id),
         },
         "well_architected": {
             "review_mode": "source_only",
@@ -406,15 +413,7 @@ async def installed_wa(test_client, test_engine, db_session, app, source_member,
             version,
             binding,
             template,
-            BudgetConfig(
-                id="wa-budget",
-                org_id=tenant,
-                entity_type="org",
-                entity_id=tenant,
-                period_type="monthly",
-                budget_amount_usd=Decimal("2000"),
-                enforcement_mode="hard",
-            ),
+            budget,
         ]
     )
     await db_session.commit()

@@ -4,23 +4,25 @@ The original Run/SetupIntent is the reservation. No second ledger is minted and
 no billing settlement is inferred from native completion, cancellation or expiry.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC
 from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
 from l5_services.models.evidence import ProviderObservation
 from l5_services.models.run import Run
 from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 
+from src.budget.native_service_budget import CONNECTION_ID as CONNECTION_ID
+from src.budget.native_service_budget import ENTITY_TYPE as ENTITY_TYPE
+from src.budget.native_service_budget import PERIODS, aware, lock_native_budget
+from src.budget.native_service_budget import policy_reference as policy_reference
+from src.budget.native_service_budget import revision as revision
 from src.budget.utils import get_period_start_end
 from src.shared.models.budget import BudgetConfig
 from src.shared.schemas.budget import PeriodType
 
-ENTITY_TYPE = "native_service"
 ENTITY_ID = "transform"
-CONNECTION_ID = "adp-native-service-budget"
-PERIODS = {"daily", "weekly", "monthly"}
 
 
 def unavailable():
@@ -36,48 +38,9 @@ def unavailable():
     )
 
 
-def aware(value):
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        if value.tzinfo is None:
-            raise ValueError("admission time must include a timezone")
-    return value.replace(tzinfo=value.tzinfo or UTC).astimezone(UTC)
-
-
-def revision(budget):
-    return aware(budget.updated_at).isoformat()
-
-
-def policy_reference(budget, project_id):
-    return {
-        "tenant_id": budget.org_id,
-        "project_id": project_id,
-        "source_connection_id": CONNECTION_ID,
-        "record_type": "policy",
-        "record_id": budget.id,
-        "record_revision": revision(budget),
-    }
-
-
 async def lock_transform_budget(db, tenant_id):
     """Stable across period changes, first creation and policy replacement."""
-    if db.bind.dialect.name == "postgresql":
-        await db.execute(text("SET LOCAL lock_timeout = '5s'"))
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-            {"key": f"native-service-budget:{tenant_id}:transform"},
-        )
-    elif db.bind.dialect.name == "sqlite":
-        # SQLite's writer lock also serializes an absent row in local tests.
-        await db.execute(
-            text(
-                "UPDATE budget_configs SET budget_amount_usd = budget_amount_usd "
-                "WHERE org_id = :tenant AND entity_type = 'native_service' AND entity_id = 'transform'"
-            ),
-            {"tenant": tenant_id},
-        )
-    else:
-        raise unavailable()
+    await lock_native_budget(db, tenant_id, ENTITY_ID, unavailable)
 
 
 async def configuration(db, tenant_id, period):

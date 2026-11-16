@@ -454,5 +454,5 @@ def test_transform_guard_selected_for_submission_retry_and_schedule():
 
     backend = GatewayConfigurationBackend.__new__(GatewayConfigurationBackend)
     assert backend.budget_guard("transform") is require_transform_budget
-    for service in ("devops", "finops", "well_architected"):
+    for service in ("devops", "finops"):
         assert backend.budget_guard(service) == backend._require_devops_budget
