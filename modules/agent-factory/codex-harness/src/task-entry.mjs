@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Embedded Task lifecycle. Stdout is bounded IPC; no child-owned credentials. */
 import { ArtifactTransfers } from './task-contracts/artifact-transfer.js';
-import { taskModelInput } from './product-evidence.mjs';
+import { taskModelInput, registerProductCitations } from './product-evidence.mjs';
 import { parseHostFrame, assertInvestigatorReport } from './task-contracts/protocol.js';
 import { HostBridge, decode, encode, MAX_FRAME_BYTES } from './task-sdk/protocol.mjs';
 import { modelExecutionFailure } from './task-sdk/execution-failure.mjs';
@@ -35,6 +35,7 @@ function finish(error, report) {
 
 async function run() {
   const { snapshot, policy, tools, repository, modelInputTransport } = taskHarness(start);
+  registerProductCitations(bridge.evidence, start);
   policy.deadlineMs = Math.min(policy.deadlineMs, Date.now() + Math.min(policy.limits.maxDurationMs, JSON.parse(snapshot.definition).limits.maxDurationMs));
   bridge.progress('Validated the task and persona bindings.', 'evidence_inventory');
   const amendments = [];

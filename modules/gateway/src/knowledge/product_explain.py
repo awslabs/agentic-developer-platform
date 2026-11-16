@@ -240,6 +240,8 @@ async def _service_claims(gateway_db, actor, product_id, *, lock=False, optional
                     coverage=publication["coverage"],
                 )
                 if claim:
+                    if publication.get("native_citation"):
+                        claim["native_citation"] = publication["native_citation"]
                     if result.get("detail_status") == "unavailable":
                         claim["service_status"] = "unavailable"
                     other_revisions = [

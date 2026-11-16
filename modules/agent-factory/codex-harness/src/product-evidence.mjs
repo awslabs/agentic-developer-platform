@@ -29,3 +29,38 @@ export function taskModelInput(start, modelInputTransport) {
   }
   return input;
 }
+
+/** Index aliases only from the exact Product package admitted and revalidated by
+ * the host. An alias cites artifact data; it grants no service or Task authority.
+ * Never extract citations from prose, caller instructions or unbound artifacts.
+ */
+export function registerProductCitations(evidence, start) {
+  const binding = start.inputs?.product_context;
+  if (!binding || typeof binding !== 'object') return;
+  // Reuse the identity/digest checks for both inline and staged model inputs.
+  const input = taskModelInput(start, { version: 1 });
+  const value = JSON.parse(input.quoted_product_evidence.content);
+  const claims = value.content.evidence;
+  if (!Array.isArray(claims)) throw new Error('Invalid Product evidence claims');
+  const additions = new Map();
+  for (const claim of claims) {
+    if (!Object.hasOwn(claim, 'native_citation')) continue;
+    const ref = claim.native_citation;
+    const revisions = value.content.source_revisions?.[claim.source_id];
+    if (claim.kind !== 'service' || typeof ref !== 'string' || ref.length > 256
+      || !/^[a-z][a-z0-9_]*:[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(ref)
+      || typeof claim.native_revision !== 'string' || !claim.native_revision
+      || claim.native_revision !== claim.analyzed_revision
+      || !ref.endsWith('@' + claim.native_revision)
+      || !Array.isArray(revisions) || !revisions.includes(claim.native_revision)) {
+      throw new Error('Invalid native Product citation');
+    }
+    const citation = { ref, source: 'artifact', artifact_id: binding.artifact_id };
+    const previous = evidence.get(ref);
+    if (previous && (previous.source !== citation.source || previous.artifact_id !== citation.artifact_id)) {
+      throw new Error('Conflicting Product citation');
+    }
+    additions.set(ref, citation);
+  }
+  for (const [ref, citation] of additions) evidence.set(ref, citation);
+}

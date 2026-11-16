@@ -46,6 +46,16 @@ async def alias_history(ctx, monkeypatch, *, source_is_login=True):
         )
         await db.commit()
     await legacy_stall(ctx)
+    # Identity-boundary tests keep the recovery window stable. A real quarter-
+    # hour boundary between preview and accept legitimately changes its hash.
+    observed = datetime.now(UTC)
+
+    class RecoveryClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return observed.astimezone(tz) if tz is not None else observed.replace(tzinfo=None)
+
+    monkeypatch.setattr("src.orchestration.released_reviewer_recovery.datetime", RecoveryClock)
     return req, raw, decision_id, history, user_id, historical_actor
 
 
@@ -116,3 +126,24 @@ async def test_alias_authority_is_rechecked_at_each_boundary(merge, monkeypatch,
         assert after[2].state == "failed"
     assert len(merge.calls) == count
     assert (await state(merge))[2].attempts == before[2].attempts
+
+
+async def test_recovery_window_change_still_rejects_identity_preview(merge, monkeypatch):
+    req, raw, _, _, _, _ = await alias_history(merge, monkeypatch)
+    before = await state(merge)
+    preview = await call(merge, req)
+    req.expected_snapshot = preview["snapshot"]
+    expired_at = datetime.fromisoformat(preview["expires_at"])
+
+    class NextWindow(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return expired_at.astimezone(tz) if tz is not None else expired_at.replace(tzinfo=None)
+
+    monkeypatch.setattr("src.orchestration.released_reviewer_recovery.datetime", NextWindow)
+    with pytest.raises(CycleBlockedError, match="recovery_preview_changed"):
+        await call(merge, req, accept=True)
+    after = await state(merge)
+    assert after[0].handoff_receipt_ref == raw
+    assert after[1].generation == before[1].generation
+    assert after[2].attempts == before[2].attempts

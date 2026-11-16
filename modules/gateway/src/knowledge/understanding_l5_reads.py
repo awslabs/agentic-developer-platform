@@ -56,6 +56,7 @@ async def read_comparison(db, actor, product_id, contribution_id, *, publication
         "native_revision": reference["record_revision"],
         "publication": {
             "record_id": record.record_id,
+            "native_citation": f"{kind_of(payload)}:{reference['record_id']}@{reference['record_revision']}",
             "summary": record.payload["summary"],
             "evidence_refs": [item.model_dump() for item in record.evidence_refs],
             "source_refs": record.payload["source_refs"],
