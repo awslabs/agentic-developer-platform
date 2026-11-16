@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
@@ -54,6 +54,42 @@ async def _caller(request, gateway_db, actor):
         raise HTTPException(error.status, "Task context unavailable") from None
 
 
+def _direct_selection_resolved(source_filters, claims):
+    """Only an unambiguous, current direct read can replace source discovery."""
+    kinds = {}
+    for claim in claims:
+        if (
+            claim["kind"] not in {"guide", "service"}
+            or claim["native_revision"] != claim["analyzed_revision"]
+            or claim.get("conflicting_revisions")
+            or claim.get("service_status") == "unavailable"
+        ):
+            return False
+        kinds.setdefault(claim["source_id"], set()).add(claim["kind"])
+    return bool(source_filters) and set(kinds) == set(source_filters) and all(len(values) == 1 for values in kinds.values())
+
+
+async def _selection_needs_discovery(context_db, actor, product_id, source_filters):
+    # A guide and its repository can share an asset/binding ID. Retain discovery
+    # if that selection also names repository or other indexed source evidence.
+    return (
+        await context_db.scalar(
+            text("""SELECT 1 FROM knowledge_assets asset
+            WHERE asset.tenant_id=:tenant AND asset.product_id=:product
+                AND (asset.id::text=ANY(CAST(:sources AS text[]))
+                    OR asset.product_source->>'binding_id'=ANY(CAST(:sources AS text[])))
+                AND (asset.asset_type='repo' OR EXISTS (
+                    SELECT 1 FROM understanding_publications p
+                    WHERE p.asset_id=asset.id AND p.tenant_id=asset.tenant_id
+                        AND p.product_id=asset.product_id AND p.state='current'
+                        AND p.producer!='documentation'))
+            LIMIT 1 FOR SHARE OF asset"""),
+            {"tenant": actor.org_id, "product": product_id, "sources": source_filters},
+        )
+        is not None
+    )
+
+
 @router.post("/prepare")
 async def prepare_product(
     product_id: str,
@@ -85,16 +121,29 @@ async def prepare_product(
     instructions = task_input.get("instructions")
     if not isinstance(instructions, str) or not instructions.strip():
         raise HTTPException(404, "Task context unavailable")
-    result = await search_knowledge(
-        KnowledgeSearchRequest(query=instructions[:4096], scope="product", product_id=product_id, limit=20),
-        context_db,
-        gateway_db,
-        actor,
-        request,
-    )
     filters = SimpleNamespace(source_filters=body.source_filters)
     missing = ["trace", "impact"]
-    claims, _ = await product_explain._collect_claims(filters, context_db, gateway_db, actor, product_id, result, lock=True, optional_missing=missing)
+    claims = []
+    if body.source_filters:
+        # Guides and retained service publications have protected direct readers;
+        # packaging an exact selection does not require a paid discovery call.
+        claims, _ = await product_explain._collect_claims(
+            filters, context_db, gateway_db, actor, product_id, SimpleNamespace(items=[]), lock=True, optional_missing=missing
+        )
+    if not _direct_selection_resolved(body.source_filters, claims) or await _selection_needs_discovery(
+        context_db, actor, product_id, body.source_filters
+    ):
+        result = await search_knowledge(
+            KnowledgeSearchRequest(query=instructions[:4096], scope="product", product_id=product_id, limit=20),
+            context_db,
+            gateway_db,
+            actor,
+            request,
+        )
+        missing = ["trace", "impact"]
+        claims, _ = await product_explain._collect_claims(
+            filters, context_db, gateway_db, actor, product_id, result, lock=True, optional_missing=missing
+        )
     claims = [claim for claim in claims if claim["native_revision"] == claim["analyzed_revision"] and not claim.get("conflicting_revisions")]
     product_explain._cite(claims)
     evidence_fields = ("text", "source_id", "kind", "native_revision", "analyzed_revision", "evidence", "coverage", "citation_id", "corrections")

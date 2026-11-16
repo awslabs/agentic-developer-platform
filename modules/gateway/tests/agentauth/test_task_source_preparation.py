@@ -33,6 +33,9 @@ async def test_provider_work_outlives_request_and_polls_preserve_exact_contract(
     s = staging
     now, jobs, arguments = context(s, monkeypatch)
     started, release = asyncio.Event(), asyncio.Event()
+    # The controlled clock drives protocol deadlines. This wall-clock limit is
+    # only a hang guard; the real thread-pool/Moto writes need CI scheduling room.
+    guard_seconds = 10
 
     async def fetch(**kwargs):
         await kwargs["on_selected"](s.archive.commit_sha)
@@ -42,18 +45,18 @@ async def test_provider_work_outlives_request_and_polls_preserve_exact_contract(
         return s.archive
 
     service = TaskSourcePreparation(s.service, fetch=fetch)
-    pending = await asyncio.wait_for(service.request(s.identity, **arguments), 1)
+    pending = await asyncio.wait_for(service.request(s.identity, **arguments), guard_seconds)
     assert len(jobs) == 1 and s.service.read(s.identity) is None
     worker = asyncio.create_task(jobs[0]())
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), guard_seconds)
     # More than the worker's25s HTTP timeout elapses while the provider is
     # still preparing. A different service instance handles this fresh poll.
     now[0] += timedelta(seconds=30)
     other = TaskSourcePreparation(s.service, fetch=AsyncMock(side_effect=AssertionError("duplicate provider fetch")))
-    assert await asyncio.wait_for(other.request(s.identity, **arguments), 1) == pending
+    assert await asyncio.wait_for(other.request(s.identity, **arguments), guard_seconds) == pending
     assert len(jobs) == 1
     release.set()
-    await asyncio.wait_for(worker, 1)
+    await asyncio.wait_for(worker, guard_seconds)
     ready = s.service.read(s.identity)
     assert ready["commit"] == s.archive.commit_sha
     preparation = s.service.repository._get(task_ops_partition(s.identity.task_id), "SOURCE_PREPARATION#" + pending["operation_id"])
