@@ -222,7 +222,8 @@ run "reject_unsafe_real_chart_executor_configuration" {
     condition = alltrue([
       for group_id in ["42", "43"] :
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "debug_trace_disabled = true") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_images = [\"*\"]") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_images = []") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_services = []") &&
       !strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "user = ") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "services_limit = 3") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "cap_drop = [\"ALL\"]") &&
@@ -239,7 +240,8 @@ run "verify_rendered_job_admission_path" {
     condition = alltrue([
       for group_id in ["42", "43"] :
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "executor = \"docker-autoscaler\"") &&
-      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_images = [\"*\"]") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_images = []") &&
+      strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "allowed_services = []") &&
       !strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "user = ") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "services_limit = 3") &&
       strcontains(yamldecode(nonsensitive(data.helm_template.manager[group_id].manifests["templates/configmap.yaml"])).data["config.template.toml"], "cap_drop = [\"ALL\"]") &&
