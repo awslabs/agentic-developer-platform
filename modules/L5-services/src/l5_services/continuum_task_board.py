@@ -54,7 +54,7 @@ def board_definition(documents, artifact_ids, acceptance_criteria):
     checkpoints = [
         {"artifact_id": identifier, "content_sha256": sha256(encoded(document)).hexdigest(), "pointer": "/retained_checkpoint/" + part}
         for document, identifier in zip(documents, artifact_ids, strict=True) if "retained_checkpoint" in document
-        for part in ("board", "validation")
+        for part in ("board", "validation", *(["uncommitted_work"] if document["retained_checkpoint"].get("uncommitted_work") else []))
     ]
     for document, artifact_id in zip(documents, artifact_ids, strict=True):
         digest = sha256(encoded(document)).hexdigest()
@@ -115,6 +115,14 @@ def board_plan(request, patches, context, *, checkpoint=None):
             "or restart the work. Read retained_checkpoint for the previous board and validation results, fix the outstanding failures, "
             "then run every enrolled check on your final tree. Prior checks are historical evidence, not validation of new edits."
         )
+        if checkpoint.get("uncommitted_work"):
+            request["instructions"] += (
+                " The restored tree is the last committed checkpoint. Later confirmed but uncommitted edits are retained separately "
+                "in retained_checkpoint.uncommitted_work and have NOT been applied. Review every retained edit against the findings "
+                "and original constraints; record whether you keep, correct or reject it on the board with evidence. Apply any selected "
+                "change through the ordinary repository tools and validate the resulting committed tree. Do not silently drop this work "
+                "or treat its successful write receipt as validation."
+            )
     parts, raw = [], b""
     for document in documents or []:
         content = encoded(document)

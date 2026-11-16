@@ -95,12 +95,16 @@ async def child_ready(store, receipt):
     return result
 
 
-async def test_retry_transports_retained_checkpoint_and_historical_checks_without_restarting_evidence(store):
+@pytest.mark.parametrize("with_uncommitted_work", [False, True])
+async def test_retry_transports_retained_checkpoint_and_historical_checks_without_restarting_evidence(store, with_uncommitted_work):
     _, saved = await failed(store)
     checkpoint = {"schema_version": "1.0", "predecessor_task_id": TASK,
                   "manifest": {"tree": "b" * 40, "changes": [{"path": "fixed.py"}]},
                   "board": {"items": [{"id": "previous", "state": "validating"}]},
                   "validation": [{"check": "regression", "result": {"status": "failed"}}]}
+    if with_uncommitted_work:
+        checkpoint["uncommitted_work"] = {"schema_version": "1.0", "applied_to_checkpoint": False,
+                                          "requires_review": True, "edits": [{"call_id": "retained-native-call"}]}
     store.security_remediation_recovery.return_value["retained_checkpoint"] = checkpoint
     receipt = await attempts.retry(store, "original", "patch", BODY, KEY)
     ready = await child_ready(store, receipt)
@@ -113,6 +117,9 @@ async def test_retry_transports_retained_checkpoint_and_historical_checks_withou
     assert document["retained_checkpoint"] == checkpoint
     board = json.loads(ready["board_upload"]["content"])
     assert all(any(ref["pointer"] == "/retained_checkpoint/validation" for ref in item["input_refs"]) for item in board["items"])
+    if with_uncommitted_work:
+        assert "have NOT been applied" in ready["task_request"]["instructions"]
+        assert all(any(ref["pointer"] == "/retained_checkpoint/uncommitted_work" for ref in item["input_refs"]) for item in board["items"])
     row = await store.session.get(remediation.SecurityRemediation, ("tenant", "original", "patch"))
     assert row.receipt == saved
 
