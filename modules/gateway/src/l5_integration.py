@@ -3381,6 +3381,17 @@ def backend(
     return selected
 
 
+def security_backend(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(l5_actor),
+    x_l5_delegation_id: str | None = Header(None, alias="X-L5-Delegation-ID"),
+    response: Response = None,
+):
+    """Bind literal Security routes without exposing service choice as a query."""
+    return backend("security", request, db, actor, x_l5_delegation_id, response)
+
+
 def load_incident_secret():
     async def load(secret_ref):
         if (
@@ -3422,7 +3433,7 @@ router.include_router(create_wa_qualification_router(backend))
 
 
 router.include_router(create_security_evidence_router(backend))
-router.include_router(create_security_branch_router(backend))
+router.include_router(create_security_branch_router(security_backend))
 
 
 class L5ToolCall(BaseModel):
