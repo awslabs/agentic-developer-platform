@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { planVerifiedRun, type InvocationSource, type VerifiedRunPolicy, type RepositoryBinding } from "./admission.js";
 import { verifySnapshot, type snapshotPersona, type Capability } from "./persona.js";
 import { startTextResponsesProxy, type TextResponsesHost } from "./responses-proxy.js";
-import { runSdkTurn, type Progress } from "./turn.js";
+import { runSdkTurn, SdkTurnFailed, type Progress } from "./turn.js";
 import { startToolServer, type HostTool, type ToolHost } from "./tool-server.js";
 import { ToolReceipts } from "./tool-receipts.js";
 import { sessionToolTimeoutMs } from "./task-timeouts.js";
@@ -137,7 +137,7 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
         execute: (...args) => broker.execute(...args) }, name, args, active),
     }, { capabilities: plan.capabilities, maxCalls: broker.maxCalls, maxRequestBytes: 63 * 1024,
       maxResultBytes: maxResponseBytes ?? 65536, timeoutMs: toolTimeoutMs, signal,
-      maxClientContinuations: host.takeSteering && source.kind !== "task-api" ? null : host.takeSteering ? plan.limits.maxTurns - 1 : 2 });
+      maxClientContinuations: host.takeSteering && source.kind !== "task-api" ? null : host.takeSteering ? plan.limits.maxTurns - 1 : source.kind === "task-api" ? 4 : 2 });
     // Task API retains explicit task-grant budgets. Direct persona runs do not
     // inherit the legacy hard-coded model/tool call ceilings.
     const maxOperations = source.kind === "task-api" ? plan.limits.maxTurns : undefined;
@@ -203,12 +203,27 @@ export async function runAdmittedSession(input: AdmittedSession, host: SessionHo
     let nextPrompt = prompt;
     let previousUsage: Awaited<ReturnType<typeof runSdkTurn>>["usage"] | undefined;
     let repairs = 0;
+    let tokenLimitRecoveries = 0;
     for (let continuation = 0; ; continuation++) {
       await host.assertCurrent(signal);
       signal.throwIfAborted();
       if (maxOperations !== undefined && modelOperations >= maxOperations) throw new Error("Persona completion exhausted model budget");
       if (continuation > 0) tools?.advanceClient();
-      const evidence = await runSdkTurn(thread, nextPrompt, { ...turnContext, previousUsage }, event => host.progress(event));
+      let evidence: Awaited<ReturnType<typeof runSdkTurn>>;
+      try {
+        evidence = await runSdkTurn(thread, nextPrompt, { ...turnContext, previousUsage }, event => host.progress(event));
+      } catch (error) {
+        // A confirmed, metered token-limit response contains no executable
+        // output. Continue this same thread/workspace with a smaller new edit;
+        // unknown operations, cancellation and other failures never retry.
+        if (!(error instanceof SdkTurnFailed) || source.kind !== "task-api" || signal.aborted || tools?.failure || proxy.failure
+          || !proxy.takeTokenLimit() || tokenLimitRecoveries++ >= 2) throw error;
+        nextPrompt = "The previous model response reached its output-token limit. Its partial output and tool calls were discarded; "
+          + "none of those partial calls executed. Continue the same task and existing workspace. Split code changes into smaller tool calls "
+          + "of at most 6000 characters each. If the admitted repository.write schema offers old_text, use it for exact fragment replacements "
+          + "instead of rewriting large files. Use separate short calls to validate changes. Keep all original requirements and limits.";
+        continue;
+      }
       // An SDK report cannot settle an uncertain host operation, even when the
       // SDK returns normally after an MCP transport refusal.
       if (tools?.failure) throw tools.failure;

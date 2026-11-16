@@ -221,6 +221,7 @@ def retry_material(receipt):
         # evidence remain sealed by their original digests and root receipt.
         request.pop("artifact_ids", None)
         request["inputs"].pop("task_board", None)
+        request["inputs"].pop("repository_checkpoint", None)
         for key in ("patch_parts", "patch_payload_format", "review_bundle_sha256"):
             payload.pop(key, None)
         request["instructions"] = (
@@ -372,7 +373,8 @@ async def retry(
         request, _ = await amend(store, run, root, predecessor, request, body)
         if not predecessor.receipt.get("scope_amendment_sha256"):
             instructions(request)
-    request, documents, parts, raw, request_hash = board_plan(request, patches, context)
+    checkpoint = proof.get("retained_checkpoint")
+    request, documents, parts, raw, request_hash = board_plan(request, patches, context, checkpoint=checkpoint)
     if not documents or len(encoded(request)) > 30000:
         raise conflict("remediation_delivery_limit_exceeded")
     attempt_id = str(uuid4())
@@ -398,6 +400,7 @@ async def retry(
         "attempt_id": attempt_id,
         "attempt_number": number,
         "predecessor_task_id": body["expected_predecessor_task_id"],
+        **({"retained_checkpoint": checkpoint} if checkpoint is not None else {}),
     }
     amendment = request["inputs"]["continuum_remediation"].get("scope_amendment")
     if amendment:

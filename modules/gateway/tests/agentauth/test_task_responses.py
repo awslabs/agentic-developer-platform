@@ -252,7 +252,8 @@ async def test_actual_responses_transport_signs_bound_model_and_validates_provid
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tier,confidence", [("default", "verified"), ("auto", "estimated")])
-async def test_responses_aws_default_contract_reaches_native_task_settlement(model, monkeypatch, tier, confidence):
+@pytest.mark.parametrize("truncated", [False, True])
+async def test_responses_aws_default_contract_reaches_native_task_settlement(model, monkeypatch, tier, confidence, truncated):
     from dataclasses import replace
 
     from pricing_policy import build_pricing_decision, load_snapshot, normalize_usage, verify_pricing_decision
@@ -274,6 +275,7 @@ async def test_responses_aws_default_contract_reaches_native_task_settlement(mod
     )
     monkeypatch.setattr("src.proxy.routes.get_mantle_service", lambda: service)
     sent = []
+    provider_responses = []
 
     def provider(incoming):
         sent.append(incoming)
@@ -281,6 +283,17 @@ async def test_responses_aws_default_contract_reaches_native_task_settlement(mod
         assert json.loads(incoming.content)["model"] == "us.openai.gpt-6-sol"
         response = {**result(), "service_tier": tier}
         response["usage"]["input_tokens_details"]["cache_write_tokens"] = 0
+        if truncated:
+            response.update(
+                status="incomplete",
+                incomplete_details={"reason": "max_output_tokens"},
+                output=[
+                    {"type": "reasoning", "encrypted_content": "private-discarded-reasoning"},
+                    {"type": "function_call", "name": "write_file", "arguments": '{"content":"partial'},
+                ],
+            )
+            response["usage"]["output_tokens"] = request()["max_output_tokens"]
+        provider_responses.append(response)
         return httpx.Response(200, json=response, headers={"x-amzn-requestid": "aws-response-fixture"})
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(provider))
@@ -308,9 +321,17 @@ async def test_responses_aws_default_contract_reaches_native_task_settlement(mod
     stored = model.service._read(model.identity.task_id, model.turn_id)
     assert stored["pricing_decision"]["confidence"] == confidence
     assert stored["pricing_decision"]["routing"]["served_service_tier_raw"] == tier
+    if truncated:
+        assert first["stop_reason"] == "max_output_tokens"
+        assert first["responses_response"]["status"] == "incomplete"
+        assert first["responses_response"]["output"] == []
+        assert stored["discarded_response_sha256"] == payload_digest(provider_responses[0])
+        assert "private-discarded" not in json.dumps(stored)
+        assert "write_file" not in json.dumps(first)
     if confidence == "verified":
         assert first["reservation_status"] == "settled" and stored["usage_logged"] is True
-        assert verify_pricing_decision(stored["pricing_decision"], request_id=model.turn_id, org_id=model.identity.tenant) == Decimal("0.000146")
+        actual_cost = verify_pricing_decision(stored["pricing_decision"], request_id=model.turn_id, org_id=model.identity.tenant)
+        assert actual_cost > Decimal("0.000146") if truncated else actual_cost == Decimal("0.000146")
         model.service.usage_writer.assert_awaited_once()
         model.service.event_writer.assert_awaited_once()
         model.service.budget.verify_settlement.assert_awaited_once()

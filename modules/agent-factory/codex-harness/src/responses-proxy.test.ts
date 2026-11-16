@@ -9,6 +9,40 @@ const policy: TextResponsesPolicy = { model: "fixture-model", effort: "medium", 
 const request = () => ({ model: policy.model, input: [{ role: "user", content: [{ type: "input_text", text: "fixture" }] }], stream: true, store: false, reasoning: { effort: "medium" } });
 const result = (): TextResponsesResult => ({ id: "response_fixture", status: "completed", output: [{ id: "message_fixture", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "fixture", annotations: [] }] }], usage: { input_tokens: 20, output_tokens: 10 } });
 
+const incomplete = () => ({ id: "response_limit", status: "incomplete" as const, output: [],
+  incomplete_details: { reason: "max_output_tokens" as const }, usage: { input_tokens: 20, output_tokens: 100 } });
+
+test("known token limit emits only an empty incomplete event, never partial output", () => {
+  const events = textResponseEvents(incomplete(), policy);
+  assert.match(events, /response.incomplete/);
+  assert.doesNotMatch(events, /response.completed|response.output_item|function_call/);
+  for (const override of [
+    { output: result().output }, { output: [functionCall()] },
+    { incomplete_details: { reason: "content_filter" } },
+    { usage: { input_tokens: 20, output_tokens: 99 } },
+    { error: { code: "provider_failure" } },
+  ]) assert.throws(() => textResponseEvents({ ...incomplete(), ...override }, policy));
+  assert.throws(() => textResponseEvents(incomplete(), { ...policy, maxOutputTokens: undefined }));
+});
+
+test("confirmed token-limit signal is consumed once and adds no tool history", async () => {
+  let accepted = 0;
+  const p = toolPolicy();
+  p.tools!.acceptResponse = () => { accepted++; return true; };
+  let calls = 0;
+  const proxy = await startTextResponsesProxy(async () => ({ operationStatus: "confirmed",
+    response: ++calls === 1 ? incomplete() : result() }), p);
+  try {
+    assert.equal((await post(proxy, toolRequest())).status, 200);
+    assert.equal(proxy.takeTokenLimit(), true);
+    assert.equal(proxy.takeTokenLimit(), false);
+    assert.equal(accepted, 0);
+    assert.equal((await post(proxy, toolRequest())).status, 200);
+    assert.equal(proxy.takeTokenLimit(), false);
+    assert.equal(accepted, 1);
+  } finally { await proxy.close(); }
+});
+
 test("text contract strips ambient SDK metadata and projects no native tools", () => {
   const normalized = normalizeTextRequest({ ...request(), tools: [{ type: "function", name: "view_image" }, { type: "function", name: "request_user_input" }], prompt_cache_key: "untrusted", client_metadata: { secret: "discard" }, max_output_tokens: 9999 }, policy);
   assert.equal(normalized.max_output_tokens, 100);

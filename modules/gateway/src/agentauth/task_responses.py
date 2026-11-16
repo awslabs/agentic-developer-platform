@@ -72,11 +72,16 @@ async def invoke_task_responses(db, *, identity, binding, target, request, opera
         raise TaskStoreError("task Responses usage unavailable or exceeded bound")
     if "total_tokens" in usage and (type(usage["total_tokens"]) is not int or usage["total_tokens"] != trusted.input_tokens + trusted.output_tokens):
         raise TaskStoreError("task Responses total usage inconsistent")
-    from src.agentauth.task_responses_contract import normalize_provider_result
+    from src.agentauth.task_responses_contract import normalize_provider_result, token_limit_result
+    from src.tasks.records import payload_digest
 
     # Keep only the output contract. Provider metadata is consumed for pricing;
     # it must not become a new instruction, credential or tool in the SDK child.
-    result = profile.result.model_validate(normalize_provider_result(document)).model_dump(exclude_none=True)
+    try:
+        incomplete = token_limit_result(document, requested_max=request["max_output_tokens"])
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise TaskStoreError("task Responses token-limit outcome is unconfirmed") from exc
+    result = incomplete or profile.result.model_validate(normalize_provider_result(document)).model_dump(exclude_none=True)
     if profile.tools:
         names = {tool["name"] for tool in request["tools"][0]["tools"]}
         prior_ids = (
@@ -97,9 +102,10 @@ async def invoke_task_responses(db, *, identity, binding, target, request, opera
     )
     return {
         "content": [],
-        "stop_reason": "completed",
+        "stop_reason": "max_output_tokens" if incomplete else "completed",
         "responses_response": result,
         "usage": result["usage"],
         "price": decision,
         "provider_request_id": provider_id,
+        **({"discarded_response_sha256": payload_digest(document)} if incomplete else {}),
     }

@@ -412,10 +412,18 @@ class TaskHost:
             raise TaskHostError(
                 "confirmed model receipt has no stored result", code="protocol_violation"
             )
-        if status == "confirmed" and "responses_request" in prepared and (
-                not isinstance(response.get("responses_response"), dict)
-                or response["responses_response"].get("status") != "completed"):
-            raise TaskHostError("confirmed Responses receipt has no complete result", code="protocol_violation")
+        if status == "confirmed" and "responses_request" in prepared:
+            result = response.get("responses_response")
+            token_limit = (
+                isinstance(result, dict) and result.get("status") == "incomplete"
+                and result.get("incomplete_details") == {"reason": "max_output_tokens"}
+                and result.get("output") == [] and response.get("stop_reason") == "max_output_tokens"
+                and isinstance(result.get("usage"), dict)
+                and type(result["usage"].get("output_tokens")) is int
+                and (result.get("usage") or {}).get("output_tokens") == prepared["responses_request"]["max_output_tokens"]
+            )
+            if not isinstance(result, dict) or (result.get("status") != "completed" and not token_limit):
+                raise TaskHostError("confirmed Responses receipt has no complete result", code="protocol_violation")
         if status != "confirmed" and (
             response.get("content") is not None or response.get("stop_reason") is not None or response.get("responses_response") is not None
         ):
@@ -828,6 +836,10 @@ class TaskHost:
             remote_tools = bootstrap["persona"] == "agent-task-cyber"
             sdk = bootstrap["persona"] in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}
             responses = bootstrap["model_binding"]["transport"] == "openai_responses"
+            checkpoint = bootstrap["input"].get("inputs", {}).get("repository_checkpoint")
+            if checkpoint is not None and (not responses or not {"repository.write", "repository.commit"}.issubset(
+                    tool["permission"] for tool in bootstrap["harness"].get("tools", []))):
+                raise TaskProtocolError("Repository checkpoint requires an enrolled repository writer")
             self.work_root.mkdir(parents=True, exist_ok=True)
             workspace = Path(
                 tempfile.mkdtemp(prefix=f"task-{assignment.invocation_id[:8]}-", dir=self.work_root)
@@ -857,6 +869,14 @@ class TaskHost:
                     preparation_control("repository-source")
                     repository = provision_workspace(self.client, attempt=attempt, root=workspace / "repository")
                     preparation_control("repository-source")
+                    if checkpoint is not None:
+                        from lib.task_checkpoint import restore_checkpoint
+                        restored = restore_checkpoint(self.client, attempt=attempt, workspace=repository,
+                                                      pointer=checkpoint, artifacts=artifacts, tools=admitted)
+                        preparation_control("repository-checkpoint")
+                        self._report(assignment, attempt, {"type": "progress", "report_id": _request_id(),
+                            "message": "Restored retained repair checkpoint " + restored["tree"] + "; continuing existing work.",
+                            "stage": "evidence_inventory"})
                     self.client.bind_workspace(attempt=attempt, workspace=repository, tools=admitted)
                     self.client.provider_progress = None
                     capabilities = []

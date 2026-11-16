@@ -73,7 +73,7 @@ def _basis(task, grant, operation):
     if operation.get("model_id") != grant["model_binding"].get("model_id") or not operation.get("provider_request_id"):
         raise ValueError("Historical provider/model evidence is incomplete")
     created, claimed, completed = (_time(v) for v in (task["created_at"], operation["claimed_at"], operation["completed_at"]))
-    if not created <= claimed <= completed or len({v.date() for v in (created, claimed, completed)}) != 1:
+    if not created <= claimed <= completed or claimed.date() != completed.date():
         raise ValueError("Original accounting day is ambiguous")
     return {
         **{name: task[name] for name in names},
@@ -146,7 +146,7 @@ class HistoricalTaskUsageWriter:
                 or project["owner_user_id"] != owner
                 or project["flow_id"] != work_scope.get("flow_id")
                 or project["parent_run_id"] is not None
-                or not _time(basis["claimed_at"]) <= _time(project["created_at"]) <= _time(basis["completed_at"]) + timedelta(seconds=1)
+                or not _time(basis["created_at"]) <= _time(project["created_at"]) <= _time(basis["completed_at"]) + timedelta(seconds=1)
             ):
                 raise ValueError("Original immutable ProjectRun attribution differs")
         elif project is not None:
@@ -236,7 +236,11 @@ class HistoricalTaskUsageWriter:
             "project_attribution": attribution,
             "reservation_scope_keys": scope_keys,
             "historical_attribution": {"source": proof["source"], "content_sha256": proof["content_sha256"]},
-            "timestamp_basis": "original-model-claimed-at-same-UTC-day-as-admission-and-completion",
+            "timestamp_basis": (
+                "original-model-claimed-at-same-UTC-day-as-admission-and-completion"
+                if _time(basis["created_at"]).date() == timestamp.date()
+                else "original-model-claimed-at-same-UTC-day-as-completion"
+            ),
             "latency_basis": "completed-at-minus-claimed-at-second-resolution",
         }
         event = {
@@ -390,6 +394,13 @@ class HistoricalTaskUsageWriter:
             except ClientError as exc:
                 if exc.response.get("Error", {}).get("Code") in {"NoSuchKey", "404"}:
                     return None
+                if exc.response.get("Error", {}).get("Code") in {"AccessDenied", "403"}:
+                    # S3 hides missing keys from GetObject callers without
+                    # bucket-list rights. An exact-prefix list can have its own
+                    # narrow grant; never interpret the original 403 as absence.
+                    listing = self.chat._get_s3_writer()._get_client().list_objects_v2(Bucket=plan["s3_bucket"], Prefix=plan["s3_key"], MaxKeys=1)
+                    if listing.get("KeyCount") == 0 and not listing.get("Contents") and listing.get("IsTruncated") is False:
+                        return None
                 raise
             body = result["Body"]
             try:

@@ -111,6 +111,15 @@ def test_stale_edit_returns_a_durable_refusal_without_changing_source(tool):
     assert tool.artifacts == [result["result"]]
 
 
+def test_fragment_edit_uses_same_authority_and_durable_receipt(tool):
+    before = tool.workspace.read_file("main.txt")
+    result = tool.invoke("write", {"path": "main.txt", "old_text": "ol", "content": "ne", "expected_sha256": before["sha256"]})
+    assert result["operation_status"] == "confirmed"
+    assert tool.workspace.read_file("main.txt")["content"] == "ned"
+    assert tool.artifacts == [result["result"]]
+    assert tool.client.tool_authorize.call_count == 3
+
+
 def test_revoked_tool_cannot_edit_workspace(tool):
     tool.authority["task"]["tool_grants"] = []
     with pytest.raises(TaskRunClientError):
