@@ -81,6 +81,8 @@ export interface AtlassianConnectionStatus {
     revision: string;
     selected_site_id: string | null;
     sites: string[];
+    site_details?: { id: string; name?: string | null; url?: string | null }[];
+    jira_write_consent?: boolean;
   };
   capabilities?: { jira_writes?: boolean };
   pending_observation?: { attempt_id: string };

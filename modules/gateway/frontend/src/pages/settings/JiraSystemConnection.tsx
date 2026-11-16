@@ -3,8 +3,9 @@ import { listProducts, type ProductSummary } from '@/services/products';
 import { disconnectJiraSystemConnection, verifyJiraSystemConnection, listJiraSystemConnections, saveJiraSystemConnection, type JiraSystemConnection as Connection } from '@/services/jiraContext';
 import { startJiraForgePairing, updateJiraConnectionAccess, type ForgePairing } from '@/services/jiraContext';
 import JiraSetupGuide from './JiraSetupGuide';
+import { Button } from '@/components/ui/Button';
 
-type Props = { productId?: string; onChanged?: () => void; initialSetup?: boolean };
+type Props = { productId?: string; onChanged?: () => void; initialSetup?: boolean; embedded?: boolean };
 
 function verificationMessage(error: unknown, fallback: string): string {
   const detail = error && typeof error === 'object' && 'detail' in error ? error.detail : null;
@@ -17,7 +18,7 @@ function verificationMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-export default function JiraSystemConnection({ productId, onChanged, initialSetup = false }: Props) {
+export default function JiraSystemConnection({ productId, onChanged, initialSetup = false, embedded = false }: Props) {
   const [connections, setConnections] = useState<Connection[]>([]);
   const [products, setProducts] = useState<ProductSummary[]>([]);
   const [selected, setSelected] = useState<Connection | null>(null);
@@ -170,16 +171,16 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
   }
   const visibleConnections = productId ? connections.filter(connection => connection.product_ids.includes(productId)) : connections;
   const reusableConnections = productId && initialSetup ? connections.filter(connection => !connection.product_ids.includes(productId) && connection.status === 'ready' && new Date(connection.expires_at) > new Date()) : [];
-  const Wrapper = productId ? 'section' : 'details';
-  const Heading = productId ? 'h4' : 'summary';
-  return <Wrapper className="mt-4 border-t pt-3">
-    <Heading className="font-medium">{productId ? 'Shared Jira access for this Product' : 'Shared Jira access for Products'}</Heading>
-    {!initialSetup && <p className="mt-2 text-sm">Share Jira access with Product members and their agents through {forgeAvailable ? 'an installed app or a service account' : 'a service account'}.</p>}
+  const Wrapper = productId || embedded ? 'section' : 'details';
+  const Heading = productId || embedded ? 'h4' : 'summary';
+  return <Wrapper className={embedded ? 'space-y-4' : 'mt-4 border-t pt-3'}>
+    <Heading className={embedded ? 'sr-only' : 'font-medium'}>{productId ? 'Shared Jira access for this Product' : 'Shared Jira access for Products'}</Heading>
+    {!initialSetup && !embedded && <p className="mt-2 text-sm">Share Jira access with Product members and their agents through {forgeAvailable ? 'an installed app or a service account' : 'a service account'}.</p>}
     {message && <p aria-live="polite" className="mt-2 text-sm">{message}</p>}
     {!ready && !message && <p role="status">Checking shared Jira setup…</p>}
     {!ready && message && <button type="button" disabled={busy} className="underline" onClick={() => { setBusy(true); void reload().then(() => setMessage('')).catch(() => setMessage('Shared Jira setup is unavailable. Check your access and try again.')).finally(() => setBusy(false)); }}>Retry setup</button>}
-    {visibleConnections.map(connection => <div className="mt-3 rounded border p-3" key={connection.id}>
-      <p>{connection.label} · {new Date(connection.expires_at) <= new Date() && connection.status === 'ready' ? 'expired' : connection.status === 'verification_failed' ? 'Needs verification' : connection.status}</p>
+    {visibleConnections.map(connection => <div className="mt-3 space-y-2 rounded-lg border border-gray-200 p-4 dark:border-gray-700" key={connection.id}>
+      <div className="flex flex-wrap items-center justify-between gap-2"><h5 className="font-medium text-gray-900 dark:text-white">{connection.label}</h5><span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-700 dark:bg-gray-800 dark:text-gray-300">{new Date(connection.expires_at) <= new Date() && connection.status === 'ready' ? 'Expired' : connection.status === 'ready' ? 'Ready' : connection.status === 'verification_failed' ? 'Needs verification' : connection.status === 'revoked' ? 'Disconnected' : 'Setup incomplete'}</span></div>
       <p className="text-sm">{connection.connection_method === 'forge_app' ? 'ADP app · Automatic token refresh' : `Service account · Expires ${new Date(connection.expires_at).toLocaleDateString()}`} · {connection.product_ids.length} Products</p>
       {connection.status === 'verification_failed' && <p className="text-sm">The token is saved securely. Product members and agents can use this connection after verification succeeds.</p>}
       {connection.status === 'unverified' && connection.connection_method !== 'forge_app' && <p className="text-sm">Setup is incomplete. Complete setup to save a token and verify it.</p>}
@@ -202,7 +203,7 @@ export default function JiraSystemConnection({ productId, onChanged, initialSetu
       <p className="text-sm">Enter this code in the app’s Configure page. It expires at {new Date(pairing.expires_at).toLocaleTimeString()}. Waiting for Jira verification…</p>
       <button type="button" disabled={busy} className="underline" onClick={() => void disconnect(pairing.connection)}>Cancel setup</button>
     </div>}
-    {ready && !editing && !pairing && <button type="button" disabled={busy} className="mt-3 rounded border px-3 py-1" onClick={() => edit(null)}>Set up shared Jira</button>}
+    {ready && !editing && !pairing && <Button type="button" disabled={busy} className="mt-3" onClick={() => edit(null)}>Set up shared Jira</Button>}
     {editing && <form ref={formRef} onSubmit={save} onChange={() => { setupEdited.current = true; }} className="mt-3 space-y-3">
       {!selected && <fieldset className="space-y-2"><legend>Connection method</legend>
         <label className="block"><input type="radio" name="jira-method" checked={method === 'forge_app'} disabled={!ready || !forgeAvailable || busy} onChange={() => { setMethod('forge_app'); setKey(''); }} /> Install ADP app</label>

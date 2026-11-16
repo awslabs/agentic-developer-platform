@@ -215,9 +215,11 @@ class ObserveRequest(WireModel):
 
 class ObservedSite(WireModel):
     site_id: Reference
-    # A reference is sufficient for core binding. The adapter never returns a
-    # provider-controlled URL that another component could mistake for authority.
     scopes: tuple[Reference, ...] = Field(max_length=256)
+    # Presentation only. Site IDs and observed scopes remain the sole authority;
+    # display URLs must never be used as an API target or credential audience.
+    display_name: str | None = Field(default=None, max_length=200)
+    display_url: str | None = Field(default=None, max_length=2048)
 
 
 class PolicyObserveRequest(WireModel):

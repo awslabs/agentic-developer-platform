@@ -480,7 +480,14 @@ async def _finish_observation(attempt, caller, db, setup, plan):
         credential_digest=credential_digest(credential),
         provider_account_id=observation.provider_user_id,
         observed_scopes=list(observation.granted_scopes),
-        observed_resources=[{"site_id": site.site_id, "scopes": list(site.scopes)} for site in observation.sites],
+        observed_resources=[
+            {
+                "site_id": site.site_id,
+                "scopes": list(site.scopes),
+                **{field: getattr(site, field) for field in ("display_name", "display_url") if getattr(site, field, None)},
+            }
+            for site in observation.sites
+        ],
         selected_site_id=observation.sites[0].site_id if len(observation.sites) == 1 else None,
         verified_at=datetime.now(UTC),
     )
@@ -666,6 +673,16 @@ async def atlassian_mcp_status(
                 "revision": binding.revision,
                 "selected_site_id": binding.selected_site_id,
                 "sites": [site["site_id"] for site in binding.observed_resources or []],
+                "site_details": [
+                    {"id": site["site_id"], "name": site.get("display_name"), "url": site.get("display_url")}
+                    for site in binding.observed_resources or []
+                ],
+                # This describes consent, not effective tool policy or runtime health.
+                "jira_write_consent": "write:jira:agent-interface" in (binding.observed_scopes or [])
+                and any(
+                    site.get("site_id") == binding.selected_site_id and "write:jira:agent-interface" in site.get("scopes", [])
+                    for site in binding.observed_resources or []
+                ),
             }
         if status.get("status") == "ready" and write_consent_available(credential, binding):
             status["capabilities"] = {"jira_writes": True}

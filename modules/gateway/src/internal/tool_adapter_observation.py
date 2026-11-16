@@ -25,6 +25,8 @@ class ObservedSite(BaseModel):
 
     site_id: str = Field(min_length=1, max_length=512)
     scopes: tuple[str, ...]
+    display_name: str | None = Field(default=None, max_length=200)
+    display_url: str | None = Field(default=None, max_length=2048)
 
 
 class ConnectionObservation(BaseModel):

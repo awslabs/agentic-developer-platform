@@ -68,7 +68,14 @@ async def test_atlassian_mcp_reconnect_fences_lost_completion_and_preserves_newe
             config_revision="a" * 64,
             purpose="connection_observe",
             provider_user_id="subject-alice",
-            sites=(SimpleNamespace(site_id="site-1", scopes=("read:jira:agent-interface",)),),
+            sites=(
+                SimpleNamespace(
+                    site_id="site-1",
+                    scopes=("read:jira:agent-interface",),
+                    display_name="Engineering",
+                    display_url="https://engineering.atlassian.net",
+                ),
+            ),
             granted_scopes=atlassian_mcp_routes.SCOPES,
         )
 
@@ -84,6 +91,10 @@ async def test_atlassian_mcp_reconnect_fences_lost_completion_and_preserves_newe
     assert identity.complete_resource_token_auth.call_count == 2
     binding = await session.get(OAuthConnectionBinding, current.json()["id"])
     assert binding.provider_account_id == "subject-alice" and binding.revision == current.json()["revision"]
+    status = client.get("/auth/connections/atlassian-mcp/status").json()
+    assert status["connection"]["sites"] == ["site-1"]
+    assert status["connection"]["site_details"] == [{"id": "site-1", "name": "Engineering", "url": "https://engineering.atlassian.net"}]
+    assert status["connection"]["jira_write_consent"] is False
     assert client.post("/auth/connections/atlassian-mcp/complete", json=first_callback).status_code == 403
     assert identity.complete_resource_token_auth.call_count == 2
 
@@ -220,6 +231,7 @@ async def test_jira_write_escalation_requires_fresh_owner_consent_and_observed_s
     status = client.get("/auth/connections/atlassian-mcp/status").json()
     assert status["status"] == "ready"
     assert status["capabilities"]["jira_writes"] is True
+    assert status["connection"]["jira_write_consent"] is True
     from src.internal.tools_dynamic_catalogue import atlassian_tool_names
 
     assert ("create_jira_issue" in atlassian_tool_names()) is execution_enabled
