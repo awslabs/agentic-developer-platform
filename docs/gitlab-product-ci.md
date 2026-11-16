@@ -110,6 +110,10 @@ export TF_HTTP_LOCK_ADDRESS="$TF_HTTP_ADDRESS/lock"
 export TF_HTTP_UNLOCK_ADDRESS="$TF_HTTP_ADDRESS/lock"
 export TF_HTTP_LOCK_METHOD=POST TF_HTTP_UNLOCK_METHOD=DELETE
 export TF_HTTP_USERNAME=gitlab-ci-token TF_HTTP_PASSWORD="$CI_JOB_TOKEN"
+if [ -n "${CI_SERVER_TLS_CA_FILE:-}" ]; then
+  TF_HTTP_CLIENT_CA_CERTIFICATE_PEM=$(cat "$CI_SERVER_TLS_CA_FILE")
+  export TF_HTTP_CLIENT_CA_CERTIFICATE_PEM
+fi
 /opt/adp-ci/adp-ci aws -- terraform init -input=false
 /opt/adp-ci/adp-ci aws -- terraform plan -input=false
 ```
@@ -117,7 +121,8 @@ export TF_HTTP_USERNAME=gitlab-ci-token TF_HTTP_PASSWORD="$CI_JOB_TOKEN"
 Choose a distinct state name for each stack or environment in a repository.
 GitLab's job-token permissions still apply; state writes require the appropriate
 repository access. Keep state credentials and job ID tokens out of logs and
-artifacts.
+artifacts. The CA file supplied by the runner lets Terraform verify the private
+GitLab endpoint; keep TLS verification enabled.
 
 ## Shared runner defaults
 
