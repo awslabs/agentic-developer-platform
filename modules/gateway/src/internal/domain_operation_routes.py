@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from asyncio import sleep
 from datetime import UTC, datetime
 from time import monotonic
@@ -38,6 +39,8 @@ from src.internal.domain_operation_runtime import (
 from src.internal.domain_operation_store import aws_client, binding_for, domain_connect, harness, operation_connect, secret
 from src.shared.database import get_db
 
+logger = logging.getLogger(__name__)
+
 
 class DomainOperationRoute(APIRoute):
     def get_route_handler(self):
@@ -55,7 +58,26 @@ class DomainOperationRoute(APIRoute):
                 return await handler(request)
             except (HTTPException, RequestValidationError):
                 raise
-            except (BootstrapRefusedError, ExecutionStateError, CredentialError, TaskDeliveryError, WorkloadRefusedError, ExitRecoveryRefusedError):
+            except (
+                BootstrapRefusedError,
+                ExecutionStateError,
+                CredentialError,
+                TaskDeliveryError,
+                WorkloadRefusedError,
+                ExitRecoveryRefusedError,
+            ) as exc:
+                # TEMPORARY diagnostic (2026-11-16): the uniform 403 below hides
+                # which of these six exception types actually fired, which blocked
+                # root-causing a fresh, uncontested operation's acquire->bootstrap
+                # 403 (require_assignment's own diagnostic never logged for this
+                # path, so the cause is one of the other five). Remove once
+                # root-caused.
+                logger.warning(
+                    "domain operation authority refused: path=%s exception_type=%s detail=%s",
+                    request.url.path,
+                    type(exc).__name__,
+                    str(exc),
+                )
                 raise HTTPException(403, "domain operation authority refused") from None
             except Exception:
                 raise HTTPException(503, "domain operation dependency unavailable") from None
@@ -373,6 +395,16 @@ async def bootstrap(body: BootstrapRequest, request: Request):
     )
     resolved, original, _ = await validate_paid_execution(record, grant, store=runtime.store)
     if resolved != binding or await run_in_threadpool(runtime.workloads.verify, token) != pod:
+        # TEMPORARY diagnostic (2026-11-16): paired with the guarded() exception
+        # log above -- this explicit HTTPException bypasses that wrapper entirely,
+        # so without this it would look identical to any of the six caught
+        # exception types. Remove once root-caused.
+        resolved_mismatch = resolved != binding
+        logger.warning(
+            "domain bootstrap binding refused: resolved_mismatch=%s pod_reverify_mismatch=%s",
+            resolved_mismatch,
+            not resolved_mismatch,
+        )
         raise HTTPException(403, "domain bootstrap binding refused")
     # A deterministic paid worker has no model/GitHub/agent-control grant. It uses
     # this explicit authority kind and these bounded domain endpoints only.
