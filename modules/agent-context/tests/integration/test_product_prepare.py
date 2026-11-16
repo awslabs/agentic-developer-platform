@@ -143,6 +143,15 @@ def prepared_route(monkeypatch):
     gateway_db = GatewayDB()
 
     class ContextDB:
+        selected_indexed_source = None
+
+        async def scalar(self, query, params):
+            assert params["tenant"] == "tenant-one"
+            assert params["product"] == product_id
+            assert params["sources"]
+            assert "FOR SHARE OF asset" in str(query)
+            return self.selected_indexed_source
+
         def __init__(self):
             self.evidence_reads = 0
             self.asset_ids = ["repo-one"]
@@ -749,6 +758,21 @@ async def test_unresolved_or_default_selection_keeps_search_gate(prepared_route,
         result = await client.post(
             f"/agent-context/products/{fixture.product_id}/prepare",
             json={"task_id": "task-one", "source_filters": selection},
+        )
+    assert result.status_code == 503
+    search.assert_awaited_once()
+    assert fixture.gateway_db.operation is None
+
+
+@pytest.mark.asyncio
+async def test_direct_source_id_shared_with_indexed_source_keeps_search(prepared_route, monkeypatch):
+    fixture = prepared_route
+    fixture.context_db.selected_indexed_source = 1
+    _, _, search = selected_readers(monkeypatch, services=[direct_service()])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fixture.app), base_url="http://test") as client:
+        result = await client.post(
+            f"/agent-context/products/{fixture.product_id}/prepare",
+            json={"task_id": "task-one", "source_filters": ["selected-service"]},
         )
     assert result.status_code == 503
     search.assert_awaited_once()

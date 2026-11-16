@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
@@ -69,6 +69,27 @@ def _direct_selection_resolved(source_filters, claims):
     return bool(source_filters) and set(kinds) == set(source_filters) and all(len(values) == 1 for values in kinds.values())
 
 
+async def _selection_needs_discovery(context_db, actor, product_id, source_filters):
+    # A guide and its repository can share an asset/binding ID. Retain discovery
+    # if that selection also names repository or other indexed source evidence.
+    return (
+        await context_db.scalar(
+            text("""SELECT 1 FROM knowledge_assets asset
+            WHERE asset.tenant_id=:tenant AND asset.product_id=:product
+                AND (asset.id::text=ANY(CAST(:sources AS text[]))
+                    OR asset.product_source->>'binding_id'=ANY(CAST(:sources AS text[])))
+                AND (asset.asset_type='repo' OR EXISTS (
+                    SELECT 1 FROM understanding_publications p
+                    WHERE p.asset_id=asset.id AND p.tenant_id=asset.tenant_id
+                        AND p.product_id=asset.product_id AND p.state='current'
+                        AND p.producer!='documentation'))
+            LIMIT 1 FOR SHARE OF asset"""),
+            {"tenant": actor.org_id, "product": product_id, "sources": source_filters},
+        )
+        is not None
+    )
+
+
 @router.post("/prepare")
 async def prepare_product(
     product_id: str,
@@ -109,7 +130,9 @@ async def prepare_product(
         claims, _ = await product_explain._collect_claims(
             filters, context_db, gateway_db, actor, product_id, SimpleNamespace(items=[]), lock=True, optional_missing=missing
         )
-    if not _direct_selection_resolved(body.source_filters, claims):
+    if not _direct_selection_resolved(body.source_filters, claims) or await _selection_needs_discovery(
+        context_db, actor, product_id, body.source_filters
+    ):
         result = await search_knowledge(
             KnowledgeSearchRequest(query=instructions[:4096], scope="product", product_id=product_id, limit=20),
             context_db,
