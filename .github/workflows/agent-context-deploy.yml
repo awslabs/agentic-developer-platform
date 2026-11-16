@@ -147,12 +147,120 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 modules/agent-context/scripts/select-auto-deployment.py
 
+  verify-ingestion-gateway:
+    name: Verify ingestion prerequisite through Gateway authority
+    needs: select-deployment
+    if: needs.select-deployment.outputs.full_deployment == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: arc-runner-deploy
+    environment: adp-gateway-deploy-${{ inputs.environment || 'dev' }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      source: ${{ steps.readiness.outputs.source }}
+      observed_at: ${{ steps.readiness.outputs.observed_at }}
+      run: ${{ steps.readiness.outputs.run }}
+    steps:
+      - name: Guard engine delivery inputs
+        env:
+          ADP_MANUAL_SOURCE: ${{ inputs.manual_source_revision || '' }}
+          ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
+          ADP_SOURCE: ${{ inputs.adp_source_revision || '' }}
+          ADP_DEFINITION: ${{ inputs.adp_definition_revision || '' }}
+          ACTUAL_DEFINITION: ${{ github.workflow_sha }}
+          ADP_DEEPWIKI_ONLY: ${{ inputs.deepwiki_only || false }}
+          ADP_INGESTION_ONLY: ${{ inputs.ingestion_only || false }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ADP_MANUAL_SOURCE:-}" ]; then
+            [[ "$ADP_MANUAL_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+            test -z "$ADP_CORRELATION$ADP_SOURCE$ADP_DEFINITION"
+            test "${ADP_DEEPWIKI_ONLY:-false}" = false
+            test "${ADP_INGESTION_ONLY:-false}" = false
+          fi
+          if [ -n "$ADP_CORRELATION$ADP_SOURCE$ADP_DEFINITION" ]; then
+            # Same correlation vocabulary as modules/tools/platform/scripts/guard_dispatch.sh:
+            # the engine's operations dispatch correlates runs by run id ("orch:<uuid>"),
+            # legacy callers by a 64-hex digest.
+            [[ "$ADP_CORRELATION" =~ ^([0-9a-f]{64}|orch:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$ ]]
+            [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+            # The pinned definition need not be the exact dispatch revision: the
+            # "Verify source belongs to reviewed main history" step below proves it is
+            # an ancestor of the dispatched revision AND that this workflow file is
+            # byte-identical at both, which is the reviewed-definition guarantee the
+            # pin exists for (same rule as the tools workflows, #7740). Exact
+            # equality refused every engine dispatch made after any unrelated commit
+            # landed on main.
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          fetch-depth: 0
+
+      - name: Verify source belongs to reviewed main history
+        env:
+          ADP_SOURCE: ${{ inputs.manual_source_revision || inputs.adp_source_revision || github.sha }}
+          ADP_DEFINITION: ${{ github.workflow_sha }}
+          ADP_EXPECTED_DEFINITION: ${{ inputs.adp_definition_revision || '' }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$ADP_SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$ADP_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$ADP_SOURCE"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$ADP_DEFINITION"
+          git merge-base --is-ancestor "$ADP_SOURCE" "origin/$DEFAULT_BRANCH"
+          git merge-base --is-ancestor "$ADP_DEFINITION" "$GITHUB_SHA"
+          git show "$ADP_DEFINITION:.github/workflows/agent-context-deploy.yml" | cmp - .github/workflows/agent-context-deploy.yml
+          if [ -n "${ADP_EXPECTED_DEFINITION:-}" ]; then
+            [[ "$ADP_EXPECTED_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
+            git fetch --no-tags origin "$ADP_EXPECTED_DEFINITION"
+            git merge-base --is-ancestor "$ADP_EXPECTED_DEFINITION" "$ADP_DEFINITION"
+            git show "$ADP_EXPECTED_DEFINITION:.github/workflows/agent-context-deploy.yml" | cmp - .github/workflows/agent-context-deploy.yml
+          fi
+
+      - name: Establish trusted Gateway deployment identity
+        uses: ./.github/actions/trusted-deployment
+        with:
+          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+
+      - name: Load deployment config
+        uses: ./.github/actions/load-deploy-config
+        with:
+          account_id: ${{ inputs.customer_account_id }}
+          environment: ${{ inputs.environment }}
+          customer_account_id: ${{ inputs.customer_account_id }}
+          customer_aws_label: ${{ inputs.customer_aws_label }}
+          customer_user_id: ${{ inputs.customer_user_id }}
+
+      - name: Verify ingestion control without changing Gateway
+        id: readiness
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
+          aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
+          source modules/agent-context/scripts/_common.sh
+          verify_ingestion_control_ready
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "observed_at=$(date +%s)" >> "$GITHUB_OUTPUT"
+          echo "run=${GITHUB_RUN_ID}/${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
+
   deploy:
     name: Deploy Services
-    needs: select-deployment
+    needs: [select-deployment, verify-ingestion-gateway]
     runs-on: arc-runner-deploy
     environment: adp-context-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 30
+    env:
+      ADP_INGESTION_PREFLIGHT_SOURCE: ${{ needs.verify-ingestion-gateway.outputs.source }}
+      ADP_INGESTION_PREFLIGHT_AT: ${{ needs.verify-ingestion-gateway.outputs.observed_at }}
+      ADP_INGESTION_PREFLIGHT_RUN: ${{ needs.verify-ingestion-gateway.outputs.run }}
     # Selection enforces the Context hold; reviewed manual/scoped releases remain available.
     if: needs.select-deployment.outputs.full_deployment == 'true' && github.ref == 'refs/heads/main' && (inputs.manual_source_revision != '' || (inputs.deepwiki_only != true && inputs.ingestion_only != true)) && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
 
@@ -258,6 +366,9 @@ jobs:
             echo "::error::Wrong AWS account! Expected ${{ env.ACCOUNT_ID }}, got $ACCOUNT"
             exit 1
           fi
+
+      - name: Verify fresh Gateway ingestion prerequisite before activation
+        run: python3 modules/agent-context/scripts/verify-ingestion-preflight.py
 
       - name: Verify exact grouped release before migrations or writers
         if: github.event_name == 'workflow_dispatch' && inputs.release_receipt_sha256 != ''
@@ -700,7 +811,9 @@ jobs:
           # Deploy CronJob
           export NAMESPACE SERVICE_ACCOUNT INGESTION_REFRESH_SCHEDULE SQS_QUEUE_URL DYNAMO_TABLE
           resolve_ingestion_authority_config
-          verify_ingestion_control_ready
+          # The existing Gateway identity owns the cross-namespace readiness probe.
+          # This job can only consume its fresh result from this exact workflow attempt.
+          python3 scripts/verify-ingestion-preflight.py
           template_file manifests/ingestion-serviceaccounts.yaml | kubectl apply -f -
           template_file manifests/ingestion-networkpolicy.yaml | kubectl apply -f -
           template_file manifests/repo-refresh-cronjob.yaml | kubectl apply -f -

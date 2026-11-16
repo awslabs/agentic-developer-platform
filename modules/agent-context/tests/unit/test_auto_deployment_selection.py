@@ -56,7 +56,7 @@ def test_uncertain_inventory_cannot_deploy(mutation):
 def test_full_rollout_requires_selection_but_scoped_promotion_remains_independent():
     workflow = yaml.safe_load((ROOT / ".github/workflows/agent-context-deploy.yml").read_text())
     jobs = workflow["jobs"]
-    assert jobs["deploy"]["needs"] == "select-deployment"
+    assert jobs["deploy"]["needs"] == ["select-deployment", "verify-ingestion-gateway"]
     assert "needs.select-deployment.outputs.full_deployment == 'true'" in jobs["deploy"]["if"]
     assert jobs["select-deployment"]["permissions"] == {"contents": "read", "actions": "read"}
     assert "environment" not in jobs["select-deployment"]
