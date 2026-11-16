@@ -189,7 +189,11 @@ which requires a new inspection and receipt after that work becomes due.
 
 Both commands check the matching manifest/archive, installed factory and database
 readiness, stable function revisions, and disabled consumers before and after
-invocation. They never receive/delete queue messages, resume consumers, install
+invocation. Both functions must retain their canonical 25-second Terraform
+timeouts; the command allows 55 seconds for the Lambda response. This is the
+installed per-transition cap, not a guarantee that every upstream call completes
+within it. Increasing Lambda alone can outlive the ordinary SQL work lease and
+is not a timeout recovery procedure. They never receive/delete queue messages, resume consumers, install
 policies or create work directly. They invoke Lambda once with SDK retries
 disabled and retain a private request receipt before invocation. After a timeout,
 lost response or process interruption, preserve that receipt and inspect the

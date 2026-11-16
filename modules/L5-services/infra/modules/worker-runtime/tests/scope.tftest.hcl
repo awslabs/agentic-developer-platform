@@ -214,6 +214,23 @@ run "sibling_worker_resource_bounds_unchanged" {
   }
 }
 
+run "well_architected_single_transition_budgets" {
+  command = plan
+  variables { service_id = "well_architected" }
+  assert {
+    condition = (
+      aws_lambda_function.worker.timeout == 25 &&
+      aws_lambda_function.repair.timeout == 25 &&
+      aws_lambda_function.worker.timeout < 60 &&
+      aws_sqs_queue.work.visibility_timeout_seconds == 180 &&
+      aws_sqs_queue.work.visibility_timeout_seconds >= 6 * aws_lambda_function.worker.timeout &&
+      aws_lambda_event_source_mapping.work.batch_size == 1 &&
+      aws_lambda_event_source_mapping.work.enabled == false
+    )
+    error_message = "WA dispatch runs one transition under the ordinary work lease; its helper must match the installed 25-second functions and paused consumers."
+  }
+}
+
 run "transform_candidate_fits_lambda_and_queue_budgets" {
   command = plan
   variables { service_id = "transform" }

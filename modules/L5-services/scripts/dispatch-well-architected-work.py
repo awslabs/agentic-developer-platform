@@ -21,6 +21,10 @@ SPEC = importlib.util.spec_from_file_location(
 LIFECYCLE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(LIFECYCLE)
 MAX_INPUT_BYTES = 65536
+# Match the selected service's Terraform configuration. This command executes
+# one transition; Transform's longer candidate invocation is a different contract.
+FUNCTION_TIMEOUT_SECONDS = 25
+RESPONSE_TIMEOUT_SECONDS = FUNCTION_TIMEOUT_SECONDS + 30
 
 
 def private_input(path):
@@ -59,8 +63,8 @@ def stopped(observed, digest):
            or observed[name].get("State") != "Active"
            or not observed[name].get("RevisionId") for name in ("worker", "repair")):
         raise ValueError("Both workers must match the healthy immutable reviewed archive")
-    if observed["worker"].get("Timeout", 0) < 300:
-        raise ValueError("Dispatch requires the installed five-minute worker budget")
+    if any(observed[name].get("Timeout") != FUNCTION_TIMEOUT_SECONDS for name in ("worker", "repair")):
+        raise ValueError("Dispatch requires the canonical 25-second Well-Architected function budgets")
 
 
 def unchanged(before, after):
@@ -75,7 +79,7 @@ def invoke_once(worker, request, response):
     try:
         return LIFECYCLE.aws(
             "lambda", "invoke", "--function-name", worker, "--invocation-type", "RequestResponse",
-            "--cli-read-timeout", "330", "--cli-connect-timeout", "10",
+            "--cli-read-timeout", str(RESPONSE_TIMEOUT_SECONDS), "--cli-connect-timeout", "10",
             "--cli-binary-format", "raw-in-base64-out", "--payload", json.dumps(request), str(response),
         )
     finally:

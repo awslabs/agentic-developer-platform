@@ -44,7 +44,7 @@ class DispatchAWS(FakeAWS):
                 self.selected_calls.append(payload)
                 assert os.environ["AWS_MAX_ATTEMPTS"] == "1"
                 assert args[args.index("--invocation-type") + 1] == "RequestResponse"
-                assert args[args.index("--cli-read-timeout") + 1] == "330"
+                assert args[args.index("--cli-read-timeout") + 1] == "55"
                 assert self.mapping == "Disabled" and self.rule == "DISABLED"
                 response_path = Path(args[-1])
                 retained = json.loads(response_path.with_name(response_path.name.removesuffix(".lambda-response.json")).read_text())
@@ -75,7 +75,12 @@ class DispatchAWS(FakeAWS):
                 return {"StatusCode": 200, **({"FunctionError": "Unhandled"} if self.fault == "function" else {})}
         result = super().__call__(*args)
         if args[:2] == ("lambda", "get-function-configuration"):
-            result["Timeout"] = 25 if self.fault == "timeout" else 300
+            result["Timeout"] = 25
+            function = args[args.index("--function-name") + 1]
+            if function.endswith("-worker") and self.fault in {"timeout", "worker_oversized"}:
+                result["Timeout"] = 24 if self.fault == "timeout" else 300
+            if function.endswith("-repair") and self.fault in {"repair_timeout", "repair_oversized"}:
+                result["Timeout"] = 24 if self.fault == "repair_timeout" else 300
             if self.selected_calls and self.fault == "revision":
                 result["RevisionId"] = "changed-after-invocation"
         return result
@@ -103,7 +108,8 @@ def infrastructure_unchanged(fake):
                                    ("s3api", "put-object")} for call in fake.calls)
 
 
-@pytest.mark.parametrize("fault", [None, "mapping", "repair", "archive", "manifest", "timeout", "role", "database",
+@pytest.mark.parametrize("fault", [None, "mapping", "repair", "archive", "manifest", "timeout", "worker_oversized",
+                                   "repair_timeout", "repair_oversized", "role", "database",
                                    "uncertain", "response", "function", "final_mapping", "revision", "noop"])
 def test_readbacks_failure_and_noop_are_explicit_without_infrastructure_changes(monkeypatch, tmp_path, fault):
     fake = DispatchAWS(fault)
