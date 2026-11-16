@@ -26,6 +26,24 @@ Criterion = Annotated[str, Field(min_length=1, max_length=1000)]
 Status = Literal["pending", "in_progress", "validating", "done", "blocked"]
 
 
+def report_data(payload):
+    """Bind a rejected command without repairing or dropping malformed values.
+
+    Mirror only BoardUpdate's optional defaults. This also works before schema
+    validation, so a malformed command can receive an exact no-effect receipt.
+    """
+    data = copy.deepcopy(payload)
+    if isinstance(data, dict) and isinstance(data.get("updates"), list):
+        for change in data["updates"]:
+            if isinstance(change, dict):
+                refs = change.setdefault("evidence_refs", [])
+                if isinstance(refs, list):
+                    for ref in refs:
+                        if isinstance(ref, dict):
+                            ref.setdefault("pointer", "")
+    return data
+
+
 class Closed(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 

@@ -57,6 +57,7 @@ def fixture():
         canonical_principal="owner",
         invocation_id="10000000-0000-4000-8000-000000000003",
         generation=1,
+        runtime_attempt_id="10000000-0000-4000-8000-000000000005",
     )
     data = json.dumps({"findings": [{"description": "x" * 100000}, {"description": "another"}]}).encode()
     record = ArtifactRecord(
@@ -77,7 +78,9 @@ def fixture():
         "task_board": initial(),
     }
     store = SimpleNamespace(
-        repository=SimpleNamespace(read_task=Mock(return_value=task)), load_artifact=Mock(return_value=record), read_artifact=Mock(return_value=data)
+        repository=SimpleNamespace(read_task=Mock(return_value=task), _get=Mock(return_value=None)),
+        load_artifact=Mock(return_value=record),
+        read_artifact=Mock(return_value=data),
     )
     run = {"task_id": identity.task_id, "invocation_id": identity.invocation_id, "generation": 1}
     body = {
@@ -185,17 +188,52 @@ def test_missing_evidence_pointer_refuses_entire_batch_before_store_commit():
         {"item_id": "first", "status": "in_progress", "activity": "First update", "evidence_refs": [reference]},
         {"item_id": "second", "status": "in_progress", "activity": "Invalid evidence", "evidence_refs": [{**reference, "pointer": "/missing"}]},
     ]
-    with pytest.raises(TaskApiError):
-        execute(
-            store,
-            identity,
-            {
-                "schema_version": "1.0",
-                "operation": "board_update",
-                "run": body["run"],
-                "report_id": "unused",
-                "expected_revision": 1,
-                "updates": changes,
-            },
-        )
+    rejected = execute(
+        store,
+        identity,
+        {
+            "schema_version": "1.0",
+            "operation": "board_update",
+            "run": body["run"],
+            "report_id": "10000000-0000-4000-8000-000000000008",
+            "expected_revision": 1,
+            "updates": changes,
+        },
+    )
+    assert rejected["status"] == "rejected" and rejected["operation_started"] is False
     store.repository.append_report.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["prior_report", "read_failure", "corrupt_board", "post_commit_failure", "corrupt_artifact"])
+def test_preflight_refusal_never_hides_native_uncertainty(failure):
+    store, identity, body = fixture()
+    ref = {"artifact_id": ARTIFACT, "content_sha256": "a" * 60}
+    request = {
+        "schema_version": "1.0",
+        "operation": "board_update",
+        "run": body["run"],
+        "report_id": "10000000-0000-4000-8000-000000000008",
+        "expected_revision": 1,
+        "updates": [{"item_id": "first", "status": "in_progress", "activity": "Starting", "evidence_refs": [ref]}],
+    }
+    store.repository.append_report = Mock()
+    if failure == "prior_report":
+        store.repository._get.return_value = {"sequence": 2}
+    elif failure == "read_failure":
+        store.repository._get.side_effect = TaskStoreError("read unavailable")
+    elif failure == "corrupt_board":
+        store.repository.read_task.return_value["task_board"]["revision"] = "bad"
+    else:
+        ref["content_sha256"] = body["content_sha256"]
+        if failure == "post_commit_failure":
+            store.repository.append_report.return_value = {"sequence": 2}
+            store.repository.read_events = Mock(side_effect=ValueError("stored event cannot be decoded"))
+        else:
+            ref["pointer"] = "/findings"
+            store.read_artifact.return_value = b"corrupt"
+    with pytest.raises((TaskApiError, TaskStoreError)):
+        execute(store, identity, request)
+    if failure == "post_commit_failure":
+        store.repository.append_report.assert_called_once()
+    else:
+        store.repository.append_report.assert_not_called()

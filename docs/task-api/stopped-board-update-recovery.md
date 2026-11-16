@@ -5,10 +5,13 @@ requested batch could not commit. The historical worker failed closed after a
 Gateway refusal, and its original tool receipt and Task failure remain intact.
 An unknown result alone never permits recovery.
 
-`modules/gateway/scripts/reconcile-task-board-update.py` handles one reviewed
-historical contract: an unchanged board at the requested revision and a batch
-containing a forbidden `blocked` to `validating` transition. The pinned historical
-implementation validates the entire batch before writing anything. A committed
+`modules/gateway/scripts/reconcile-task-board-update.py` handles two reviewed
+historical contracts: a forbidden `blocked` to `validating` transition, or a
+malformed evidence SHA-256 string rejected by the request schema. Each requires
+an unchanged board at the requested revision and its own pinned historical
+implementation and observed HTTP status. The schema proof recognizes only the
+historical 64-character lowercase hexadecimal digest rule; unrelated schema
+errors cannot use it. Both implementations validate before writing anything. A committed
 batch atomically advances the monotonic board revision and writes both its event
 and report. A terminal Task version prevents any earlier in-flight transaction
 from committing afterward.
@@ -54,3 +57,17 @@ Only ordinary linked-successor eligibility consumes this audit. It still checks
 current ownership, accounting, budget, deployment and admission requirements.
 This procedure neither resumes the failed Task nor submits a successor. A new
 Task and its independent checks must establish remediation success separately.
+
+Current workers receive a request-bound, correctable rejection for malformed
+board commands and invalid evidence hashes or pointers detected before a write.
+The agent can read the board and artifact inventory and submit a corrected new
+tool call. Existing reports, corrupt stored data, transport failures, and errors
+after a possible commit still retain an uncertain outcome.
+
+A stopped Task that committed after restoring a retained checkpoint may fail
+before exporting a fresh validation manifest. Recovery can preserve that commit
+only from the owned admitted input manifest, a confirmed clean restored-tree
+receipt, bounded confirmed file writes, and a confirmed clean commit. The derived
+manifest records this provenance separately from the ancestor artifact; the host
+checks its Git tree during restoration. Historical validation does not validate
+the derived commit, which still requires fresh checks before publication.

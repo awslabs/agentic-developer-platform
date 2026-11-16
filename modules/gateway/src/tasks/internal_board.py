@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 
+from pydantic import ValidationError
+
 from src.tasks import errors
-from src.tasks.board import BoardUpdate, artifact_window, board_page, selected_bytes
+from src.tasks.board import BoardSnapshot, BoardUpdate, artifact_window, board_page, report_data, selected_bytes
 from src.tasks.read_store import TaskStoreError
+from src.tasks.records import payload_digest, report_sort_key, task_report_partition
 
 OPERATIONS = {
     "list": "task_artifacts.list",
@@ -58,6 +61,52 @@ def content_bytes(store, record):
     return content
 
 
+def reject_preflight(store, attempt, body):
+    """Only call before append_report: malformed input never began a write.
+
+    An existing report, corrupt native board, or failed read cannot establish a
+    no-effect outcome. Do not translate these into a correctable tool refusal.
+    """
+    from src.tasks.store import BoardUpdateRejectedError
+
+    key = report_sort_key(generation=attempt.generation, report_id=body["report_id"])
+    if store.repository._get(task_report_partition(attempt.task_id), key) is not None:
+        raise errors.state_conflict("Task board report ID already records an update.")
+    snapshot = store.repository.read_task(attempt.task_id)
+    board = BoardSnapshot.model_validate(snapshot["task_board"])
+    if board.model_dump() != snapshot["task_board"]:
+        raise TaskStoreError("Native board snapshot is unavailable")
+    binding = {
+        **body["run"],
+        "runtime_attempt_id": attempt.runtime_attempt_id,
+        "event_type": "board.item.updated",
+        "producer_timestamp": None,
+        "data": report_data({key: body[key] for key in ("expected_revision", "updates")}),
+    }
+    raise BoardUpdateRejectedError(request_digest=payload_digest(binding), board_revision=board.revision)
+
+
+def preflight(store, attempt, task, body):
+    try:
+        command = BoardUpdate.model_validate({key: body[key] for key in ("expected_revision", "updates")})
+    except ValidationError:
+        reject_preflight(store, attempt, body)
+    for change in command.updates:
+        for ref in change.evidence_refs:
+            record = attached_record(store, attempt, task, ref.artifact_id)
+            if record.content_sha256 != ref.content_sha256:
+                reject_preflight(store, attempt, body)
+            if ref.pointer:
+                # Read/integrity failures are not model mistakes. Only pointer
+                # selection of already verified bytes is a preflight refusal.
+                content = content_bytes(store, record)
+                try:
+                    selected_bytes(content, record.content_type, ref.pointer)
+                except (ValueError, TypeError, KeyError, IndexError):
+                    reject_preflight(store, attempt, body)
+    return command
+
+
 def execute(store, attempt, body):
     """Called after live tool authorization; storage commits fence it again."""
     from src.tasks.store import BoardUpdateRejectedError, IdempotencyConflictError
@@ -94,14 +143,7 @@ def execute(store, attempt, body):
             raise ValueError("Task has no admitted board")
         if operation == "board_read":
             return {**base, "task_board": board_page(task["task_board"], offset=body["offset"], limit=body["limit"])}
-        command = BoardUpdate.model_validate({key: body[key] for key in ("expected_revision", "updates")})
-        for change in command.updates:
-            for ref in change.evidence_refs:
-                record = attached_record(store, attempt, task, ref.artifact_id)
-                if record.content_sha256 != ref.content_sha256:
-                    raise ValueError("evidence digest mismatch")
-                if ref.pointer:
-                    selected_bytes(content_bytes(store, record), record.content_type, ref.pointer)
+        command = preflight(store, attempt, task, body)
         receipt = store.repository.append_report(
             task_id=attempt.task_id,
             invocation_id=attempt.invocation_id,
@@ -121,8 +163,8 @@ def execute(store, attempt, body):
             "event_cursor": receipt["event_id"],
         }
     except BoardUpdateRejectedError as exc:
-        # Only append_report's pre-transaction validation can produce this
-        # receipt. Generic 4xx/storage failures say nothing about a prior effect.
+        # Only explicit preflight and append_report's pre-transaction validation
+        # produce this receipt. Generic failures say nothing about a prior effect.
         return {
             **base,
             "status": "rejected",
@@ -131,7 +173,8 @@ def execute(store, attempt, body):
             "report_id": body["report_id"],
             "request_digest": exc.request_digest,
             "board_revision": exc.board_revision,
-            "message": "No board update was committed. Read task_board.read for the current revision and item states, "
+            "message": "No board update was committed. Check the update schema and copy exact evidence hashes from task_artifacts.list "
+            "(SHA-256 requires 64 lowercase hexadecimal characters). Read task_board.read for the current revision and item states, "
             "then submit a corrected update in a new tool call. Blocked items must move to in_progress before validating. "
             "Follow the board transition and dependency rules; done requires attached result evidence. "
             "Do not claim completion or invent evidence.",
