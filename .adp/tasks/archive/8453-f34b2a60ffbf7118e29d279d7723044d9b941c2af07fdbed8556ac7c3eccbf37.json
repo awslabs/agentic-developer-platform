@@ -1,0 +1,760 @@
+{
+  "version": 2,
+  "issue": 8453,
+  "updated_at": "2026-11-01T18:50:15.451Z",
+  "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/jira-shared-release-guide",
+  "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
+  "plan": [
+    {
+      "id": "compatible",
+      "title": "Deliver and verify one compatible release across all served components",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2",
+        "AC-01-t3",
+        "AC-01-t4"
+      ],
+      "completed": 5,
+      "total": 6
+    },
+    {
+      "id": "recovery",
+      "title": "Recover or reverse interrupted releases without losing existing authority",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3"
+      ],
+      "completed": 3,
+      "total": 4
+    },
+    {
+      "id": "guidance",
+      "title": "Give users and operators accurate, safe release instructions",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-03-t2"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "isolation",
+      "title": "Hand off four connectors together while leaving core and unrelated tools available",
+      "status": "blocked",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4"
+      ],
+      "completed": 3,
+      "total": 6
+    },
+    {
+      "id": "scenarios",
+      "title": "Make release, recovery and rollback independently testable in the shared campaign",
+      "status": "blocked",
+      "taskIds": [
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-04-c1",
+        "SCN-04-t1",
+        "SCN-04-t2"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "guide",
+      "title": "Explain how to release and verify both shared Jira identities",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "verify",
+      "title": "Validate and publish the documentation without changing the deployment",
+      "status": "done",
+      "taskIds": [
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Pin compatible component artifacts, schema and configuration in the reviewed release manifest",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior merged release-pin work retained; deployed compatibility unverified.",
+      "planStep": {
+        "id": "compatible",
+        "title": "Deliver and verify one compatible release across all served components"
+      },
+      "commits": [
+        "08ddd16",
+        "0b5f5e9"
+      ],
+      "started_at": "2026-10-25T12:06:37.085Z",
+      "finished_at": "2026-10-25T12:10:34.185Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior merged release-pin work retained; deployed compatibility unverified."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect release selection and verification to the existing protected component workflows",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior protected workflow work retained.",
+      "planStep": {
+        "id": "compatible",
+        "title": "Deliver and verify one compatible release across all served components"
+      },
+      "commits": [
+        "c1480fb"
+      ],
+      "started_at": "2026-10-25T12:10:34.185Z",
+      "finished_at": "2026-10-25T12:21:48.724Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior protected workflow work retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run unit and workflow-fixture checks for pinned component and served-artifact matching",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing workflow fixtures retained; not rerun for this documentation change.",
+      "planStep": {
+        "id": "compatible",
+        "title": "Deliver and verify one compatible release across all served components"
+      },
+      "started_at": "2026-10-25T12:21:48.724Z",
+      "finished_at": "2026-10-25T12:21:48.724Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing workflow fixtures retained; not rerun for this documentation change."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject a green workflow receipt when its independently observed target is stale",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing stale-target fixtures retained; no live observation.",
+      "planStep": {
+        "id": "compatible",
+        "title": "Deliver and verify one compatible release across all served components"
+      },
+      "commits": [
+        "577ce11"
+      ],
+      "started_at": "2026-10-25T12:21:48.724Z",
+      "finished_at": "2026-10-25T12:24:12.382Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing stale-target fixtures retained; no live observation."
+    },
+    {
+      "id": "AC-01-t3",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Observe clean and legacy deployed artifacts and managed provider reads on the pinned target",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: final combined campaign, release owner; independent served-state and provider observations outstanding.",
+      "planStep": {
+        "id": "compatible",
+        "title": "Deliver and verify one compatible release across all served components"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; independent served-state and provider observations outstanding."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Resume partial releases and verify the previous group before reopening traffic",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior reconciliation retained; physical rollback unverified.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover or reverse interrupted releases without losing existing authority"
+      },
+      "commits": [
+        "e14f6ca",
+        "0d1d56d",
+        "fb38f89"
+      ],
+      "started_at": "2026-10-25T12:24:12.382Z",
+      "finished_at": "2026-10-25T12:34:58.939Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior reconciliation retained; physical rollback unverified."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run isolated release-recovery fixture tests for idempotent resume and exact rollback",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing local recovery fixtures retained; not a deployed rollback.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover or reverse interrupted releases without losing existing authority"
+      },
+      "started_at": "2026-10-25T12:34:58.939Z",
+      "finished_at": "2026-10-25T12:34:58.939Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing local recovery fixtures retained; not a deployed rollback."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Inject partial apply and controller loss; reject duplicate registrations and uncertain write replay",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing fault fixtures retained; no live provider replay.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover or reverse interrupted releases without losing existing authority"
+      },
+      "commits": [
+        "0c56208"
+      ],
+      "started_at": "2026-10-25T12:34:58.939Z",
+      "finished_at": "2026-10-25T12:37:56.028Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing fault fixtures retained; no live provider replay."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Read back prior routes, credentials and pending-work ledger after deployed recovery",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: final combined campaign, release owner; protected execution and disposable fixtures required.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover or reverse interrupted releases without losing existing authority"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; protected execution and disposable fixtures required."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Document supported user setup, exact administrator triggers and operator rollback",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior versioned guidance retained.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Give users and operators accurate, safe release instructions"
+      },
+      "commits": [
+        "ad30ee1"
+      ],
+      "started_at": "2026-10-25T12:37:56.028Z",
+      "finished_at": "2026-10-25T12:41:04.281Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior versioned guidance retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Check documented workflow triggers against source and run the public-documentation checker",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior passing checks retained.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Give users and operators accurate, safe release instructions"
+      },
+      "started_at": "2026-10-25T12:41:04.281Z",
+      "finished_at": "2026-10-25T12:41:04.281Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing checks retained."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Keep adapter images, dependencies and release selection isolated from core",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior source-scoped qualification retained; deployed measurements pending.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Hand off four connectors together while leaving core and unrelated tools available"
+      },
+      "commits": [
+        "a845bc2"
+      ],
+      "started_at": "2026-10-25T12:43:29.966Z",
+      "finished_at": "2026-10-25T12:46:53.504Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior source-scoped qualification retained; deployed measurements pending."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Wire four-route readiness and group fencing into existing handoff and rollback paths",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Protected routing and gateway bindings exist; #8449 integrated execution and grant parity remain unconfirmed.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Hand off four connectors together while leaving core and unrelated tools available"
+      },
+      "commits": [
+        "779996b"
+      ],
+      "started_at": "2026-10-27T11:58:46.974Z",
+      "finished_at": null,
+      "run_id": "orch:b6fb489d-1bf2-5c58-98cd-471f1c641b37",
+      "attempt": 2,
+      "checkpoint_note": "Protected routing and gateway bindings exist; #8449 integrated execution and grant parity remain unconfirmed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run local workflow, image and route-fixture tests for isolated adapter release and four-route handoff",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Complete integrated handoff, redeploy and rollback qualification awaits connector parity; earlier adapter suite results do not close it.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Hand off four connectors together while leaving core and unrelated tools available"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Complete integrated handoff, redeploy and rollback qualification awaits connector parity; earlier adapter suite results do not close it."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Observe deployed image, SBOM, resource bounds, IAM/network, four routes and group rollback",
+      "status": "blocked",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "deployed-target: final combined campaign, release owner; measurements and group rollback unverified.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Hand off four connectors together while leaving core and unrelated tools available"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; measurements and group rollback unverified."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Contribute generated legacy/v2 recovery fixtures and cleanup to the shared release scenario",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior synthetic recovery fixtures retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make release, recovery and rollback independently testable in the shared campaign"
+      },
+      "commits": [
+        "48b535a"
+      ],
+      "started_at": "2026-10-25T13:00:07.114Z",
+      "finished_at": "2026-10-25T13:05:12.130Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic recovery fixtures retained."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run controlled interruption, restart and rollback scenario fixtures with independent oracles",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior passing synthetic scenario retained; deployed evidence pending.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make release, recovery and rollback independently testable in the shared campaign"
+      },
+      "started_at": "2026-10-25T13:05:12.130Z",
+      "finished_at": "2026-10-25T13:05:12.130Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic scenario retained; deployed evidence pending."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide source-pinned user, administrator and operator walkthrough checks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior three-role walkthrough retained.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Give users and operators accurate, safe release instructions"
+      },
+      "commits": [
+        "fef522e"
+      ],
+      "started_at": "2026-10-25T12:41:04.281Z",
+      "finished_at": "2026-10-25T12:43:29.966Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior three-role walkthrough retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Independently follow the versioned walkthrough against the final pinned release",
+      "status": "blocked",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: final combined campaign, release owner and independent operator; final pinned release required.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Give users and operators accurate, safe release instructions"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: final combined campaign, release owner and independent operator; final pinned release required."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Contribute four-connector release isolation and controller-loss scenarios to the shared suite",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior synthetic four-route scenarios retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make release, recovery and rollback independently testable in the shared campaign"
+      },
+      "commits": [
+        "19c5fc3"
+      ],
+      "started_at": "2026-10-25T13:05:12.130Z",
+      "finished_at": "2026-10-25T13:10:36.456Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior synthetic four-route scenarios retained."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Run local four-route, stale-generation and exact-effect scenario fixture tests",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior passing synthetic fixtures retained; no live target exercised.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make release, recovery and rollback independently testable in the shared campaign"
+      },
+      "started_at": "2026-10-25T13:10:36.456Z",
+      "finished_at": "2026-10-25T13:10:36.456Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing synthetic fixtures retained; no live target exercised."
+    },
+    {
+      "id": "SCN-04-t2",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Rehearse deployed four-route handoff, interrupted apply and exact group rollback",
+      "status": "blocked",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "deployed-target: final combined campaign, release owner; protected target, pinned manifests and cleanup required.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Make release, recovery and rollback independently testable in the shared campaign"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "deployed-target: final combined campaign, release owner; protected target, pinned manifests and cleanup required."
+    },
+    {
+      "id": "AC-01-t4",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Check adapter receipt pins observed image, configuration and schema and rejects drift",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior receipt validation retained; no live binding checked.",
+      "planStep": {
+        "id": "compatible",
+        "title": "Deliver and verify one compatible release across all served components"
+      },
+      "started_at": "2026-10-25T12:10:34.185Z",
+      "finished_at": "2026-10-25T12:10:34.185Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior receipt validation retained; no live binding checked."
+    },
+    {
+      "id": "SCN-03-t2",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Check the three-role walkthrough and pinned workflow definition in a local fixture",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Prior local fixture retained; not a live walkthrough.",
+      "planStep": {
+        "id": "guidance",
+        "title": "Give users and operators accurate, safe release instructions"
+      },
+      "started_at": "2026-10-25T12:43:29.966Z",
+      "finished_at": "2026-10-25T12:43:29.966Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior local fixture retained; not a live walkthrough."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Verify a source-pinned adapter-only build archive and image-definition isolation locally",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior archive and image-definition evidence retained.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Hand off four connectors together while leaving core and unrelated tools available"
+      },
+      "started_at": "2026-10-25T12:46:53.504Z",
+      "finished_at": "2026-10-25T12:46:53.504Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior archive and image-definition evidence retained."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Reject partial four-route fixtures, fenced prior groups and fabricated production readbacks",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior passing fail-closed fixtures retained; not production binding proof.",
+      "planStep": {
+        "id": "isolation",
+        "title": "Hand off four connectors together while leaving core and unrelated tools available"
+      },
+      "started_at": "2026-10-25T12:56:50.857Z",
+      "finished_at": "2026-10-25T12:56:50.857Z",
+      "run_id": "orch:eb3cf7c8-e7be-5b9e-b979-a701d84c69bb",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing fail-closed fixtures retained; not production binding proof."
+    },
+    {
+      "id": "AC-03-c2",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Correct historical draft status and document both shared Jira release journeys",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "docs/delivery-flow/plans/atlassian-adapters-8445/README.md",
+        "docs/delivery-flow/plans/atlassian-adapters-8445/shared-jira-release.md"
+      ],
+      "note": "Published at bf6e573e8; distinguishes merged source from served and live evidence.",
+      "planStep": {
+        "id": "guide",
+        "title": "Explain how to release and verify both shared Jira identities"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Published at bf6e573e8; distinguishes merged source from served and live evidence."
+    },
+    {
+      "id": "AC-03-c3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Link Forge setup to the compatible release and verification guide",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/tools/atlassian-forge/README.md"
+      ],
+      "note": "Published at bf6e573e8 with release and evidence table.",
+      "planStep": {
+        "id": "guide",
+        "title": "Explain how to release and verify both shared Jira identities"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Published at bf6e573e8 with release and evidence table."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run public-documentation, relative-link and source-fixture checks",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [],
+      "note": "Public-doc checker: 2,031 files, zero findings; links and diff passed; 57 Tools CI contract tests passed locally.",
+      "planStep": {
+        "id": "verify",
+        "title": "Validate and publish the documentation without changing the deployment"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:36:37.706Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "Public-doc checker: 2,031 files, zero findings; links and diff passed; 57 Tools CI contract tests passed locally."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Confirm maintained Tools CI Forge and verify jobs on the ready PR",
+      "status": "done",
+      "covers": [
+        "AC-03-c2",
+        "AC-03-c3"
+      ],
+      "files": [],
+      "note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs completed successfully; PR remains open and ready.",
+      "planStep": {
+        "id": "verify",
+        "title": "Validate and publish the documentation without changing the deployment"
+      },
+      "started_at": "2026-11-01T18:36:37.706Z",
+      "finished_at": "2026-11-01T18:47:43.684Z",
+      "run_id": "orch:980f8e36-1e95-54aa-9ec5-7c616fcb0715",
+      "attempt": 1,
+      "checkpoint_note": "At PR #9444 head bf6e573e8, maintained Node 22 CI forge and verify check-runs completed successfully; PR remains open and ready."
+    }
+  ]
+}
