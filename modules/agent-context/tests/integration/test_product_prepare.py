@@ -5,7 +5,7 @@ import json
 import os
 import sys
 from copy import deepcopy
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -673,3 +673,109 @@ async def test_cli_and_mcp_use_only_bound_task_credentials(monkeypatch):
     assert read
     assert requests[2].get_method() == "GET"
     assert requests[2].full_url.endswith("/products/product-one/prepared/package-one")
+
+
+def direct_service(source_id="selected-service", **changes):
+    return {
+        "source_id": source_id,
+        "kind": "service",
+        "native_revision": "publication-1",
+        "analyzed_revision": "publication-1",
+        "text": "Retained finding with an authenticated citation",
+        "evidence": [{"record_key": "publication-1", "start": 0, "end": 47}],
+        "coverage": {"status": "complete"},
+        **changes,
+    }
+
+
+def selected_readers(monkeypatch, *, guides=None, services=None):
+    guide_reader = AsyncMock(return_value=guides or [])
+    service_reader = AsyncMock(return_value=services or [])
+    monkeypatch.setattr(product_prepare_routes.product_explain, "read_guides", guide_reader)
+    monkeypatch.setattr(product_prepare_routes.product_explain, "_service_claims", service_reader)
+    search = product_prepare_routes.search_knowledge
+    search.side_effect = HTTPException(503, "Content search is unavailable")
+    return guide_reader, service_reader, search
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kinds", [("service",), ("guide",), ("service", "guide")])
+async def test_exact_direct_selection_packages_without_paid_search(prepared_route, monkeypatch, kinds):
+    fixture = prepared_route
+    guides = [{
+        "source_id": "selected-guide", "analyzed_revision": "guide-1",
+        "coverage": {"status": "partial"},
+        "sections": [{"body": "Known guide section", "citations": [{"version_id": "guide-1"}],
+                      "coverage": {"status": "partial"}}],
+    }] if "guide" in kinds else []
+    services = [direct_service()] if "service" in kinds else []
+    guide_reader, service_reader, search = selected_readers(monkeypatch, guides=guides, services=services)
+    started = datetime.now(UTC)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fixture.app), base_url="http://test") as client:
+        result = await client.post(
+            f"/agent-context/products/{fixture.product_id}/prepare",
+            json={"task_id": "task-one", "source_filters": ["selected-" + kind for kind in kinds]},
+        )
+        assert result.status_code == 200, result.text
+        package = result.json()
+        read = await client.get(f"/agent-context/products/{fixture.product_id}/prepared/{package['package_id']}")
+    assert read.status_code == 200, read.text
+    assert {claim["kind"] for claim in package["content"]["evidence"]} == set(kinds)
+    assert package["digest"] == hashlib.sha256(canonical(package["content"])).hexdigest()
+    assert started + timedelta(minutes=15) <= datetime.fromisoformat(package["expires_at"]) <= datetime.now(UTC) + timedelta(minutes=15)
+    if guides:
+        assert package["content"]["coverage"]["status"] == "partial"
+    search.assert_not_awaited()
+    assert all(call.kwargs["lock"] for call in guide_reader.await_args_list)
+    assert all(call.kwargs["lock"] for call in service_reader.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selection,services", [
+    ([], [direct_service()]),
+    (["repo-one"], []),
+    (["missing"], []),
+    (["selected-service", "repo-one"], [direct_service()]),
+    (["selected-service", "missing"], [direct_service()]),
+    (["selected-service"], [direct_service(analyzed_revision="old")]),
+    (["selected-service"], [direct_service(conflicting_revisions=["other"])]),
+    (["selected-service"], [direct_service(service_status="unavailable")]),
+    (["selected-service"], [direct_service(), direct_service(kind="guide")]),
+])
+async def test_unresolved_or_default_selection_keeps_search_gate(prepared_route, monkeypatch, selection, services):
+    fixture = prepared_route
+    _, _, search = selected_readers(monkeypatch, services=services)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fixture.app), base_url="http://test") as client:
+        result = await client.post(
+            f"/agent-context/products/{fixture.product_id}/prepare",
+            json={"task_id": "task-one", "source_filters": selection},
+        )
+    assert result.status_code == 503
+    search.assert_awaited_once()
+    assert fixture.gateway_db.operation is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["revoked", "changed", "configuration", "task-owner"])
+async def test_direct_selection_preserves_final_authority_and_configuration(prepared_route, monkeypatch, change):
+    fixture = prepared_route
+    _, service_reader, search = selected_readers(monkeypatch, services=[direct_service()])
+    if change == "revoked":
+        service_reader.side_effect = [[direct_service()], []]
+    elif change == "changed":
+        service_reader.side_effect = [[direct_service()], [direct_service(text="New publication contents")]]
+    elif change == "configuration":
+        product_prepare_routes.capability_configuration.load.return_value[1].capabilities.search = False
+    else:
+        async def revoke_owner(*args, **kwargs):
+            fixture.task.owner_principal_id = "human:other"
+            return [direct_service()]
+        service_reader.side_effect = revoke_owner
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fixture.app), base_url="http://test") as client:
+        result = await client.post(
+            f"/agent-context/products/{fixture.product_id}/prepare",
+            json={"task_id": "task-one", "source_filters": ["selected-service"]},
+        )
+    assert result.status_code == (503 if change == "configuration" else 404), result.text
+    search.assert_not_awaited()
+    assert fixture.gateway_db.operation is None

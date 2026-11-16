@@ -54,6 +54,21 @@ async def _caller(request, gateway_db, actor):
         raise HTTPException(error.status, "Task context unavailable") from None
 
 
+def _direct_selection_resolved(source_filters, claims):
+    """Only an unambiguous, current direct read can replace source discovery."""
+    kinds = {}
+    for claim in claims:
+        if (
+            claim["kind"] not in {"guide", "service"}
+            or claim["native_revision"] != claim["analyzed_revision"]
+            or claim.get("conflicting_revisions")
+            or claim.get("service_status") == "unavailable"
+        ):
+            return False
+        kinds.setdefault(claim["source_id"], set()).add(claim["kind"])
+    return bool(source_filters) and set(kinds) == set(source_filters) and all(len(values) == 1 for values in kinds.values())
+
+
 @router.post("/prepare")
 async def prepare_product(
     product_id: str,
@@ -85,16 +100,27 @@ async def prepare_product(
     instructions = task_input.get("instructions")
     if not isinstance(instructions, str) or not instructions.strip():
         raise HTTPException(404, "Task context unavailable")
-    result = await search_knowledge(
-        KnowledgeSearchRequest(query=instructions[:4096], scope="product", product_id=product_id, limit=20),
-        context_db,
-        gateway_db,
-        actor,
-        request,
-    )
     filters = SimpleNamespace(source_filters=body.source_filters)
     missing = ["trace", "impact"]
-    claims, _ = await product_explain._collect_claims(filters, context_db, gateway_db, actor, product_id, result, lock=True, optional_missing=missing)
+    claims = []
+    if body.source_filters:
+        # Guides and retained service publications have protected direct readers;
+        # packaging an exact selection does not require a paid discovery call.
+        claims, _ = await product_explain._collect_claims(
+            filters, context_db, gateway_db, actor, product_id, SimpleNamespace(items=[]), lock=True, optional_missing=missing
+        )
+    if not _direct_selection_resolved(body.source_filters, claims):
+        result = await search_knowledge(
+            KnowledgeSearchRequest(query=instructions[:4096], scope="product", product_id=product_id, limit=20),
+            context_db,
+            gateway_db,
+            actor,
+            request,
+        )
+        missing = ["trace", "impact"]
+        claims, _ = await product_explain._collect_claims(
+            filters, context_db, gateway_db, actor, product_id, result, lock=True, optional_missing=missing
+        )
     claims = [claim for claim in claims if claim["native_revision"] == claim["analyzed_revision"] and not claim.get("conflicting_revisions")]
     product_explain._cite(claims)
     evidence_fields = ("text", "source_id", "kind", "native_revision", "analyzed_revision", "evidence", "coverage", "citation_id", "corrections")
