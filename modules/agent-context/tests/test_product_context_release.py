@@ -8,12 +8,14 @@ import subprocess
 import sys
 from copy import deepcopy
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
 
 import pytest
 import yaml
+from alembic.script import ScriptDirectory
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -86,6 +88,13 @@ def test_context_hold_does_not_disable_gateway_or_frontend_auto_delivery():
     assert "modules/agent-context/alembic/**" in workflow["on"]["push"]["paths"]
 
 
+@lru_cache
+def packaged_schema_heads(module):
+    # Use Alembic's graph independently of the release script's AST reader.
+    # Migration additions must not invalidate unrelated release fixtures.
+    return tuple(sorted(ScriptDirectory(str(ROOT / "modules" / module / "alembic")).get_heads()))
+
+
 def release_fixture():
     source = "a" * 40
     components = {}
@@ -98,8 +107,8 @@ def release_fixture():
             components[name]["image"] = f"registry.example.invalid/{repository}@{digest}"
     receipt = {"schema_version": 1, "baseline_revision": "b" * 40,
                "build_revision": source, "components": components,
-               "schema_heads": {"context": ["020_product_context_config"],
-                                "gateway": ["197_l5_security_repair_attempts"]}}
+               "schema_heads": {"context": list(packaged_schema_heads("agent-context")),
+                                "gateway": list(packaged_schema_heads("gateway"))}}
     paths = ["modules/agent-context/door/reader.py", "modules/agent-context/pipeline/scan.py"]
     builds = {image: {"source_revision": source, "digest": components[component]["digest"]}
               for image, component in release.CONTEXT_BUILDS.items()}
@@ -111,11 +120,9 @@ def release_fixture():
 def test_release_receipt_validates_packaged_builds():
     receipt, observations = release_fixture()
     assert release.validate_candidate(receipt, **observations) is receipt
-    from alembic.script import ScriptDirectory
-
-    assert ScriptDirectory(str(ROOT / "modules/agent-context/alembic")).get_heads() == \
+    assert release.migration_heads(ROOT / "modules/agent-context/alembic") == \
         receipt["schema_heads"]["context"]
-    assert ScriptDirectory(str(ROOT / "modules/gateway/alembic")).get_heads() == \
+    assert release.migration_heads(ROOT / "modules/gateway/alembic") == \
         receipt["schema_heads"]["gateway"]
 
 
