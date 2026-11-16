@@ -329,13 +329,15 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
 
     async def verify_current():
         from l5_services.security_recovery import recovery_deadline
+        from l5_services.well_architected_recovery import recovery_deadline as wa_recovery_deadline
 
         # Late reads use the sealed manifest; the broker checks current source
         # rights without rereading source bytes whose capture lease has expired.
-        recovering = recovery_deadline(run, getattr(claim, "kind", None), datetime.now(UTC)) is not None
+        read_window = wa_recovery_deadline if service_id == "well_architected" else recovery_deadline
+        recovering = read_window(run, getattr(claim, "kind", None), datetime.now(UTC)) is not None
         if has_sources and not recovering:
             await verify_source_receipts(run, claim, sources, service_id)
-        if service_id == "security" or not has_sources:
+        if service_id == "security" or not has_sources or recovering:
             await verify_broker()
 
     class NativeClient:

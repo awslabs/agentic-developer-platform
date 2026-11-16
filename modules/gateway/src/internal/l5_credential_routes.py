@@ -26,6 +26,8 @@ from l5_services.models.setup import BindingOperation, SetupIntent, SetupWork
 from l5_services.models.work import Work
 from l5_services.security_recovery import recovery_deadline as security_recovery_deadline
 from l5_services.security_registration import current_model, current_registration, observed_registration
+from l5_services.well_architected_recovery import matches_original_attempt
+from l5_services.well_architected_recovery import recovery_deadline as wa_recovery_deadline
 from l5_services.work_store import TRANSFORM_SUBMIT_OPERATION
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import or_, select, update
@@ -313,7 +315,7 @@ def _threat_model_session_policy(binding: Binding, registration: dict, expires_a
     )
 
 
-def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime) -> str:
+def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime, *, read_only=False) -> str:
     reference = binding.native_resource_ref if isinstance(binding.native_resource_ref, dict) else {}
     identity = binding.provider_identity if isinstance(binding.provider_identity, dict) else {}
     connection = binding.connection_ref if isinstance(binding.connection_ref, dict) else {}
@@ -349,7 +351,7 @@ def _wa_session_policy(binding: Binding, run: Run, expires_at: datetime) -> str:
                     "Action": [
                         "wellarchitected:GetAgentProfile",
                         "wellarchitected:ListAgentContexts",
-                        "wellarchitected:StartAgentRecommendationGeneration",
+                        *([] if read_only else ["wellarchitected:StartAgentRecommendationGeneration"]),
                         "wellarchitected:ListAgentRecommendationGenerations",
                         "wellarchitected:GetAgentRecommendationGeneration",
                         "wellarchitected:ListAgentRecommendations",
@@ -782,7 +784,15 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         raise denied
     run = await db.get(Run, (grant.tenant_id, work.run_id), populate_existing=True)
     recovery_until = (
-        (devops_recovery_deadline if run.service_id == "devops" else security_recovery_deadline)(run, work.kind, now) if run is not None else None
+        (
+            devops_recovery_deadline
+            if run.service_id == "devops"
+            else wa_recovery_deadline
+            if run.service_id == "well_architected"
+            else security_recovery_deadline
+        )(run, work.kind, now)
+        if run is not None
+        else None
     )
     authority = (
         readback_authority(run, work.kind, now) if run is not None and run.service_id == "devops" else run.admission if run is not None else {}
@@ -896,6 +906,21 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if readiness != "ready" or gaps:
             raise denied
     selected = body.connection_ref.model_dump()
+    if run.service_id == "well_architected" and recovery_until is not None:
+        from src.products.source_routes import source_ref_authorized
+
+        # The source capture lease can expire after Start. Recovery uses its sealed
+        # manifest, but every original source must still be authorized now.
+        sources = run.input.get("sources")
+        visible = await service_visible_bindings(db, grant)
+        if (
+            not isinstance(sources, list)
+            or not sources
+            or sources != version.settings.get("source_refs")
+            or [snapshot.get("source_ref") for snapshot in run.admission.get("source_snapshots", [])] != sources
+            or any(not any(source_ref_authorized(grant, item, source) for item in visible) for source in sources)
+        ):
+            raise denied
     if run.service_id == "transform":
         from src.auth.l5_transform_branch_scope import occurrence_source
 
@@ -986,7 +1011,14 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             or (
                 run.service_id in {"security", "transform"} and (attempt is None or attempt.status not in {"prepared", "accepted", "outcome_unknown"})
             )
-            or (recovery_until is not None and (attempt is None or attempt.status != "accepted" or attempt.native_job_ref != run.native_job_ref))
+            or (
+                recovery_until is not None
+                and (
+                    not matches_original_attempt(run, attempt)
+                    if run.service_id == "well_architected"
+                    else attempt is None or attempt.status != "accepted" or attempt.native_job_ref != run.native_job_ref
+                )
+            )
             or (run.service_id == "transform" and work.kind not in {"submit", "reconcile", "poll", "collect"})
             or credential is None
             or credential.aws_verified_version_id != selected["record_revision"]
@@ -1100,7 +1132,7 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "code_review"
         else _threat_model_session_policy(binding, registration, expires_at)
         if selected["record_type"] == "credential" and run.service_id == "security" and run.input.get("capability") == "threat_model"
-        else _wa_session_policy(binding, run, expires_at)
+        else _wa_session_policy(binding, run, expires_at, read_only=recovery_until is not None)
         if selected["record_type"] == "credential" and run.service_id == "well_architected"
         else devops_run_policy(binding, run, expires_at, work_kind=work.kind)
         if selected["record_type"] == "credential" and run.service_id == "devops"

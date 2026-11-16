@@ -277,6 +277,9 @@ class RunStore:
                 Work.completed_at.is_(None), Work.blocked_at.is_(None)).limit(1))
             if pending is not None:
                 raise HTTPException(409, detail={"code": "work_pending"})
+            from l5_services.well_architected_recovery import request_recovery
+
+            run.monitoring = request_recovery(run, now or datetime.now(UTC))
         run.revision += 1
         self.session.add(Work(
             tenant_id=self.tenant_id, work_id=str(uuid4()), run_id=run_id,

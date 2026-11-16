@@ -1191,16 +1191,13 @@ class ExecutionService:
         from l5_services.work_store import (checkpoint_generation_detail, checkpoint_generation_page, current_work_fence,
                                              generation_collection, prepare_submit_attempt, record_poll_attempt,
                                              renew_work_lease)
+        from l5_services.well_architected_recovery import recovery_deadline
 
         policy = run.admission["monitoring_policy"]
-        deadline = run.deadline_at.replace(tzinfo=run.deadline_at.tzinfo or UTC)
-        recovery_until = deadline + timedelta(seconds=policy["poll_grace_seconds"])
+        recovery_until = recovery_deadline(run, claim.kind, now)
         manual_read = (claim.kind == "reconcile"
                        and (run.monitoring or {}).get("state") == "recovery_blocked")
-        terminal_readback = (claim.kind == "collect" and run.provider_state == "completed"
-                             and ((run.monitoring or {}).get("latest_observation") or {}).get("native_job_ref")
-                             == claim.native_job_ref)
-        if now >= recovery_until and not (manual_read or terminal_readback):
+        if recovery_until is None:
             return {"state": run.state, "provider_state": run.provider_state,
                     "poll_error": {"code": "recovery_window_exhausted"}}
         if manual_read and run.provider_state == "completed":
