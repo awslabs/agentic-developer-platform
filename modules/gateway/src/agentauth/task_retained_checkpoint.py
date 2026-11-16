@@ -1,10 +1,71 @@
 """Read a stopped Task's last committed tree from its native validation artifact."""
 
+import base64
 import hashlib
 import json
 
+import rfc8785
+
 from src.agentauth.task_recovery_eligibility import _read
 from src.tasks.records import payload_digest
+
+
+def uncommitted_work(manifest, tail):
+    """Retain confirmed edits as review evidence; never alter the committed tree.
+
+    Only files whose complete prior bytes are in the owned validation manifest
+    can be reconciled here. Unknown effects, missing source, stale hashes and
+    ambiguous replacements still require separate recovery.
+    """
+    if not tail:
+        return None
+    if len(tail) > 8:
+        raise ValueError("Uncommitted edit inventory exceeds its bound")
+    files = {
+        item["path"]: base64.b64decode(item["content_base64"], validate=True)
+        for item in manifest["changes"]
+        if item.get("deleted") is False and item.get("mode") == "100644"
+    }
+    edits = []
+    for row in tail:
+        binding = {key: row[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
+        arguments = json.loads(row["arguments_json"])
+        if (
+            row["tool"] != "repository.write"
+            or row.get("operation_status") != "confirmed"
+            or row.get("is_error") is not False
+            or payload_digest(binding) != row["request_digest"]
+            or len(row["arguments_json"].encode()) > 32768
+            or not isinstance(arguments, dict)
+            or set(arguments) not in ({"path", "content", "expected_sha256"}, {"path", "content", "expected_sha256", "old_text"})
+            or rfc8785.dumps(arguments).decode() != row["arguments_json"]
+        ):
+            raise ValueError("Uncommitted edit is not an exact confirmed native write")
+        before = files.get(arguments["path"])
+        content = arguments["content"]
+        if (
+            before is None
+            or len(before) > 32768
+            or not isinstance(content, str)
+            or len(content.encode()) > 32768
+            or hashlib.sha256(before).hexdigest() != arguments["expected_sha256"]
+        ):
+            raise ValueError("Uncommitted edit has no matching retained source bytes")
+        old = arguments.get("old_text")
+        if old is not None:
+            if not isinstance(old, str) or not old or len(old.encode()) > 8192 or before.decode().count(old) != 1:
+                raise ValueError("Uncommitted replacement is ambiguous")
+            content = before.decode().replace(old, content, 1)
+        after = content.encode()
+        result = json.loads(row["content"])["result"]
+        if len(after) > 32768 or result != {"status": "completed", "path": arguments["path"], "sha256": hashlib.sha256(after).hexdigest()}:
+            raise ValueError("Uncommitted edit result differs from the confirmed bytes")
+        files[arguments["path"]] = after
+        edits.append({"call_id": row["call_id"], "operation_sha256": payload_digest(row), "arguments": arguments, "result": result})
+    evidence = {"schema_version": "1.0", "applied_to_checkpoint": False, "requires_review": True, "edits": edits}
+    if len(rfc8785.dumps(evidence)) > 98304:
+        raise ValueError("Uncommitted edit evidence exceeds its bound")
+    return evidence
 
 
 def retained_checkpoint(repository, artifacts, *, task_id, tenant, principal, validation_table, proof):
@@ -22,10 +83,16 @@ def retained_checkpoint(repository, artifacts, *, task_id, tenant, principal, va
     if not mutations:
         return None
     mutations.sort(key=lambda row: (row["completed_at"], row["arrived_at"]))
-    last = mutations[-1]
-    if last.get("tool") != "repository.commit" or last.get("operation_status") != "confirmed":
-        raise ValueError("Uncommitted retained work needs reconciliation")
-    if any(row["completed_at"] > last["claimed_at"] for row in mutations[:-1]):
+    commits = [row for row in mutations if row.get("tool") == "repository.commit"]
+    if not commits:
+        raise ValueError("Retained work has no committed checkpoint")
+    last = commits[-1]
+    position = mutations.index(last)
+    if last.get("operation_status") != "confirmed":
+        raise ValueError("Retained commit is not confirmed")
+    if any(row["completed_at"] > last["claimed_at"] for row in mutations[:position]) or any(
+        previous["completed_at"] > current["claimed_at"] for previous, current in zip(mutations[position:], mutations[position + 1 :])
+    ):
         raise ValueError("Retained mutation ordering is ambiguous")
     committed = json.loads(last["content"])["result"]
     if committed.get("status") != "completed" or committed.get("clean") is not True:
@@ -64,6 +131,7 @@ def retained_checkpoint(repository, artifacts, *, task_id, tenant, principal, va
         or any(manifest.get(key) != binding[key] for key in ("provider", "repository", "repository_id", "source_revision"))
     ):
         raise ValueError("Retained checkpoint repository differs")
+    tail = uncommitted_work(manifest, mutations[position + 1 :])
     # Re-read after object access. This is evidence; new admission still checks
     # current owner, source, tool, budget and execution policy independently.
     final = _read(repository, task_id, tenant, principal, validation_table)
@@ -78,4 +146,5 @@ def retained_checkpoint(repository, artifacts, *, task_id, tenant, principal, va
         "manifest": manifest,
         "board": state["task"].get("task_board"),
         "validation": [{"check": row["request"]["check"], "result": row["result"]} for row in jobs],
+        **({"uncommitted_work": tail} if tail is not None else {}),
     }
