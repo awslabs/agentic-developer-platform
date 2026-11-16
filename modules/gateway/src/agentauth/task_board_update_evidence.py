@@ -13,7 +13,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from src.agentauth.task_board_read_evidence import _envelope, _events, image_sources
-from src.agentauth.task_board_update_recovery import CONTRACT, SOURCE_HASHES, _time
+from src.agentauth.task_board_update_recovery import CONTRACT, SCHEMA_CONTRACT, _time, contract_sources
 from src.tasks.records import payload_digest
 
 
@@ -25,6 +25,8 @@ class HistoricalBoardUpdateEvidence:
         self.images = {"worker": worker_image, "gateway": gateway_image}
 
     def _read(self, basis):
+        contract = basis.get("contract", CONTRACT)
+        sources = contract_sources(contract)
         if self.worker_namespace != basis["workload"]["namespace"]:
             raise ValueError("Historical worker namespace differs from the stopped grant")
         if self.aws.client("sts").get_caller_identity()["Account"] != self.account:
@@ -74,13 +76,13 @@ class HistoricalBoardUpdateEvidence:
         completed = _time(tool["completed_at"]).timestamp() * 1000
         if (
             any(value.get("path") != "/internal/v1/agent/task/artifact" or value.get("method") != "POST" for _, value in (first, last))
-            or last[1].get("status_code") != 409
+            or last[1].get("status_code") != (400 if contract == SCHEMA_CONTRACT else 409)
             or not claimed <= first[0]["timestamp"] <= last[0]["timestamp"] < completed + 1000
         ):
             raise ValueError("Historical Gateway implementation was not observed in the rejected update window")
         ecr = self.aws.client("ecr", region_name=self.region)
         provenance = {
-            kind: image_sources(ecr, image=image, account=self.account, region=self.region, expected=SOURCE_HASHES[kind])
+            kind: image_sources(ecr, image=image, account=self.account, region=self.region, expected=sources[kind])
             for kind, image in self.images.items()
         }
 
@@ -94,8 +96,8 @@ class HistoricalBoardUpdateEvidence:
             return {"count": len(rows), "sha256": payload_digest(rows)}
 
         return {
-            "contract": CONTRACT,
-            "sources": SOURCE_HASHES,
+            "contract": contract,
+            "sources": sources,
             "basis_sha256": payload_digest(basis),
             "mutable_effect": "none",
             "output": "unavailable",

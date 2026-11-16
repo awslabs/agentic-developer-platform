@@ -3,6 +3,7 @@
 # ruff: noqa: E402, F811
 import asyncio
 import base64
+import copy
 import hashlib
 import io
 import json
@@ -150,8 +151,29 @@ async def test_board_tools_read_publish_and_update_through_real_worker_http(stor
         assert rejected["operation_started"] is False and rejected["board_revision"] == 3
         assert store.read_task(admitted["task_id"])["task_board"] == before
         assert "in_progress before validating" in rejected["message"]
+        malformed = {
+            "expected_revision": 3,
+            "updates": [
+                {
+                    "item_id": "first",
+                    "status": "in_progress",
+                    "activity": "Repair malformed evidence",
+                    "evidence_refs": [
+                        {"artifact_id": ARTIFACT, "content_sha256": "a" * 60},
+                    ],
+                }
+            ],
+        }
+        # Exercise the real HTTP/client binding, including invalid shapes that
+        # cannot be passed through BoardUpdate.model_dump(). No state changes.
+        for payload in [malformed, {**malformed, "updates": None}, {**malformed, "updates": [None]}]:
+            refusal = await tool("task_board.update", payload)
+            assert refusal["status"] == "rejected" and refusal["board_revision"] == 3
+            assert store.read_task(admitted["task_id"])["task_board"] == before
+        corrected = copy.deepcopy(malformed)
+        corrected["updates"][0]["evidence_refs"][0]["content_sha256"] = submit["inputs"]["task_board"]["content_sha256"]
         # The model can use new calls to follow the unchanged transition rules.
-        assert (await move("in_progress", 3))["board_revision"] == 4
+        assert (await tool("task_board.update", corrected))["board_revision"] == 4
         assert (await move("validating", 4))["board_revision"] == 5
         original = await asyncio.to_thread(worker.artifact, {"schema_version": "1.0", "operation": "read", "run": binding, "artifact_id": ARTIFACT})
         assert base64.b64decode(original["content_base64"]) == window["content"].encode()
@@ -165,6 +187,6 @@ async def test_board_tools_read_publish_and_update_through_real_worker_http(stor
         (None, 201),
         ("board_update", 200),
         (None, 201),
-        *[(operation, status) for _ in range(4) for operation, status in [("board_update", 200), (None, 201)]],
+        *[(operation, status) for _ in range(7) for operation, status in [("board_update", 200), (None, 201)]],
         ("read", 200),
     ]

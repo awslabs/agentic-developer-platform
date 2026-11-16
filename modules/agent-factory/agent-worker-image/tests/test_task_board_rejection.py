@@ -84,6 +84,21 @@ def test_report_digest_matches_normalized_optional_evidence_defaults(monkeypatch
     assert result["operation_status"] == "confirmed" and result["is_error"] is True
 
 
+def test_malformed_evidence_hash_is_correctable_without_stopping_host(monkeypatch):
+    client = BoardClient(monkeypatch)
+    frame, _ = client.call()
+    frame["request_id"] = str(uuid.uuid4())
+    frame["model_call"] = {"turn_id": str(uuid.uuid4()), "call_id": str(uuid.uuid4())}
+    frame["payload"]["updates"][0]["evidence_refs"] = [{
+        "artifact_id": "art_" + str(uuid.uuid4()), "content_sha256": "a" * 60,
+    }]
+    _, result = client.call(frame)
+    assert result["operation_status"] == "confirmed" and result["is_error"] is True
+    assert client.rows[frame["model_call"]["call_id"]]["content"] is not None
+    client.accept = True
+    assert client.call()[1]["operation_status"] == "confirmed"
+
+
 @pytest.mark.parametrize("failure", [TaskRunClientError("task service refused operation"), TaskRunClientUnavailable("lost response")])
 def test_generic_http_refusal_and_transport_uncertainty_stay_unknown(monkeypatch, failure):
     client = BoardClient(monkeypatch)

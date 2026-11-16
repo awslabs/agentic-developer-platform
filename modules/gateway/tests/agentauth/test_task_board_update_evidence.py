@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.agentauth import task_board_update_evidence as module
-from src.agentauth.task_board_update_recovery import SOURCE_HASHES, _time, validate_proof
+from src.agentauth.task_board_update_recovery import SCHEMA_CONTRACT, SCHEMA_SOURCE_HASHES, SOURCE_HASHES, _time, validate_proof
 
 
 @pytest.fixture
@@ -90,6 +90,19 @@ def test_pinned_sources_and_compact_logs_do_not_attribute_missing_receipt(histor
     assert proof["request_evidence"]["worker"]["count"] == 1 and proof["request_evidence"]["gateway"]["count"] == 2
     assert all(set(call["expected"]) == set(SOURCE_HASHES[kind]) for call, kind in zip(state.calls, ("worker", "gateway"), strict=True))
     assert "event-1" not in json.dumps(proof)  # bounded digests, not unlimited raw logs
+
+
+def test_schema_contract_requires_its_own_400_window_and_image_sources(historical):
+    state = historical
+    state.basis["contract"] = SCHEMA_CONTRACT
+    with pytest.raises(ValueError, match="rejected update window"):
+        state.evidence._read(state.basis)
+    assert not state.calls
+    edit_event(state.gateway[1], value={"status_code": 400})
+    proof = state.evidence._read(state.basis)
+    validate_proof(proof, state.basis)
+    assert proof["sources"] == SCHEMA_SOURCE_HASHES
+    assert all(call["expected"] == SCHEMA_SOURCE_HASHES[kind] for call, kind in zip(state.calls, ("worker", "gateway"), strict=True))
 
 
 @pytest.mark.parametrize(

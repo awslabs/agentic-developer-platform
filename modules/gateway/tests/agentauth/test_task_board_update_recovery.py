@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import UUID
@@ -11,7 +12,16 @@ import pytest
 import rfc8785
 from moto import mock_aws
 
-from src.agentauth.task_board_update_recovery import CONTRACT, SOURCE_HASHES, _read, audit_key, has_update_closure, reconcile_board_update
+from src.agentauth.task_board_update_recovery import (
+    CONTRACT,
+    SCHEMA_CONTRACT,
+    SCHEMA_SOURCE_HASHES,
+    _read,
+    audit_key,
+    contract_sources,
+    has_update_closure,
+    reconcile_board_update,
+)
 from src.agentauth.task_budget import TaskBudget, TaskBudgetError
 from src.agentauth.task_recovery_eligibility import inspect_recovery
 from src.agentauth.task_tool_policy import codex_tool_name
@@ -34,14 +44,16 @@ def uuid(number):
 
 
 def proof(basis):
+    contract = basis["contract"]
+    sources = contract_sources(contract)
     return {
-        "contract": CONTRACT,
-        "sources": SOURCE_HASHES,
+        "contract": contract,
+        "sources": sources,
         "basis_sha256": payload_digest(basis),
         "mutable_effect": "none",
         "output": "unavailable",
         "replay_permitted": False,
-        "image_provenance": {key: {"sources": sources, "manifest_sha256": "sha256:" + "b" * 64} for key, sources in SOURCE_HASHES.items()},
+        "image_provenance": {key: {"sources": value, "manifest_sha256": "sha256:" + "b" * 64} for key, value in sources.items()},
         "request_evidence": {"http_receipt_attributed_to_task": False},
     }
 
@@ -256,6 +268,63 @@ async def test_audit_is_the_only_write_and_never_becomes_tool_output(recovery):
     assert (await eligible(state))["allowed"] is True
     state.budget.verify_settlement.assert_awaited()
     assert await reconcile_board_update(**state.args, apply=True, expected_snapshot=preview["snapshot"]) == result
+
+
+def malformed_request(state):
+    arguments = json.loads(state.tool["arguments_json"])
+    arguments["updates"][0]["evidence_refs"] = [{"artifact_id": "art_" + uuid(4), "content_sha256": "a" * 60}]
+    encoded = rfc8785.dumps(arguments).decode()
+    state.tool["arguments_json"] = encoded
+    state.tool["request_digest"] = payload_digest(
+        {key: state.tool[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
+    )
+    state.model["responses_response"]["output"][0]["arguments"] = encoded
+    for row in (state.tool, state.model):
+        state.client.put_item(TableName="requests", Item=_serialize(row))
+
+
+@pytest.mark.asyncio
+async def test_schema_rejection_has_separate_proof_and_preserves_original_unknown(recovery):
+    state = recovery
+    malformed_request(state)
+    before = stored(state)
+    preview = await reconcile_board_update(**state.args)
+    assert stored(state) == before
+    basis = preview["plan"]["basis"]
+    assert basis["contract"] == SCHEMA_CONTRACT and preview["plan"]["proof"]["sources"] == SCHEMA_SOURCE_HASHES
+    assert basis["schema_errors"] == [{"loc": ["updates", 0, "evidence_refs", 0, "content_sha256"], "type": "string_pattern_mismatch"}]
+    assert basis["board"]["impossible_items"] == []
+    result = await reconcile_board_update(**state.args, apply=True, expected_snapshot=preview["snapshot"])
+    assert result["status"] == "complete" and not result["task_resumed"]
+    assert state.repo._get(state.tool["event_id"], state.tool["arrived_at"]) == state.tool
+    assert (await eligible(state))["allowed"] is True
+
+
+@pytest.mark.asyncio
+async def test_schema_recovery_cannot_reuse_legacy_image_proof(recovery):
+    state = recovery
+    malformed_request(state)
+    state.evidence.read.side_effect = lambda basis: proof({**basis, "contract": CONTRACT})
+    before = stored(state)
+    with pytest.raises(ValueError, match="Independent historical"):
+        await reconcile_board_update(**state.args)
+    assert stored(state) == before
+
+
+@pytest.mark.asyncio
+async def test_unreviewed_schema_failure_does_not_establish_historical_no_effect(recovery):
+    state = recovery
+    malformed_request(state)
+    arguments = json.loads(state.tool["arguments_json"])
+    arguments["updates"][0]["activity"] = None
+    state.tool["arguments_json"] = rfc8785.dumps(arguments).decode()
+    state.model["responses_response"]["output"][0]["arguments"] = state.tool["arguments_json"]
+    for row in (state.tool, state.model):
+        state.client.put_item(TableName="requests", Item=_serialize(row))
+    before = stored(state)
+    with pytest.raises(ValueError, match="Unsupported historical schema"):
+        await reconcile_board_update(**state.args)
+    assert stored(state) == before
 
 
 @pytest.mark.asyncio

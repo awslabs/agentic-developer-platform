@@ -21,9 +21,14 @@ def board_update_rejected(result, *, attempt, operation_id, payload):
     # BoardUpdate.model_dump supplies these optional defaults before deriving
     # the ordinary report digest. Keep the binding identical for either spelling.
     data = copy.deepcopy(payload)
-    for change in data["updates"]:
-        for ref in change.setdefault("evidence_refs", []):
-            ref.setdefault("pointer", "")
+    if isinstance(data, dict) and isinstance(data.get("updates"), list):
+        for change in data["updates"]:
+            if isinstance(change, dict):
+                refs = change.setdefault("evidence_refs", [])
+                if isinstance(refs, list):
+                    for ref in refs:
+                        if isinstance(ref, dict):
+                            ref.setdefault("pointer", "")
     binding = {**attempt["run"], "runtime_attempt_id": attempt["runtime_attempt_id"],
                "event_type": "board.item.updated", "producer_timestamp": None, "data": data}
     expected = {"schema_version": "1.0", "operation": "board_update", "run": attempt["run"],
