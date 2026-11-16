@@ -72,3 +72,21 @@ before activation. Keep the original requirement revision and decision in the
 audit history. All image, migration, permission, budget, isolation, evaluation
 and cleanup gates still apply. Legacy release scripts reject version 2; use the
 reviewed source supporting this contract for subsequent recovery.
+
+
+## Final Gateway replica verification
+
+A Kubernetes rollout can report success before its old pods disappear from the
+Deployment selector. After the existing rollout wait, engine declaration waits
+up to 120 seconds for the complete pod inventory to contain exactly the desired
+replicas with no terminating pods. It rechecks the selected images, readiness,
+Deployment generation and engine values; it does not omit old pods or restart
+workloads again while waiting. Image, readiness and authorization failures still
+fail immediately. Individual read commands have a 60-second execution bound.
+A persistent inventory mismatch remains a failed declaration.
+
+If a final observation fails after writes completed, retain the failed workflow
+and its exact ledger reservation. Read back the complete installed release and
+all registered writers before deciding on recovery. A read-only reconciliation
+is not a successful workflow run or acceptance of the installed journeys; those
+outcomes require their own evidence. Never blindly rerun a grouped activation.

@@ -1372,3 +1372,71 @@ def test_prior_actor_reads_artifact_with_its_own_authenticated_session(tmp_path,
     monkeypatch.setattr("targets.urlopen", artifact_request)
     assert target.prior_artifact("prior-task", "artifact-one") == (200, b"fixture-package", "f" * 64)
     assert target.sessions["owner"]["access_token"] == "unrelated-fixture-token"
+
+
+@pytest.mark.parametrize("old_pod", ["extra", "terminating"])
+def test_gateway_declaration_waits_for_complete_post_rollout_inventory(monkeypatch, old_pod):
+    receipt, _ = release_fixture()
+    resources, _, writes, read, original_run = installed_gateway_fixture(receipt)
+    settled = deepcopy(resources["bedrockgateway-pods"])
+    clock = [0.0]
+    sleeps = []
+
+    def run(command, **kwargs):
+        original_run(command, **kwargs)
+        if command[1:3] == ["rollout", "status"]:
+            if old_pod == "extra":
+                resources["bedrockgateway-pods"]["items"].append(deepcopy(settled["items"][0]))
+            resources["bedrockgateway-pods"]["items"][0]["metadata"]["deletionTimestamp"] = "2026-11-16T08:14:00Z"
+
+    def sleep(seconds):
+        sleeps.append(seconds)
+        clock[0] += seconds
+        resources["bedrockgateway-pods"] = deepcopy(settled)
+
+    monkeypatch.setattr(gateway_engines.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(gateway_engines.time, "sleep", sleep)
+    gateway_engines.declare(receipt, "search-v1,markdown-v1", read, run)
+    assert sleeps == [2]
+    assert [command[1:3] for command in writes] == [
+        ["apply", "-n"], ["rollout", "restart"], ["rollout", "status"]]
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "terminating"])
+def test_gateway_inventory_wait_is_bounded_and_never_ignores_pods(fault):
+    receipt, _ = release_fixture()
+    resources, _, writes, read, _ = installed_gateway_fixture(receipt)
+    pods = resources["bedrockgateway-pods"]["items"]
+    if fault == "missing":
+        pods.pop()
+    elif fault == "extra":
+        pods.append(deepcopy(pods[0]))
+    else:
+        pods[0]["metadata"]["deletionTimestamp"] = "2026-11-16T08:14:00Z"
+    clock = [0.0]
+    def sleep(seconds):
+        clock[0] += seconds
+    with pytest.raises(ValueError, match="did not converge"):
+        gateway_engines.wait_for_deployment_replicas(
+            "bedrockgateway", "adp-gateway", receipt["components"]["gateway"]["image"],
+            read, timeout=4, clock=lambda: clock[0], sleep=sleep)
+    assert clock[0] == 4 and not writes
+
+
+@pytest.mark.parametrize("fault", ["wrong_image", "unready", "denied"])
+def test_gateway_inventory_wait_does_not_retry_other_verification_failures(fault):
+    receipt, _ = release_fixture()
+    resources, _, writes, read, _ = installed_gateway_fixture(receipt)
+    if fault == "wrong_image":
+        resources["bedrockgateway-pods"]["items"][0]["status"]["containerStatuses"][0]["imageID"] = "old"
+    elif fault == "unready":
+        resources["bedrockgateway-pods"]["items"][0]["status"]["containerStatuses"][0]["ready"] = False
+    else:
+        def read(command):
+            raise subprocess.CalledProcessError(1, command)
+    sleeps = []
+    with pytest.raises((ValueError, subprocess.CalledProcessError)):
+        gateway_engines.wait_for_deployment_replicas(
+            "bedrockgateway", "adp-gateway", receipt["components"]["gateway"]["image"], read,
+            sleep=sleeps.append)
+    assert not sleeps and not writes

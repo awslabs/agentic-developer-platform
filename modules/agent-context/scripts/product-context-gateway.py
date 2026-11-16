@@ -8,6 +8,7 @@ import os
 import re
 import runpy
 import subprocess
+import time
 from pathlib import Path
 
 
@@ -23,7 +24,11 @@ asyncio.run(read())"""
 
 
 def command(args):
-    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL)
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL, timeout=60)
+
+
+class ReplicaInventoryPending(ValueError):
+    """The complete selected pod inventory has not converged yet."""
 
 
 def deployment_replicas(name, namespace, image, read, container_name=None, deployment=None):
@@ -40,8 +45,8 @@ def deployment_replicas(name, namespace, image, read, container_name=None, deplo
     selector = spec["selector"]["matchLabels"]
     labels = ",".join(f"{key}={value}" for key, value in sorted(selector.items()))
     pods = json.loads(read(["kubectl", "get", "pods", "-l", labels, "-n", namespace, "-o", "json"]))["items"]
-    if len(pods) != desired:
-        raise ValueError(f"{name} replica count differs")
+    if len(pods) != desired or any(pod["metadata"].get("deletionTimestamp") for pod in pods):
+        raise ReplicaInventoryPending(f"{name} replica inventory has extra, missing or terminating pods")
     for pod in pods:
         if (any(pod["metadata"].get("labels", {}).get(key) != value for key, value in selector.items())
                 or not any(container.get("name") == container_name and container.get("image") == image
@@ -51,6 +56,26 @@ def deployment_replicas(name, namespace, image, read, container_name=None, deplo
                            and container.get("ready") is True for container in pod["status"]["containerStatuses"])):
             raise ValueError(f"{name} replica image is not verified")
     return deployment, pods
+
+
+def wait_for_deployment_replicas(name, namespace, image, read, container_name=None,
+                                 *, timeout=120, clock=None, sleep=None):
+    """After rollout, wait for the entire inventory without omitting old pods.
+
+    Kubernetes rollout status can succeed while old pods still terminate. Only
+    that inventory convergence is retryable here; image/readiness/authority
+    failures retain their immediate refusal. This loop performs reads only.
+    """
+    clock, sleep = clock or time.monotonic, sleep or time.sleep
+    deadline = clock() + timeout
+    while True:
+        try:
+            return deployment_replicas(name, namespace, image, read, container_name)
+        except ReplicaInventoryPending as error:
+            remaining = deadline - clock()
+            if remaining <= 0:
+                raise ValueError(f"{name} replica inventory did not converge within {timeout}s") from error
+            sleep(min(2, remaining))
 
 
 def verify_context(receipt, read=command):
@@ -153,7 +178,7 @@ def declare(receipt, engines, read=command, run=subprocess.run, inventory="[]"):
     if config.get("data") != manifest["data"]:
         raise ValueError("Gateway engine declaration was not retained")
     for name, (original, _, container_name) in installed.items():
-        deployment, pods = deployment_replicas(name, "adp-gateway", receipt["components"]["gateway"]["image"],
+        deployment, pods = wait_for_deployment_replicas(name, "adp-gateway", receipt["components"]["gateway"]["image"],
                                               read, container_name)
         if deployment["metadata"].get("uid") != original["metadata"].get("uid"):
             raise ValueError("Gateway writer identity changed during declaration")
