@@ -518,7 +518,11 @@ async def activate(config, directory, session, plan):
         # A stale or mismatched launch template must fail before product CI.
         observations.update(observe_infrastructure(config, session, lock))
         observations["eks-manager-ready"] = {"group_id": p["group_id"], "ready_replicas": 1, "live_managers": 1}
-        await registrar.enable_project_ci(admin, p["tenant_id"], p["group_id"], p["product_id"], p["product_group_id"], p["project_id"], config["developer_user_id"])
+        try:
+            await registrar.enable_project_ci(admin, p["tenant_id"], p["group_id"], p["product_id"], p["product_group_id"], p["project_id"], config["developer_user_id"])
+        except registrar.RegistrationError as error:
+            # Registrar errors contain safe codes, never provider payloads.
+            raise ValueError(str(error)) from None
         observations["project-ci-enabled"] = {"project_id": p["project_id"], "enabled": True, "shared_runners": False,
             "developer_user_id": config["developer_user_id"], "developer_access": 30}
         assigned = await admin.pages(f"projects/{p['project_id']}/runners")

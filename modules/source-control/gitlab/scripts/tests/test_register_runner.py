@@ -1261,10 +1261,11 @@ def ci_admin(*, builds="disabled", project_changes=None, developer_access=30, re
         if (method, path) == ("GET", "projects/5"):
             return project
         if (method, path) == ("PUT", "projects/5"):
-            assert kwargs["json"] == {"builds_access_level": "enabled", "group_runners_enabled": True}
+            assert kwargs["json"] == {"builds_access_level": "enabled", "group_runners_enabled": True, "shared_runners_enabled": False}
             if readback:
                 project["builds_access_level"] = "enabled"
                 project["group_runners_enabled"] = True
+                project["shared_runners_enabled"] = False
             return project
         raise AssertionError((method, path))
 
@@ -1275,19 +1276,23 @@ def ci_admin(*, builds="disabled", project_changes=None, developer_access=30, re
 
 
 @pytest.mark.parametrize("already_enabled", [False, True])
-def test_operator_enables_project_ci_without_changing_developer_or_runner_access(already_enabled):
-    admin = ci_admin(builds="enabled" if already_enabled else "disabled")
+@pytest.mark.parametrize("shared_runners", [False, True])
+def test_operator_enables_project_ci_without_changing_developer_or_runner_access(already_enabled, shared_runners):
+    admin = ci_admin(builds="enabled" if already_enabled else "disabled", project_changes={"shared_runners_enabled": shared_runners})
     result = asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
     assert result["builds_access_level"] == "enabled"
+    assert result["shared_runners_enabled"] is False
     writes = [call for call in admin.request.call_args_list if call.args[0] == "PUT"]
-    assert len(writes) == (0 if already_enabled else 1)
+    assert len(writes) == (0 if already_enabled and not shared_runners else 1)
     assert all(call.args[1] == "projects/5" for call in writes)
     assert admin.pages.call_args_list[-1].args == ("projects/5/members/all",)
 
 
 @pytest.mark.parametrize("project_changes,developer_id,developer_access", [
     ({"namespace": {"id": 99, "kind": "group"}}, 8, 30),
-    ({"shared_runners_enabled": True}, 8, 30),
+    ({"shared_runners_enabled": None}, 8, 30),
+    ({"shared_runners_enabled": 1}, 8, 30),
+    ({"group_runners_enabled": 0}, 8, 30),
     ({"builds_access_level": "private"}, 8, 30),
     ({}, 8, 40),
     ({}, 7, 30),
@@ -1300,8 +1305,9 @@ def test_operator_refuses_wrong_project_or_developer_before_ci_mutation(project_
     assert all(call.args[0] == "GET" for call in admin.request.call_args_list)
 
 
-def test_ci_enablement_refuses_missing_post_write_readback():
-    admin = ci_admin(readback=False)
+@pytest.mark.parametrize("changes", [{}, {"shared_runners_enabled": True, "builds_access_level": "enabled"}])
+def test_ci_enablement_refuses_missing_post_write_readback(changes):
+    admin = ci_admin(readback=False, project_changes=changes)
     with pytest.raises(register_runner.RegistrationError, match="project_ci_enablement_not_verified"):
         asyncio.run(register_runner.enable_project_ci(admin, TENANT, GROUP_ID, "synthetic-product", 43, 5, 8))
     assert len([call for call in admin.request.call_args_list if call.args[0] == "PUT"]) == 1
