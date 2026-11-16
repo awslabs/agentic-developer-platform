@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 import uuid
 from datetime import UTC, datetime
@@ -19,6 +20,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from src.agentauth.bootstrap import envelope_digest
 from src.agentauth.store import AuthorityStoreError
+
+logger = logging.getLogger(__name__)
 
 TASK_SOURCE_FLAG = "ADP_RUN_TASKS_ENABLED"
 MAX_MESSAGE_BYTES = 200 * 1024  # Below DynamoDB's item limit after metadata.
@@ -294,6 +297,26 @@ class TaskDelivery:
             or row.get("invocation_id") != invocation_id
             or row.get("envelope_digest") != digest
         ):
+            # TEMPORARY diagnostic (2026-11-16): a brand-new, uncontested
+            # operation's bootstrap call is failing here immediately after its
+            # own task/acquire call succeeded. No behavior change -- this
+            # widens the log to say which specific field disagreed, since
+            # "wrong_assignment" alone doesn't distinguish a missing row from
+            # a state/invocation/digest mismatch. Remove once root-caused.
+            logger.warning(
+                "require_assignment mismatch: has_row=%s state=%s "
+                "invocation_match=%s digest_match=%s "
+                "row_invocation_len=%s body_invocation_len=%s "
+                "row_digest=%s body_digest=%s",
+                bool(row),
+                row.get("state") if row else None,
+                (row.get("invocation_id") == invocation_id) if row else None,
+                (row.get("envelope_digest") == digest) if row else None,
+                len(row.get("invocation_id", "")) if row else None,
+                len(invocation_id or ""),
+                row.get("envelope_digest") if row else None,
+                digest,
+            )
             raise TaskDeliveryError("wrong_assignment")
         self._live(row)
 
