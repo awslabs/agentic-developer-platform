@@ -440,6 +440,7 @@ export async function bulkCommit(body: BulkCommitRequest): Promise<BulkCommitRes
 // ---------------------------------------------------------------------------
 
 interface RawAsset {
+  last_indexed_at?: string | null;
   id: string;
   asset_type: string;
   source_ref: string;
@@ -462,6 +463,7 @@ interface RawAsset {
 
 function transformAsset(raw: RawAsset): KnowledgeAsset {
   return {
+    lastIndexedAt: raw.last_indexed_at ?? null,
     id: raw.id,
     assetType: raw.asset_type,
     sourceRef: raw.source_ref,

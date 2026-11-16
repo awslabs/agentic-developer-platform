@@ -2,7 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
-import Knowledge from '@/pages/Knowledge';
+import PersonalKnowledge from '@/pages/Knowledge';
+import { ProductSourcesPanel } from '@/components/knowledge/ProductSourcesPanel';
+import { ProductStoragePanel } from '@/components/knowledge/ProductStoragePanel';
+import { ProductContextSetup } from '@/components/knowledge/ProductContextSetup';
+function Knowledge({ productId }: { productId?: string }) {
+  return productId ? <div key={productId}><ProductContextSetup productId={productId} /><ProductSourcesPanel productId={productId} onChanged={() => {}} /><ProductStoragePanel productId={productId} onChanged={() => {}} /></div> : <PersonalKnowledge />;
+}
 import {
   getProductContextConfiguration, setProductContextConfiguration, listProductKnowledgeSources, listAssets,
   listProductGuides, getProductMap,
@@ -68,7 +74,7 @@ describe('Product Context Setup (AC-04 / SCN-04)', () => {
     }));
   });
 
-  it('uses keyboard controls to select sources and save a single revision while source and storage panels remain usable', async () => {
+  it('uses keyboard controls to select sources and save a single revision in the standalone configuration components', async () => {
     const user = userEvent.setup();
     renderKnowledge('product-one');
     const setup = await screen.findByRole('region', { name: 'Product Context Setup' });

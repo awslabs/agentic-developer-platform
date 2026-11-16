@@ -4,6 +4,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { ProductKnowledge } from '@/components/knowledge/ProductKnowledge';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -12,14 +13,8 @@ import { useAuth } from '@/hooks/useAuth';
 import { AddAssetDialog } from '@/components/knowledge/AddAssetDialog';
 import { AssetStatusChips } from '@/components/knowledge/AssetStatusChips';
 import { AssetTypeIcon } from '@/components/knowledge/AssetTypeIcon';
-import { ProductSourcesPanel } from '@/components/knowledge/ProductSourcesPanel';
-import { ProductStoragePanel } from '@/components/knowledge/ProductStoragePanel';
-import { ProductContextSetup } from '@/components/knowledge/ProductContextSetup';
-import { ProductGuidesPanel } from '@/components/knowledge/ProductGuidesPanel';
-import { ProductExplore } from '@/components/knowledge/ProductExplore';
 import { contextDocumentDownload } from '@/services/contextStorage';
 import { listAssets, searchKnowledge, getAssetDetail, deleteAsset, reindexAsset } from '@/services/knowledge';
-import { ProductImpactPanel } from '@/components/knowledge/ProductImpactPanel';
 import { useToast } from '@/contexts/ToastContext';
 import type { KnowledgeAsset } from '@/types';
 
@@ -57,6 +52,7 @@ function formatDate(dateStr: string | null): string {
 
 export default function Knowledge({ productId, projectId }: { productId?: string; projectId?: string }) {
   const { user } = useAuth();
+  if (productId) return <ProductKnowledge key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} />;
   return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}:${projectId ?? ''}`} productId={productId} projectId={projectId} />;
 }
 
@@ -73,7 +69,6 @@ function KnowledgeContent({ productId, projectId }: { productId?: string; projec
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [search, setSearch] = useState('');
-  const [sourceVersion, setSourceVersion] = useState(0);
   const [query, setQuery] = useState('');
   const [excerpts, setExcerpts] = useState<Record<string, { excerpt: string; heading: string }>>({});
   const [listError, setListError] = useState('');
@@ -249,12 +244,6 @@ function KnowledgeContent({ productId, projectId }: { productId?: string; projec
         </div>
       </div>
 
-      {productId && <ProductContextSetup key={`setup:${productId}`} productId={productId} onChanged={() => { setSourceVersion(value => value + 1); void loadAssets(); }} />}
-      {productId && <ProductGuidesPanel key={`guides:${productId}`} productId={productId} />}
-      {productId && <ProductImpactPanel key={`impact:${productId}`} productId={productId} />}
-      {productId && <ProductExplore key={`explore:${productId}`} productId={productId} />}
-      {productId && <ProductSourcesPanel key={`sources:${productId}:${sourceVersion}`} productId={productId} onChanged={() => void loadAssets()} />}
-      {productId && <ProductStoragePanel key={`storage:${productId}`} productId={productId} onChanged={() => void loadAssets()} />}
 
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <section aria-label="Information" className={`min-w-0 ${selectedAssetId ? 'hidden xl:block' : ''}`}>

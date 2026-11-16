@@ -17,7 +17,7 @@ vi.mock('@/services/products', async (importOriginal) => ({
   getProduct: vi.fn(), listProductScopes: vi.fn(),
 }));
 vi.mock('@/services/knowledge', () => ({ listAssets: vi.fn(), createAsset: vi.fn(),
-  listProductGuides: vi.fn(), getProductMap: vi.fn(),
+  listProductGuides: vi.fn(), getProductMap: vi.fn(), getProductContextConfiguration: vi.fn().mockRejectedValue(new Error('unavailable')),
   listProductKnowledgeSources: vi.fn().mockResolvedValue({ product_id: 'product-one', items: [], after: null }),
 }));
 
@@ -50,8 +50,8 @@ describe('Product Context tab', () => {
     const tab = await screen.findByRole('button', { name: 'Knowledge' });
     expect(listAssets).not.toHaveBeenCalled();
     await userEvent.click(tab);
-    await screen.findByText('No information yet. Add a link to get started.');
-    expect(listAssets).toHaveBeenCalledWith({ scope: 'product', productId: 'product-one', search: undefined, page: 1, pageSize: 20 });
+    await screen.findByText('No sources yet. Add a source or enable automatic profile ingestion.');
+    expect(listAssets).toHaveBeenCalledWith({ scope: 'product', productId: 'product-one', page: 1, pageSize: 20 });
     expect(screen.queryByRole('complementary', { name: 'Product summary' })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   });
@@ -59,22 +59,22 @@ describe('Product Context tab', () => {
   it('retains Product Context when switching delivery Projects and reopening the workspace', async () => {
     const view = renderProduct();
     await userEvent.click(await screen.findByRole('button', { name: 'Knowledge' }));
-    await screen.findByRole('button', { name: 'Add information' });
+    await screen.findByRole('button', { name: 'Add source' });
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'project-b');
     await waitFor(() => expect(getProduct).toHaveBeenCalledWith('product-one', 'project-b'));
     expect(await screen.findByRole('button', { name: 'Knowledge' })).toHaveAttribute('aria-current', 'page');
-    await screen.findByRole('button', { name: 'Add information' });
+    await screen.findByRole('button', { name: 'Add source' });
     expect(vi.mocked(listAssets).mock.calls.every(([params]) => params?.scope === 'product' && params.productId === 'product-one' && !('project_id' in params))).toBe(true);
     view.unmount();
     renderProduct('/products/product-one/projects/project-b/knowledge');
     expect(await screen.findByRole('button', { name: 'Knowledge' })).toHaveAttribute('aria-current', 'page');
-    expect(await screen.findByRole('button', { name: 'Add information' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Add source' })).toBeInTheDocument();
   });
 
   it('creates information for the Product from its tab', async () => {
     renderProduct();
     await userEvent.click(await screen.findByRole('button', { name: 'Knowledge' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Add information' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     await userEvent.type(screen.getByLabelText('Link'), 'https://docs.example.com/overview');
     const buttons = screen.getAllByRole('button', { name: 'Add information' });
     await userEvent.click(buttons[buttons.length - 1]);
