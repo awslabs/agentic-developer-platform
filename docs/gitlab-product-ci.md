@@ -111,8 +111,9 @@ export TF_HTTP_UNLOCK_ADDRESS="$TF_HTTP_ADDRESS/lock"
 export TF_HTTP_LOCK_METHOD=POST TF_HTTP_UNLOCK_METHOD=DELETE
 export TF_HTTP_USERNAME=gitlab-ci-token TF_HTTP_PASSWORD="$CI_JOB_TOKEN"
 if [ -n "${CI_SERVER_TLS_CA_FILE:-}" ]; then
-  TF_HTTP_CLIENT_CA_CERTIFICATE_PEM=$(cat "$CI_SERVER_TLS_CA_FILE")
-  export TF_HTTP_CLIENT_CA_CERTIFICATE_PEM
+  SSL_CERT_FILE=$(mktemp)
+  cat /etc/ssl/certs/ca-certificates.crt "$CI_SERVER_TLS_CA_FILE" > "$SSL_CERT_FILE"
+  export SSL_CERT_FILE
 fi
 /opt/adp-ci/adp-ci aws -- terraform init -input=false
 /opt/adp-ci/adp-ci aws -- terraform plan -input=false
@@ -121,8 +122,15 @@ fi
 Choose a distinct state name for each stack or environment in a repository.
 GitLab's job-token permissions still apply; state writes require the appropriate
 repository access. Keep state credentials and job ID tokens out of logs and
-artifacts. The CA file supplied by the runner lets Terraform verify the private
-GitLab endpoint; keep TLS verification enabled.
+artifacts. The native API URL can use GitLab's public front door while the
+runner uses a private endpoint. Include both the image's public CA bundle and
+the runner-provided private CA. `SSL_CERT_FILE` passes a file path to Terraform,
+avoiding the operating system's environment-value size limit for a full bundle.
+Using only the private CA with `TF_HTTP_CLIENT_CA_CERTIFICATE_PEM` replaces
+Terraform's public trust roots and breaks public endpoints. The example uses
+the bundle path in the standard Terraform, Debian and Alpine images; adjust it
+for other images. The temporary CA file lives inside the disposable job. Keep
+TLS verification enabled.
 
 ## Shared runner defaults
 
