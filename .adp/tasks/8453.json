@@ -31,7 +31,7 @@
     {
       "id": "handoff",
       "title": "Publish reproducible evidence for the merged fix",
-      "status": "blocked",
+      "status": "in_progress",
       "taskIds": [
         "AC-01-c2",
         "AC-01-t3"
@@ -151,15 +151,15 @@
       "id": "AC-01-t3",
       "kind": "test",
       "criterion": "AC-01",
-      "title": "Confirm current-head review handoff for the existing merged PR",
-      "status": "blocked",
+      "title": "Verify the merged PR head and report the pending review to the delivery flow",
+      "status": "in_progress",
       "covers": [
         "AC-01-c1",
         "AC-01-c-wire",
         "AC-01-c2"
       ],
       "files": [],
-      "note": "GitHub lists zero reviews; reviewer identity failed with GatewayCredentialError and reviewer dispatch returned HTTP 404 on retry. Review-path owner must restore access and obtain a verdict pinned to 6601eba0983f6d3104bf922f95589c23e3fbddf8.",
+      "note": "Corrected ownership: developer verifies the merged PR head and hands off the missing review; formal review is a separate native-flow gate. GitHub reports #10152 merged at d486756fd4288a4ea2562c44b7161f8bb46d7332 from head 6601eba0983f6d3104bf922f95589c23e3fbddf8 with zero reviews. Review-path owner must obtain a head-pinned verdict; this is not review approval.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -168,7 +168,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "GitHub lists zero reviews; reviewer identity failed with GatewayCredentialError and reviewer dispatch returned HTTP 404 on retry. Review-path owner must restore access and obtain a verdict pinned to 6601eba0983f6d3104bf922f95589c23e3fbddf8."
+      "checkpoint_note": "Developer handoff only: verified-merge is confirmed, but #10152 has no review. Formal review remains a native-flow gate."
     }
   ]
 }
