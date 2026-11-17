@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-11-17T12:43:07.350Z",
+  "updated_at": "2026-11-17T12:59:36.722Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/adapter-evidence-size-10152",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "scope_hash": "4da959a93d669e5544f4c448996765df52e5c3c0d4709877a6fe5a3e78d97f6f",
@@ -31,12 +31,12 @@
     {
       "id": "handoff",
       "title": "Publish reproducible evidence for the merged fix",
-      "status": "done",
+      "status": "in_progress",
       "taskIds": [
         "AC-01-c2",
         "AC-01-t3"
       ],
-      "completed": 2,
+      "completed": 1,
       "total": 2
     }
   ],
@@ -51,7 +51,7 @@
       "files": [
         "modules/tools/adapters/release_evidence.py"
       ],
-      "note": "Confirmed in merged PR #10152; no new source edit.",
+      "note": "Previously confirmed in merged PR #10152; no new source edit.",
       "planStep": {
         "id": "producer",
         "title": "Keep complete adapter schemas in bounded release evidence"
@@ -60,7 +60,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Confirmed in merged PR #10152; no new source edit."
+      "checkpoint_note": "Previously confirmed in merged PR #10152; no new source edit."
     },
     {
       "id": "AC-01-t1",
@@ -74,7 +74,7 @@
       "files": [
         "modules/tools/adapters/tests/test_release_evidence.py"
       ],
-      "note": "Locked focused run: 26 passed; full adapter run: 1,032 passed, one Docker skip.",
+      "note": "Previous locked run: 26 focused tests and 1,032 full adapter tests passed; one Docker-dependent test skipped.",
       "planStep": {
         "id": "producer",
         "title": "Keep complete adapter schemas in bounded release evidence"
@@ -83,7 +83,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Locked focused run: 26 passed; full adapter run: 1,032 passed, one Docker skip."
+      "checkpoint_note": "Previous locked run: 26 focused tests and 1,032 full adapter tests passed; one Docker-dependent test skipped."
     },
     {
       "id": "AC-01-c-wire",
@@ -95,7 +95,7 @@
       "files": [
         "modules/gateway/src/orchestration/deployment_runtime_contract.py"
       ],
-      "note": "Confirmed the merged reader retains reviewed-hash and size validation.",
+      "note": "Previously inspected the merged reader and retained reviewed-hash and size checks.",
       "planStep": {
         "id": "reader",
         "title": "Read the full authenticated release without accepting drift"
@@ -104,7 +104,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Confirmed the merged reader retains reviewed-hash and size validation."
+      "checkpoint_note": "Previously inspected the merged reader and retained reviewed-hash and size checks."
     },
     {
       "id": "AC-01-t2",
@@ -119,7 +119,7 @@
         "modules/gateway/tests/orchestration/test_deployment_evidence_store.py",
         "modules/gateway/tests/orchestration/test_deployment_runtime_adapters.py"
       ],
-      "note": "Locked focused run: 307 passed. Source PR CI completed all 16 gateway shards; the supplemental local gateway-wide run was stopped, not passed.",
+      "note": "Previous locked focused run: 307 passed; source PR CI completed all 16 gateway shards. An earlier supplemental unsharded gateway run was stopped, not passed.",
       "planStep": {
         "id": "reader",
         "title": "Read the full authenticated release without accepting drift"
@@ -128,7 +128,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Locked focused run: 307 passed. Source PR CI completed all 16 gateway shards; the supplemental local gateway-wide run was stopped, not passed."
+      "checkpoint_note": "Previous locked focused run: 307 passed; source PR CI completed all 16 gateway shards. An earlier supplemental unsharded gateway run was stopped, not passed."
     },
     {
       "id": "AC-01-c2",
@@ -140,7 +140,7 @@
       "files": [
         ".adp/tasks/8453.json"
       ],
-      "note": "GitHub merge receipt and `origin/main` ancestry verified; assigned branch preserved and pushed.",
+      "note": "GitHub confirms source head 6601eba0983f6d3104bf922f95589c23e3fbddf8 merged at d486756fd4288a4ea2562c44b7161f8bb46d7332; merge is an ancestor of current main.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -149,14 +149,14 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "GitHub merge receipt and `origin/main` ancestry verified; assigned branch preserved and pushed."
+      "checkpoint_note": "GitHub confirms source head 6601eba0983f6d3104bf922f95589c23e3fbddf8 merged at d486756fd4288a4ea2562c44b7161f8bb46d7332; merge is an ancestor of current main."
     },
     {
       "id": "AC-01-t3",
       "kind": "test",
       "criterion": "AC-01",
       "title": "Verify the merged PR head and report the pending review to the delivery flow",
-      "status": "done",
+      "status": "in_progress",
       "covers": [
         "AC-01-c1",
         "AC-01-c-wire",
@@ -165,7 +165,7 @@
       "files": [
         ".adp/tasks/8453.json"
       ],
-      "note": "Corrected ownership of the inherited task: merge provenance is verified and missing review is disclosed in ready PR #10171. Formal review remains an unpassed native-flow gate, not a developer test result.",
+      "note": "Previously completed for ready PR #10171; revalidating after startup base incorporation. Local branch is ahead of remote; source PR has no formal review, which remains a separate native-flow gate.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -174,11 +174,11 @@
         "63d6660",
         "aed29a9"
       ],
-      "started_at": null,
+      "started_at": "2026-11-17T12:59:36.722Z",
       "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "Corrected ownership of the inherited task: merge provenance is verified and missing review is disclosed in ready PR #10171. Formal review remains an unpassed native-flow gate, not a developer test result."
+      "run_id": "orch:dd2b93e7-c14d-5065-b96a-c96ca9e06561",
+      "attempt": 1,
+      "checkpoint_note": "Previously completed for ready PR #10171; revalidating after startup base incorporation. Local branch is ahead of remote; source PR has no formal review, which remains a separate native-flow gate."
     }
   ]
 }
