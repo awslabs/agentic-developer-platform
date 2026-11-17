@@ -456,8 +456,12 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
     loop = asyncio.get_running_loop()
 
     class ScopedClient:
-        def __init__(self, client):
+        def __init__(self, client, before_call=None):
             self.client = client
+            self.before_call = before_call
+
+        def _l5_with_before_call(self, callback):
+            return ScopedClient(self.client, before_call=callback)
 
         def __getattr__(self, name):
             method = getattr(self.client, name)
@@ -473,6 +477,8 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
                 except Exception as error:
                     verification.cancel()
                     raise AuthorityRevoked("current setup work unavailable") from error
+                if self.before_call is not None:
+                    self.before_call(name)
                 return method(*args, **kwargs)
 
             return guarded

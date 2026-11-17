@@ -131,11 +131,31 @@ new references and explicitly activate/authorize the new revision.
 
 ## Recovery and fixture prerequisites
 
+A resource check records preflight separately from association submission. A
+credential, policy, workload or log-read failure before `AssociateService` can
+be retried with fresh verification consent on the same workspace. Immediately
+before the actual SDK call, after the current broker authority check, the worker
+durably records submission. Later preflight failures cannot erase that record.
+Successful checks retain the observed association, and conflicting concurrent
+checks cannot both claim submission.
+
 A lost association response records `association_outcome_unknown`. Revoke the
 old verification grant and authorize the next check generation. It first
 reconciles the exact association and never blindly repeats an uncertain
 creation. A conflicting association or a missing uncertain result needs
 operator review; the worker does not modify or delete an existing association.
+
+For older managed-reader checks affected by the credential-identity comparison
+defect, the broker can recognize one bounded preflight failure from its committed
+vault audit history. It requires the original ADP-created workspace, unchanged
+selection, a single failed attempt, expired leases, and exactly the six session
+issuances that precede the first reader API call. Any later checks must be the
+original read-only reconciliation chain. The worker retains this proof and the
+old uncertainty in its new submission journal. Missing audit evidence, changed
+ownership or scope, repeated attempts, a recorded write, or history older than
+24 hours leaves recovery blocked. An empty AWS listing alone never permits a
+retry. This compatibility path uses the existing check API and grants no extra
+provider permissions.
 
 Workload and log resources must already exist. A queue-only fixture with logging
 disabled does not satisfy this prerequisite. Use a separately reviewed,

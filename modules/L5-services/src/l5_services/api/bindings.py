@@ -1214,6 +1214,11 @@ class BindingStore:
             if action in {"check", "update", "resume"}:
                 if self.service_id == "devops" and intent.request.get("resource_selection") is not None:
                     native = await provider.verify_resource(binding, verified)
+                    resource = next((item.get("observation", {}) for item in native.get("readiness", [])
+                                     if item.get("kind") == "resource_access"), {})
+                    if resource.get("association_journal"):
+                        operation.readback_ref = {"kind": "devops_resource_verification",
+                                                  "association_journal": resource["association_journal"]}
                 elif self.service_id == "security":
                     native = await provider.read(binding.native_resource_ref, verified, binding=binding,
                                                  selected_model=intent.request.get("native_model_ref"))
