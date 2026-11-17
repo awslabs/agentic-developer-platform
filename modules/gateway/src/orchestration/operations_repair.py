@@ -19,12 +19,16 @@ class RepairMergeRequiredError(ValueError):
     """A published repair has no qualified merge receipt yet."""
 
 
-async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pins, contract=None, require_merged=False):
+async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pins, contract=None, require_merged=False, before=None):
     """Advance the pins through verified repair merges recorded under `plan_version`.
 
     `contract` may be supplied by a caller that has already verified, through the
     plan lineage, that the in-force contract still describes the node the run was
     fenced to (#7821); otherwise it is read here and must be at `plan_version`.
+
+    `before` reconstructs the pins for an already reserved external effect.
+    Repairs published after that reservation cannot change its historical source.
+    Ordinary dispatch and runtime acceptance always use the complete history.
     """
     if pins is None:
         return None
@@ -40,6 +44,7 @@ async def repair_revisions(session, *, node_id, org_id, plan_version, cycle, pin
                 OrchestrationExecution.cycle <= cycle,
                 OrchestrationAction.kind.in_(("operations_repair_merge", "operations_repair_pr") if require_merged else ("operations_repair_merge",)),
                 OrchestrationAction.status == "succeeded",
+                *([OrchestrationAction.created_at < before] if before is not None else []),
             )
             .order_by(OrchestrationExecution.cycle, OrchestrationAction.created_at, OrchestrationAction.id)
         )

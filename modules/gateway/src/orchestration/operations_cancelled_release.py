@@ -235,7 +235,10 @@ async def _reconcile(session, *, node, flow, execution, report, contract, policy
         entry.workflow.path == recorded.get("workflow") == ".github/workflows/" + saved["workflow"]
         and entry.workflow.definition_revision == recorded.get("manifest_definition_revision")
     )
-    pins = await accepted_release_pins(session, node=node, execution=execution, contract=contract, report=report)
+    # Settle the effect that was actually reserved. A subsequent repair moves
+    # future release pins forward, but does not rewrite this dispatch's identity.
+    require(isinstance(action.created_at, datetime), "dispatch_time_unverified")
+    pins = await accepted_release_pins(session, node=node, execution=execution, contract=contract, report=report, before=action.created_at)
     require(
         pins is not None
         and pins
