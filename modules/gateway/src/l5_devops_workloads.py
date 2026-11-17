@@ -3,17 +3,87 @@
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import HTTPException
 from l5_services.devops.resource_scope import ResourceSelection, managed_role_spec
+from sqlalchemy import select
 from starlette.concurrency import run_in_threadpool
 
 from src.auth.l5_devops_resource_scope import current_resource_environment, resource_selection_valid
 from src.internal.l5_devops_policy import space_arn
 from src.l5_backend_devops import DevopsService
 from src.shared.models.vault import UserCredential
+
+
+async def profile_targets(backend, profile, options):
+    """Project existing, authorized Product environment evidence into setup choices."""
+    from src.products.models import ProductSourceBinding
+    from src.products.source_routes import allowed_source_ref, binding_view
+
+    scope = SimpleNamespace(tenant_id=profile["tenant_id"], project_id=profile["project_id"], sources=options["sources"], execution_scope=None)
+    bindings = await backend.db.scalars(
+        select(ProductSourceBinding).where(
+            ProductSourceBinding.tenant_id == scope.tenant_id,
+            ProductSourceBinding.project_id == scope.project_id,
+            ProductSourceBinding.provider == "aws",
+            ProductSourceBinding.kind == "environment",
+            ProductSourceBinding.status == "healthy",
+            ProductSourceBinding.unlinked_at.is_(None),
+        )
+    )
+    targets = []
+    for binding in bindings:
+        environment = allowed_source_ref(scope, binding)
+        connection = next(
+            (
+                ref
+                for ref in options["connections"]
+                if ref["record_id"] == binding.credential_id and ref["record_revision"] == (environment or {}).get("record_revision")
+            ),
+            None,
+        )
+        observed = binding_view(binding, True)
+        verified = observed.get("verified_environment") or {}
+        if (
+            not environment
+            or not connection
+            or observed["status"] != "healthy"
+            or verified.get("account_id") != binding.namespace
+            or binding.native_id not in verified.get("regions", [])
+            or verified.get("source_revision") != environment["record_revision"]
+        ):
+            continue
+        target = {
+            "account_id": binding.namespace,
+            "region": binding.native_id,
+            "label": (binding.desired.get("environment") or {}).get("name") or binding.native_id,
+            "connection_ref": connection,
+            "environment_ref": environment,
+        }
+        if target not in targets:
+            targets.append(target)
+    return sorted(targets, key=lambda item: (item["account_id"], item["region"], item["connection_ref"]["record_id"]))
+
+
+def suggested_workload(items):
+    """Suggest only an unambiguous Product workload with explicitly matching tags."""
+    workloads = [item for item in items if item["kind"] in {"ecs", "lambda"}]
+    if len(workloads) != 1 or not workloads[0].get("workload"):
+        return None
+    workload = workloads[0]
+    logs = [item for item in items if item["kind"] == "logs" and item.get("workload") == workload["workload"]]
+    if len(logs) != 1:
+        return None
+    arn = logs[0]["arn"]
+    return {
+        "workload_kind": workload["kind"],
+        "resource_arn": workload["arn"],
+        "telemetry_arn": arn if arn.endswith(":*") else f"{arn}:*",
+        "manage_role": True,
+    }
 
 
 async def target(backend, product_id, project_id, binding_id):
@@ -118,7 +188,11 @@ async def discover(backend, product_id, project_id, binding_id):
                     and parts[0:2] == ["arn", "aws"]
                     and parts[3:5] == [binding.provider_identity["region"], binding.provider_identity["account_id"]]
                 ):
-                    items.append({"arn": arn, "kind": parts[2], "label": tags.get("Workload") or arn})
+                    entry = {"arn": arn, "kind": parts[2], "label": tags.get("Workload") or arn}
+                    if tags.get("Workload"):
+                        entry["workload"] = tags["Workload"]
+                    if entry not in items:
+                        items.append(entry)
             token = page.get("PaginationToken")
             if not token:
                 return items
@@ -135,4 +209,4 @@ async def discover(backend, product_id, project_id, binding_id):
     _, latest = await service.current(product_id, project_id)
     if latest.hash != version.hash:
         raise HTTPException(409, detail={"code": "stale_revision"})
-    return {"binding_id": binding_id, "configuration_hash": version.hash, "items": items}
+    return {"binding_id": binding_id, "configuration_hash": version.hash, "items": items, "suggested_selection": suggested_workload(items)}

@@ -86,6 +86,23 @@ describe('DevOps operations', () => {
     expect(screen.queryByRole('button', { name: 'Review workspace access' })).not.toBeInTheDocument();
   });
 
+  it('requires an explicit AWS target when multiple workspaces exist and shows the selected account', async () => {
+    const first = { ...binding, provider_identity: { account_id: '111111111111', region: 'us-east-1', role_arn: 'first' } };
+    const second = { ...binding, binding_id: 'binding-two', provider_identity: { account_id: '222222222222', region: 'us-west-2', role_arn: 'second' } };
+    vi.mocked(listDevOpsBindings).mockResolvedValue({ items: [first, second] } as never);
+    vi.mocked(getDevOpsBinding).mockResolvedValue({ value: second, etag: '"two"' } as never);
+    vi.mocked(listDevOpsEvents).mockResolvedValue({ items: [] });
+    render(<DevOpsOperations productId="product-one" projectId="project-one" configuration={configuration} onAccessDenied={vi.fn()} />);
+    const choices = await screen.findByLabelText('AWS account and environment');
+    await waitFor(() => expect(within(choices).getAllByRole('option')).toHaveLength(3));
+    expect(choices).toHaveValue('');
+    expect(getDevOpsBinding).not.toHaveBeenCalled();
+    await userEvent.selectOptions(choices, 'binding-two');
+    expect(await screen.findByLabelText('AWS target for this investigation')).toHaveTextContent('222222222222 · us-west-2');
+    expect(getDevOpsBinding).toHaveBeenCalledWith('product-one', 'project-one', 'binding-two');
+    expect(submitDevOpsRun).not.toHaveBeenCalled();
+  });
+
   it('shows the recovery action and collects the existing expired investigation without a new run', async () => {
     const expired = { ...run, state: 'expired', native_job_ref: reference, input: { capability: 'investigation' },
       monitoring: { state: 'degraded', last_poll_error: { code: 'observation_expired', message: 'Report collection timed out.', action: 'Collect the existing report.' } } };

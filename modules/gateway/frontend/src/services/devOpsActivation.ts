@@ -50,7 +50,8 @@ export const prepareResourceSelection = (productId: string, projectId: string, b
     `${devOpsPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}/resource-selection`,
     { method: 'POST', body, headers: { 'If-Match': etag } });
 export const discoverWorkloads = (productId: string, projectId: string, bindingId: string) =>
-  apiClient.get<{ binding_id: string; configuration_hash: string; items: { arn: string; kind: string; label: string }[] }>(
+  apiClient.get<{ binding_id: string; configuration_hash: string; items: { arn: string; kind: string; label: string }[];
+    suggested_selection?: { workload_kind: 'lambda' | 'ecs'; resource_arn: string; telemetry_arn: string; manage_role: true } | null }>(
     `${devOpsPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}/workload-options`);
 
 export const listResourceBindings = (productId: string, projectId: string) =>

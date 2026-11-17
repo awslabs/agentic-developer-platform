@@ -13,6 +13,12 @@ const reference = (projectId: string, recordType = 'connection') => ({ tenant_id
   source_connection_id: 'connection-one', record_type: recordType, record_id: recordType === 'product' ? 'product-one' : 'connection-one', record_revision: '2' });
 const options = (projectId: string) => ({ connections: [reference(projectId)], sources: [{ ...reference(projectId, 'environment'), record_id: 'environment-one' }],
   regions: [], capabilities: ['investigation' as const], unavailable_reasons: ['region_options_unavailable'] });
+const profileOptions = () => {
+  const connection = reference('project-one');
+  const environment = { ...connection, record_type: 'environment', record_id: 'us-east-1' };
+  return { connections: [connection], sources: [environment], regions: ['us-east-1'], capabilities: ['investigation' as const], unavailable_reasons: [],
+    profile_targets: [{ account_id: '123456789012', region: 'us-east-1', connection_ref: connection, environment_ref: environment }] };
+};
 const configuration = (projectId: string) => ({ value: {
   scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: projectId, relationship_revision: '3', owner_id: 'owner-one' },
   configuration_id: 'config-one', revision: 2, state: 'needs_input' as const, handoff_state: 'pending', hash: 'hash', inherited_fields: ['purpose', 'source_refs'], gaps: ['investigation.needs_space'],
@@ -44,6 +50,62 @@ describe('DevOps simple setup', () => {
     vi.mocked(listDevOpsResults).mockResolvedValue({ items: [] });
     vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
   });
+  it('prefills a sole verified Product target, labels its origin and saves without technical entry', async () => {
+    const choices = profileOptions();
+    vi.mocked(getDevOpsOptions).mockResolvedValue(choices);
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 404 });
+    vi.mocked(saveDevOpsConfiguration).mockResolvedValue(configuration('project-one') as never);
+    view(); const panel = await edit();
+    expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('0');
+    expect(within(panel).getByLabelText('Filled from Product profile')).toHaveTextContent('123456789012');
+    expect(within(panel).getByLabelText('AWS Region')).toHaveValue('us-east-1');
+    expect(within(panel).getByLabelText('AWS Region').closest('details')).not.toHaveAttribute('open');
+    expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save changes' }));
+    expect(saveDevOpsConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
+      enabled: false, overrides: [], devops: expect.objectContaining({ hosting_connection_ref: choices.connections[0], region: 'us-east-1',
+        accounts: [{ account_id: '123456789012', environments: [{ environment_ref: choices.sources[0] }] }] }),
+    }), undefined);
+    const payload = vi.mocked(saveDevOpsConfiguration).mock.calls[0][2];
+    expect(payload).not.toHaveProperty('source_refs'); // Existing shared Profile inheritance remains the authority.
+    expect(payload).not.toHaveProperty('region');
+  });
+  it('requires a choice between Product targets and fills only the selected account and environment', async () => {
+    const choices = profileOptions();
+    const second = { ...choices.profile_targets[0], account_id: '222222222222', region: 'us-west-2',
+      connection_ref: { ...choices.connections[0], record_id: 'connection-two', source_connection_id: 'connection-two' },
+      environment_ref: { ...choices.sources[0], record_id: 'us-west-2', source_connection_id: 'connection-two' } };
+    choices.connections.push(second.connection_ref); choices.sources.push(second.environment_ref); choices.profile_targets.push(second);
+    vi.mocked(getDevOpsOptions).mockResolvedValue(choices);
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 404 });
+    vi.mocked(saveDevOpsConfiguration).mockResolvedValue(configuration('project-one') as never);
+    view(); const panel = await edit();
+    expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
+    expect(within(panel).getByLabelText('AWS Region')).toHaveValue('');
+    await userEvent.selectOptions(within(panel).getByLabelText('Product AWS environment'), '1');
+    expect(within(panel).getByLabelText('Filled from Product profile')).toHaveTextContent('222222222222');
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save changes' }));
+    expect(vi.mocked(saveDevOpsConfiguration).mock.calls[0][2]).toEqual(expect.objectContaining({ source_refs: [second.environment_ref],
+      devops: expect.objectContaining({ hosting_connection_ref: second.connection_ref, region: 'us-west-2',
+        accounts: [{ account_id: second.account_id, environments: [{ environment_ref: second.environment_ref }] }] }) }));
+  });
+  it('preserves existing setup when fresh profile suggestions differ', async () => {
+    vi.mocked(getDevOpsOptions).mockResolvedValue(profileOptions());
+    view(); const panel = await edit();
+    expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
+    expect(within(panel).getByLabelText('Accounts and workload references (JSON array)')).toHaveValue('[]');
+    expect(saveDevOpsConfiguration).not.toHaveBeenCalled();
+  });
+  it('removes the profile provenance when the account draft is manually changed', async () => {
+    vi.mocked(getDevOpsOptions).mockResolvedValue(profileOptions());
+    vi.mocked(getDevOpsConfiguration).mockRejectedValue({ status: 404 });
+    view(); const panel = await edit();
+    expect(within(panel).getByLabelText('Filled from Product profile')).toBeInTheDocument();
+    await userEvent.click(within(panel).getByText('Advanced configuration'));
+    await userEvent.clear(within(panel).getByLabelText('Accounts and workload references (JSON array)'));
+    expect(within(panel).queryByLabelText('Filled from Product profile')).not.toBeInTheDocument();
+    expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
+  });
   it('shows three compact summaries, one refresh action and no editing or recovery controls by default', async () => {
     view(); await waitFor(() => expect(within(screen.getByRole('region', { name: 'Workload', exact: true })).getByText('environment-one', { exact: true })).toBeVisible());
     const setup = within(screen.getByRole('region', { name: 'Setup', exact: true }));
@@ -63,7 +125,7 @@ describe('DevOps simple setup', () => {
     view(); const panel = await edit();
     expect(within(panel).getByLabelText('Hosting AWS connection')).toHaveValue('0');
     expect(within(panel).getByRole('checkbox', { name: 'environment-one' })).toBeChecked();
-    expect(within(panel).getByLabelText('AWS Region').closest('details')).toBeNull();
+    expect(within(panel).getByLabelText('AWS Region').closest('details')).toHaveAttribute('open');
     await userEvent.clear(screen.getByLabelText('AWS Region')); await userEvent.type(screen.getByLabelText('AWS Region'), 'us-west-2');
     await close(); await navigate('Results'); await edit();
     expect(screen.getByLabelText('AWS Region')).toHaveValue('us-west-2');

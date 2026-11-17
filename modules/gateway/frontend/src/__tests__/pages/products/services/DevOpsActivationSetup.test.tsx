@@ -41,6 +41,7 @@ beforeEach(() => {
   vi.mocked(getDevOpsConfiguration).mockResolvedValue(current);
   vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
   vi.mocked(api.listResourceBindings).mockResolvedValue({ items: [binding] });
+  vi.mocked(api.discoverWorkloads).mockResolvedValue({ binding_id: 'binding', configuration_hash: configuration.hash, items: [], suggested_selection: null });
   vi.mocked(api.readResourceBinding).mockResolvedValue({ value: binding, etag: '"binding-4"' });
   vi.mocked(api.prepareResourceSelection).mockResolvedValue({ resource_selection: selection, managed_role: null });
   vi.mocked(api.previewResourceConsent).mockResolvedValue({ value: { scope: consent.scope, scope_digest: consent.body.scope_digest, maximum_lifetime_seconds: 86400 }, etag: consent.etag });
@@ -53,6 +54,39 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('explicit DevOps resource and activation setup', () => {
+  it('fills one discovered workload and logs for review without starting setup or investigation', async () => {
+    const suggestion = { workload_kind: 'lambda' as const, resource_arn: selection.resource_arn, telemetry_arn: selection.telemetry_arn, manage_role: true as const };
+    vi.mocked(api.discoverWorkloads).mockResolvedValue({ binding_id: 'binding', configuration_hash: configuration.hash,
+      items: [{ arn: suggestion.resource_arn, kind: 'lambda', label: 'Application' }, { arn: suggestion.telemetry_arn, kind: 'logs', label: 'Application' }],
+      suggested_selection: suggestion });
+    renderSetup(); await read();
+    expect(screen.getByLabelText('Resource verification binding')).toHaveValue('binding');
+    expect(screen.getByLabelText('Lambda function ARN')).toHaveValue(selection.resource_arn);
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue(selection.telemetry_arn);
+    expect(screen.getByText(/Workload and logs filled from the Product AWS environment/)).toBeVisible();
+    expect(api.grantResourceConsent).not.toHaveBeenCalled();
+    expect(api.verifyResource).not.toHaveBeenCalled();
+    await click('Review resource consent scope');
+    expect(api.prepareResourceSelection).toHaveBeenCalledWith('product', 'project', 'binding', current.etag, suggestion);
+    expect(api.activateInvestigation).not.toHaveBeenCalled();
+  });
+  it('requires workspace selection when more than one matches the saved configuration', async () => {
+    vi.mocked(api.listResourceBindings).mockResolvedValue({ items: [binding, { ...binding, binding_id: 'second' }] });
+    renderSetup(); await read();
+    expect(screen.getByLabelText('Resource verification binding')).toHaveValue('');
+    expect(api.discoverWorkloads).not.toHaveBeenCalled();
+  });
+  it('does not overwrite an entered workload when discovery runs again', async () => {
+    renderSetup(); await read();
+    const custom = 'arn:aws:ecs:us-east-1:123456789012:service/cluster/selected';
+    fireEvent.change(screen.getByLabelText('ECS service ARN'), { target: { value: custom } });
+    vi.mocked(api.discoverWorkloads).mockResolvedValue({ binding_id: 'binding', configuration_hash: configuration.hash,
+      items: [{ arn: selection.resource_arn, kind: 'lambda', label: 'Other' }, { arn: selection.telemetry_arn, kind: 'logs', label: 'Other' }],
+      suggested_selection: { workload_kind: 'lambda', resource_arn: selection.resource_arn, telemetry_arn: selection.telemetry_arn, manage_role: true } });
+    await click('Find Product workloads');
+    expect(screen.getByLabelText('ECS service ARN')).toHaveValue(custom);
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue('');
+  });
   it('prepares the managed ECS selection through the API before consent, without starting work', async () => {
     const ecs = { ...selection, workload_kind: 'ecs' as const, cluster_name: 'application', manage_role: true as const,
       resource_arn: 'arn:aws:ecs:us-east-1:123456789012:service/application/api' };

@@ -63,7 +63,10 @@ def factory():
                 _verified, _identity, role_provider, _deadline = await runtime_support.setup_provider_session(
                     intent, claim, transport, sessions, runtime_support.provider_session,
                     service_id="devops", client_name="iam", allowed_clients={"iam"}, devops_resource_role_setup=True)
-                if _verified != verified or _identity != identity:
+                # The broker rechecks STS for each session, so verified_at changes.
+                # Compare the complete authority and the stable provider identity.
+                if _verified != verified or any(_identity.get(field) != identity.get(field)
+                                                for field in ("account_id", "role_arn", "region")):
                     raise AuthorityRevoked("resource role setup selection changed")
                 return role_provider
             return verified, DevopsBindingAdapter(provider.client("devops-agent"), identity, intent,

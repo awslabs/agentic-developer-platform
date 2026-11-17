@@ -186,10 +186,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       setBindingId(''); selection.current = '';
       const choices = bindingPage.items.filter(item => item.configuration_id === configuration.value.configuration_id
         && !['cleaned', 'cleanup_pending', 'unlinked'].includes(item.state));
-      const triggerIds = new Set((settings.devops.trigger_policies as Record<string, unknown>[]).filter(item => item.kind === 'manual' && item.enabled
-        && item.capability === 'investigation').map(item => item.binding_id));
-      const preferred = choices.filter(item => triggerIds.has(item.binding_id));
-      const chosen = preferred.length === 1 ? preferred[0] : choices.length === 1 ? choices[0] : null;
+      const chosen = choices.length === 1 ? choices[0] : null;
       if (chosen) {
         const current = await getDevOpsBinding(productId, projectId, chosen.binding_id);
         if (request !== generation.current) return;
@@ -682,13 +679,14 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     <section className="devops-panel" aria-label="New investigation">
     <div className="devops-panel-heading"><div><h3>Start an investigation</h3><p>Ask a question about your saved workload. ADP collects the findings here.</p></div><button type="button" disabled={loading || busy || Boolean(uncertain)} onClick={() => void refresh()}>Refresh status</button></div>
     {!settings.enabled && <p className="devops-next-step">Finish workload setup and execution consent in <a href="#l5-devops-setup">Setup</a> to enable investigations.</p>}
-    {(!detail || bindings.length > 1) && <label>Investigation connection <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
-      <option value="">Choose a saved DevOps connection</option>{bindings.map((item, index) => <option key={item.binding_id} value={item.binding_id}>
-        Connection {index + 1} · {item.provider_identity?.region ?? 'saved environment'} · {item.state}
+    {(!detail || workspaces.length > 1) && <label>AWS account and environment <select value={bindingId} disabled={loading || busy || Boolean(uncertain)} onChange={event => void inspectBinding(event.target.value)}>
+      <option value="">Choose the AWS target for this investigation</option>{workspaces.map((item, index) => <option key={item.binding_id} value={item.binding_id}>
+        {item.provider_identity?.account_id ?? 'Account unavailable'} · {item.provider_identity?.region ?? 'Region unavailable'} · Workspace {index + 1} · {item.state}
       </option>)}</select></label>}
     {retryReceipt('run')}
     {detail ? <div className="space-y-4">
-
+      <div aria-label="AWS target for this investigation"><strong>{detail.value.provider_identity?.account_id ?? 'Account unavailable'} · {detail.value.provider_identity?.region ?? 'Region unavailable'}</strong>
+        <p className="product-muted">From saved DevOps setup. Scope: selected AWS workload and CloudWatch logs.</p></div>
       <DevOpsInvestigationInput configuration={configuration.value} bindingId={detail.value.binding_id}
         value={runInput} onChange={setRunInput} disabled={busy || checkingInvestigation || readbackFailed || Boolean(uncertain)} />
       <details>
