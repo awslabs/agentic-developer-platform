@@ -506,7 +506,9 @@ async def recovery_snapshot(session, context, node, binding, services, dispatche
         review_artifact=data.get("review_artifact"),
         source_run_id=data["source_run_id"],
         head_sha=head,
-        remaining_spend_usd=str(inputs.policy.limits.max_spend_usd - meter.total_usd),
+        remaining_spend_usd=str(inputs.policy.limits.max_spend_usd - meter.total_usd)
+        if inputs.policy._budget_enforcement_enabled and meter
+        else None,
         remaining_attempts=inputs.policy.limits.max_attempts_per_node
         - await stage_attempts(session, org_id=node.org_id, node_id=node.id, action=Action.REVIEW),
         binding_id=binding.id,

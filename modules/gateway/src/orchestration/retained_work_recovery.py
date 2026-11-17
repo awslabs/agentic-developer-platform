@@ -186,7 +186,7 @@ async def sources(session, *, services, node, binding, source_run_id):
 
 
 async def require_budget(session, *, node, raw, policy, meter):
-    """Read the existing chain accumulator; never seed, clear or enlarge it."""
+    """Honor current enforcement; enabled budgets require existing accounting."""
     from src.budget.enforcement_service import BudgetEnforcementService
     from src.budget.reservations import ReservationTarget
     from src.shared.schemas.budget import EntityType
@@ -196,6 +196,11 @@ async def require_budget(session, *, node, raw, policy, meter):
     service = BudgetEnforcementService()
     run_cap = await service._resolve_scope_cap(session, node.org_id, EntityType.RUN, approved_platform_cap=policy._shared_run_spend_usd)
     chain_cap = await service._resolve_scope_cap(session, node.org_id, EntityType.CHAIN, approved_platform_cap=policy._shared_chain_spend_usd)
+    limits = {"chain_cap_usd": str(chain_cap), "run_cap_usd": str(run_cap), "flow_cap_usd": str(policy.limits.max_spend_usd)}
+    if not policy._budget_enforcement_enabled:
+        # Match ordinary continuation admission. Keep the setting in the receipt
+        # so re-enabling enforcement invalidates this preview/dispatch authority.
+        return {**limits, "enforcement_enabled": False}
     chain = raw.get("flow_id", {}).get("S")
     require(chain and meter is not None, "retained_budget_unavailable")
     target = ReservationTarget(node.org_id, "chain", chain, "run", "lifetime", chain_cap)
@@ -203,7 +208,7 @@ async def require_budget(session, *, node, raw, policy, meter):
     require(observed is not None and observed.total_usd.is_finite(), "retained_budget_unavailable")
     if observed.total_usd + run_cap > chain_cap or meter.total_usd + run_cap > policy.limits.max_spend_usd:
         raise CycleBlockedError("retained_budget_exhausted", BlockCode.BUDGET_EXHAUSTED)
-    return {"chain_cap_usd": str(chain_cap), "run_cap_usd": str(run_cap), "flow_cap_usd": str(policy.limits.max_spend_usd)}
+    return limits
 
 
 async def current(session, *, org_id, node_id, request, actor_id, services, lock=False):
@@ -551,7 +556,9 @@ async def recovery_snapshot(session, context, node, binding, services, dispatche
         author_run_id=binding.run_id,
         source_run_id=data["source_run_id"],
         head_sha=head,
-        remaining_spend_usd=str(inputs.policy.limits.max_spend_usd - meter.total_usd),
+        remaining_spend_usd=str(inputs.policy.limits.max_spend_usd - meter.total_usd)
+        if inputs.policy._budget_enforcement_enabled and meter
+        else None,
         remaining_attempts=inputs.policy.limits.max_attempts_per_node
         - await stage_attempts(session, org_id=node.org_id, node_id=node.id, action=Action.REVIEW),
         binding_id=binding.id,
