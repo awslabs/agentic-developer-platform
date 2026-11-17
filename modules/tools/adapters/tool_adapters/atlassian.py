@@ -95,7 +95,10 @@ def discover_writes(token, schema_digests, *, deadline, transport_factory=WriteM
     return _discover(token, schema_digests, WRITE_TOOLS, deadline=deadline, transport_factory=transport_factory)
 
 
-def _discover(token, schema_digests, allowed_tools, *, deadline, transport_factory, reviewed_schemas=None):
+def _discover(
+    token, schema_digests, allowed_tools, *, deadline, transport_factory, reviewed_schemas=None, selected_alias=None
+):
+    """Read the complete catalogue; verify the requested mapping or full publication."""
     deadline = min(deadline, time.monotonic() + 20)
     if (
         not isinstance(schema_digests, dict)
@@ -149,7 +152,8 @@ def _discover(token, schema_digests, allowed_tools, *, deadline, transport_facto
     else:
         raise ValueError("catalogue_incomplete")
     result = []
-    for alias, (upstream, _) in allowed_tools.items():
+    required_tools = allowed_tools if selected_alias is None else {selected_alias: allowed_tools[selected_alias]}
+    for alias, (upstream, _) in required_tools.items():
         tool = tools.get(upstream)
         if tool is None:
             raise ValueError("catalogue_incomplete")
@@ -183,12 +187,14 @@ def read_tool(
     if alias not in READ_TOOLS or type(arguments) is not dict:
         raise ValueError("unsupported read operation")
     transport = transport_factory(deadline=deadline)
-    catalogue = discover_reads(
+    catalogue = _discover(
         token,
         schema_digests,
+        READ_TOOLS,
         deadline=deadline,
         transport_factory=lambda **_: transport,
         reviewed_schemas=reviewed_schemas,
+        selected_alias=alias,
     )
     schema = next(tool["inputSchema"] for tool in catalogue if tool["name"] == alias)
     if any(key not in schema["properties"] for key in arguments) or any(
@@ -222,7 +228,14 @@ def write_tool(token, alias, arguments, schema_digests, *, deadline, transport_f
     if alias not in WRITE_TOOLS or type(arguments) is not dict:
         raise ValueError("unsupported write operation")
     transport = transport_factory(deadline=deadline)
-    catalogue = discover_writes(token, schema_digests, deadline=deadline, transport_factory=lambda **_: transport)
+    catalogue = _discover(
+        token,
+        schema_digests,
+        WRITE_TOOLS,
+        deadline=deadline,
+        transport_factory=lambda **_: transport,
+        selected_alias=alias,
+    )
     schema = next(tool["inputSchema"] for tool in catalogue if tool["name"] == alias)
     if any(key not in schema["properties"] for key in arguments) or any(
         key not in arguments for key in schema.get("required", [])

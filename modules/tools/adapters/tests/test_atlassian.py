@@ -937,7 +937,7 @@ def test_rate_limit_retry_succeeds_once_inside_deadline(monkeypatch):
     assert transport.deadline == 220
 
 
-@pytest.mark.parametrize("fault", ["missing_final", "rpc_error", "provider_unauthorized", "rate_limited", "timeout"])
+@pytest.mark.parametrize("fault", ["missing_selected", "rpc_error", "provider_unauthorized", "rate_limited", "timeout"])
 def test_partial_provider_catalogue_never_becomes_an_empty_read(fault):
     from tool_adapters.atlassian_observe import ProviderResponseError
 
@@ -954,7 +954,7 @@ def test_partial_provider_catalogue_never_becomes_an_empty_read(fault):
                             "nextCursor": "last-page",
                         }
                     }
-                if fault == "missing_final":
+                if fault == "missing_selected":
                     return {"result": {"tools": []}}
                 if fault == "rpc_error":
                     return {"error": {"code": -32603}}
@@ -965,7 +965,7 @@ def test_partial_provider_catalogue_never_becomes_an_empty_read(fault):
 
     failure = (
         ValueError
-        if fault in {"missing_final", "rpc_error"}
+        if fault in {"missing_selected", "rpc_error"}
         else TimeoutError
         if fault == "timeout"
         else ProviderResponseError
@@ -973,7 +973,7 @@ def test_partial_provider_catalogue_never_becomes_an_empty_read(fault):
     with pytest.raises(failure):
         read_tool(
             "fixture-transient-token",
-            "search_jira",
+            "get_jira_issue",
             {"id": "fixture-id"},
             PINS,
             deadline=time.monotonic() + 20,
