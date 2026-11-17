@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-11-16T23:44:05.076Z",
+  "updated_at": "2026-11-17T00:03:36.481Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/atlassian-site-refresh-10136",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "scope_hash": "d3ba57df3553a404a36a4f3831293284112a4a648a198ea3ccf5f7b605183e14",
@@ -43,18 +43,18 @@
     {
       "id": "isolation",
       "title": "Keep the read-only refresh separate from connector activation",
-      "status": "in_progress",
+      "status": "done",
       "taskIds": [
         "AC-04-c1",
         "AC-04-t1"
       ],
-      "completed": 0,
+      "completed": 2,
       "total": 2
     },
     {
       "id": "recovery-wire",
       "title": "Make Jira write recovery reachable without widening core authority",
-      "status": "open",
+      "status": "in_progress",
       "taskIds": [
         "AC-04-c-wire",
         "AC-04-t2"
@@ -75,7 +75,7 @@
         "modules/gateway/src/auth/atlassian_mcp_routes.py",
         "modules/gateway/frontend/src/pages/settings/Connections.tsx"
       ],
-      "note": "Inspected at 75bb241; no defect found, with focused tests passing. New head b644fbcc3 did not change this path.",
+      "note": "Reviewed at 75bb241; no defect found. Later PR commits did not alter this path.",
       "planStep": {
         "id": "refresh",
         "title": "Show refreshed site names without asking for consent again"
@@ -84,7 +84,7 @@
       "finished_at": "2026-11-16T23:28:19.493Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "Inspected at 75bb241; no defect found, with focused tests passing. New head b644fbcc3 did not change this path."
+      "checkpoint_note": "Reviewed at 75bb241; no defect found. Later PR commits did not alter this path."
     },
     {
       "id": "AC-01-c-wire",
@@ -94,10 +94,10 @@
       "status": "done",
       "covers": [],
       "files": [
-        "modules/gateway/src/internal/tool_adapter_metadata.py",
-        "modules/gateway/src/shared/identity/atlassian_readiness.py"
+        "modules/gateway/src/internal/tool_adapter_observation.py",
+        "modules/gateway/frontend/src/pages/settings/Connections.tsx"
       ],
-      "note": "Signed observation integration and frontend rendering passed at 75bb241; updated head does not change these files.",
+      "note": "Signed observation integration and connection rendering passed in focused fixtures; unchanged by the repair.",
       "planStep": {
         "id": "refresh",
         "title": "Show refreshed site names without asking for consent again"
@@ -106,7 +106,7 @@
       "finished_at": "2026-11-16T23:28:19.493Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "Signed observation integration and frontend rendering passed at 75bb241; updated head does not change these files."
+      "checkpoint_note": "Signed observation integration and connection rendering passed in focused fixtures; unchanged by the repair."
     },
     {
       "id": "AC-01-t1",
@@ -122,7 +122,7 @@
         "modules/gateway/tests/auth/test_atlassian_metadata_refresh.py",
         "modules/gateway/frontend/src/__tests__/pages/settings/Connections.test.tsx"
       ],
-      "note": "At 75bb241, 86 focused gateway tests and 79 Connections frontend tests passed. Those files did not change in b644fbcc3.",
+      "note": "86 focused gateway and 79 Connections frontend tests passed at 75bb241; changed paths were unchanged afterward. Current-head gateway suite passed 185 focused tests; isolated full frontend rerun passed 5,090 tests.",
       "planStep": {
         "id": "refresh",
         "title": "Show refreshed site names without asking for consent again"
@@ -131,7 +131,7 @@
       "finished_at": "2026-11-16T23:28:19.493Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "At 75bb241, 86 focused gateway tests and 79 Connections frontend tests passed. Those files did not change in b644fbcc3."
+      "checkpoint_note": "86 focused gateway and 79 Connections frontend tests passed at 75bb241; changed paths were unchanged afterward. Current-head gateway suite passed 185 focused tests; isolated full frontend rerun passed 5,090 tests."
     },
     {
       "id": "AC-02-c1",
@@ -142,9 +142,9 @@
       "covers": [],
       "files": [
         "modules/gateway/src/internal/tool_adapter_metadata.py",
-        "modules/gateway/src/shared/models/vault.py"
+        "modules/gateway/src/auth/atlassian_mcp_routes.py"
       ],
-      "note": "Before/after-call authority and separate label storage inspected at 75bb241; unchanged at b644fbcc3.",
+      "note": "Reviewed before/after-call authority checks and display metadata stored separately from consent; unchanged by the repair.",
       "planStep": {
         "id": "safety",
         "title": "Keep existing authorization and connection data safe when refresh fails"
@@ -153,7 +153,7 @@
       "finished_at": "2026-11-16T23:29:13.676Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "Before/after-call authority and separate label storage inspected at 75bb241; unchanged at b644fbcc3."
+      "checkpoint_note": "Reviewed before/after-call authority checks and display metadata stored separately from consent; unchanged by the repair."
     },
     {
       "id": "AC-02-t1",
@@ -167,7 +167,7 @@
       "files": [
         "modules/gateway/tests/auth/test_atlassian_metadata_refresh.py"
       ],
-      "note": "At 75bb241, 11 negative-path tests passed; gateway files were unchanged at b644fbcc3.",
+      "note": "11 negative-path tests passed at 75bb241; current-head focused gateway suite passed 185 tests. These are local fixtures, not deployed race evidence.",
       "planStep": {
         "id": "safety",
         "title": "Keep existing authorization and connection data safe when refresh fails"
@@ -176,7 +176,7 @@
       "finished_at": "2026-11-16T23:29:13.676Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "At 75bb241, 11 negative-path tests passed; gateway files were unchanged at b644fbcc3."
+      "checkpoint_note": "11 negative-path tests passed at 75bb241; current-head focused gateway suite passed 185 tests. These are local fixtures, not deployed race evidence."
     },
     {
       "id": "AC-03-c1",
@@ -189,7 +189,7 @@
         "docs/tools/atlassian-mcp/connections-experience.md",
         "modules/tools/adapters/README.md"
       ],
-      "note": "Compared both guides to existing refresh source and newly added recovery configuration on b644fbcc3; no contradiction found or edit needed.",
+      "note": "Compared guidance with refresh and protected configuration source; no contradictory claim or edit needed.",
       "planStep": {
         "id": "guidance",
         "title": "Explain the supported refresh without promising deployment"
@@ -198,7 +198,7 @@
       "finished_at": "2026-11-16T23:44:05.076Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "Compared both guides to existing refresh source and newly added recovery configuration on b644fbcc3; no contradiction found or edit needed."
+      "checkpoint_note": "Compared guidance with refresh and protected configuration source; no contradictory claim or edit needed."
     },
     {
       "id": "AC-03-t1",
@@ -210,10 +210,10 @@
         "AC-03-c1"
       ],
       "files": [
-        "docs/tools/atlassian-mcp/connections-experience.md",
-        "modules/tools/adapters/README.md"
+        "scripts/check-public-docs.py",
+        "modules/tools/adapters/tests/test_observation_configuration.py"
       ],
-      "note": "At b644fbcc3, `python3 scripts/check-public-docs.py`: 2,161 files, zero findings; pinned adapter `pytest -q tests/test_observation_configuration.py tests/test_catalogue_binding.py`: 46 passed; link target and `git diff --check` passed.",
+      "note": "Public-doc checker found zero issues across 2,161 files; 46 pinned adapter configuration/binding tests, links and diff check passed before the formatting-only repair.",
       "planStep": {
         "id": "guidance",
         "title": "Explain the supported refresh without promising deployment"
@@ -222,76 +222,76 @@
       "finished_at": "2026-11-16T23:44:05.076Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "At b644fbcc3, `python3 scripts/check-public-docs.py`: 2,161 files, zero findings; pinned adapter `pytest -q tests/test_observation_configuration.py tests/test_catalogue_binding.py`: 46 passed; link target and `git diff --check` passed."
+      "checkpoint_note": "Public-doc checker found zero issues across 2,161 files; 46 pinned adapter configuration/binding tests, links and diff check passed before the formatting-only repair."
     },
     {
       "id": "AC-04-c1",
       "kind": "code",
       "criterion": "AC-04",
       "title": "Verify the PR does not activate connector writes or bypass existing route controls",
-      "status": "in_progress",
+      "status": "done",
       "covers": [],
       "files": [
         "modules/gateway/src/internal/tool_adapter_authority.py",
-        "modules/gateway/src/internal/tool_adapter_observation.py"
+        "modules/tools/adapters/foundation-infra/observation.tf",
+        "modules/tools/adapters/foundation-infra/reconciliation.tf"
       ],
-      "note": "Next: review full current-head isolation, including recovery-specific authority boundaries.",
+      "note": "Reviewed separate observation and reconciliation authorization, exact private paths and route-specific IAM restrictions. Repaired only formatting in the recovery isolation fixture; no activation logic changed.",
       "planStep": {
         "id": "isolation",
         "title": "Keep the read-only refresh separate from connector activation"
       },
       "started_at": "2026-11-16T23:44:05.076Z",
-      "finished_at": null,
+      "finished_at": "2026-11-17T00:03:36.481Z",
       "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
       "attempt": 1,
-      "checkpoint_note": "Next: review full current-head isolation, including recovery-specific authority boundaries."
+      "checkpoint_note": "Reviewed separate observation and reconciliation authorization, exact private paths and route-specific IAM restrictions. Repaired only formatting in the recovery isolation fixture; no activation logic changed."
     },
     {
       "id": "AC-04-t1",
       "kind": "test",
       "criterion": "AC-04",
       "title": "Run applicable local CI suites and inspect current-head remote checks",
-      "status": "open",
+      "status": "done",
       "covers": [
         "AC-04-c1"
       ],
       "files": [
-        ".github/workflows/gateway-ci.yml",
-        ".github/workflows/adp-release-tests.yml"
+        "modules/tools/adapters/foundation-infra/tests/private-edge.tftest.hcl"
       ],
-      "note": "Must re-evaluate changed-file CI selection on current PR head; remote CI/review and merge are unverified.",
+      "note": "At 94c4de450, CI-pinned Terraform 1.14.6 private-edge fixture passed 7 tests; gateway 185, adapter 1,029, façade 459, Tools fixtures 140 and isolated full frontend 5,090 passed; frontend lint/typecheck/build and Python Ruff checks passed. Remote Tools verify and Frontend Unit Tests succeeded; remaining remote jobs pending. Repair pushed as 94c4de450.",
       "planStep": {
         "id": "isolation",
         "title": "Keep the read-only refresh separate from connector activation"
       },
-      "started_at": null,
-      "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "Must re-evaluate changed-file CI selection on current PR head; remote CI/review and merge are unverified."
+      "started_at": "2026-11-17T00:03:36.481Z",
+      "finished_at": "2026-11-17T00:03:36.481Z",
+      "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
+      "attempt": 1,
+      "checkpoint_note": "At 94c4de450, CI-pinned Terraform 1.14.6 private-edge fixture passed 7 tests; gateway 185, adapter 1,029, façade 459, Tools fixtures 140 and isolated full frontend 5,090 passed; frontend lint/typecheck/build and Python Ruff checks passed. Remote Tools verify and Frontend Unit Tests succeeded; remaining remote jobs pending. Repair pushed as 94c4de450."
     },
     {
       "id": "AC-04-c-wire",
       "kind": "code",
       "criterion": "AC-04",
       "title": "Verify private write-recovery route, original cleanup authority and release-owned configuration are connected",
-      "status": "open",
+      "status": "in_progress",
       "covers": [],
       "files": [
         "modules/tools/adapters/foundation-infra/reconciliation.tf",
         "modules/tools/adapters/prepare_handoff.py",
         "modules/tools/facade/tools_facade/reconciler.py"
       ],
-      "note": "Added because b644fbcc3 introduced cross-component recovery wiring during this run; review the published patch, not just earlier site-refresh files.",
+      "note": "Next task: review cross-component recovery wiring introduced at b644fbcc3. No deployment or connector activation is authorized.",
       "planStep": {
         "id": "recovery-wire",
         "title": "Make Jira write recovery reachable without widening core authority"
       },
-      "started_at": null,
+      "started_at": "2026-11-17T00:03:36.481Z",
       "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "Added because b644fbcc3 introduced cross-component recovery wiring during this run; review the published patch, not just earlier site-refresh files."
+      "run_id": "orch:aeeb1362-39dc-5263-82d7-e4a85f8505ed",
+      "attempt": 1,
+      "checkpoint_note": "Next task: review cross-component recovery wiring introduced at b644fbcc3. No deployment or connector activation is authorized."
     },
     {
       "id": "AC-04-t2",
@@ -303,11 +303,11 @@
         "AC-04-c-wire"
       ],
       "files": [
-        "modules/tools/adapters/foundation-infra/tests/private-edge.tftest.hcl",
         "modules/tools/adapters/tests/test_catalogue_binding.py",
-        "modules/tools/facade/tests/test_reconciler.py"
+        "modules/tools/facade/tests/test_reconciler.py",
+        "modules/tools/adapters/foundation-infra/tests/private-edge.tftest.hcl"
       ],
-      "note": "Added for the new recovery commit; no live deployment or validation infrastructure will be provisioned.",
+      "note": "Pending final cross-component review and affected recovery fixtures; no live target or validation infrastructure will be provisioned.",
       "planStep": {
         "id": "recovery-wire",
         "title": "Make Jira write recovery reachable without widening core authority"
@@ -316,7 +316,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Added for the new recovery commit; no live deployment or validation infrastructure will be provisioned."
+      "checkpoint_note": "Pending final cross-component review and affected recovery fixtures; no live target or validation infrastructure will be provisioned."
     }
   ]
 }
