@@ -556,7 +556,6 @@ async def test_central_reader_consumes_authenticated_release_expectations(runtim
         assert not reads
 
 
-
 def test_large_authenticated_manifest_retains_full_content_and_hash(runtime):
     document = release_document(runtime)
     manifest = document["adapter_manifest"]
@@ -572,6 +571,7 @@ def test_large_authenticated_manifest_retains_full_content_and_hash(runtime):
     with pytest.raises(ValidationError):
         ReleaseArtifact.model_validate(document)
     assert not runtime.calls
+
 
 @pytest.mark.parametrize(
     "difference",
