@@ -292,9 +292,18 @@ def test_facade_first_release_verifies_provider_without_later_targets_ssm_output
     assert commands.count("aws lambda get-function-configuration") == 2
     assert commands.index("aws ecr describe-images") < commands.rindex("aws lambda get-function-configuration") < commands.index("kubectl apply")
     job = yaml.safe_load((tmp_path / "rendered/reconciler-cronjob.yaml").read_text())
-    values = {item["name"]: item["value"] for item in job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    settings = {item["name"]: item for item in job["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+    values = {name: item["value"] for name, item in settings.items() if "value" in item}
     assert values["ADP_TOOLS_CLEANUP_LAMBDA_ARN"] == "arn:aws:lambda:us-east-1:123456789012:function:adp-dev-shared-tools-shared"
     assert values["ADP_TOOLS_ACCOUNT_ID"] == "123456789012"
+    assert settings["ADP_TOOLS_ATLASSIAN_READBACK_URL"] == {
+        "name": "ADP_TOOLS_ATLASSIAN_READBACK_URL",
+        "valueFrom": {"configMapKeyRef": {
+            "name": "adp-tool-adapter-runtime",
+            "key": "ADP_TOOLS_ATLASSIAN_READBACK_URL",
+            "optional": True,
+        }},
+    }
     # Kubernetes EnvVar.value is a string, including values that look numeric.
     # Validate the rendered documents passed by the real shell stage, since a
     # successful deployment update must not mask a later CronJob type failure.
