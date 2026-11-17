@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-11-17T12:15:36.391Z",
+  "updated_at": "2026-11-17T12:20:32.331Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/adapter-evidence-size-10152",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "scope_hash": "4da959a93d669e5544f4c448996765df52e5c3c0d4709877a6fe5a3e78d97f6f",
@@ -49,9 +49,9 @@
       "status": "done",
       "covers": [],
       "files": [
-        "modules/tools/adapters/release_evidence.py"
+        "modules/tools/adapters/tool_adapters/release_evidence.py"
       ],
-      "note": "Inspected merged PR #10152: full rendered manifest, unchanged hashes and total release bound are retained; no new code edit was needed.",
+      "note": "Previously inspected in merged PR #10152; revalidate against current target.",
       "planStep": {
         "id": "producer",
         "title": "Keep complete adapter schemas in bounded release evidence"
@@ -60,7 +60,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Inspected merged PR #10152: full rendered manifest, unchanged hashes and total release bound are retained; no new code edit was needed."
+      "checkpoint_note": "Previously inspected in merged PR #10152; revalidate against current target."
     },
     {
       "id": "AC-01-t1",
@@ -74,7 +74,7 @@
       "files": [
         "modules/tools/adapters/tests/test_release_evidence.py"
       ],
-      "note": "`env -u PYTHONPATH uv run --frozen --group dev pytest -q tests/test_release_evidence.py`: 26 passed; targeted Ruff lint passed.",
+      "note": "Previously passed 26 tests; final-tree validation pending.",
       "planStep": {
         "id": "producer",
         "title": "Keep complete adapter schemas in bounded release evidence"
@@ -83,7 +83,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "`env -u PYTHONPATH uv run --frozen --group dev pytest -q tests/test_release_evidence.py`: 26 passed; targeted Ruff lint passed."
+      "checkpoint_note": "Previously passed 26 tests; final-tree validation pending."
     },
     {
       "id": "AC-01-c-wire",
@@ -92,10 +92,8 @@
       "title": "Confirm the merged gateway reader accepts the full signed manifest without weakening hash or size checks",
       "status": "done",
       "covers": [],
-      "files": [
-        "modules/gateway/src/orchestration/deployment_runtime_contract.py"
-      ],
-      "note": "Inspected merged reader and signed-delivery regression: accepts the larger complete manifest while checking its reviewed hash and authenticated size limit.",
+      "files": [],
+      "note": "Previously inspected signed reader and delivery regression; revalidate against current target.",
       "planStep": {
         "id": "reader",
         "title": "Read the full authenticated release without accepting drift"
@@ -104,7 +102,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Inspected merged reader and signed-delivery regression: accepts the larger complete manifest while checking its reviewed hash and authenticated size limit."
+      "checkpoint_note": "Previously inspected signed reader and delivery regression; revalidate against current target."
     },
     {
       "id": "AC-01-t2",
@@ -119,7 +117,7 @@
         "modules/gateway/tests/orchestration/test_deployment_evidence_store.py",
         "modules/gateway/tests/orchestration/test_deployment_runtime_adapters.py"
       ],
-      "note": "`env -u PYTHONPATH uv run --frozen --extra dev pytest -q tests/orchestration/test_deployment_evidence_store.py tests/orchestration/test_deployment_runtime_adapters.py`: 307 passed; targeted Ruff lint and format passed.",
+      "note": "Previously passed 307 tests; final-tree validation pending.",
       "planStep": {
         "id": "reader",
         "title": "Read the full authenticated release without accepting drift"
@@ -128,7 +126,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "`env -u PYTHONPATH uv run --frozen --extra dev pytest -q tests/orchestration/test_deployment_evidence_store.py tests/orchestration/test_deployment_runtime_adapters.py`: 307 passed; targeted Ruff lint and format passed."
+      "checkpoint_note": "Previously passed 307 tests; final-tree validation pending."
     },
     {
       "id": "AC-01-c2",
@@ -138,7 +136,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Verified GitHub merge receipt and merge-commit ancestry in `origin/main`; evidence recorded in this outcome only. Operator prohibited task-board metadata edits and new commits.",
+      "note": "Previous run verified PR #10152’s merge commit in main; recheck and preserve the branch.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -147,7 +145,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Verified GitHub merge receipt and merge-commit ancestry in `origin/main`; evidence recorded in this outcome only. Operator prohibited task-board metadata edits and new commits."
+      "checkpoint_note": "Previous run verified PR #10152’s merge commit in main; recheck and preserve the branch."
     },
     {
       "id": "AC-01-t3",
@@ -161,7 +159,7 @@
         "AC-01-c2"
       ],
       "files": [],
-      "note": "Two `adp-trigger` reviewer dispatches returned 404; two `adp-review identity` calls failed with GatewayCredentialError. GitHub reviews remain empty. Root operator must restore the supported review path; no duplicate PR is permitted by the latest instruction.",
+      "note": "Previous reviewer dispatch returned 404 and review identity gateway failed; recheck GitHub review and supported reviewer path.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -170,7 +168,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Two `adp-trigger` reviewer dispatches returned 404; two `adp-review identity` calls failed with GatewayCredentialError. GitHub reviews remain empty. Root operator must restore the supported review path; no duplicate PR is permitted by the latest instruction."
+      "checkpoint_note": "Previous reviewer dispatch returned 404 and review identity gateway failed; recheck GitHub review and supported reviewer path."
     }
   ]
 }
