@@ -5,7 +5,7 @@ import json
 import re
 from xml.etree import ElementTree
 
-from foundation_contract import require
+from foundation_contract import require, stable_runtime
 
 CASES = {
     "consent": "test_atlassian_mcp_consent_is_isolated_from_legacy_and_requires_observation",
@@ -220,7 +220,10 @@ def summary(report, *, native, source, gateway_source, gateway_image, adapter_im
             "/internal/observe": 403,
         }
     )
-    require(native["before"] == native["after"] and bool(native["before"]))
+    # Both stages read the same shared, autoscaled gateway Deployment, so this
+    # stage shares the corrected invariant rather than re-comparing whole
+    # observations across the qualification window.
+    stable_runtime(native)
     adapter_target = native["before"]["adapter"]
     require(bool(adapter_target["cluster"]) and bool(adapter_target["namespace"]))
     require(native["lease_checks"] >= 2 and native["run_attempt"] == 1)
