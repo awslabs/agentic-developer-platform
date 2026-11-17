@@ -11,8 +11,9 @@ and synchronizes current ADP team membership. `member` maps to GitLab Developer;
 tenant groups are owned by the provisioning service; ordinary users belong to
 Product subgroups, so access is not inherited across every Product in a tenant.
 
-The worker reconciles existing and new Products automatically. After each pass
-it waits 30 seconds. Launches require a successful reconciliation no older than
+The worker reconciles existing and new Products automatically. Its 30-second
+polling cadence includes the time spent reconciling; a longer pass pauses only
+one second before starting again. Launches require a successful reconciliation no older than
 three minutes and a matching current membership snapshot. Revocation in an
 existing GitLab session follows the next successful reconciliation; monitor
 worker failures rather than treating the polling interval as a hard latency

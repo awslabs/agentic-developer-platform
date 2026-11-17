@@ -1,14 +1,19 @@
 """Compile a confirmed interview and published issue ledger into an inert plan."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
+import sys
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bindings import connection, context, positive, verify_ledger_context
 
 OPERATIONAL_ACTIONS = {"deploy", "operate"}
 
@@ -49,9 +54,16 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
     home = facts["home_repository"]
     repositories = facts["repositories"]
     epic = issues[intent["epic"]]
-    if epic["repository"] != home or not epic.get("number"):
+    if epic["repository"] != home or not positive(epic.get("number")):
         raise ValueError("epic must be published in the delivery home")
+    home_connection = connection(repositories.get(home, {}), "delivery home")
+    gitlab = home_connection["provider"] == "gitlab"
+    if gitlab and operational_authority:
+        raise ValueError("GitLab delivery flows currently support code-only stories, not deploy/operate actions")
     flow = f"adp-{epic['number']}"
+    if gitlab:
+        scope = json.dumps([facts.get("product_id"), facts.get("project_id"), home_connection], sort_keys=True)
+        flow = f"adp-gl-{home_connection['project_id']}-{epic['number']}-{hashlib.sha256(scope.encode()).hexdigest()[:12]}"
     epic_ref = f"epic-{epic['number']}"
     nodes, edges, metadata, addresses = [], [], [], {}
     previous_eval = None
@@ -93,24 +105,22 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
             if not expected_repo or repo != expected_repo:
                 raise ValueError(f"story {alias} repository mismatch: interview {expected_repo}, ledger {repo}")
             binding = repositories.get(repo, {})
-            for field, value in (("number", issue.get("number")),
-                                 ("provider_repository_id", binding.get("provider_repository_id")),
-                                 ("installation_id", binding.get("installation_id"))):
-                if type(value) is not int or value <= 0:
-                    raise ValueError(f"story {alias} is missing valid {field}")
+            if not positive(issue.get("number")):
+                raise ValueError(f"story {alias} is missing valid number")
+            selected_connection = connection(binding, f"story {alias}")
             address = f"{flow}/{epic_ref}/{wave_ref}/{alias}"
             addresses[alias] = address
             nodes.append({"address": address, "kind": "story", "title": issue["title"], "issue_ref": str(issue["number"]),
                           "executor": {"schema_version": 1, "kind": "agent", "role": "develop", "persona": "agent-codex-developer"},
                           "repository_identity": repo, "provider_repository_id": binding["provider_repository_id"],
-                          "repository_connection": {"provider": "github", "installation_id": binding["installation_id"]}})
-            if operational_authority and "deploy" not in actions:
+                          "repository_connection": selected_connection})
+            if gitlab or operational_authority and "deploy" not in actions:
                 nodes[-1]["delivery_mode"] = "code_only"
                 nodes[-1]["evidence_expectations"] = ["verified-merge"]
             if predecessor:
                 edges.append({"from_address": predecessor, "to_address": address})
         evaluation = issues[evaluation_alias]
-        if evaluation["repository"] != home or not evaluation.get("number"):
+        if evaluation["repository"] != home or not positive(evaluation.get("number")):
             raise ValueError(f"wave {wave_ref} evaluation must be published in the delivery home")
         home_binding = repositories[home]
         eval_address = f"{flow}/{epic_ref}/{wave_ref}/evidence"
@@ -118,8 +128,19 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
         nodes.append({"address": eval_address, "kind": "eval", "title": evaluation["title"],
                       "issue_ref": str(evaluation["number"]), "repository_identity": home,
                       "provider_repository_id": home_binding["provider_repository_id"]})
+        if gitlab:
+            nodes[-1]["repository_connection"] = home_connection
         edges.extend({"from_address": addresses[alias], "to_address": eval_address} for alias in wave["stories"])
         previous_eval = eval_address
+    expected = context(facts, [home, *(node["repository_identity"] for node in nodes if node["kind"] == "story")])
+    if gitlab or ledger.get("context"):
+        verify_ledger_context(ledger, expected)
+    if gitlab:
+        for alias, issue in issues.items():
+            if (issue.get("repository_connection") != expected["repositories"].get(issue["repository"], {}).get("repository_connection")
+                    or issue.get("url") not in {f"{home_connection['instance']}/{issue['repository']}/-/{kind}/{issue['number']}"
+                                                for kind in ("issues", "work_items")}):
+                raise ValueError(f"issue {alias} ledger GitLab binding or URL conflicts with facts")
     if operational_authority - declared_operations:
         missing = ", ".join(sorted(operational_authority - declared_operations))
         raise ValueError(f"policy operational authority {missing} requires a declared wave action and readiness_gate")
@@ -161,10 +182,20 @@ def build_plan(intent: dict, ledger: dict, facts: dict) -> tuple[dict, dict, str
                 "spec_revision": facts["spec_revision"],
                 "epic_metadata": [{"epic_ref": epic_ref, "title": epic["title"], "description": intent["description"]}],
                 "wave_metadata": metadata, "nodes": nodes, "edges": edges, "proposed_execution_policy": policy}
+    if facts.get("project_id"):
+        proposal["project_id"] = facts["project_id"]
+    if gitlab:
+        origin = {**home_connection, "repository": home, "repository_id": repositories[home]["provider_repository_id"],
+                  "issue_number": epic["number"]}
+        proposal["origin_ref"] = origin
+        proposal["tracker_refs"] = [{"scope": "epic", "address": f"{flow}/{epic_ref}", "issue": origin}]
     policy_intent = {"status": "proposed_not_authorized", "proposed_execution_policy": policy,
                      "evaluation_issues": [issues[wave["evaluation"]]["url"] for wave in intent["waves"]],
                      "unresolved_bindings": []}
     readme = f"# {intent['title']}\n\n{intent['description']}\n\n"
+    if gitlab:
+        readme += f"Source control: GitLab. Product: {facts['product_id']}; ADP Project: {facts['project_id']}.\n\n"
+        readme += f"Delivery home: {home}; tracking epic: {epic['url']}. Stories complete at verified merge.\n\n"
     readme += "\n".join(f"- {wave['title']}: {', '.join(wave['stories'])}; evaluation {wave['evaluation']}" for wave in intent["waves"])
     for wave in intent["waves"]:
         if wave.get("readiness_gate"):

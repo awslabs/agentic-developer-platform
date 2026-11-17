@@ -147,6 +147,7 @@ on:
       # broken validator ships unnoticed (the same gap #4145 fixed for cli/).
       - '.github/scripts/validate_loop_proposal.py'
       - 'modules/agent-factory/skills/_shared/**'
+      - 'modules/agent-factory/skills/adp-flow/**'
       - 'modules/agent-factory/skills/aidlc-emit-issues/SKILL.md'
       - 'aidlc/spaces/issue-4120/construction/loop-proposal/**'
       - '.github/workflows/gateway-ci.yml'
@@ -217,6 +218,7 @@ on:
       - 'modules/gateway/scripts/sync_personas.py'
       - 'modules/agent-factory/webhook-ingress/lambda/common/personas.py'
       - 'modules/agent-factory/skills/_shared/**'
+      - 'modules/agent-factory/skills/adp-flow/**'
       - 'modules/agent-factory/skills/aidlc-emit-issues/SKILL.md'
       - 'modules/agent-factory/agent/package.json'
       - 'modules/agent-factory/agent/package-lock.json'
@@ -288,6 +290,9 @@ jobs:
 
       - name: Verify pytest resource selection
         run: python -m pytest .github/scripts/tests/test_pytest_resources.py -q -o addopts=
+
+      - name: Verify GitHub and GitLab flow authoring skills
+        run: python -m pytest modules/agent-factory/skills/adp-flow/tests -q -o addopts=
 
       - name: Run Ruff
         working-directory: modules/gateway

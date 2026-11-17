@@ -24,14 +24,17 @@ def check(document: dict, preview: dict | None = None) -> None:
         if node["kind"] != "story":
             continue
         connection = node.get("repository_connection")
+        github = (isinstance(connection, dict) and connection.get("provider") == "github"
+                  and type(connection.get("installation_id")) is int and connection["installation_id"] > 0)
+        gitlab = (isinstance(connection, dict) and connection.get("provider") == "gitlab"
+                  and isinstance(connection.get("instance"), str) and connection["instance"].startswith("https://")
+                  and type(connection.get("project_id")) is int and connection["project_id"] == node.get("provider_repository_id")
+                  and "installation_id" not in connection and bool(document.get("project_id")))
         if (
             node.get("repository_identity") not in policy.get("repository_ids", [])
             or type(node.get("provider_repository_id")) is not int
             or node["provider_repository_id"] <= 0
-            or not isinstance(connection, dict)
-            or connection.get("provider") != "github"
-            or type(connection.get("installation_id")) is not int
-            or connection["installation_id"] <= 0
+            or not (github or gitlab)
         ):
             raise ValueError(f"story {node['address']} is missing verified repository binding")
 

@@ -1,6 +1,6 @@
 # Confirmed intent: <short outcome>
 
-Describe the measurable outcome, selected Product, delivery home, expected boundaries and decisions confirmed by the owner. The JSON record below is consumed by `scripts/plan_writer.py`; replace the fictional example with confirmed issue aliases and repositories, never fabricated installation IDs.
+Describe the measurable outcome, selected Product, delivery home, expected boundaries and decisions confirmed by the owner. The JSON record below is consumed by `scripts/plan_writer.py`; replace the fictional example with confirmed issue aliases and repositories, never fabricated installation IDs or GitLab project IDs. Record the selected provider and ADP Project as well as the Product. GitLab currently supports code-only waves with human evaluation; the operational example below applies only to supported GitHub adapters.
 
 ```json
 {
