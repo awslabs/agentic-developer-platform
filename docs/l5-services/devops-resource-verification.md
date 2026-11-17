@@ -1,16 +1,17 @@
-# Verify DevOps Lambda and log access
+# Verify DevOps workload and log access
 
 After [disabled-space setup](devops-setup-activation.md), a Product owner can
-register one exact Lambda function and CloudWatch log group in that same AWS
+register one exact Lambda function or ECS service and CloudWatch log group in that same AWS
 account and region. Verification is a separate purpose from space creation or
 adoption and normal investigation consent. It does not run a task, enable native goals, open
-the native UI, or create or change an IAM role.
+the native UI, or change existing IAM permissions without the selected managed-reader setup.
 
-The initial path requires a distinct, existing resource role. Its trust must
+The existing-role path requires a distinct resource role. Its trust must
 allow only `aidevops.amazonaws.com`, with `aws:SourceAccount` equal to the hosting
 account and `aws:SourceArn` equal to the exact
 `arn:aws:aidevops:REGION:ACCOUNT:agentspace/SPACE` ARN. Its inline policies must
-allow only `lambda:GetFunction` on the selected function and
+allow only `lambda:GetFunction` on the selected function (or `ecs:DescribeServices`
+on the selected service and `ecs:DescribeClusters` on its cluster) and
 `logs:FilterLogEvents` on the selected log group. Additional identity grants,
 managed policies, permissions boundaries, conditions, and denied permissions
 need separate review; this path does not silently widen or rewrite them.
@@ -21,8 +22,42 @@ reads and AWS association creation, read-only inspection/simulation of the
 selected resource role, the exact Lambda/log reads, and `iam:PassRole` for only
 that role with `iam:PassedToService=aidevops.amazonaws.com`. Every provider call
 rechecks the current Product owner, configuration, connection, consent, durable
-work, lease owner, and fence. It has no task, goal-write, deletion, unrelated
+work, lease owner, and fence. The verification session has no task, goal-write, deletion, unrelated
 integration, or IAM-write authority.
+
+## Select a workload and optionally let ADP create its reader
+
+The Product UI and API use the same selection and consent flow. After creating
+or linking a workspace, `GET /bindings/{binding_id}/workload-options` discovers
+ECS services, Lambda functions and log groups tagged with this Product's ID in
+the selected AWS account and region. Untagged resources can be entered explicitly;
+all selections still require same-account identity and real provider readback.
+
+`POST /bindings/{binding_id}/resource-selection`, with the current configuration
+`If-Match`, prepares the selection without any provider writes. Supply
+`workload_kind` (`ecs` or `lambda`), `resource_arn`, `telemetry_arn`, and either
+`manage_role: true` or an existing `role_arn`. For ECS, use the full service ARN
+including the cluster and service names. The response includes the canonical
+`resource_selection`; use it unchanged in the consent and check requests below.
+
+Managed setup derives one role name from the connection, selected resources and
+native space. The response includes its exact trust, policy and scope tag for
+review. The worker provisions it only under resource-verification consent, using
+a separate IAM-only broker session. It reconciles lost write responses by reading
+the same role. Conflicting trust, tags, attached policies, boundaries or inline
+permissions stop setup; it never overwrites them. Ordinary verification and run
+sessions receive no IAM write authority. Existing selections and their digests
+remain unchanged when managed setup is absent.
+
+The AWS connection must permit installation of that exact reader. The response's
+`installation_inputs` are consumed by the separate Terraform root
+`modules/L5-services/infra/devops-resource-provisioning/`, with its own private
+backend. An AWS administrator reviews this connection permission prerequisite;
+it attaches one dedicated managed policy and does not create the workload reader,
+space, association, or run. Those remain ADP API/worker operations. No connection
+trust or other connection policy is changed. The created reader is retained for
+the workspace; removing the prerequisite does not delete it. A complete AWS
+connection still needs ordinary workload reads and native DevOps permissions.
 
 ## Supported API sequence
 
@@ -37,8 +72,8 @@ and native prevention disabled. A separately saved SSO policy remains unchanged.
    `control_action: "devops_resource_verification"`, and `resource_selection`.
    The selection contains `account_id`, `region`, `role_arn` for the resource
    role, `setup_role_arn` for the selected connection, its pinned credential
-   `connection_ref`, `workload_kind: "lambda"`, the exact `resource_arn`, and
-   the exact `telemetry_arn` ending in `:*`. Kubernetes fields are null.
+   `connection_ref`, `workload_kind: "lambda"` or `"ecs"`, the exact `resource_arn`, and
+   the exact `telemetry_arn` ending in `:*`. For ECS, `cluster_name` matches the service ARN; `namespace` is null.
 2. Review the returned canonical selection and scope. `POST /delegations`
    supplies that same selection, binding, purpose, scope digest, explicit
    expiry, configuration `If-Match`, and a new `Idempotency-Key`.
@@ -50,7 +85,7 @@ and native prevention disabled. A separately saved SSO policy remains unchanged.
    such as `resource_role_trust_outside_selected_space`,
    `resource_role_requires_inline_policy`, or `association_readback_mismatch`.
    Successful verification retains the actual association, policy snapshot,
-   function/log read observations, and a fresh disabled-goal readback.
+   workload/log read observations, and a fresh disabled-goal readback.
 5. `GET /bindings/{binding_id}/resources` returns content-addressed
    `resource_refs` and `telemetry_refs`. Select those exact references in the
    account environment and manual trigger. The Product environment remains an
@@ -83,7 +118,7 @@ reconciles the exact association and never blindly repeats an uncertain
 creation. A conflicting association or a missing uncertain result needs
 operator review; the worker does not modify or delete an existing association.
 
-Lambda and log resources must already exist. A queue-only fixture with logging
+Workload and log resources must already exist. A queue-only fixture with logging
 disabled does not satisfy this prerequisite. Use a separately reviewed,
 isolated investigation fixture with a precreated exact log group, minimal log
 writes, deterministic synthetic failure/recovery inputs, and actual telemetry

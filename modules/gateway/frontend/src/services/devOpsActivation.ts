@@ -12,7 +12,8 @@ export interface ResourceBinding {
 }
 export interface ResourceSelection {
   account_id: string; region: string; role_arn: string; setup_role_arn: string; connection_ref: RecordReference;
-  workload_kind: 'lambda'; cluster_name: null; namespace: null; resource_arn: string; telemetry_arn: string;
+  workload_kind: 'lambda' | 'ecs'; cluster_name: string | null; namespace: null; resource_arn: string; telemetry_arn: string;
+  manage_role?: true;
 }
 export interface ResourceConsentSelection {
   binding_id: string; for_control: true; control_action: 'devops_resource_verification'; resource_selection: ResourceSelection;
@@ -42,6 +43,15 @@ export interface ActivationReceipt {
   state: 'pending' | 'confirmed' | 'rejected';
 }
 export interface SetupJournal { consent?: ResourceConsentReceipt; check?: ResourceCheckReceipt; activation?: ActivationReceipt }
+
+export const prepareResourceSelection = (productId: string, projectId: string, bindingId: string, etag: string,
+  body: { workload_kind: 'lambda' | 'ecs'; resource_arn: string; telemetry_arn: string; manage_role: boolean; role_arn?: string }) =>
+  apiClient.request<{ resource_selection: ResourceSelection; managed_role: unknown }>(
+    `${devOpsPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}/resource-selection`,
+    { method: 'POST', body, headers: { 'If-Match': etag } });
+export const discoverWorkloads = (productId: string, projectId: string, bindingId: string) =>
+  apiClient.get<{ binding_id: string; configuration_hash: string; items: { arn: string; kind: string; label: string }[] }>(
+    `${devOpsPath(productId, projectId)}/bindings/${encodeURIComponent(bindingId)}/workload-options`);
 
 export const listResourceBindings = (productId: string, projectId: string) =>
   apiClient.get<{ items: ResourceBinding[] }>(`${devOpsPath(productId, projectId)}/bindings`);
@@ -85,21 +95,26 @@ export function bindingMatches(binding: ResourceBinding, configuration: SetupCon
     && sameConsentScope(binding.connection_ref, configuration.settings.devops.hosting_connection_ref)
     && binding.provider_identity?.region === configuration.settings.devops.region;
 }
-export function resourceSelection(configuration: SetupConfiguration, binding: ResourceBinding, role: string, lambda: string, logs: string): ResourceSelection {
+export function resourceSelection(configuration: SetupConfiguration, binding: ResourceBinding, role: string, lambda: string, logs: string,
+  kind: 'lambda' | 'ecs' = 'lambda', manageRole = false): ResourceSelection {
   const identity = binding.provider_identity;
   if (!devOpsSetupDraft(configuration.settings, configuration.scope) || !bindingMatches(binding, configuration) || !identity
     || !/^\d{12}$/.test(identity.account_id)) throw new Error('Read the created or adopted binding matching the saved disabled Investigation draft and exact space selection.');
   const rolePattern = new RegExp(`^arn:aws:iam::${identity.account_id}:role/[A-Za-z0-9+=,.@_/-]+$`);
   const functionPrefix = `arn:aws:lambda:${identity.region}:${identity.account_id}:function:`;
+  const servicePrefix = `arn:aws:ecs:${identity.region}:${identity.account_id}:service/`;
+  const validWorkload = kind === 'lambda' ? lambda.startsWith(functionPrefix) && /^[A-Za-z0-9_-]+$/.test(lambda.slice(functionPrefix.length))
+    : kind === 'ecs' && lambda.startsWith(servicePrefix) && /^[A-Za-z0-9_-]{1,255}\/[A-Za-z0-9_-]{1,255}$/.test(lambda.slice(servicePrefix.length));
   const logsPrefix = `arn:aws:logs:${identity.region}:${identity.account_id}:log-group:`;
   if (!rolePattern.test(role) || !rolePattern.test(identity.role_arn) || role === identity.role_arn
-    || !lambda.startsWith(functionPrefix) || !/^[A-Za-z0-9_-]+$/.test(lambda.slice(functionPrefix.length))
+    || !validWorkload
     || !logs.startsWith(logsPrefix) || !logs.endsWith(':*') || logs.slice(0, -2).includes('*') || !logs.slice(logsPrefix.length, -2)) {
-    throw new Error('Select a distinct resource role, one unqualified Lambda ARN and its log-group ARN ending in :*, all in the binding account and Region.');
+    throw new Error('Select a distinct resource role, one Lambda or ECS service ARN and its log-group ARN ending in :*, all in the binding account and Region.');
   }
   return { account_id: identity.account_id, region: identity.region, setup_role_arn: identity.role_arn, role_arn: role,
-    connection_ref: { ...binding.connection_ref, record_type: 'credential' }, workload_kind: 'lambda', cluster_name: null, namespace: null,
-    resource_arn: lambda, telemetry_arn: logs };
+    connection_ref: { ...binding.connection_ref, record_type: 'credential' }, workload_kind: kind,
+    cluster_name: kind === 'ecs' ? lambda.slice(servicePrefix.length).split('/')[0] : null, namespace: null,
+    resource_arn: lambda, telemetry_arn: logs, ...(manageRole ? { manage_role: true as const } : {}) };
 }
 export function validResourcePreview(result: Versioned<ConsentPreview>, config: SetupConfiguration, binding: ResourceBinding, selection: ResourceSelection) {
   const scope = result.value?.scope;
@@ -134,7 +149,8 @@ export function validateResourceReadback(config: SetupConfiguration, binding: Re
     || !['verifying', 'ready'].includes(policy.native_readiness)
     || !(Date.parse(observed.checked_at) <= now && now - Date.parse(observed.checked_at) <= 15 * 60_000 && now < Date.parse(observed.expires_at))
     || !sameConsentScope(observed.resource_selection, resourceSelection(config, binding, observed.resource_selection.role_arn,
-      observed.resource_selection.resource_arn, observed.resource_selection.telemetry_arn))
+      observed.resource_selection.resource_arn, observed.resource_selection.telemetry_arn,
+      observed.resource_selection.workload_kind, observed.resource_selection.manage_role))
     || resources.resource_refs.length !== 1 || resources.telemetry_refs.length !== 1
     || resources.resource_refs[0].record_revision !== resources.telemetry_refs[0].record_revision
     || !resources.resource_refs.every(ref => referenceValid(ref, config, 'resource') && ref.source_connection_id === binding.connection_ref.source_connection_id && ref.record_id === observed.resource_selection.resource_arn)

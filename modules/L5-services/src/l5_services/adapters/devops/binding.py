@@ -10,13 +10,14 @@ from l5_services.devops.setup import original_setup, setup_selection
 
 
 class DevopsBindingAdapter:
-    def __init__(self, client, identity, intent, *, sessions=None, resource_session=None, resource_expiry=None):
+    def __init__(self, client, identity, intent, *, sessions=None, resource_session=None, resource_expiry=None, role_session_factory=None):
         self.client = client
         self.identity = {field: identity[field] for field in ("account_id", "region", "role_arn")}
         self.intent = intent
         self.sessions = sessions
         self.resource_session = resource_session
         self.resource_expiry = resource_expiry
+        self.role_session_factory = role_session_factory
 
     def _selection(self, verified):
         if any(self.identity.get(field) != verified.get(field) or not verified.get(field)
@@ -135,16 +136,28 @@ class DevopsBindingAdapter:
         selected = self._selection(verified)
         adapter = AWSAccessAdapter(None)
         provider, expiry = self.resource_session, self.resource_expiry
+        role_session_factory = self.role_session_factory
 
         class InstalledAccess:
             async def verify(self, selection, **target):
                 if selection != resource:
                     raise PermissionError("resource_selection_changed")
+                role_receipt = None
+                if selection.manage_role:
+                    from l5_services.adapters.devops.aws_access import AccessDenied
+                    from l5_services.adapters.devops.resource_role import ensure_resource_role
+
+                    if role_session_factory is None:
+                        raise AccessDenied("managed_resource_role_session_unavailable")
+                    role_provider = await role_session_factory()
+                    role_receipt = await asyncio.to_thread(ensure_resource_role, role_provider.client("iam"), selection, target["space_arn"])
                 observation = await adapter.verify_session(
                     selection, session=provider, expiry=expiry, inline_only=True,
                     **{key: target[key] for key in ("host_account", "space_arn", "host_client", "space_id", "reconcile_only")})
                 # Freshness of retained readbacks never extends setup credentials.
                 observation["credential_expires_at"] = observation["expires_at"]
+                if role_receipt is not None:
+                    observation["managed_resource_role"] = role_receipt
                 observation["expires_at"] = (datetime.fromisoformat(observation["checked_at"]) + timedelta(minutes=15)).isoformat()
                 return observation
 

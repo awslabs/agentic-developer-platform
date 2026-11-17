@@ -6,7 +6,7 @@ import { investigationGapAction } from '@/services/devOpsReadiness';
 import {
   activateInvestigation, activationMatches, bindingMatches, buildActivation, grantResourceConsent, listResourceBindings,
   previewResourceConsent, readResourceAccessPolicy, readResourceBinding, readVerifiedResources, readDevOpsConfigurationVersion,
-  referenceValid, resourceGrantMatches, resourceSelection, validResourcePreview, validateResourceReadback, verifyResource, type AccessPolicyReadback, type ActivationReceipt, type ActivationSettings,
+  referenceValid, resourceGrantMatches, prepareResourceSelection, discoverWorkloads, validResourcePreview, validateResourceReadback, verifyResource, type AccessPolicyReadback, type ActivationReceipt, type ActivationSettings,
   type ResourceBinding, type ResourceConsentReceipt, type ResourceReadback, type SetupConfiguration, type SetupJournal,
 } from '@/services/devOpsActivation';
 
@@ -49,6 +49,9 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const [role, setRole] = useState('');
   const [lambda, setLambda] = useState('');
   const [logs, setLogs] = useState('');
+  const [workloadKind, setWorkloadKind] = useState<'lambda' | 'ecs'>('ecs');
+  const [manageRole, setManageRole] = useState(true);
+  const [workloads, setWorkloads] = useState<{ arn: string; kind: string; label: string }[]>([]);
   const [expiry, setExpiry] = useState('');
   const [preview, setPreview] = useState<Versioned<ConsentPreview> | null>(null);
   const [consentReviewed, setConsentReviewed] = useState(false);
@@ -200,7 +203,10 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       const id = pendingConsent?.body.binding_id ?? bindingId;
       const current = await readResourceBinding(productId, projectId, id);
       if (request !== epoch.current) return;
-      const selection = pendingConsent?.body.resource_selection ?? resourceSelection(config, current.value, role.trim(), lambda.trim(), logs.trim());
+      const selection = pendingConsent?.body.resource_selection ?? (await prepareResourceSelection(productId, projectId, id, configuration.etag,
+        { workload_kind: workloadKind, resource_arn: lambda.trim(), telemetry_arn: logs.trim(), manage_role: manageRole,
+          ...(manageRole ? {} : { role_arn: role.trim() }) })).resource_selection;
+      if (request !== epoch.current) return;
       const result = await previewResourceConsent(productId, projectId, { binding_id: id, for_control: true, control_action: 'devops_resource_verification', resource_selection: selection });
       if (request !== epoch.current) return;
       if (!validResourcePreview(result, config, current.value, selection)
@@ -326,6 +332,17 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     }, 'Activation was not confirmed. Read setup to compare the saved configuration with this retained request. Retry only with its original revision.');
   }
   const changeSelection = () => { setPreview(null); setConsentReviewed(false); setBinding(null); setResources(null); setPolicy(null); setActivation(null); };
+  async function loadWorkloads() {
+    if (blocked || !bindingId || pending) return;
+    await task(async () => {
+      const request = epoch.current;
+      const result = await discoverWorkloads(productId, projectId, bindingId);
+      if (request !== epoch.current) return;
+      if (result.binding_id !== bindingId || result.configuration_hash !== config.hash) throw new Error('The saved selection changed. Read setup again.');
+      setWorkloads(result.items);
+      setMessage(result.items.length ? 'Choose a Product workload and log group.' : 'No Product-tagged workloads found. Enter an existing workload and log group from this account.');
+    }, 'Workload discovery is unavailable.');
+  }
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
   return <div className="space-y-3">
     {!config.settings.enabled && <p>Verify the workload, activate investigations, then review execution consent in Owner consent.</p>}
@@ -338,15 +355,22 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
         <option value="">Choose the created or adopted binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>
       {grants?.some(active) && <p>An owner grant is active. Review and explicitly revoke it in Owner consent before granting a different resource scope. Existing matching consent can be used for verification.</p>}
-      <fieldset disabled={blocked || pending || !setupEligible}><legend>Selected Lambda workload</legend>
-        <label className="block">Distinct resource IAM role ARN <input value={role} onChange={event => { setRole(event.target.value); changeSelection(); }} /></label>
-        <label className="block">Lambda function ARN <input value={lambda} onChange={event => { setLambda(event.target.value); changeSelection(); }} /></label>
-        <label className="block">CloudWatch log-group ARN ending in :* <input value={logs} onChange={event => { setLogs(event.target.value); changeSelection(); }} /></label>
+      <fieldset disabled={blocked || pending || !setupEligible}><legend>Workload and logs</legend>
+        <button type="button" disabled={!bindingId} onClick={() => void loadWorkloads()}>Find Product workloads</button>
+        <label className="block">Workload type <select value={workloadKind} onChange={event => { setWorkloadKind(event.target.value as 'lambda' | 'ecs'); setLambda(''); changeSelection(); }}>
+          <option value="ecs">ECS service</option><option value="lambda">Lambda function</option>
+        </select></label>
+        <label className="block">{workloadKind === 'ecs' ? 'ECS service ARN' : 'Lambda function ARN'} <input list="devops-workloads" value={lambda} onChange={event => { setLambda(event.target.value); changeSelection(); }} /></label>
+        <datalist id="devops-workloads">{workloads.filter(item => item.kind === workloadKind).map(item => <option key={item.arn} value={item.arn}>{item.label}</option>)}</datalist>
+        <label className="block">CloudWatch log-group ARN ending in :* <input list="devops-log-groups" value={logs} onChange={event => { setLogs(event.target.value); changeSelection(); }} /></label>
+        <datalist id="devops-log-groups">{workloads.filter(item => item.kind === 'logs').map(item => <option key={item.arn} value={item.arn.endsWith(':*') ? item.arn : `${item.arn}:*`}>{item.label}</option>)}</datalist>
+        <label className="block"><input type="checkbox" checked={manageRole} onChange={event => { setManageRole(event.target.checked); changeSelection(); }} /> Let ADP create the scoped workload reader</label>
+        {!manageRole && <label className="block">Existing resource IAM role ARN <input value={role} onChange={event => { setRole(event.target.value); changeSelection(); }} /></label>}
       </fieldset>
       <button type="button" disabled={blocked || !setupEligible || !owner?.trim() || (!bindingId && !pendingConsent) || Boolean(pendingCheck || pendingActivation) || verificationRunning} onClick={() => void previewConsent()}>Review resource consent scope</button>
     </>}
     {preview && <div>
-      <p>Consent permits resource verification and a credential session only. Verification assumes the selected resource role, reads IAM, Lambda and logs, and may create an AWS association in this DevOps space.</p>
+      <p>Consent permits reading the selected workload and logs and creating its AWS association in this DevOps space. If selected, ADP also creates a scoped reader role; it preserves conflicting existing roles.</p>
       <details open><summary>Complete resource consent scope</summary><pre className="overflow-auto whitespace-pre-wrap">{JSON.stringify(preview.value.scope, null, 2)}</pre></details>
       <label className="block">Resource consent expiry (UTC) <input value={pendingConsent?.body.expires_at ?? expiry} disabled={blocked || Boolean(pendingConsent)} placeholder="YYYY-MM-DDTHH:mm:ssZ" onChange={event => setExpiry(event.target.value)} /></label>
       <p>Choose an expiry more than one minute and no more than 24 hours from now. Consent is never renewed automatically.</p>
@@ -354,7 +378,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       <button type="button" disabled={blocked || !consentReviewed || !grants || grants.some(active) || !expiryValid(pendingConsent?.body.expires_at ?? expiry)} onClick={() => void grant()}>{pendingConsent ? 'Retry original resource consent' : 'Grant resource-verification consent'}</button>
     </div>}
     {journal.consent?.state === 'confirmed' && !accessDenied && <div>
-      <p>Verification can create a native AWS association and read the selected role, Lambda and log group. It does not start Investigation.</p>
+      <p>Verification prepares the selected reader, reads the workload and logs, and links access to this workspace. It does not start Investigation.</p>
       <label className="block"><input type="checkbox" checked={verifyReviewed} disabled={blocked || !readBack} onChange={event => setVerifyReviewed(event.target.checked)} /> Verify the workload in the retained resource consent scope.</label>
       <button type="button" disabled={blocked || !readBack || !verifyReviewed || Boolean(pendingConsent || pendingActivation)} onClick={() => void checkResource()}>{pendingCheck ? 'Retry original resource verification' : 'Verify resource access'}</button>
     </div>}

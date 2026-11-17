@@ -372,7 +372,7 @@ class SpaceLifecycle:
                     "association_readback_unavailable", "association_discovery_denied",
                     "association_discovery_unavailable", "association_discovery_incomplete"},
             )
-            observation = {**observation, "resource_selection": asdict(resource_selection),
+            observation = {**observation, "resource_selection": resource_selection.document(),
                            "native_space_id": receipt.native_space_id,
                            "space_fingerprint": selection.fingerprint()}
         except AccessDenied as exc:

@@ -137,8 +137,33 @@ class ResourceSelection:
     namespace: str | None = None
     resource_arn: str | None = None
     telemetry_arn: str | None = None
+    manage_role: bool = False
+
+    def document(self):
+        """Keep historical selections byte-compatible when provisioning is absent."""
+        result = asdict(self)
+        if not self.manage_role:
+            result.pop("manage_role")
+        return result
+
+    def allowed_actions(self):
+        if self.workload_kind == "ecs":
+            return {"ecs:DescribeServices": {self.resource_arn},
+                    "ecs:DescribeClusters": {self.cluster_arn},
+                    "logs:FilterLogEvents": {self.telemetry_arn}}
+        if self.workload_kind == "lambda":
+            return {"lambda:GetFunction": {self.resource_arn},
+                    "logs:FilterLogEvents": {self.telemetry_arn}}
+        return {"eks:DescribeCluster": {
+            f"arn:aws:eks:{self.region}:{self.account_id}:cluster/{self.cluster_name}"}}
+
+    @property
+    def cluster_arn(self):
+        return f"arn:aws:ecs:{self.region}:{self.account_id}:cluster/{self.cluster_name}"
 
     def fingerprint(self) -> str:
+        if type(self.manage_role) is not bool or (self.manage_role and self.workload_kind not in {"ecs", "lambda"}):
+            raise ValueError("unsupported managed resource role selection")
         if not (isinstance(self.account_id, str) and self.account_id.isascii()
                 and self.account_id.isdigit() and len(self.account_id) == 12):
             raise ValueError("selected resource account is invalid")
@@ -163,6 +188,15 @@ class ResourceSelection:
                     or not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", self.namespace)
                     or self.resource_arn or self.telemetry_arn):
                 raise ValueError("EKS verification requires a selected cluster and namespace")
+        elif self.workload_kind == "ecs":
+            if (not isinstance(self.cluster_name, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{1,255}", self.cluster_name)
+                    or self.namespace is not None
+                    or not isinstance(self.resource_arn, str)
+                    or not re.fullmatch(rf"arn:aws:ecs:{re.escape(self.region)}:{self.account_id}:service/{re.escape(self.cluster_name)}/[A-Za-z0-9_-]{{1,255}}", self.resource_arn)
+                    or not isinstance(self.telemetry_arn, str)
+                    or not re.fullmatch(rf"arn:aws:logs:{re.escape(self.region)}:{self.account_id}:log-group:[.\-_/#A-Za-z0-9]+:\*", self.telemetry_arn)):
+                raise ValueError("ECS requires one selected service, cluster and log group")
         elif self.workload_kind == "lambda":
             function_prefix = f"arn:aws:lambda:{self.region}:{self.account_id}:function:"
             log_prefix = f"arn:aws:logs:{self.region}:{self.account_id}:log-group:"
@@ -176,4 +210,28 @@ class ResourceSelection:
                 raise ValueError("Lambda requires a selected function and log group without Kubernetes fields")
         else:
             raise ValueError("unsupported DevOps workload kind")
-        return hashlib.sha256(json.dumps(asdict(self), sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(json.dumps(self.document(), sort_keys=True).encode()).hexdigest()
+
+
+def managed_role_spec(selection, space_arn):
+    """Deterministic, workload-specific IAM intent bound to the native space."""
+    selected = selection.document()
+    selected.pop("role_arn")
+    selected.pop("manage_role", None)
+    trust = {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow", "Action": "sts:AssumeRole",
+        "Principal": {"Service": "aidevops.amazonaws.com"},
+        "Condition": {"StringEquals": {"aws:SourceAccount": selection.account_id},
+                      "ArnEquals": {"aws:SourceArn": space_arn}}}]}
+    policy = {"Version": "2012-10-17", "Statement": [
+        {"Effect": "Allow", "Action": action, "Resource": sorted(resources)}
+        for action, resources in sorted(selection.allowed_actions().items())]}
+    # A permissions change invalidates the old role selection and its consent.
+    digest = policy_digest({"space_arn": space_arn, "selection": selected, "trust": trust, "policy": policy})
+    role_name = f"adp-devops-reader-{digest[:32]}"
+    return {"role_name": role_name,
+            "role_arn": f"arn:aws:iam::{selection.account_id}:role/{role_name}",
+            "tags": [{"Key": "adp:scope", "Value": digest}],
+            "trust": trust,
+            "policy_name": "selected-workload-reads",
+            "policy": policy}

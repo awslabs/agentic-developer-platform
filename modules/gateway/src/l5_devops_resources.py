@@ -40,7 +40,14 @@ def stored_workload_refs(settings):
 def workload_refs(document):
     observed = document["resource_observation"]
     resource = observed["resource_selection"]
-    if resource["workload_kind"] != "lambda" or observed.get("observations", {}).get("functions") != 1:
+    counts = observed.get("observations", {})
+    if not (
+        resource["workload_kind"] == "lambda"
+        and counts.get("functions") == 1
+        or resource["workload_kind"] == "ecs"
+        and counts.get("services") == 1
+        and counts.get("clusters") == 1
+    ):
         raise PolicyUnavailable("resource_readback_unverified")
     if observed.get("association_readback") != {
         "associationId": observed.get("association_id"),
@@ -137,7 +144,7 @@ async def require_workload_refs(db, *, tenant_id, project_id, owner_id, settings
             409,
             detail={
                 "code": "resource_readback_changed",
-                "message": "Verify the selected Lambda and log group again, then select the references returned by this binding.",
+                "message": "Verify the selected workload and log group again, then select the references returned by this binding.",
             },
         )
     return allowed

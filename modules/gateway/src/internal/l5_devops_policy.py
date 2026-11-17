@@ -139,7 +139,7 @@ def setup_policy(intent, verified, expires_at, binding=None):
     return json.dumps({"Version": "2012-10-17", "Statement": statements}, separators=(",", ":"))
 
 
-def resource_policy(intent, verified, expires_at, binding):
+def resource_policy(intent, verified, expires_at, binding, *, role_setup=False):
     """One association and read-only verification; resource roles use inline policies."""
     from l5_services.devops.resource_scope import ResourceSelection
 
@@ -150,13 +150,52 @@ def resource_policy(intent, verified, expires_at, binding):
         or intent.request.get("action") != "check"
         or intent.authorization.get("purpose") != "devops_resource_verification"
         or intent.request.get("resource_selection") != verified["resource_selection"]
-        or selection.workload_kind != "lambda"
+        or selection.workload_kind not in {"lambda", "ecs"}
         or selection.connection_ref != {**verified["connection_ref"], "record_type": "credential"}
         or (selection.account_id, selection.region, selection.setup_role_arn) != (verified["account_id"], verified["region"], verified["role_arn"])
     ):
         raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
-    # Reuse the established native identity validation and exact space ARN.
+    # Both credential phases retain the established native identity/scope checks.
     policy = json.loads(setup_policy(intent, verified, expires_at, binding))
+    if role_setup:
+        from l5_services.devops.resource_scope import managed_role_spec
+
+        spec = managed_role_spec(selection, space_arn(binding))
+        if not selection.manage_role or spec["role_arn"] != selection.role_arn:
+            raise HTTPException(409, detail={"code": "stale_delegation_or_attempt"})
+        condition = {"DateLessThan": {"aws:CurrentTime": expires_at.isoformat()}}
+        scope = spec["tags"][0]["Value"]
+        return json.dumps(
+            {
+                "Version": "2012-10-17",
+                "Statement": [
+                    {
+                        "Effect": "Allow",
+                        "Action": ["iam:GetRole", "iam:ListRolePolicies", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies"],
+                        "Resource": selection.role_arn,
+                        "Condition": condition,
+                    },
+                    {
+                        "Effect": "Allow",
+                        "Action": ["iam:CreateRole", "iam:TagRole"],
+                        "Resource": selection.role_arn,
+                        "Condition": {
+                            **condition,
+                            "StringEquals": {"aws:RequestTag/adp:scope": scope},
+                            "ForAllValues:StringEquals": {"aws:TagKeys": ["adp:scope"]},
+                        },
+                    },
+                    {
+                        "Effect": "Allow",
+                        "Action": "iam:PutRolePolicy",
+                        "Resource": selection.role_arn,
+                        "Condition": {**condition, "StringEquals": {"aws:ResourceTag/adp:scope": scope}},
+                    },
+                ],
+            },
+            separators=(",", ":"),
+        )
+    # Reuse the established native identity validation and exact space ARN.
     # These reads share the exact resource and conditions. Keeping them together
     # avoids exceeding STS's 2,048-character inline session-policy limit.
     policy["Statement"][0]["Action"].extend(["aidevops:ListAssociations", "aidevops:GetAssociation"])
@@ -188,8 +227,8 @@ def resource_policy(intent, verified, expires_at, binding):
                 "Effect": "Allow",
                 # These actions each support only their own service's resource
                 # ARN. Shared conditions keep this policy within STS's limit.
-                "Action": ["lambda:GetFunction", "logs:FilterLogEvents"],
-                "Resource": [selection.resource_arn, selection.telemetry_arn],
+                "Action": list(selection.allowed_actions()),
+                "Resource": sorted({arn for arns in selection.allowed_actions().values() for arn in arns}),
                 "Condition": {**condition, "StringEquals": {"aws:RequestedRegion": selection.region}},
             },
         ]

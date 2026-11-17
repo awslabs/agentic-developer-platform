@@ -108,7 +108,7 @@ class DevopsService:
             raise HTTPException(404, detail={"code": "not_found"})
         return configuration, version
 
-    async def binding(self, configuration, version, binding_id=None):
+    async def binding(self, configuration, version, binding_id=None, *, allow_blocked=False):
         rows = (
             await self.backend.db.scalars(
                 select(Binding)
@@ -118,7 +118,7 @@ class DevopsService:
                     Binding.product_id == configuration.product_id,
                     Binding.project_id == configuration.project_id,
                     Binding.service_id == "devops",
-                    Binding.state == "ready",
+                    Binding.state.in_(("ready", "blocked") if allow_blocked else ("ready",)),
                 )
                 .execution_options(populate_existing=True)
             )
@@ -127,7 +127,7 @@ class DevopsService:
             row
             for row in rows
             if (binding_id is None or row.binding_id == binding_id)
-            and not row.gaps
+            and (not row.gaps or allow_blocked and row.state == "blocked")
             and row.connection_ref == version.settings["devops"]["hosting_connection_ref"]
             and row.scope == view(configuration, version)["scope"]
             and (row.provider_identity or {}).get("region") == version.settings["devops"].get("region")

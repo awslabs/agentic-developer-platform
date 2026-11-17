@@ -4,7 +4,7 @@ import json
 import ssl
 import base64
 from copy import deepcopy
-from dataclasses import asdict, replace
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -265,7 +265,8 @@ async def test_resource_access(access_scenario):
         "trust": "selected_space", "policy_documents": 1, "selected_actions": ["eks:DescribeCluster"]}
     assert effective["policy_sha256"] == policy_digest(effective["policy_snapshot"])
     assert effective["policy_snapshot"]["managed_policies"][0]["version_id"] == "v1"
-    assert observation["resource_selection"] == asdict(resource)
+    assert observation["resource_selection"] == resource.document()
+    assert "manage_role" not in observation["resource_selection"]
     assert observation["association_status"] == "valid"
     assert observation["account_type"] == "source"
     assert observation["scope_fingerprint"] == resource.fingerprint()

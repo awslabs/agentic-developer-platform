@@ -2832,6 +2832,16 @@ class GatewayConfigurationBackend:
                     raise HTTPException(404, detail={"code": "not_found"})
         return provider_refs
 
+    async def devops_workload_options(self, product_id, project_id, binding_id):
+        from src.l5_devops_workloads import discover
+
+        return await discover(self, product_id, project_id, binding_id)
+
+    async def devops_resource_selection(self, product_id, project_id, binding_id, body, if_match):
+        from src.l5_devops_workloads import prepare
+
+        return await prepare(self, product_id, project_id, binding_id, body, if_match)
+
     async def devops_resources(self, product_id, project_id, binding_id):
         from src.l5_devops_resources import resource_options
 
