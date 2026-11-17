@@ -22,7 +22,8 @@ SPEC.loader.exec_module(INSTALLER)
 
 @pytest.mark.parametrize("client,client_directory", [("codex", ".codex"), ("claude-code", ".claude")])
 @pytest.mark.parametrize("layout", ["default", "adp_home", "prefix_bin", "beside_cli"])
-def test_installed_writer_resolves_bundle_policy(tmp_path, client, client_directory, layout):
+@pytest.mark.parametrize("provider", ["github", "gitlab"])
+def test_installed_writer_resolves_bundle_policy(tmp_path, client, client_directory, layout, provider):
     home = tmp_path / "home"
     private_root = home / ".adp" if layout != "adp_home" else tmp_path / "private"
     bundle = private_root / "skills"
@@ -50,6 +51,20 @@ def test_installed_writer_resolves_bundle_policy(tmp_path, client, client_direct
     assert not (installed / "_shared").exists()
     directory = tmp_path / "plan"
     shutil.copytree(SOURCE / "adp-flow/tests/fixtures/recorded-interview", directory)
+    if provider == "gitlab":
+        facts = json.loads((directory / "facts.json").read_text())
+        facts["project_id"] = "example-adp-project"
+        for binding in facts["repositories"].values():
+            binding.pop("installation_id")
+            binding["repository_connection"] = {"provider": "gitlab", "instance": "https://gitlab.example.com/gitlab",
+                                                "project_id": binding["provider_repository_id"]}
+        ledger = json.loads((directory / "story-mapping.json").read_text())
+        ledger["context"] = {key: facts[key] for key in ("org_id", "product_id", "project_id", "home_repository", "repositories")}
+        for issue in ledger["issues"].values():
+            issue["repository_connection"] = facts["repositories"][issue["repository"]]["repository_connection"]
+            issue["url"] = f"https://gitlab.example.com/gitlab/{issue['repository']}/-/issues/{issue['number']}"
+        (directory / "facts.json").write_text(json.dumps(facts))
+        (directory / "story-mapping.json").write_text(json.dumps(ledger))
     environment = {**os.environ, "HOME": str(home), "ADP_HOME": str(private_root), "PATH": str(bin_dir)}
     if layout == "default":
         environment.pop("ADP_HOME")
@@ -60,6 +75,12 @@ def test_installed_writer_resolves_bundle_policy(tmp_path, client, client_direct
     document = json.loads((directory / "proposal.authored.json").read_text())
     assert len(document["wave_metadata"]) == 3
     assert document["proposed_execution_policy"]["limits"]["max_spend_usd"] == "600"
+    assert all(node["repository_connection"]["provider"] == provider for node in document["nodes"] if node["kind"] == "story")
+    if provider == "gitlab":
+        assert document["project_id"] == "example-adp-project"
+        assert document["origin_ref"]["provider"] == "gitlab"
+    assert (installed / "adp-flow/scripts/publish.py").is_file()
+    assert (installed / "adp-flow/scripts/gitlab_repositories.py").is_file()
     resolved = subprocess.run([sys.executable, str(writer), "--shared-dir"],
                               env=environment, capture_output=True, text=True, check=True)
     assert Path(resolved.stdout.strip()) == bundle / "_shared"

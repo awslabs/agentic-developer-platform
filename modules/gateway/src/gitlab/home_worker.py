@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import logging
 import os
+from time import monotonic
 
 import boto3
 from sqlalchemy import select, text
@@ -159,6 +160,7 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
 
 async def main(once=False):
     while True:
+        started = monotonic()
         try:
             await reconcile_once()
         except Exception:
@@ -167,7 +169,11 @@ async def main(once=False):
                 raise
         if once:
             return
-        await asyncio.sleep(30)
+        # Reconciliation can itself take minutes. Adding another 30 seconds to
+        # every sweep can expire the 180-second home/registration freshness even
+        # when all Products reconcile successfully. Keep the polling cadence
+        # measured from the start of the pass, without extending any authority.
+        await asyncio.sleep(max(1, 30 - (monotonic() - started)))
 
 
 if __name__ == "__main__":
