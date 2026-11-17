@@ -698,8 +698,12 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
         verified["binding_id"] = binding.binding_id if binding is not None else setup_binding_id(intent)
         if resource_only:
             from src.internal.l5_devops_policy import resource_policy
+            from src.l5_devops_preflight_recovery import legacy_preflight_recovery
 
             verified["resource_selection"] = grant.execution_scope["resource_selection"]
+            recovery = await legacy_preflight_recovery(db, intent, binding)
+            if recovery is not None:
+                verified["resource_preflight_recovery"] = recovery
             policy = resource_policy(intent, verified, expires_at, binding, role_setup=body.devops_resource_role_setup)
         else:
             policy = devops_setup_policy(intent, verified, expires_at, binding)

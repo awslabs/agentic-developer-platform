@@ -260,8 +260,8 @@ class TestCallbackEndpoint:
     @patch("handler.exchange_code_for_token")
     @patch("handler.get_github_user")
     @patch("handler.provision_and_authenticate")
-    def test_exchange_code_happy_path(self, mock_provision, mock_get_user, mock_exchange, mock_check_org, mock_secrets):
-        """Happy path: valid state + code + in-org user → tokens returned via redirect."""
+    def test_exchange_code_happy_path(self, mock_provision, mock_get_user, mock_exchange, mock_check_org, mock_secrets, code_table):
+        """Valid state + code + in-org user → a session behind an exchange code."""
         import handler
 
         # Set up the cached secret so state verification works
@@ -295,9 +295,11 @@ class TestCallbackEndpoint:
         assert response["statusCode"] == 302
         location = response["headers"]["Location"]
         assert "example.com/auth/callback" in location
-        assert "id_token=cognito-id-token" in location
-        assert "access_token=cognito-access-token" in location
-        assert "refresh_token=cognito-refresh-token" in location
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)
+        row = code_table["rows"][query["code"][0]]
+        for token_name in ("id_token", "access_token", "refresh_token"):
+            assert row[token_name]["S"] == mock_provision.return_value[token_name]
+            assert mock_provision.return_value[token_name] not in json.dumps(response)
         assert "source=github_broker" in location
 
         # Verify the correct calls were made
@@ -356,7 +358,7 @@ class TestCallbackEndpoint:
     @patch("handler.exchange_code_for_token")
     @patch("handler.get_github_user")
     @patch("handler.provision_and_authenticate")
-    def test_idempotent_for_existing_user(self, mock_provision, mock_get_user, mock_exchange, mock_check_org, mock_secrets):
+    def test_idempotent_for_existing_user(self, mock_provision, mock_get_user, mock_exchange, mock_check_org, mock_secrets, code_table):
         """Existing user still gets tokens (provision is idempotent)."""
         import handler
 
@@ -387,7 +389,10 @@ class TestCallbackEndpoint:
         response = handler.handler(event, None)
 
         assert response["statusCode"] == 302
-        assert "access_token=access-tok" in response["headers"]["Location"]
+        location = response["headers"]["Location"]
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)
+        assert code_table["rows"][query["code"][0]]["access_token"]["S"] == "access-tok"
+        assert "access-tok" not in json.dumps(response)
         mock_provision.assert_called_once()
 
 
@@ -687,7 +692,7 @@ class TestPlatformModeBehaviouralGate:
     @patch("handler.provision_and_authenticate")
     @patch("handler.get_github_user")
     @patch("handler.exchange_code_for_token")
-    def test_membership_holder_signs_in(self, mock_exchange, mock_get_user, mock_provision, mock_secrets):
+    def test_membership_holder_signs_in(self, mock_exchange, mock_get_user, mock_provision, mock_secrets, code_table):
         """A user holding a platform membership gets a session, with no GitHub org check."""
         response, reader = self._run("eligible", mock_provision, mock_get_user, mock_exchange)
 
@@ -765,7 +770,7 @@ class TestOrgModeLoginCanary:
     @patch("handler.provision_and_authenticate")
     @patch("handler.get_github_user")
     @patch("handler.exchange_code_for_token")
-    def test_org_member_still_signs_in(self, mock_exchange, mock_get_user, mock_provision, mock_check_org, mock_secrets):
+    def test_org_member_still_signs_in(self, mock_exchange, mock_get_user, mock_provision, mock_check_org, mock_secrets, code_table):
         """The canary: an in-org user signs in exactly as before #4844."""
         response = self._run("org", mock_provision, mock_get_user, mock_exchange)
 
@@ -787,7 +792,7 @@ class TestOrgModeLoginCanary:
     @patch("handler.provision_and_authenticate")
     @patch("handler.get_github_user")
     @patch("handler.exchange_code_for_token")
-    def test_open_mode_with_flag_still_signs_in(self, mock_exchange, mock_get_user, mock_provision, mock_secrets):
+    def test_open_mode_with_flag_still_signs_in(self, mock_exchange, mock_get_user, mock_provision, mock_secrets, code_table):
         """dev runs mode=open today; #4844 must not disturb it."""
         response = self._run("open", mock_provision, mock_get_user, mock_exchange, allow_open=True)
 
@@ -797,7 +802,7 @@ class TestOrgModeLoginCanary:
     @patch("handler.provision_and_authenticate")
     @patch("handler.get_github_user")
     @patch("handler.exchange_code_for_token")
-    def test_org_mode_does_not_consult_the_membership_projection(self, mock_exchange, mock_get_user, mock_provision, mock_secrets):
+    def test_org_mode_does_not_consult_the_membership_projection(self, mock_exchange, mock_get_user, mock_provision, mock_secrets, code_table):
         """org mode's DECISION never depends on the projection.
 
         The #4849 shadow read still runs in org mode (asserted in
@@ -879,7 +884,7 @@ class TestAPIGatewayV1EventShape:
         assert response["statusCode"] == 302
         assert "github.com/login/oauth/authorize" in response["headers"]["Location"]
 
-    def test_callback_route_via_path_field(self, mock_secrets):
+    def test_callback_route_via_path_field(self, mock_secrets, code_table):
         """API Gateway v1 callback with cookies in headers."""
         import handler
 
@@ -922,7 +927,10 @@ class TestAPIGatewayV1EventShape:
             response = handler.handler(event, None)
 
         assert response["statusCode"] == 302
-        assert "access_token=at" in response["headers"]["Location"]
+        location = response["headers"]["Location"]
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)
+        assert code_table["rows"][query["code"][0]]["access_token"]["S"] == "at"
+        assert "access_token=" not in location
 
     def test_unknown_path_v1_returns_404(self, mock_secrets):
         """Unknown path returns 404 for v1 event shape."""
@@ -961,18 +969,18 @@ class TestCookieParsing:
 
 
 class TestRefreshTokenInResponse:
-    """Test that refresh token is included in the redirect."""
+    """The refresh token remains available through the exchange response."""
 
     @patch("handler.check_org_membership", return_value="allowed")
     @patch("handler.exchange_code_for_token")
     @patch("handler.get_github_user")
     @patch("handler.provision_and_authenticate")
-    def test_refresh_token_in_redirect(self, mock_provision, mock_get_user, mock_exchange, mock_check_org, mock_secrets):
-        """Response redirect includes refresh_token parameter."""
+    def test_refresh_token_in_exchange(self, mock_provision, mock_get_user, mock_exchange, mock_check_org, mock_secrets, code_table):
+        """The session keeps its refresh token without putting it in the URL."""
         import handler
 
         handler._github_oauth_creds = {"client_id": "test-client-id", "client_secret": "test-secret-123"}
-        state = _make_valid_state("test-secret-123")
+        state = handler._generate_state("spa-nonce-abc")
 
         mock_exchange.return_value = "gh-token"
         mock_get_user.return_value = {
@@ -998,7 +1006,18 @@ class TestRefreshTokenInResponse:
         response = handler.handler(event, None)
 
         location = response["headers"]["Location"]
-        assert "refresh_token=my-refresh-token" in location
+        assert "my-refresh-token" not in json.dumps(response)
+        code = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)["code"][0]
+        exchanged = handler.handler(
+            {
+                "rawPath": "/exchange",
+                "requestContext": {"http": {"method": "POST"}},
+                "body": json.dumps({"code": code, "app_state": "spa-nonce-abc"}),
+            },
+            None,
+        )
+        assert exchanged["statusCode"] == 200
+        assert json.loads(exchanged["body"])["refresh_token"] == "my-refresh-token"
 
 
 class TestClientIdResolution:
@@ -1227,9 +1246,9 @@ class TestNoTokensInRedirect:
             # State verification needs the cached creds, already seeded above.
             response = handler.handler(_login_event(state), None)
 
-        location = response["headers"]["Location"]
-        assert "error=handoff_failed" in location
-        assert "cognito-access-token" not in location
+        assert response == handler._redirect_with_error("handoff_failed")
+        for token_name in ("id_token", "access_token", "refresh_token"):
+            assert broker_user_flow.return_value[token_name] not in json.dumps(response)
 
 
 class TestExchangeEndpoint:
@@ -1507,21 +1526,28 @@ class TestAppStateBinding:
         assert handler._is_valid_app_state("x" * 129) is False
 
 
-class TestLegacyTransportFallback:
-    """Rollout safety: no table yet must degrade to main's behaviour, not a lockout."""
+class TestMissingHandoffConfiguration:
+    """A missing exchange store must never send the session through the URL."""
 
-    def test_falls_back_to_url_tokens_without_table(self, mock_secrets, broker_user_flow):
-        """AUTH_CODE_TABLE unset → legacy redirect, so login still works mid-deploy."""
+    @pytest.mark.parametrize("table_name", ["", " \t"])
+    def test_refuses_handoff_without_table(self, mock_secrets, broker_user_flow, monkeypatch, caplog, table_name):
+        """Missing or blank configuration produces the same safe handoff failure."""
         import handler
 
         _seed_creds()
-        assert handler.AUTH_CODE_TABLE == ""
+        monkeypatch.setattr(handler, "AUTH_CODE_TABLE", table_name)
 
         state = handler._generate_state("spa-nonce-abc")
-        location = handler.handler(_login_event(state), None)["headers"]["Location"]
+        with patch("handler._put_auth_code") as persist:
+            response = handler.handler(_login_event(state), None)
 
-        assert "id_token=cognito-id-token" in location
-        assert "source=github_broker" in location
+        assert response == handler._redirect_with_error("handoff_failed")
+        persist.assert_not_called()
+        assert "AUTH_CODE_TABLE" in caplog.text
+        for token_name in ("id_token", "access_token", "refresh_token"):
+            token = broker_user_flow.return_value[token_name]
+            assert token not in json.dumps(response)
+            assert token not in caplog.text
 
 
 class TestExchangeUnderRestV1EventShape:

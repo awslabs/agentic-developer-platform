@@ -165,7 +165,8 @@ class DevopsBindingAdapter:
         observation = await lifecycle.verify_resource_access(
             selected, setup_operation_id, resource, InstalledAccess(),
             delegation_id=self.intent.authorization["delegation_id"],
-            delegation_revision=self.intent.authorization["delegation_revision"], attempt_id=self.intent.operation_id)
+            delegation_revision=self.intent.authorization["delegation_revision"], attempt_id=self.intent.operation_id,
+            preflight_recovery=verified.get("resource_preflight_recovery"))
         native["readiness"].append({"kind": "resource_access", "observation": observation})
         if observation.get("status") != "verifying" or observation.get("reason"):
             native.update(state="blocked", gaps=[observation.get("reason") or "resource_access_unverified"])
