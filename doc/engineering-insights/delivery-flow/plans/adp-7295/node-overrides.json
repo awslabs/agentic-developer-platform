@@ -1,0 +1,23 @@
+{
+  "reason": "Match the confirmed story completion boundaries while retaining operational wave readiness gates. Automatic pipeline deployment effects remain governed by readiness.",
+  "nodes": {
+    "credential-revocation": {
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ]
+    },
+    "managed-gitlab-collection": {
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ]
+    },
+    "product-pipeline-view": {
+      "delivery_mode": "code_only",
+      "evidence_expectations": [
+        "verified-merge"
+      ]
+    }
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "issues": {
+    "engineering-insights": {
+      "repository": "aws-e/adp",
+      "title": "[EI-E1] EPIC: Engineering Insights \u2014 ROI analytics platform over ADP lineage, with reverse ETL into Jira, PMO and project-management tools",
+      "number": 7295,
+      "url": "https://github.com/aws-e/adp/issues/7295",
+      "created_at": "2026-10-09T14:20:24Z",
+      "node_id": "I_kwDORsAMpc8AAAABWH5FQw",
+      "linked": false
+    },
+    "credential-revocation": {
+      "repository": "aws-e/adp",
+      "title": "Credential deletion fails after scheduling secret removal when Profile history references it",
+      "number": 9910,
+      "url": "https://github.com/aws-e/adp/issues/9910",
+      "created_at": "2026-11-12T06:24:09Z",
+      "node_id": "I_kwDORsAMpc8AAAABeiTEAw",
+      "linked": true
+    },
+    "managed-gitlab-collection": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Collect managed GitLab pipelines through the existing native connection",
+      "number": 10157,
+      "url": "https://github.com/aws-e/adp/issues/10157",
+      "created_at": "2026-11-17T11:49:10+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWewg"
+    },
+    "optional-collection-runtime": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Run admitted GitLab and Jenkins collection in the optional Insights runtime",
+      "number": 10158,
+      "url": "https://github.com/aws-e/adp/issues/10158",
+      "created_at": "2026-11-17T11:49:12+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWgww"
+    },
+    "pipeline-dataset-publication": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Publish versioned pipeline datasets from sealed DevLake batches",
+      "number": 10159,
+      "url": "https://github.com/aws-e/adp/issues/10159",
+      "created_at": "2026-11-17T11:49:14+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWjAw"
+    },
+    "pipeline-history-api": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Serve authorized pipeline history and refresh preparation",
+      "number": 10160,
+      "url": "https://github.com/aws-e/adp/issues/10160",
+      "created_at": "2026-11-17T11:49:16+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWkug"
+    },
+    "product-pipeline-view": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Add pipeline history and on-demand refresh to Product Insights",
+      "number": 10161,
+      "url": "https://github.com/aws-e/adp/issues/10161",
+      "created_at": "2026-11-17T11:49:17+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWmXg"
+    },
+    "release-qualification": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Qualify the live pipeline-history release and complete its operating handoff",
+      "number": 10162,
+      "url": "https://github.com/aws-e/adp/issues/10162",
+      "created_at": "2026-11-17T11:49:19+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWn5Q"
+    },
+    "eval-collection": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Wave 1 Evaluation \u2014 authorized GitLab and Jenkins collection",
+      "number": 10163,
+      "url": "https://github.com/aws-e/adp/issues/10163",
+      "created_at": "2026-11-17T11:49:20+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWpZQ"
+    },
+    "eval-dataset-api": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Wave 2 Evaluation \u2014 published pipeline datasets and authorized reads",
+      "number": 10164,
+      "url": "https://github.com/aws-e/adp/issues/10164",
+      "created_at": "2026-11-17T11:49:22+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWrRw"
+    },
+    "eval-product-release": {
+      "repository": "aws-e/adp",
+      "title": "[EI-R1] Wave 3 Evaluation \u2014 live Product Insights pipeline-history release",
+      "number": 10165,
+      "url": "https://github.com/aws-e/adp/issues/10165",
+      "created_at": "2026-11-17T11:49:24+00:00",
+      "linked": true,
+      "node_id": "I_kwDORsAMpc8AAAABgBWtPg"
+    }
+  }
+}
