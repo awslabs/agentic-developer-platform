@@ -645,6 +645,7 @@ export type AssetStatus = 'registered' | 'queued' | 'indexing' | 'indexed' | 'co
 
 /** A single knowledge asset. */
 export interface KnowledgeAsset {
+  lastIndexedAt?: string | null;
   id: string;
   assetType: string;
   sourceRef: string;

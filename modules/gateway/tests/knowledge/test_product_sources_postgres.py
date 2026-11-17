@@ -654,7 +654,6 @@ async def test_product_context_recovery_deadline_and_original_receipts(connected
     async with r.engine.begin() as db:
         await db.run_sync(lambda conn: Base.metadata.create_all(conn, tables=[ProductOnboardingSession.__table__, ProductOperation.__table__]))
         await db.run_sync(lambda conn: migrate(conn, "018_product_context_storage.py"))
-        await db.execute(text("ALTER TABLE index_runs ADD COLUMN completed_at timestamptz"))
     asset = await add(r, keep_updated=True)
     await finish(r, asset)
     expired = utcnow() - timedelta(minutes=1)
@@ -1283,7 +1282,7 @@ async def product_index_pair(connected, monkeypatch):
         await db.run_sync(lambda conn: Base.metadata.create_all(conn, tables=[ProductOnboardingSession.__table__, ProductOperation.__table__]))
         await db.run_sync(lambda conn: migrate(conn, "018_product_context_storage.py"))
         await db.run_sync(lambda conn: migrate(conn, "020_product_context_configuration.py"))
-        await db.execute(text("ALTER TABLE index_runs ADD COLUMN completed_at timestamptz, ADD COLUMN error text"))
+        await db.execute(text("ALTER TABLE index_runs ADD COLUMN error text"))
     first = await add(r, keep_updated=True)
     revision = "a" * 40
     async with r.sessions() as db:

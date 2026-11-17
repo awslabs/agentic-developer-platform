@@ -387,7 +387,8 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
     return ScopedSession()
 
 
-async def setup_provider_session(intent, claim, transport, sessions, provider_factory, *, service_id, client_name, allowed_clients=None):
+async def setup_provider_session(intent, claim, transport, sessions, provider_factory, *, service_id, client_name, allowed_clients=None,
+                                 devops_resource_role_setup=False):
     from fastapi import HTTPException
     from l5_services.setup_authority import setup_authorization
 
@@ -407,6 +408,10 @@ async def setup_provider_session(intent, claim, transport, sessions, provider_fa
                "operation_id": intent.operation_id, "attempt_id": claim.work_id,
                "lease_owner": claim.owner, "lease_fence": claim.fence,
                "connection_ref": {**connection, "record_type": "credential"}}
+    if devops_resource_role_setup:
+        if service_id != "devops" or intent.authorization.get("purpose") != "devops_resource_verification":
+            raise AuthorityRevoked("resource role setup outside DevOps verification")
+        request["devops_resource_role_setup"] = True
 
     async def verify():
         async with sessions() as session:

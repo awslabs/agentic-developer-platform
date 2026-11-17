@@ -278,6 +278,7 @@ class Preparer:
             "original_document": document,
             "method": method,
             "adapter_edge_provenance": edge_provenance,
+            "reconciliation": foundation["outputs"]["observation_runtime"]["value"].get("reconciliation"),
             "adapter": adapter,
             "legacy": legacy,
             "link": {key: link[key] for key in ("VpcLinkId", "SecurityGroupIds", "SubnetIds")},
@@ -513,6 +514,16 @@ class Preparer:
             and not endpoints[0].get("ip")
         )
         configured = self.verify_runtime(backend)
+        if configured.observation.write_enabled:
+            settings = configured.observation
+            require(
+                inputs.get("reconciliation")
+                == {
+                    "role_arn": settings.reconciler_role_arn,
+                    "key_arn": settings.reconciler_key_arn,
+                    "url": settings.reconcile_url,
+                }
+            )
         require(
             hashlib.sha256(inputs["adapter_edge_provenance"].encode()).hexdigest()
             == configured.observation.edge_provenance_sha256

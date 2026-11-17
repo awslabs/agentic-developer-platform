@@ -1,9 +1,7 @@
-"""Exact same-account Lambda/log selection for a disabled DevOps draft."""
-
-from dataclasses import asdict
+"""Exact same-account workload/log selection for a disabled DevOps draft."""
 
 from l5_services.api.configuration import view
-from l5_services.devops.resource_scope import ResourceSelection
+from l5_services.devops.resource_scope import ResourceSelection, managed_role_spec
 
 
 def resource_selection_valid(raw, binding, configuration, version, credential, *, generation, admitted=None):
@@ -14,7 +12,7 @@ def resource_selection_valid(raw, binding, configuration, version, credential, *
     connection = (version.settings.get("devops") or {}).get("hosting_connection_ref")
     identity = credential.scopes or {}
     if (
-        selection.workload_kind != "lambda"
+        selection.workload_kind not in {"lambda", "ecs"}
         or selection.account_id != identity.get("account_id")
         or selection.setup_role_arn != identity.get("role_arn")
         or selection.region != version.settings["devops"].get("region")
@@ -52,7 +50,12 @@ def resource_selection_valid(raw, binding, configuration, version, credential, *
         or binding.provider_identity != {"account_id": selection.account_id, "role_arn": selection.setup_role_arn, "region": selection.region}
     ):
         raise ValueError("resource_selection_outside_binding")
-    return asdict(selection)
+    if selection.manage_role:
+        from src.internal.l5_devops_policy import space_arn
+
+        if selection.role_arn != managed_role_spec(selection, space_arn(binding))["role_arn"]:
+            raise ValueError("managed_resource_role_outside_binding")
+    return selection.document()
 
 
 async def current_resource_environment(db, *, tenant_id, project_id, settings):

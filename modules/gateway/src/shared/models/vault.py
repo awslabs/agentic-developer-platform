@@ -530,6 +530,8 @@ class OAuthConnectionBinding(Base, TenantMixin):
     provider_account_id: Mapped[str] = mapped_column(String(255), nullable=False)
     observed_scopes: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     observed_resources: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
+    # Cosmetic provider metadata is separate from the immutable consent evidence.
+    display_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     selected_site_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

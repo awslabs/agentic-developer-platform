@@ -50,7 +50,7 @@ async def registry(pg_url, monkeypatch):  # noqa: F811
             "013_ingestion_callback_attempt.py",
         ):
             await conn.run_sync(lambda c, name=name: migrate(c, name))
-        await conn.execute(text("CREATE TABLE index_runs (id uuid PRIMARY KEY, status text, started_at timestamptz)"))
+        await conn.execute(text("CREATE TABLE index_runs (id uuid PRIMARY KEY, status text, started_at timestamptz, completed_at timestamptz)"))
         await conn.execute(
             text(
                 "CREATE TABLE index_run_stages (run_id uuid, repo text, stage text, status text, artifact_ref text, error text, "

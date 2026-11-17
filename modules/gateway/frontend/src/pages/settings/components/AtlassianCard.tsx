@@ -265,7 +265,7 @@ export function AtlassianCard({
                 )}
                 {connection.selected_site_id && !display.name && (
                   <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-                    The site name is unavailable for this saved connection.
+                    Refresh to retrieve the site name from Atlassian.
                   </p>
                 )}
               </div>
@@ -333,7 +333,7 @@ export function AtlassianCard({
               size="sm"
               disabled={busy}
               onClick={onRefresh}
-            aria-label="Refresh status for Atlassian"
+              aria-label="Refresh status for Atlassian"
             >
               Refresh status<span className="sr-only"> for Atlassian</span>
             </Button>

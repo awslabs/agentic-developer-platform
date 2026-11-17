@@ -261,8 +261,7 @@ class AWSAccessAdapter:
             allowed_actions = {"eks:DescribeCluster": {
                 expected_cluster_arn}}
         else:
-            allowed_actions = {"lambda:GetFunction": {selection.resource_arn},
-                               "logs:FilterLogEvents": {selection.telemetry_arn}}
+            allowed_actions = selection.allowed_actions()
         try:
             policy = await asyncio.to_thread(evaluate_role_scope, session.client("iam"),
                                              selection.role_arn, space_arn, host_account, allowed_actions, inline_only=inline_only)
@@ -287,10 +286,25 @@ class AWSAccessAdapter:
                         "eks_access": access_entry, "observations": reads}
         else:
             try:
-                function = await asyncio.to_thread(session.client("lambda").get_function,
-                                                   FunctionName=selection.resource_arn)
-                if (function.get("Configuration") or {}).get("FunctionArn") != selection.resource_arn:
-                    raise AccessDenied("resource_readback_outside_selection")
+                if selection.workload_kind == "ecs":
+                    ecs = session.client("ecs")
+                    clusters = await asyncio.to_thread(ecs.describe_clusters, clusters=[selection.cluster_arn])
+                    services = await asyncio.to_thread(ecs.describe_services, cluster=selection.cluster_arn,
+                                                       services=[selection.resource_arn])
+                    if (clusters.get("failures") or services.get("failures")
+                            or len(clusters.get("clusters", [])) != 1 or len(services.get("services", [])) != 1
+                            or clusters["clusters"][0].get("clusterArn") != selection.cluster_arn
+                            or services["services"][0].get("clusterArn") != selection.cluster_arn
+                            or services["services"][0].get("serviceArn") != selection.resource_arn
+                            or services["services"][0].get("status") != "ACTIVE"):
+                        raise AccessDenied("resource_readback_outside_selection")
+                    counts = {"services": 1, "clusters": 1}
+                else:
+                    function = await asyncio.to_thread(session.client("lambda").get_function,
+                                                       FunctionName=selection.resource_arn)
+                    if (function.get("Configuration") or {}).get("FunctionArn") != selection.resource_arn:
+                        raise AccessDenied("resource_readback_outside_selection")
+                    counts = {"functions": 1}
                 log_group_name = selection.telemetry_arn.split(":log-group:", 1)[1][:-2]
                 logs = await asyncio.to_thread(session.client("logs").filter_log_events,
                                                logGroupName=log_group_name, limit=1)
@@ -299,7 +313,7 @@ class AWSAccessAdapter:
             if not isinstance(logs.get("events"), list):
                 raise AccessDenied("telemetry_readback_incomplete")
             resource = {"resource_arn": selection.resource_arn, "telemetry_arn": selection.telemetry_arn,
-                        "observations": {"functions": 1, "log_events_sampled": len(logs["events"])}}
+                        "observations": {**counts, "log_events_sampled": len(logs["events"])}}
         try:
             association = await asyncio.to_thread(self._association, host_client, space_id, selection,
                                                    host_account, reconcile_only=reconcile_only)

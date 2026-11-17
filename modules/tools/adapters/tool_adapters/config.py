@@ -29,6 +29,13 @@ class ObservationBindings(WireModel):
     config_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     gateway_role_arn: str | None = Field(default=None, pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
     reconciler_role_arn: str | None = Field(default=None, pattern=r"^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9/+=,.@_-]+$")
+    reconciler_key_arn: str | None = Field(
+        default=None, pattern=r"^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]{36}$"
+    )
+    reconcile_url: str | None = Field(
+        default=None,
+        pattern=r"^https://[a-z0-9]+-vpce-[0-9a-f]+\.execute-api\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+/internal/v1/tools/atlassian/reconcile$",
+    )
 
 
 class ObservationConfiguration(ObservationBindings):

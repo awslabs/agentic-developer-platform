@@ -216,6 +216,121 @@ async def begin_verification(client, db, fixture):
     return grant, accepted.json()
 
 
+async def test_ecs_managed_reader_uses_api_consent_and_installed_worker(test_client, db_session, resource_setup, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    item, setup = resource_setup, resource_setup.setup
+    body = {
+        "workload_kind": "ecs",
+        "resource_arn": "arn:aws:ecs:us-east-1:123456789012:service/application/api",
+        "telemetry_arn": "arn:aws:logs:us-east-1:123456789012:log-group:/ecs/application:*",
+        "manage_role": True,
+    }
+    path = setup.path + "/bindings/" + item.operation["binding_id"] + "/resource-selection"
+    stale = await test_client.post(path, json=body, headers={"If-Match": '"stale"'})
+    assert stale.status_code == 412
+    current = await test_client.get(setup.path + "/configuration")
+    prepared = await test_client.post(path, json=body, headers={"If-Match": current.headers["etag"]})
+    assert prepared.status_code == 200, prepared.text
+    item.selection = prepared.json()["resource_selection"]
+    spec = prepared.json()["managed_role"]
+    assert item.selection["manage_role"] is True and item.selection["role_arn"] == spec["role_arn"]
+    assert prepared.json()["installation_inputs"]["reader_scope"] == spec["tags"][0]["Value"]
+    item.iam.create_role.assert_not_called()
+    setup.native.associate_service.assert_not_called()
+    state = {}
+
+    def read_role(**kwargs):
+        if "role" not in state:
+            raise ClientError({"Error": {"Code": "NoSuchEntity"}}, "GetRole")
+        return {"Role": state["role"]}
+
+    def create_role(**kwargs):
+        assert kwargs == {"RoleName": spec["role_name"], "AssumeRolePolicyDocument": json.dumps(spec["trust"]), "Tags": spec["tags"]}
+        state["role"] = {"Arn": spec["role_arn"], "AssumeRolePolicyDocument": spec["trust"], "Tags": spec["tags"]}
+
+    item.iam.get_role.side_effect = read_role
+    item.iam.create_role.side_effect = create_role
+    item.iam.list_role_policies.side_effect = lambda **kwargs: {"PolicyNames": [spec["policy_name"]] if "policy" in state else []}
+    item.iam.put_role_policy.side_effect = lambda **kwargs: state.update(policy=json.loads(kwargs["PolicyDocument"]))
+    item.iam.get_role_policy.side_effect = lambda **kwargs: {"PolicyDocument": state["policy"]}
+    ecs = Mock()
+    cluster = "arn:aws:ecs:us-east-1:123456789012:cluster/application"
+    ecs.describe_clusters.return_value = {"clusters": [{"clusterArn": cluster}], "failures": []}
+    ecs.describe_services.return_value = {
+        "services": [{"serviceArn": body["resource_arn"], "clusterArn": cluster, "status": "ACTIVE"}],
+        "failures": [],
+    }
+    item.association["configuration"]["aws"]["assumableRoleArn"] = spec["role_arn"]
+    clients = {"devops-agent": setup.native, "iam": item.iam, "ecs": ecs, "logs": item.logs}
+    monkeypatch.setattr(runtime_support, "provider_session", lambda credentials, region: SimpleNamespace(client=lambda name, **kwargs: clients[name]))
+    _, accepted = await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    completed = await test_client.get(setup.path + "/binding-operations/" + accepted["operation_id"])
+    assert completed.json()["state"] == "succeeded", completed.text
+    item.iam.create_role.assert_called_once()
+    item.iam.put_role_policy.assert_called_once()
+    references = await test_client.get(setup.path + "/bindings/" + item.operation["binding_id"] + "/resources")
+    assert references.status_code == 200, references.text
+    assert references.json()["resource_refs"][0]["record_id"] == body["resource_arn"]
+    policies = [json.loads(call.kwargs["session_policy"]) for call in setup.assumed.call_args_list]
+    assert any(any("iam:CreateRole" in statement["Action"] for statement in policy["Statement"]) for policy in policies)
+    assert all(len(json.dumps(policy, separators=(",", ":"))) <= 2048 for policy in policies)
+    setup.native.create_backlog_task.assert_not_called()
+
+
+async def test_blocked_resource_setup_can_prepare_the_same_scope_again(test_client, db_session, resource_setup):
+    setup = resource_setup.setup
+    binding = await db_session.get(Binding, (setup.tenant, resource_setup.operation["binding_id"]))
+    binding.state, binding.gaps = "blocked", ["managed_resource_role_AccessDenied"]
+    await db_session.commit()
+    current = await test_client.get(setup.path + "/configuration")
+    selection = resource_setup.selection
+    response = await test_client.post(
+        setup.path + "/bindings/" + binding.binding_id + "/resource-selection",
+        json={
+            "workload_kind": "lambda",
+            "resource_arn": selection["resource_arn"],
+            "telemetry_arn": selection["telemetry_arn"],
+            "role_arn": selection["role_arn"],
+        },
+        headers={"If-Match": current.headers["etag"]},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["resource_selection"] == selection
+    setup.native.associate_service.assert_not_called()
+
+
+async def test_workload_discovery_filters_foreign_resources_and_is_read_only(test_client, resource_setup, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from src.l5_backend_devops import DevopsService
+
+    setup = resource_setup.setup
+    tagging, provider = Mock(), Mock()
+    product = setup.draft["scope"]["product_id"]
+    tags = [{"Key": "Product", "Value": product}]
+    own = "arn:aws:ecs:us-east-1:123456789012:service/application/api"
+    tagging.get_resources.return_value = {
+        "ResourceTagMappingList": [
+            {"ResourceARN": own, "Tags": tags},
+            {"ResourceARN": own.replace("123456789012", "000000000000"), "Tags": tags},
+            {"ResourceARN": own.replace("us-east-1", "us-west-2"), "Tags": tags},
+            {"ResourceARN": own + "-other", "Tags": [{"Key": "Product", "Value": "other"}]},
+        ]
+    }
+    provider.client.return_value = tagging
+    selected = AsyncMock(return_value=provider)
+    monkeypatch.setattr(DevopsService, "selected_provider", selected)
+    response = await test_client.get(setup.path + "/bindings/" + resource_setup.operation["binding_id"] + "/workload-options")
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == [{"arn": own, "kind": "ecs", "label": own}]
+    assert tagging.get_resources.call_args.kwargs["TagFilters"] == [{"Key": "Product", "Values": [product]}]
+    assert json.loads(selected.call_args.kwargs["session_policy"])["Statement"][0]["Action"] == "tag:GetResources"
+    resource_setup.iam.create_role.assert_not_called()
+    setup.native.associate_service.assert_not_called()
+
+
 @pytest.mark.parametrize("api_setup", ["create", "adopt"], indirect=True)
 async def test_resource_worker_and_authentic_selection(test_client, db_session, resource_setup, monkeypatch):
     item, setup = resource_setup, resource_setup.setup

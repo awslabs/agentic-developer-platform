@@ -55,11 +55,20 @@ def factory():
 
     async def binding_authorize(intent, claim):
         if intent.authorization.get("purpose") == "devops_resource_verification":
+            workload_client = "ecs" if intent.request.get("resource_selection", {}).get("workload_kind") == "ecs" else "lambda"
             verified, identity, provider, deadline = await runtime_support.setup_provider_session(
                 intent, claim, transport, sessions, runtime_support.provider_session,
-                service_id="devops", client_name="devops-agent", allowed_clients={"devops-agent", "iam", "lambda", "logs"})
+                service_id="devops", client_name="devops-agent", allowed_clients={"devops-agent", "iam", workload_client, "logs"})
+            async def role_session():
+                _verified, _identity, role_provider, _deadline = await runtime_support.setup_provider_session(
+                    intent, claim, transport, sessions, runtime_support.provider_session,
+                    service_id="devops", client_name="iam", allowed_clients={"iam"}, devops_resource_role_setup=True)
+                if _verified != verified or _identity != identity:
+                    raise AuthorityRevoked("resource role setup selection changed")
+                return role_provider
             return verified, DevopsBindingAdapter(provider.client("devops-agent"), identity, intent,
-                                                  sessions=sessions, resource_session=provider, resource_expiry=deadline)
+                                                  sessions=sessions, resource_session=provider, resource_expiry=deadline,
+                                                  role_session_factory=role_session)
         verified, identity, client = await runtime_support.setup_provider_session(
             intent, claim, transport, sessions, runtime_support.provider_session,
             service_id="devops", client_name="devops-agent")

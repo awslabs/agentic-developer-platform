@@ -17,7 +17,8 @@ from starlette.concurrency import run_in_threadpool
 from src.auth.connections_routes import _human_caller, get_identity_client
 from src.auth.middleware import get_current_user_context
 from src.internal.github_oauth import credential_digest
-from src.internal.tool_adapter_observation import observe_connection
+from src.internal.tool_adapter_metadata import current_metadata_binding, display_details, site_labels
+from src.internal.tool_adapter_observation import observation_settings, observe_connection
 from src.internal.tool_adapter_policy import PolicyProbe, observe_policy
 from src.shared.database import get_db
 from src.shared.identity.atlassian_readiness import observation_digest, verified_connection
@@ -91,6 +92,57 @@ class DisconnectConsent(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     connection_revision: str | None = None
+
+
+class RefreshMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    connection_revision: str = Field(min_length=1, max_length=512)
+
+
+@router.post("/refresh")
+async def refresh_connection_metadata(
+    body: RefreshMetadata,
+    caller=Depends(get_current_user_context),
+    db: AsyncSession = Depends(get_db),
+    setup=Depends(get_oauth_setup),
+):
+    caller = await _human_caller(caller, db)
+    config_revision = getattr(setup.settings, "atlassian_metadata_sha256", None)
+    await _lock_owner(db, caller)
+    credential, binding, proof = await current_metadata_binding(
+        db, user_id=caller.user_id, tenant_id=caller.org_id, revision=body.connection_revision, config_revision=config_revision
+    )
+    refresh = {"connection_id": credential.id, "binding_revision": binding.revision}
+    attempt = await db.get(OAuthConnectionAttempt, proof)
+    release = observation_settings()[3]
+    # Adapter callbacks need these same owner locks. Recheck after the network call.
+    await db.commit()
+    observation = await observe_connection(attempt=attempt, user_id=caller.user_id, tenant_id=caller.org_id, metadata_refresh=refresh)
+    db.expire_all()
+    await _lock_owner(db, caller)
+    _, binding, current_proof = await current_metadata_binding(
+        db,
+        user_id=caller.user_id,
+        tenant_id=caller.org_id,
+        revision=body.connection_revision,
+        config_revision=config_revision,
+        connection_id=refresh["connection_id"],
+    )
+    if (
+        current_proof != proof
+        or observation.attempt_id != proof
+        or observation.config_revision != config_revision
+        or observation.purpose != "connection_observe"
+        or observation_settings()[3] != release
+    ):
+        raise HTTPException(409, detail={"error": "connection_changed"})
+    metadata = site_labels(observation, binding)
+    if not metadata["sites"]:
+        raise HTTPException(503, detail={"error": "site_names_unavailable"})
+    binding.display_metadata = metadata
+    await db.commit()
+    return {"status": "refreshed", "connection_revision": binding.revision, "site_details": display_details(binding)}
 
 
 @router.post("/policy/observe")
@@ -673,10 +725,7 @@ async def atlassian_mcp_status(
                 "revision": binding.revision,
                 "selected_site_id": binding.selected_site_id,
                 "sites": [site["site_id"] for site in binding.observed_resources or []],
-                "site_details": [
-                    {"id": site["site_id"], "name": site.get("display_name"), "url": site.get("display_url")}
-                    for site in binding.observed_resources or []
-                ],
+                "site_details": display_details(binding),
                 # This describes consent, not effective tool policy or runtime health.
                 "jira_write_consent": "write:jira:agent-interface" in (binding.observed_scopes or [])
                 and any(

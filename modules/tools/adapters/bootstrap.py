@@ -98,6 +98,7 @@ def configuration(value):
         # same canonical inputs in the saved-plan target check and fresh apply.
         variables["observation_runtime"] = {
             "assertion_key_arn": None,
+            "reconciliation": None,
             "release": None,
             **variables["observation_runtime"],
         }

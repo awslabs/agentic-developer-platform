@@ -79,6 +79,9 @@ class CredentialSessionRequest(BaseModel):
     connection_ref: ConnectionRef
     lease_owner: str | None = Field(default=None, min_length=1, max_length=255)
     lease_fence: int | None = None
+    # Existing source-read envelopes reuse this request's serialized fields.
+    # Keep their shape unchanged unless this credential-only phase is selected.
+    devops_resource_role_setup: bool = Field(default=False, strict=True, exclude_if=lambda value: value is False)
 
 
 @dataclass(frozen=True)
@@ -697,7 +700,7 @@ async def verify_l5_setup_work(db: AsyncSession, grant: CredentialServiceDelegat
             from src.internal.l5_devops_policy import resource_policy
 
             verified["resource_selection"] = grant.execution_scope["resource_selection"]
-            policy = resource_policy(intent, verified, expires_at, binding)
+            policy = resource_policy(intent, verified, expires_at, binding, role_setup=body.devops_resource_role_setup)
         else:
             policy = devops_setup_policy(intent, verified, expires_at, binding)
     elif service_id == "finops":
@@ -1309,6 +1312,8 @@ async def issue_credential_session(body, request, response, db, secrets_manager,
     setup_only = is_devops_setup_scope(grant)
     resource_only = is_devops_resource_scope(grant)
     validate_active = active_grant
+    if body.devops_resource_role_setup and (not resource_only or knowledge):
+        raise HTTPException(403, detail={"code": "delegation_denied"})
     if knowledge:
         from src.auth.l5_knowledge_native_consent import current_native_grant
         from src.internal.l5_knowledge_work import native_active_grant

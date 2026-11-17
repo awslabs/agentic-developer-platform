@@ -12,6 +12,7 @@ vi.mock('@/services/l5Services', async importOriginal => ({ ...await importOrigi
 vi.mock('@/services/l5OwnerConsent', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5OwnerConsent')>(), listOwnerGrants: vi.fn() }));
 vi.mock('@/services/devOpsActivation', async importOriginal => ({ ...await importOriginal<typeof import('@/services/devOpsActivation')>(),
   listResourceBindings: vi.fn(), readResourceBinding: vi.fn(), previewResourceConsent: vi.fn(), grantResourceConsent: vi.fn(),
+  prepareResourceSelection: vi.fn(), discoverWorkloads: vi.fn(),
   verifyResource: vi.fn(), readVerifiedResources: vi.fn(), readResourceAccessPolicy: vi.fn(), activateInvestigation: vi.fn(), readDevOpsConfigurationVersion: vi.fn() }));
 
 const current = { value: configuration, etag: '"config-hash"' };
@@ -25,7 +26,9 @@ const read = () => click('Read resource setup and recover receipts');
 async function prepareConsent() {
   await read();
   await userEvent.selectOptions(screen.getByLabelText('Resource verification binding'), 'binding');
-  fireEvent.change(screen.getByLabelText('Distinct resource IAM role ARN'), { target: { value: selection.role_arn } });
+  await userEvent.selectOptions(screen.getByLabelText('Workload type'), 'lambda');
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Let ADP create the scoped workload reader' }));
+  fireEvent.change(screen.getByLabelText('Existing resource IAM role ARN'), { target: { value: selection.role_arn } });
   fireEvent.change(screen.getByLabelText('Lambda function ARN'), { target: { value: selection.resource_arn } });
   fireEvent.change(screen.getByLabelText('CloudWatch log-group ARN ending in :*'), { target: { value: selection.telemetry_arn } });
   await click('Review resource consent scope');
@@ -39,6 +42,7 @@ beforeEach(() => {
   vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
   vi.mocked(api.listResourceBindings).mockResolvedValue({ items: [binding] });
   vi.mocked(api.readResourceBinding).mockResolvedValue({ value: binding, etag: '"binding-4"' });
+  vi.mocked(api.prepareResourceSelection).mockResolvedValue({ resource_selection: selection, managed_role: null });
   vi.mocked(api.previewResourceConsent).mockResolvedValue({ value: { scope: consent.scope, scope_digest: consent.body.scope_digest, maximum_lifetime_seconds: 86400 }, etag: consent.etag });
   vi.mocked(api.grantResourceConsent).mockResolvedValue({ value: grant, etag: '"1"' });
   vi.mocked(api.verifyResource).mockResolvedValue({ value: operation, etag: '"1"' });
@@ -49,6 +53,24 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('explicit DevOps resource and activation setup', () => {
+  it('prepares the managed ECS selection through the API before consent, without starting work', async () => {
+    const ecs = { ...selection, workload_kind: 'ecs' as const, cluster_name: 'application', manage_role: true as const,
+      resource_arn: 'arn:aws:ecs:us-east-1:123456789012:service/application/api' };
+    vi.mocked(api.prepareResourceSelection).mockResolvedValue({ resource_selection: ecs, managed_role: {} });
+    vi.mocked(api.previewResourceConsent).mockResolvedValue({ value: { scope: { ...consent.scope, resource_selection: ecs },
+      scope_digest: consent.body.scope_digest, maximum_lifetime_seconds: 86400 }, etag: consent.etag });
+    renderSetup();
+    await read();
+    await userEvent.selectOptions(screen.getByLabelText('Resource verification binding'), 'binding');
+    fireEvent.change(screen.getByLabelText('ECS service ARN'), { target: { value: ecs.resource_arn } });
+    fireEvent.change(screen.getByLabelText('CloudWatch log-group ARN ending in :*'), { target: { value: ecs.telemetry_arn } });
+    await click('Review resource consent scope');
+    expect(api.prepareResourceSelection).toHaveBeenCalledWith('product', 'project', 'binding', current.etag,
+      { workload_kind: 'ecs', resource_arn: ecs.resource_arn, telemetry_arn: ecs.telemetry_arn, manage_role: true });
+    expect(api.previewResourceConsent).toHaveBeenCalledWith('product', 'project', expect.objectContaining({ resource_selection: ecs }));
+    expect(api.grantResourceConsent).not.toHaveBeenCalled();
+    expect(api.verifyResource).not.toHaveBeenCalled();
+  });
   it('shows the denied provider step and the action needed to recover verification', async () => {
     vi.mocked(api.verifyResource).mockResolvedValue({ value: { ...operation, state: 'blocked',
       gaps: ['association_readback_denied'] }, etag: '"2"' });

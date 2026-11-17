@@ -524,6 +524,7 @@ async def list_assets(
     rows = rows_result.fetchall()
 
     items = [_row_to_response(r, can_manage=_can_manage(r, current_user, access)) for r in rows]
+    await _set_indexed_dates(db, items)
 
     # Quota info
     quota = await _get_quota_info(db, gateway_db, current_user, scope=scope or "personal", product_id=product_id)
@@ -566,7 +567,9 @@ async def get_asset_detail(
 
     access = await _authorize_read(row, current_user, gateway_db)
 
-    return AssetDetailResponse(**_row_to_response(row, can_manage=_can_manage(row, current_user, access)).model_dump())
+    asset = _row_to_response(row, can_manage=_can_manage(row, current_user, access))
+    await _set_indexed_dates(db, [asset])
+    return AssetDetailResponse(**asset.model_dump())
 
 
 @_router.delete("/{asset_id}", status_code=204)
@@ -1248,6 +1251,27 @@ async def _fetch_asset_by_id(db: AsyncSession, asset_id: str) -> Any | None:
         {"id": asset_id},
     )
     return result.fetchone()
+
+
+async def _set_indexed_dates(db: AsyncSession, assets: list[AssetResponse]) -> None:
+    """Use successful run history, never an asset's metadata-update timestamp.
+
+    Product ingestion tracks stages by asset UUID. Only enrich the already
+    authorized page; a newer failed/running attempt retains the prior success.
+    """
+    ids = [asset.id for asset in assets if asset.product_id]
+    if not ids:
+        return
+    result = await db.execute(
+        text("""SELECT s.repo AS asset_id, MAX(r.completed_at) AS last_indexed_at
+        FROM index_run_stages s JOIN index_runs r ON r.id=s.run_id
+        WHERE s.repo=ANY(CAST(:ids AS text[])) AND r.status='complete'
+        GROUP BY s.repo"""),
+        {"ids": ids},
+    )
+    dates = {row.asset_id: row.last_indexed_at for row in result.fetchall()}
+    for asset in assets:
+        asset.last_indexed_at = dates.get(asset.id)
 
 
 def _row_to_response(row: Any, *, can_manage: bool = False) -> AssetResponse:

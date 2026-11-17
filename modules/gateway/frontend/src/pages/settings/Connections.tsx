@@ -42,7 +42,7 @@ import { GitHubTile } from "./components/GitHubTile";
 import { OAuthAppSetup } from "./components/OAuthAppSetup";
 import { listCredentials, setCredentialAgentConsent, type CredentialItem } from "@/services/credentials";
 import { extractCredentialError } from "@/services/credentials";
-import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection, type AtlassianConnectionStatus, type OAuthProviderStatus } from "@/services/oauthConnections";
+import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getAtlassianConnectionStatus, refreshAtlassianMetadata, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection, type AtlassianConnectionStatus, type OAuthProviderStatus } from "@/services/oauthConnections";
 import { rememberProductConnection, takeProductConnectionReturn, type ProductConnectionContext } from '@/services/productConnectionSetup';
 
 /** Well-known org ID for the adp-default free-tier workspace. */
@@ -290,6 +290,21 @@ export default function Connections({ service: focusedService, productContext, o
         } else returnToProduct(attempt.service);
       });
   }, [loadAtlassianStatus, loadOauthCredentials, loadOAuthProviders, navigate, searchParams, setSearchParams, toast, returnToProduct, user]);
+
+  const handleAtlassianRefresh = async () => {
+    setOauthBusy('atlassian-mcp');
+    try {
+      const current = await loadAtlassianStatus();
+      if (current?.status === 'ready' && current.connection && !current.pending_observation) {
+        await refreshAtlassianMetadata(current.connection.revision);
+        await loadAtlassianStatus();
+      }
+    } catch {
+      toast.error('Could not refresh site names from Atlassian. Your saved connection is unchanged.');
+    } finally {
+      setOauthBusy(null);
+    }
+  };
 
   const handleAtlassianConnect = async (capabilitySet: 'reads' | 'jira-writes' = 'reads') => {
     setOauthBusy('atlassian-mcp');
@@ -904,7 +919,7 @@ export default function Connections({ service: focusedService, productContext, o
           {loadPersonalAccounts && oauthLoading && <p role="status">Loading third-party connections…</p>}
           {showAtlassian && <AtlassianCard
             status={atlassianStatus} loading={atlassianLoading} busy={oauthBusy !== null} isPlatformAdmin={isPlatformAdmin}
-            onRefresh={loadAtlassianStatus} onConnect={handleAtlassianConnect} onSelectSite={handleAtlassianSite}
+            onRefresh={handleAtlassianRefresh} onConnect={handleAtlassianConnect} onSelectSite={handleAtlassianSite}
             onDisconnect={handleAtlassianDisconnect} onPrepare={handleAtlassianPrepare}
             sharedAccess={isPlatformAdmin ? <JiraSystemConnection embedded /> : undefined}
             legacyConnection={!oauthLoading && !oauthError && oauthCredentials.some((credential) => credential.service === 'jira') ? <details className="text-sm text-gray-600 dark:text-gray-400">
