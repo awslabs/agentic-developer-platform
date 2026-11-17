@@ -100,6 +100,7 @@ UNIT_MODULES = [
     "src.agentauth.run_services",
     "src.agentauth.knowledge_service",
     "src.internal.tools_knowledge",
+    "src.internal.tools_disabled",
     "src.internal.tools_github",
     "src.internal.tools_slack",
     "src.internal.tools_jira",

@@ -77,6 +77,10 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         # publication and task authority. Returns only a non-cacheable boolean.
         # Mounted crypto rejection tests: test_l5_contribution_callback.py.
         (frozenset({"POST"}), "/internal/v1/l5/contribution-authority"),
+        # Metadata-only disabled connector: exact Gateway role and both private
+        # edge proofs are verified before reading the body. All data operations
+        # are refused; tests/internal/test_tools_disabled.py pins these denials.
+        (frozenset({"POST"}), "/internal/v1/tools/disabled/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/knowledge/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/github/mcp"),
         (frozenset({"POST"}), "/internal/v1/tools/slack/mcp"),
@@ -292,11 +296,19 @@ class TestReviewedExceptionsAreStable:
         verifies the signed facade assertion, current ADP consent, independently
         observed Atlassian account and protected site before reading an issue.
         Mounted rejection tests cover missing and forged transport proof.
+        Disabled connector metadata uses the same exact Gateway role and both
+        private edge proofs before reading the body, with no callable tools.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 39, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 39. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 40, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 40. If a new exception was reviewed and added, update this count."
         )
+
+    def test_disabled_metadata_keeps_reviewed_private_transport_verifier(self, internal_routes):
+        routes = [route for route in internal_routes if route.path == "/internal/v1/tools/disabled/mcp" and route.methods == {"POST"}]
+        assert len(routes) == 1
+        assert _classify_route(routes[0]) == "exception"
+        assert classify_internal_route(routes[0]).verifier == "require_private_transport"
 
     @pytest.mark.parametrize("namespace", ["slack", "jira"])
     def test_oauth_exception_keeps_reviewed_transport_verifier(self, internal_routes, namespace):

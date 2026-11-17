@@ -59,9 +59,13 @@ def read_selection(query, call):
         route = document["paths"][path]
         require(set(route) == {"post"} and route["post"]["security"] == [{"sigv4": []}])
         integration = route["post"]["x-amazon-apigateway-integration"]
+        backend_paths = [path]
+        if path == "/internal/v1/tools/atlassian/mcp":
+            backend_paths.append("/internal/v1/tools/disabled/mcp")
         require(integration["connectionType"] == "VPC_LINK" and integration["httpMethod"] == "POST"
                 and integration["type"] == "http_proxy"
-                and re.fullmatch(r"http://internal-[A-Za-z0-9.-]+\.elb\.amazonaws\.com" + re.escape(path), integration["uri"]))
+                and any(re.fullmatch(r"http://internal-[A-Za-z0-9.-]+\.elb\.amazonaws\.com" + re.escape(backend), integration["uri"])
+                        for backend in backend_paths))
     endpoint = call("ec2", "describe-vpc-endpoints", vpc_endpoint_ids=query["endpoint_id"])["VpcEndpoints"]
     require(len(endpoint) == 1 and endpoint[0]["State"] == "available")
     prefix = f"arn:aws:execute-api:{region}:{role.split(':')[4]}:{api['id']}/{query['stage']}/POST"

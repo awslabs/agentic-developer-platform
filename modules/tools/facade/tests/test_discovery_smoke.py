@@ -130,6 +130,25 @@ def discovery_pages(count):
     }], **({"nextCursor": f"page-{i + 1}"} if i + 1 < count else {})} for i in range(count)]
 
 
+def test_empty_disabled_target_does_not_block_later_knowledge_discovery(live_wire):
+    knowledge = {"name": "knowledge___search", "inputSchema": {"type": "object"}}
+    live_wire["pages"] = [
+        {"tools": [SEARCH], "nextCursor": "disabled-target"},
+        {"tools": [], "nextCursor": "knowledge-target"},
+        {"tools": [knowledge]},
+    ]
+    response = TestClient(server.create_app(gateway=Authority())).get(
+        "/api/agent/tools?live=true", headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["discovery"]["tools_list_sha256"] == hashlib.sha256(
+        server.canonical([SEARCH, knowledge])).hexdigest()
+    assert [call["params"] for call in live_wire["calls"]] == [
+        {}, {"cursor": "disabled-target"}, {"cursor": "knowledge-target"},
+    ]
+    # Raw provider metadata cannot grant Knowledge permission to this fixture.
+    assert [tool["name"] for tool in response.json()["tools"]] == [SEARCH["name"]]
+
+
 @pytest.mark.parametrize("count", [6, server.ORDINARY_DISCOVERY_PAGE_LIMIT])
 def test_dynamic_target_pages_complete_beyond_five(live_wire, count):
     live_wire["pages"] = discovery_pages(count)
