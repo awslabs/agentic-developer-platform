@@ -31,12 +31,12 @@
     {
       "id": "handoff",
       "title": "Publish reproducible evidence for the merged fix",
-      "status": "in_progress",
+      "status": "done",
       "taskIds": [
         "AC-01-c2",
         "AC-01-t3"
       ],
-      "completed": 1,
+      "completed": 2,
       "total": 2
     }
   ],
@@ -152,14 +152,14 @@
       "kind": "test",
       "criterion": "AC-01",
       "title": "Verify the merged PR head and report the pending review to the delivery flow",
-      "status": "in_progress",
+      "status": "done",
       "covers": [
         "AC-01-c1",
         "AC-01-c-wire",
         "AC-01-c2"
       ],
       "files": [],
-      "note": "Corrected ownership: developer verifies the merged PR head and hands off the missing review; formal review is a separate native-flow gate. GitHub reports #10152 merged at d486756fd4288a4ea2562c44b7161f8bb46d7332 from head 6601eba0983f6d3104bf922f95589c23e3fbddf8 with zero reviews. Review-path owner must obtain a head-pinned verdict; this is not review approval.",
+      "note": "Developer verified #10152 head 6601eba0983f6d3104bf922f95589c23e3fbddf8 merged at d486756fd4288a4ea2562c44b7161f8bb46d7332, both ancestors of current main. REST reports 40 current-head checks successful or intentionally skipped, including all 16 gateway shards and Tools verify. GitHub lists zero reviews: formal head-pinned review belongs to the native flow and remains pending, not passed. Adapter full local suite passed 1032 with one Docker skip; gateway focused suite passed 307. A supplemental local unsharded gateway run was stopped after 8134 passes and 734 skips, without a reported failure.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -168,7 +168,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Developer handoff only: verified-merge is confirmed, but #10152 has no review. Formal review remains a native-flow gate."
+      "checkpoint_note": "Verified PR #10152 merged into main and current-head CI success. Local adapter/full and gateway/focused passed. Formal review still missing; native flow owns that gate."
     }
   ]
 }
