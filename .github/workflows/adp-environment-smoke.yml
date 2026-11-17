@@ -111,6 +111,9 @@ jobs:
           region: ${{ inputs.region }}
       - name: Install browser dependencies
         run: |
+          # The bundled Node runtime needs this before Playwright can install its own dependencies.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libatomic1
           pip install pytest pytest-timeout playwright boto3 requests
           playwright install chromium --with-deps
       - name: Run existing browser smoke journeys
