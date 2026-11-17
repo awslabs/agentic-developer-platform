@@ -40,8 +40,14 @@ verification still uses the existing resume operation.
 Deploy the compatible gateway observation reader before the updated adapter.
 The frontend tolerates older status responses and saved grants with no display
 metadata. Their existing connection remains usable, with a neutral site label.
-This change does not backfill display names or make the user reconnect only for
-cosmetic metadata; the next successful account verification stores those names.
+**Refresh status** retrieves display names through the saved verified grant;
+it does not start consent again. The revision-guarded `/refresh` endpoint signs
+an observation of the existing completed consent, and the adapter rechecks
+current owner authority before contacting Atlassian. No OAuth tokens are
+returned to the browser. New labels are stored separately from the original
+consent evidence; scopes, selected site, connection revision and tool policy
+remain unchanged. A failed refresh preserves the previous labels. Deploy the
+additive `199_oauth_display_metadata` migration before the gateway update.
 
 Publish the adapter through the existing protected release and coordinated
 handoff in [the adapter release guide](../../../modules/tools/adapters/README.md).

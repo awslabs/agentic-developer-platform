@@ -18,6 +18,9 @@ CATALOGUE_FIELDS = {
     "ADP_TOOLS_ATLASSIAN_WRITES_SHA256",
     "ADP_TOOLS_ATLASSIAN_WRITES_ENABLED",
     "ADP_TOOLS_ATLASSIAN_SYSTEM_ENABLED",
+    "ADP_TOOLS_ATLASSIAN_READBACK_URL",
+    "ADP_TOOLS_RECONCILER_ROLE_ARN",
+    "ADP_TOOLS_RECONCILER_KEY_ARN",
 }
 RELEASE_FIELDS = {"ADP_TOOL_ADAPTER_RELEASE", "ADP_TOOL_ADAPTER_LEGACY_ENABLED"}
 
@@ -92,6 +95,12 @@ def desired(backend, release, configuration):
         tools = sorted([*tools, context_tool()], key=lambda item: item["name"])
     result["ADP_TOOLS_ATLASSIAN_READS_SHA256"] = hashlib.sha256(canonical(tools).encode()).hexdigest()
     if settings.write_enabled:
+        require(all((settings.reconciler_role_arn, settings.reconciler_key_arn, settings.reconcile_url)))
+        result.update(
+            ADP_TOOLS_ATLASSIAN_READBACK_URL=settings.reconcile_url,
+            ADP_TOOLS_RECONCILER_ROLE_ARN=settings.reconciler_role_arn,
+            ADP_TOOLS_RECONCILER_KEY_ARN=settings.reconciler_key_arn,
+        )
         schemas.update(settings.write_schemas)
         tools = [{"name": alias, "description": alias, "inputSchema": schemas[alias]} for alias in sorted(schemas)]
         if getattr(settings, "system_context_enabled", False):

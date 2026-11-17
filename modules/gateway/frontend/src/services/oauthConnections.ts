@@ -94,6 +94,10 @@ export function getAtlassianConnectionStatus(): Promise<AtlassianConnectionStatu
   return apiClient.get(`${atlassianPath}/status`);
 }
 
+export function refreshAtlassianMetadata(connectionRevision: string): Promise<void> {
+  return apiClient.post(`${atlassianPath}/refresh`, { connection_revision: connectionRevision });
+}
+
 export function prepareAtlassianConnection(): Promise<{ status: string; owner?: string; action?: string }> {
   return apiClient.post('/admin/connections/atlassian-mcp/prepare');
 }

@@ -500,6 +500,7 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
     setup.settings = SimpleNamespace(
         oauth_workload_name="adp-tools-dev-oauth-user",
         atlassian_identity_compatibility_verified=True,
+        atlassian_metadata_sha256=config_revision,
     )
     setup.atlassian_mcp_status.return_value = {"status": "ready"}
     app.dependency_overrides[get_oauth_setup] = lambda: setup
@@ -517,6 +518,7 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
         "get_settings",
         lambda: SimpleNamespace(
             atlassian_identity_compatibility_verified=True,
+            atlassian_metadata_sha256=config_revision,
             oauth_workload_name="adp-tools-dev-oauth-user",
         ),
     )
@@ -583,6 +585,7 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
     identity.get_resource_oauth2_token.side_effect = resource_token
     identity.get_workload_access_token_for_user_id.side_effect = lambda **kwargs: {"workloadAccessToken": "workload-" + kwargs["userId"]}
     methods = []
+    display_names = False
 
     class Provider:
         def __init__(self, *, deadline):
@@ -615,6 +618,9 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
             resources = [{"id": "site-2", "scopes": ["read:confluence:agent-interface", "search:confluence:agent-interface"]}]
             if token != "bob-token-sentinel":
                 resources.append({"id": "site-1", "scopes": ["read:jira:agent-interface", "search:jira:agent-interface"]})
+            if display_names:
+                for resource in resources:
+                    resource.update(name="Engineering", url="https://engineering.atlassian.net")
             return {"result": {"structuredContent": {"resources": resources}}}
 
     async def provider(token, settings):
@@ -736,6 +742,28 @@ async def test_atlassian_mcp_adapter_observation_serializes_and_verifies_real_ro
             }
         ),
     )
+
+    # A consumed attempt stays consumed. Its existing grant can independently
+    # refresh display-only data, including after the owner selects a site.
+    from src.shared.identity.atlassian_readiness import observation_digest
+
+    display_names = True
+    saved_binding = await session.get(OAuthConnectionBinding, result.json()["id"])
+    digest_before = observation_digest(saved_binding)
+    refreshed = client.post("/auth/connections/atlassian-mcp/refresh", json={"connection_revision": selected.json()["revision"]})
+    assert refreshed.status_code == 200, refreshed.text
+    assert len(sdk_calls) == 5 and "forceAuthentication" not in sdk_calls[-1]
+    assert sdk_calls[-1]["scopes"] == list(atlassian_mcp_routes.SCOPES)
+    assert saved_binding.selected_site_id == "site-1" and observation_digest(saved_binding) == digest_before
+    assert {site["name"] for site in refreshed.json()["site_details"]} == {"Engineering"}
+    assert client.get("/auth/connections/atlassian-mcp/status").json()["status"] == "ready"
+    assert "transient-token-sentinel" not in str(saved_binding.display_metadata)
+    saved_binding.revision = "newer-connection"
+    await session.commit()
+    with TestClient(adapter_app, raise_server_exceptions=False) as adapter_client:
+        stale = adapter_client.post("/internal/v1/tool-adapters/observe", json=signed_requests[-1], headers=private_headers)
+        assert stale.status_code == 503
+    assert len(sdk_calls) == 5
 
 
 @pytest.mark.asyncio

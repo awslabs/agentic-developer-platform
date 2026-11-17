@@ -167,6 +167,7 @@ class Cloud:
         # deployment-owned connector configuration.
         self.runtime_release = {**copy.deepcopy(self.config["release"]), "group": "atlassian-foundation"}
         self.runtime_settings = runtime_configuration(self.runtime_release)
+        self.reconciliation = None
         self.catalogue_maps = {name: {} for name in ("gateway", "facade")}
         self.catalogue_deployments = {
             name: {
@@ -229,7 +230,10 @@ class Cloud:
                         }
                     },
                     "observation_runtime": {
-                        "value": {"edge_provenance_sha256": hashlib.sha256(ADAPTER_EDGE.encode()).hexdigest()}
+                        "value": {
+                            "edge_provenance_sha256": hashlib.sha256(ADAPTER_EDGE.encode()).hexdigest(),
+                            "reconciliation": self.reconciliation,
+                        }
                     },
                 },
                 "resources": [

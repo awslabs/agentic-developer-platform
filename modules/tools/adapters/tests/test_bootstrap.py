@@ -383,6 +383,7 @@ def test_observation_optional_key_survives_saved_plan_and_fresh_apply(driver, co
     values["observation_runtime"] = {
         "core_role_arn": "arn:aws:iam::123456789012:role/core",
         "assertion_key_arn": external_key,
+        "reconciliation": None,
         "release": None,
     }
     driver.plan_value["variables"] = {name: {"value": value} for name, value in values.items()}

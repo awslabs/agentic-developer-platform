@@ -615,7 +615,8 @@ def test_jira_unknown_readback_survives_restart_route_change_and_failure(monkeyp
     assert len(ExecutionStore(clock=lambda: 1121).due_write_readbacks()) == 1
 
 
-def test_jira_readback_transport_signs_original_generation_without_write(monkeypatch):
+@pytest.mark.parametrize("endpoint", ["fixture", "fixture-vpce-01234567"])
+def test_jira_readback_transport_signs_original_generation_without_write(monkeypatch, endpoint):
     from unittest.mock import Mock
 
     from tools_facade import server
@@ -625,7 +626,7 @@ def test_jira_readback_transport_signs_original_generation_without_write(monkeyp
                "group_generation": 1, "backend_generation": 3}
     monkeypatch.setenv("ADP_TOOL_ADAPTER_RELEASE", json.dumps(release))
     monkeypatch.setenv("ADP_TOOLS_ATLASSIAN_READBACK_URL",
-                       "https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/atlassian/reconcile")
+                       f"https://{endpoint}.execute-api.us-east-1.amazonaws.com/dev/internal/v1/tools/atlassian/reconcile")
     monkeypatch.setenv("ADP_TOOLS_ACCOUNT_ID", "123456789012")
     monkeypatch.setenv("ADP_TOOLS_ENVIRONMENT", "dev")
     monkeypatch.setenv("ADP_TOOLS_RECONCILER_ROLE_ARN", "arn:aws:iam::123456789012:role/adp-dev-role-tools-reconciler")

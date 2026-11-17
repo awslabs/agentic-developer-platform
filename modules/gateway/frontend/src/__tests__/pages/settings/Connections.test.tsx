@@ -31,11 +31,11 @@ vi.mock('@/services/connections', () => ({
 vi.mock('@/services/workspaces', () => ({ switchWorkspace: vi.fn() }));
 vi.mock('@/components/aws/BedrockAccountSelector', () => ({ BedrockAccountSelector: () => null }));
 vi.mock('@/services/credentials', async (importOriginal) => ({ ...await importOriginal<typeof import('@/services/credentials')>(), listCredentials: vi.fn(), deleteCredential: vi.fn(), setCredentialAgentConsent: vi.fn() }));
-vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn(), automateSlackApp: vi.fn(), getAtlassianConnectionStatus: vi.fn(), prepareAtlassianConnection: vi.fn(), startAtlassianConnection: vi.fn(), completeAtlassianConnection: vi.fn(), resumeAtlassianConnection: vi.fn(), selectAtlassianSite: vi.fn(), disconnectAtlassianConnection: vi.fn() }));
+vi.mock('@/services/oauthConnections', () => ({ startOAuthConnection: vi.fn(), completeOAuthConnection: vi.fn(), disconnectOAuthConnection: vi.fn(), getOAuthProviders: vi.fn(), getOAuthApp: vi.fn(), registerOAuthApp: vi.fn(), automateSlackApp: vi.fn(), getAtlassianConnectionStatus: vi.fn(), refreshAtlassianMetadata: vi.fn(), prepareAtlassianConnection: vi.fn(), startAtlassianConnection: vi.fn(), completeAtlassianConnection: vi.fn(), resumeAtlassianConnection: vi.fn(), selectAtlassianSite: vi.fn(), disconnectAtlassianConnection: vi.fn() }));
 import { switchWorkspace } from '@/services/workspaces';
 import { deleteCredential, listCredentials, setCredentialAgentConsent } from '@/services/credentials';
 import { startOAuthConnection, completeOAuthConnection, disconnectOAuthConnection, getOAuthProviders, getOAuthApp, registerOAuthApp, automateSlackApp } from '@/services/oauthConnections';
-import { getAtlassianConnectionStatus, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection } from '@/services/oauthConnections';
+import { getAtlassianConnectionStatus, refreshAtlassianMetadata, prepareAtlassianConnection, startAtlassianConnection, completeAtlassianConnection, resumeAtlassianConnection, selectAtlassianSite, disconnectAtlassianConnection } from '@/services/oauthConnections';
 
 // Connections calls useAuth() to read the current user (free-tier banner gating)
 // and hasRole for platform_admin check. Mock both.
@@ -168,6 +168,16 @@ describe('Connections Page', () => {
       expect(within(card).queryByText(/Entra ID|Forge|PAT/)).not.toBeInTheDocument();
       expect(getOAuthApp).not.toHaveBeenCalled();
       expect(prepareAtlassianConnection).not.toHaveBeenCalled();
+    });
+
+    it('refreshes site names with the latest saved revision without restarting consent', async () => {
+      const connected = { status: 'ready' as const, connection: { id: 'new', revision: 'rev-1', sites: ['site-1'], selected_site_id: 'site-1', jira_write_consent: true } };
+      vi.mocked(getAtlassianConnectionStatus).mockResolvedValueOnce(connected).mockResolvedValue({ ...connected, connection: { ...connected.connection, revision: 'rev-2', site_details: [{ id: 'site-1', name: 'Engineering', url: 'https://engineering.atlassian.net' }] } });
+      renderConnections();
+      await userEvent.click(await screen.findByRole('button', { name: 'Refresh status for Atlassian' }));
+      await waitFor(() => expect(refreshAtlassianMetadata).toHaveBeenCalledExactlyOnceWith('rev-2'));
+      expect(await screen.findByText('Engineering')).toBeInTheDocument();
+      expect(startAtlassianConnection).not.toHaveBeenCalled();
     });
 
     it('lets a platform admin prepare setup without asking for client credentials', async () => {

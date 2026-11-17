@@ -67,7 +67,10 @@ def connector_configuration(value):
         and settings is not None
         and settings.read_schemas is not None
         and settings.legacy_identity_workload is not None
-        and (not settings.write_enabled or settings.reconciler_role_arn is not None)
+        and (
+            not settings.write_enabled
+            or all((settings.reconciler_role_arn, settings.reconciler_key_arn, settings.reconcile_url))
+        )
     )
     return configuration
 
