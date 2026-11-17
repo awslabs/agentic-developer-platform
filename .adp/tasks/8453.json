@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8453,
-  "updated_at": "2026-11-17T12:20:32.331Z",
+  "updated_at": "2026-11-17T12:21:03.439Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/adapter-evidence-size-10152",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "scope_hash": "4da959a93d669e5544f4c448996765df52e5c3c0d4709877a6fe5a3e78d97f6f",
@@ -51,7 +51,7 @@
       "files": [
         "modules/tools/adapters/tool_adapters/release_evidence.py"
       ],
-      "note": "Previously inspected in merged PR #10152; revalidate against current target.",
+      "note": "Previously inspected in merged PR #10152; merge commit confirmed in origin/main.",
       "planStep": {
         "id": "producer",
         "title": "Keep complete adapter schemas in bounded release evidence"
@@ -60,7 +60,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Previously inspected in merged PR #10152; revalidate against current target."
+      "checkpoint_note": "Previously inspected in merged PR #10152; merge commit confirmed in origin/main."
     },
     {
       "id": "AC-01-t1",
@@ -74,7 +74,7 @@
       "files": [
         "modules/tools/adapters/tests/test_release_evidence.py"
       ],
-      "note": "Previously passed 26 tests; final-tree validation pending.",
+      "note": "Previous locked run passed 26 tests; unchanged tests were not rerun.",
       "planStep": {
         "id": "producer",
         "title": "Keep complete adapter schemas in bounded release evidence"
@@ -83,7 +83,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Previously passed 26 tests; final-tree validation pending."
+      "checkpoint_note": "Previous locked run passed 26 tests; unchanged tests were not rerun."
     },
     {
       "id": "AC-01-c-wire",
@@ -93,7 +93,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Previously inspected signed reader and delivery regression; revalidate against current target.",
+      "note": "Previously inspected merged signed reader and delivery regression; merge ancestry reconfirmed.",
       "planStep": {
         "id": "reader",
         "title": "Read the full authenticated release without accepting drift"
@@ -102,7 +102,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Previously inspected signed reader and delivery regression; revalidate against current target."
+      "checkpoint_note": "Previously inspected merged signed reader and delivery regression; merge ancestry reconfirmed."
     },
     {
       "id": "AC-01-t2",
@@ -117,7 +117,7 @@
         "modules/gateway/tests/orchestration/test_deployment_evidence_store.py",
         "modules/gateway/tests/orchestration/test_deployment_runtime_adapters.py"
       ],
-      "note": "Previously passed 307 tests; final-tree validation pending.",
+      "note": "Previous locked run passed 307 tests; unchanged tests were not rerun.",
       "planStep": {
         "id": "reader",
         "title": "Read the full authenticated release without accepting drift"
@@ -126,7 +126,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Previously passed 307 tests; final-tree validation pending."
+      "checkpoint_note": "Previous locked run passed 307 tests; unchanged tests were not rerun."
     },
     {
       "id": "AC-01-c2",
@@ -136,7 +136,7 @@
       "status": "done",
       "covers": [],
       "files": [],
-      "note": "Previous run verified PR #10152’s merge commit in main; recheck and preserve the branch.",
+      "note": "GitHub confirms #10152 merged at d486756fd4288a4ea2562c44b7161f8bb46d7332; merge commit is an ancestor of origin/main. Branch and remote agree.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -145,7 +145,7 @@
       "finished_at": "2026-11-17T12:15:36.391Z",
       "run_id": "orch:8edb22eb-da3d-516d-a32f-43d1ae51f9f9",
       "attempt": 1,
-      "checkpoint_note": "Previous run verified PR #10152’s merge commit in main; recheck and preserve the branch."
+      "checkpoint_note": "GitHub confirms #10152 merged at d486756fd4288a4ea2562c44b7161f8bb46d7332; merge commit is an ancestor of origin/main. Branch and remote agree."
     },
     {
       "id": "AC-01-t3",
@@ -159,7 +159,7 @@
         "AC-01-c2"
       ],
       "files": [],
-      "note": "Previous reviewer dispatch returned 404 and review identity gateway failed; recheck GitHub review and supported reviewer path.",
+      "note": "GitHub lists zero reviews; reviewer identity failed with GatewayCredentialError and reviewer dispatch returned HTTP 404 on retry. Review-path owner must restore access and obtain a verdict pinned to 6601eba0983f6d3104bf922f95589c23e3fbddf8.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -168,7 +168,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Previous reviewer dispatch returned 404 and review identity gateway failed; recheck GitHub review and supported reviewer path."
+      "checkpoint_note": "GitHub lists zero reviews; reviewer identity failed with GatewayCredentialError and reviewer dispatch returned HTTP 404 on retry. Review-path owner must restore access and obtain a verdict pinned to 6601eba0983f6d3104bf922f95589c23e3fbddf8."
     }
   ]
 }
