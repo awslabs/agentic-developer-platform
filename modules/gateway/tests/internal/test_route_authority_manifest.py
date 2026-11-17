@@ -182,7 +182,13 @@ def test_named_inline_route_refuses_absent_independent_proof(path, handler, monk
         assert refused.body == b'{"authorized":false}'
         reader.assert_not_awaited()
         return
-    if path in {"/internal/v1/tools/knowledge/mcp", "/internal/v1/tools/github/mcp", "/internal/v1/tools/jira/mcp", "/internal/v1/tools/slack/mcp"}:
+    if path in {
+        "/internal/v1/tools/knowledge/mcp",
+        "/internal/v1/tools/github/mcp",
+        "/internal/v1/tools/jira/mcp",
+        "/internal/v1/tools/slack/mcp",
+        "/internal/v1/tools/disabled/mcp",
+    }:
         request.headers = Headers({})
         with pytest.raises(HTTPException) as error:
             asyncio.run(endpoint(**kwargs))

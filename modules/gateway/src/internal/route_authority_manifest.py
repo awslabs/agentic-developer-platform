@@ -31,6 +31,7 @@ INLINE_VERIFIERS = {
     "/internal/v1/l5/contribution-authority": ("src.internal.l5_consumer_routes.contribution_authority", "verify"),
     "/internal/v1/knowledge-assets/ingestion-control": ("src.internal.ingestion_control_routes.ingestion_control", "authorize_ingestion"),
     "/internal/v1/tools/knowledge/mcp": ("src.internal.tools_knowledge.knowledge_mcp", "require_transport"),
+    "/internal/v1/tools/disabled/mcp": ("src.internal.tools_disabled.disabled_mcp", "require_private_transport"),
     "/internal/v1/tools/github/mcp": ("src.internal.tools_github.github_mcp", "require_transport"),
     "/internal/v1/tools/jira/mcp": ("src.internal.tools_jira.jira_mcp", "require_transport"),
     "/internal/v1/tools/slack/mcp": ("src.internal.tools_slack.slack_mcp", "require_transport"),

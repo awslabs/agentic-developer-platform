@@ -53,7 +53,7 @@ router = APIRouter(tags=["tools-knowledge"])
 logger = logging.getLogger(__name__)
 
 
-def require_transport(request: Request, *, namespace="knowledge") -> None:
+def require_private_transport(request: Request) -> None:
     """The edge proof is mandatory; an asserted role header is never enough."""
     if any(len(request.headers.getlist(name)) != 1 for name in ("x-caller-identity", "x-adp-edge-provenance", "x-adp-knowledge-edge-provenance")):
         raise HTTPException(403, "knowledge transport refused")
@@ -64,6 +64,10 @@ def require_transport(request: Request, *, namespace="knowledge") -> None:
     expected = os.environ.get("ADP_TOOLS_GATEWAY_ROLE_ARN", "")
     if not expected or parse_assumed_role_arn(caller or "") != expected:
         raise HTTPException(403, "knowledge transport refused")
+
+
+def require_transport(request: Request, *, namespace="knowledge") -> None:
+    require_private_transport(request)
     if namespace not in {"knowledge", "github", "jira", "slack"} or os.environ.get(f"ADP_TOOLS_{namespace.upper()}_MEDIATOR_ENABLED") != "true":
         raise HTTPException(503, "knowledge mediator unavailable")
 

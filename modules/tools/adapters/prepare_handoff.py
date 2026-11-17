@@ -557,7 +557,17 @@ class Preparer:
                 method = copy.deepcopy(inputs["method"])
                 method["x-amazon-apigateway-integration"]["uri"] = f"http://{selectors['legacy_host']}{path}"
                 baseline["paths"][path] = {"post": method}
-        require("/internal/v1/tools/atlassian/mcp" not in baseline["paths"])
+        # Keep a registered DYNAMIC target traversable during preparation and
+        # rollback, without advertising or enabling any of its tools. Retained
+        # plans remain exact: never rewrite a previously accepted baseline.
+        disabled_path = "/internal/v1/tools/atlassian/mcp"
+        if previous_release is None:
+            require(disabled_path not in baseline["paths"])
+            method = copy.deepcopy(inputs["method"])
+            method["x-amazon-apigateway-integration"]["uri"] = (
+                f"http://{selectors['legacy_host']}/internal/v1/tools/disabled/mcp"
+            )
+            baseline["paths"][disabled_path] = {"post": method}
         before_id = self.ensure_stage(
             selectors["baseline_stage"],
             baseline,
