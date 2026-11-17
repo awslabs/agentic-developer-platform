@@ -50,9 +50,12 @@ def test_completed_stateless_read_closes_without_another_provider_call(tool, sch
     assert row["cleanup_evidence"]["S"] == "all_operations_settled"
 
 
-@pytest.mark.parametrize("fault", ["unknown", "failed", "sibling", "untracked"])
-@pytest.mark.parametrize("tool", ["knowledge___search", *ATLASSIAN_READS])
-def test_read_cleanup_retains_unknown_failed_or_untracked_operations(fault, tool):
+@pytest.mark.parametrize("fault,tool", [
+    (fault, tool) for tool in ["knowledge___search", *ATLASSIAN_READS]
+    for fault in ["unknown", "failed", "sibling", "untracked"]
+    if fault != "failed" or tool not in ATLASSIAN_READS
+])
+def test_read_cleanup_retains_unresolved_or_untracked_operations(fault, tool):
     store, decision = ExecutionStore(clock=lambda: 1000), authority()
     key, operation, _ = store.claim(None, uuid4(), tool, {"query": "original"}, decision)
     identifier = UUID(operation["operation_execution_id"]["S"])
@@ -80,7 +83,7 @@ def test_read_cleanup_retains_unknown_failed_or_untracked_operations(fault, tool
     "atlassian___comment_jira_issue", "atlassian___transition_jira_issue",
     "atlassian___unreviewed_operation",
 ])
-def test_atlassian_writes_and_unknown_operations_cannot_use_read_cleanup(tool):
+def test_atlassian_writes_without_report_contract_and_unknown_tools_cannot_use_read_cleanup(tool):
     store, decision = ExecutionStore(clock=lambda: 1000), authority()
     identifier = UUID(store.admit(None, tool, decision))
     store.close(identifier, tool, decision)

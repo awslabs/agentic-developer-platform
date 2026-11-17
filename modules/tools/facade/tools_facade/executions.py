@@ -17,18 +17,23 @@ from tools_facade.encoding import canonical
 from tools_facade.knowledge_memory import MEMORY_TOOLS, completion_matches
 
 ADMISSION_KEY = "CONTROL#admission-off"
-STATELESS_READ_TOOLS = frozenset({
-    "websearch___search", "websearch___answer", "knowledge___search", "knowledge___understand",
-    "knowledge___impact", "knowledge___browse", "knowledge___secure",
+ATLASSIAN_READS = frozenset({
     "atlassian___search_jira", "atlassian___get_jira_issue",
     "atlassian___search_confluence", "atlassian___get_confluence_page",
     "atlassian___get_project_context",
 })
-SYNCHRONOUS_TOOLS = STATELESS_READ_TOOLS | MEMORY_TOOLS
+STATELESS_READ_TOOLS = frozenset({
+    "websearch___search", "websearch___answer", "knowledge___search", "knowledge___understand",
+    "knowledge___impact", "knowledge___browse", "knowledge___secure",
+}) | ATLASSIAN_READS
 ATLASSIAN_WRITES = frozenset({
     "atlassian___create_jira_issue", "atlassian___update_jira_issue",
     "atlassian___comment_jira_issue", "atlassian___transition_jira_issue",
 })
+# A confirmed Jira write is settled only after core acknowledges its outcome;
+# finish_write_report records the contract and retains the unresolved count
+# until that acknowledgement. Untracked or historical counters are insufficient.
+SYNCHRONOUS_TOOLS = STATELESS_READ_TOOLS | MEMORY_TOOLS | ATLASSIAN_WRITES
 WRITE_REPORT_PARTITION = "atlassian-write-report"
 WRITE_READBACK_PARTITION = "atlassian-write-readback"
 
@@ -500,11 +505,13 @@ class ExecutionStore:
                     {"Update": update},
                     {"Update": {"TableName": self._table(),
                                 "Key": {"execution_id": operation["operation_execution_id"]},
-                                "UpdateExpression": "ADD unresolved_operations :minus_one",
+                                "UpdateExpression": ("SET write_report_contract = :contract "
+                                                     "ADD unresolved_operations :minus_one"),
                                 "ConditionExpression": ("operation_tracking = :tracked AND "
                                                         "unresolved_operations > :zero"),
                                 "ExpressionAttributeValues": {":minus_one": {"N": "-1"},
-                                                              ":tracked": {"S": "1"}, ":zero": {"N": "0"}}}},
+                                                              ":tracked": {"S": "1"}, ":zero": {"N": "0"},
+                                                              ":contract": {"S": "1"}}}},
                 ])
                 return self._client().get_item(TableName=self._table(), Key=update["Key"], ConsistentRead=True)["Item"]
             return self._client().update_item(**update, ReturnValues="ALL_NEW")["Attributes"]
@@ -679,6 +686,8 @@ class ExecutionStore:
             root_tool = item["tool"]["S"]
             if root_tool in SYNCHRONOUS_TOOLS:
                 evidence = "all_operations_settled"
+                if root_tool in ATLASSIAN_WRITES and not self.tracked_reads_settled(item):
+                    return current
                 if root_tool in MEMORY_TOOLS:
                     if not self.tracked_reads_settled(item):
                         return current
@@ -686,6 +695,8 @@ class ExecutionStore:
                 if item.get("operation_tracking", {}).get("S") == "1":
                     proof_condition = (" AND operation_tracking = :tracked AND accepted_operations > :zero "
                                        "AND unresolved_operations = :zero")
+                    if root_tool in ATLASSIAN_WRITES:
+                        proof_condition += " AND write_report_contract = :tracked"
                 elif self._legacy_search_settled(item):
                     evidence = "historical_operations_settled"
                     proof_condition = " AND attribute_not_exists(operation_tracking)"
@@ -728,6 +739,7 @@ class ExecutionStore:
     def tracked_reads_settled(item):
         try:
             admitted = (item["tool"]["S"] in STATELESS_READ_TOOLS or
+                        item["tool"]["S"] in ATLASSIAN_WRITES and item.get("write_report_contract") == {"S": "1"} or
                         item["tool"]["S"] in MEMORY_TOOLS and "native_test_run_id" not in item
                         and (item.get("memory_contract") == {"S": "1"} and item.get("binding") == {"S": "human"}
                              or item.get("memory_contract") == {"S": "host"}
@@ -972,7 +984,8 @@ class ExecutionStore:
         if item.get("tool", {}).get("S") not in SYNCHRONOUS_TOOLS:
             return False
         memory = item.get("tool", {}).get("S") in MEMORY_TOOLS
-        if memory and not self.tracked_reads_settled(item):
+        write = item.get("tool", {}).get("S") in ATLASSIAN_WRITES
+        if (memory or write) and not self.tracked_reads_settled(item):
             return False
         tracked = item.get("operation_tracking", {}).get("S") == "1"
         if not tracked and not self._legacy_search_settled(item):
@@ -980,6 +993,8 @@ class ExecutionStore:
         proof = ("operation_tracking = :tracked AND accepted_operations > :zero "
                  "AND unresolved_operations = :zero" if tracked else
                  "attribute_not_exists(operation_tracking)")
+        if write:
+            proof += " AND write_report_contract = :tracked"
         evidence = "all_operations_settled" if tracked else "historical_operations_settled"
         if memory:
             evidence = "memory_operations_completed"
@@ -1116,7 +1131,54 @@ class ExecutionStore:
                 reply = client.update_item(**update, ReturnValues="ALL_NEW")["Attributes"]
         except (ClientError, BotoCoreError, KeyError):
             raise HTTPException(503, "tool execution store unavailable") from None
-        return reply
+        return self._settle_failed_atlassian_read(reply)
+
+    def _settle_failed_atlassian_read(self, operation):
+        """Settle a durably confirmed stateless error once, including older receipts.
+
+        A failed read has no provider session to terminate. This does not settle
+        an unknown result, a Jira write, or another tool family's failure.
+        """
+        if (operation.get("tool", {}).get("S") not in ATLASSIAN_READS or
+                operation.get("status") != {"S": "confirmed"} or
+                operation.get("result_status") != {"S": "error"} or
+                operation.get("dispatch_intent") != {"S": "dispatched"} or
+                operation.get("read_error_settled") == {"BOOL": True}):
+            return operation
+        key = {"execution_id": operation["execution_id"]}
+        try:
+            client = self._client()
+            execution = client.get_item(TableName=self._table(),
+                Key={"execution_id": operation["operation_execution_id"]}, ConsistentRead=True).get("Item", {})
+            if execution.get("operation_tracking") != {"S": "1"}:
+                return operation
+            client.transact_write_items(TransactItems=[
+                {"Update": {"TableName": self._table(), "Key": key,
+                    "UpdateExpression": "SET read_error_settled = :settled",
+                    "ConditionExpression": ("#status = :confirmed AND result_status = :error "
+                        "AND dispatch_intent = :dispatched AND result_json = :result "
+                        "AND attribute_not_exists(read_error_settled)"),
+                    "ExpressionAttributeNames": {"#status": "status"},
+                    "ExpressionAttributeValues": {":settled": {"BOOL": True}, ":confirmed": {"S": "confirmed"},
+                        ":error": {"S": "error"}, ":dispatched": {"S": "dispatched"},
+                        ":result": operation["result_json"]}}},
+                {"Update": {"TableName": self._table(),
+                    "Key": {"execution_id": operation["operation_execution_id"]},
+                    "UpdateExpression": "ADD unresolved_operations :minus_one",
+                    "ConditionExpression": "operation_tracking = :tracked AND unresolved_operations > :zero",
+                    "ExpressionAttributeValues": {":minus_one": {"N": "-1"}, ":tracked": {"S": "1"},
+                                                  ":zero": {"N": "0"}}}},
+            ])
+            return {**operation, "read_error_settled": {"BOOL": True}}
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") == "TransactionCanceledException":
+                current = self._client().get_item(TableName=self._table(), Key=key, ConsistentRead=True).get("Item", {})
+                if (current.get("read_error_settled") == {"BOOL": True} and
+                        current.get("result_json") == operation.get("result_json")):
+                    return current
+            raise HTTPException(503, "tool execution store unavailable") from None
+        except (BotoCoreError, KeyError):
+            raise HTTPException(503, "tool execution store unavailable") from None
 
     def lookup(self, execution_id: UUID, request_id: UUID, tool: str, decision):
         owner = decision.principal
@@ -1144,7 +1206,7 @@ class ExecutionStore:
                 int(operation.get("retention_ttl", {}).get("N", "0")) <= int(self.clock()) or
                 int(execution.get("retention_ttl", {}).get("N", "0")) <= int(self.clock())):
             raise HTTPException(404, "not found")
-        return operation
+        return self._settle_failed_atlassian_read(operation)
 
     def recover_request(self, request_id: UUID, tool: str, arguments: dict, decision,
                         ttl_seconds=None, execution_id=None):

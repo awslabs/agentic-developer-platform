@@ -188,11 +188,18 @@ saved references. Ask the client for `adp___operation_status` with the saved
 `operation_ref`, then `adp___artifact_read` if a confirmed result is available. If
 no execution ID was saved, an **explicit** `adp___operation_retry` reuses the
 saved `operation_ref` and original arguments; do not automatically submit a fresh paid call.
-A `closing` or `unknown` status does not establish provider termination. These
+A `closing` or `unknown` status does not establish provider termination.
 The bridge still accepts the older local recovery argument name `request_id` for
 compatibility, but does not advertise it to new clients. These recovery steps
 have local fake-gateway tests, not deployed pinned-client acceptance evidence.
 See [execution lifecycle](architecture.md#5-execution-lifecycle-and-recovery-target).
+
+An Atlassian read with a confirmed error can close while retaining its failed
+outcome. For an older stuck read, request its original `adp___operation_status`
+before `adp___execution_close`. A Jira write can close after its confirmed result
+has been acknowledged by ADP and all operations in that execution have settled.
+If the outcome report was interrupted, recover the original operation; an unknown
+write remains unresolved and must not be repeated with a new reference.
 
 The opt-in `SCN-8064-04` runner selector reserves a separate MCP client and at most one
 stateful session for each CLI, Claude Code and Codex cell. It refuses a cell
