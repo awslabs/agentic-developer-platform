@@ -644,13 +644,16 @@ def test_native_readback_verifies_running_gateway_and_adapter(modules, native_ch
         assert result["gateway_replicas"] == 1 and result["gateway_generation"] == 3
         import hashlib
 
-        assert result["gateway_template_sha256"] == hashlib.sha256(
-            json.dumps(
-                {"selector": deployment["spec"].get("selector"), "template": deployment["spec"]["template"]},
-                sort_keys=True,
-                separators=(",", ":"),
-            ).encode()
-        ).hexdigest()
+        assert (
+            result["gateway_template_sha256"]
+            == hashlib.sha256(
+                json.dumps(
+                    {"selector": deployment["spec"].get("selector"), "template": deployment["spec"]["template"]},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
+        )
 
 
 @pytest.mark.parametrize("change", [None, "image", "env", "mounted_configuration", "annotation", "selector", "scale"])
