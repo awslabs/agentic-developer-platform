@@ -221,6 +221,7 @@ def snapshot(*, replicas=11, generation=7, pod_prefix="pod", image=GATEWAY_IMAGE
             "configuration_sha256": "9" * 64,
             "deployment_generation": 3,
             "pods": [{"uid": f"adapter-{index}", "ready": True} for index in range(2)],
+            "publication": {"image_digest": ADAPTER_IMAGE.split("@", 1)[1]},
         },
     }
 
@@ -501,14 +502,9 @@ def test_identity_build_reconciles_lost_upload_ack_without_repeating_build(contr
     calls = []
     monkeypatch.setattr(check, "preflight", lambda action: None)
     monkeypatch.setattr(check, "guard", lambda: setattr(check, "lease_checks", check.lease_checks + 1))
-    monkeypatch.setattr(
-        check,
-        "readback",
-        lambda work, gateway_source: {
-            "gateway_image": GATEWAY_IMAGE,
-            "adapter": {"publication": {"image_digest": ADAPTER_IMAGE.split("@", 1)[1]}},
-        },
-    )
+    # A complete readback, as production returns: identity, template fingerprint
+    # and the observed scale the qualification window retains diagnostically.
+    monkeypatch.setattr(check, "readback", lambda work, gateway_source: snapshot())
     monkeypatch.setattr(check, "source_hash", lambda *args: "e" * 64)
     monkeypatch.setattr(check, "build", lambda build_id: {"buildStatus": "SUCCEEDED", "id": build_id})
     monkeypatch.setattr(
