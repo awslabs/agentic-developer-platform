@@ -52,6 +52,8 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   const [workloadKind, setWorkloadKind] = useState<'lambda' | 'ecs'>('ecs');
   const [manageRole, setManageRole] = useState(true);
   const [workloads, setWorkloads] = useState<{ arn: string; kind: string; label: string }[]>([]);
+  const [workloadPreset, setWorkloadPreset] = useState(false);
+  const selectionEdited = useRef(false);
   const [expiry, setExpiry] = useState('');
   const [preview, setPreview] = useState<Versioned<ConsentPreview> | null>(null);
   const [consentReviewed, setConsentReviewed] = useState(false);
@@ -75,6 +77,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
   useEffect(() => {
     epoch.current += 1;
     setReadBack(false); setPreview(null); setBinding(null); setResources(null); setPolicy(null); setActivation(null);
+    setWorkloads([]); setWorkloadPreset(false);
     setConsentReviewed(false); setActivationReviewed(false); setVerifyReviewed(false); setBusy(false);
     return () => { epoch.current += 1; };
   }, [config.hash]);
@@ -191,9 +194,19 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
         if (matching.length === 1) next = { ...next, consent: { ...next.consent, state: 'confirmed' } };
       }
       if (found.items.some(item => !consentScopeMatches(item.scope, config) || item.configuration_id !== config.configuration_id)) throw { status: 403 };
-      setBindings(found.items.filter(item => bindingMatches(item, config)));
+      const matchingBindings = found.items.filter(item => bindingMatches(item, config));
+      setBindings(matchingBindings);
       setGrants(consent.items); setAccessDenied(false); setReadBack(true); retain(next);
       setMessage('Saved setup and consent read. Select the existing space binding to continue.');
+      if (matchingBindings.length === 1 && !selectionEdited.current && !next.consent && !next.check && !next.activation && setupEligible) {
+        setBindingId(matchingBindings[0].binding_id);
+        try { await fillWorkloads(matchingBindings[0].binding_id, request); }
+        catch (caught) {
+          if (request !== epoch.current) return;
+          if (denied(caught)) throw caught;
+          setMessage(`The Product workspace is selected. Workload discovery needs attention; you can retry or enter the workload details. ${explanation(caught)}`);
+        }
+      }
     }, 'Setup could not be read. No new action was started.');
   }
   async function previewConsent() {
@@ -331,16 +344,30 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
       }
     }, 'Activation was not confirmed. Read setup to compare the saved configuration with this retained request. Retry only with its original revision.');
   }
-  const changeSelection = () => { setPreview(null); setConsentReviewed(false); setBinding(null); setResources(null); setPolicy(null); setActivation(null); };
+  const changeSelection = () => { selectionEdited.current = true; setWorkloadPreset(false); setPreview(null); setConsentReviewed(false); setBinding(null); setResources(null); setPolicy(null); setActivation(null); };
+  async function fillWorkloads(id: string, request: number) {
+    const result = await discoverWorkloads(productId, projectId, id);
+    if (request !== epoch.current) return;
+    if (result.binding_id !== id || result.configuration_hash !== config.hash) throw new Error('The saved selection changed. Read setup again.');
+    setWorkloads(result.items);
+    const suggestion = result.suggested_selection;
+    if (suggestion && !selectionEdited.current && !lambda && !logs) {
+      if (!result.items.some(item => item.kind === suggestion.workload_kind && item.arn === suggestion.resource_arn)
+        || !result.items.some(item => item.kind === 'logs' && (item.arn.endsWith(':*') ? item.arn : `${item.arn}:*`) === suggestion.telemetry_arn)) {
+        throw new Error('The suggested workload does not match Product discovery.');
+      }
+      setWorkloadKind(suggestion.workload_kind); setLambda(suggestion.resource_arn); setLogs(suggestion.telemetry_arn);
+      setManageRole(true); setWorkloadPreset(true);
+      setMessage('Workload and logs filled from the Product AWS environment. Review access to continue.');
+    } else {
+      setMessage(result.items.length ? 'Product resources found. Choose the workload and logs to use; your existing entries are kept.'
+        : 'No Product-tagged workloads found. Enter an existing workload and log group from this account.');
+    }
+  }
   async function loadWorkloads() {
     if (blocked || !bindingId || pending) return;
     await task(async () => {
-      const request = epoch.current;
-      const result = await discoverWorkloads(productId, projectId, bindingId);
-      if (request !== epoch.current) return;
-      if (result.binding_id !== bindingId || result.configuration_hash !== config.hash) throw new Error('The saved selection changed. Read setup again.');
-      setWorkloads(result.items);
-      setMessage(result.items.length ? 'Choose a Product workload and log group.' : 'No Product-tagged workloads found. Enter an existing workload and log group from this account.');
+      await fillWorkloads(bindingId, epoch.current);
     }, 'Workload discovery is unavailable.');
   }
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
@@ -355,6 +382,8 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
         <option value="">Choose the created or adopted binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>
       {grants?.some(active) && <p>An owner grant is active. Review and explicitly revoke it in Owner consent before granting a different resource scope. Existing matching consent can be used for verification.</p>}
+      {workloadPreset && <p>Product workload: {lambda.split('/').pop()}. Logs: {logs.split(':log-group:')[1]?.replace(/:\*$/, '')}. ADP will create scoped read access.</p>}
+      <details open={!workloadPreset}><summary>Workload and access settings</summary>
       <fieldset disabled={blocked || pending || !setupEligible}><legend>Workload and logs</legend>
         <button type="button" disabled={!bindingId} onClick={() => void loadWorkloads()}>Find Product workloads</button>
         <label className="block">Workload type <select value={workloadKind} onChange={event => { setWorkloadKind(event.target.value as 'lambda' | 'ecs'); setLambda(''); changeSelection(); }}>
@@ -367,6 +396,7 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
         <label className="block"><input type="checkbox" checked={manageRole} onChange={event => { setManageRole(event.target.checked); changeSelection(); }} /> Let ADP create the scoped workload reader</label>
         {!manageRole && <label className="block">Existing resource IAM role ARN <input value={role} onChange={event => { setRole(event.target.value); changeSelection(); }} /></label>}
       </fieldset>
+      </details>
       <button type="button" disabled={blocked || !setupEligible || !owner?.trim() || (!bindingId && !pendingConsent) || Boolean(pendingCheck || pendingActivation) || verificationRunning} onClick={() => void previewConsent()}>Review resource consent scope</button>
     </>}
     {preview && <div>

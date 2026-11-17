@@ -27,11 +27,30 @@ integration, or IAM-write authority.
 
 ## Select a workload and optionally let ADP create its reader
 
+The existing configuration-options API includes `profile_targets` derived from
+authorized, current Product AWS environment bindings. The UI fills the account,
+Region and connection when there is one unambiguous target and labels them
+"Filled from Product profile." With multiple environments, the owner selects one;
+that choice fills the related account and connection together. Saved DevOps
+settings are preserved. Expired or mismatched binding evidence is not suggested.
+
 The Product UI and API use the same selection and consent flow. After creating
 or linking a workspace, `GET /bindings/{binding_id}/workload-options` discovers
 ECS services, Lambda functions and log groups tagged with this Product's ID in
 the selected AWS account and region. Untagged resources can be entered explicitly;
 all selections still require same-account identity and real provider readback.
+Discovery also returns `suggested_selection` when exactly one workload and its
+log group share an explicit `Workload` tag. Reading setup preselects a sole
+matching workspace and this suggestion, without granting consent or starting
+provider work. Ambiguous matches require selection; entered values and retained
+operation receipts are preserved. Technical settings remain available under
+the workload and access details.
+
+Before an investigation, the run form shows its AWS account and Region alongside
+the selected workload and logs. Multiple saved workspaces require an explicit
+target selection. Investigation input currently scopes AWS resources and
+telemetry; adding a repository to Product Profile alone does not include its code
+in an investigation or authorize a native repository integration.
 
 `POST /bindings/{binding_id}/resource-selection`, with the current configuration
 `If-Match`, prepares the selection without any provider writes. Supply

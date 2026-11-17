@@ -11,6 +11,17 @@ on:
       - 'modules/tools/deploy.sh'
       - 'modules/tools/orchestrate.sh'
       - 'modules/tools/scripts/facade_receipt.py'
+      - 'tests/unit/test_tools_facade_deploy.py'
+      - '.github/workflows/tools-facade-deploy.yml'
+  pull_request:
+    paths:
+      - 'modules/tools/facade/**'
+      - 'modules/tools/adp_tools/**'
+      - 'modules/tools/pyproject.toml'
+      - 'modules/tools/deploy.sh'
+      - 'modules/tools/orchestrate.sh'
+      - 'modules/tools/scripts/facade_receipt.py'
+      - 'tests/unit/test_tools_facade_deploy.py'
       - '.github/workflows/tools-facade-deploy.yml'
   workflow_dispatch:
     inputs:
@@ -45,7 +56,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tools-facade-${{ inputs.environment || 'dev' }}
+  group: tools-facade-${{ github.event.pull_request.number || inputs.environment || 'dev' }}
   cancel-in-progress: false
 
 env:

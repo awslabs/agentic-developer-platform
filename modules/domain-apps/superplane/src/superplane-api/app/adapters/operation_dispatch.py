@@ -23,6 +23,20 @@ PREFIX = "/internal/v1/controller-execution"
 # Candidate selection reads only the shared authority. Domain registration and
 # budget remain independent owner reads before dispatch; Gateway rechecks both
 # current authority and lease eligibility before queue publication.
+#
+# Was (2026-11-17): neither branch below checked the lease's own attempts
+# ceiling, unlike harness_jobs.leases.grant()'s acquisition path, which
+# refuses once attempts>=max_attempts (ATTEMPTS_EXHAUSTED). This recovery
+# sweep bypasses grant() and dispatches straight to Gateway's HTTP producer,
+# so an operation whose lease was already at its ceiling (confirmed live:
+# 6eac3a5a at attempts=4/max_attempts=5, holder unset) would still be
+# resent on recover_once's very next sweep -- unbounded, since this path
+# never increments attempts either. No existing test exercised attempts
+# here at all, confirming the ceiling was never actually enforced on this
+# path. Excluding an exhausted lease here does not end its recovery (that
+# still needs a real decision elsewhere), but it stops this sweep from
+# resending something recover_once's own completion contract already
+# considers to have run out of permitted tries.
 _RECOVERABLE = """
 SELECT o.*, a.reservation_id, a.reservation_state,
        a.max_resource_units, a.max_runtime_seconds, a.max_cost_micros,
@@ -34,6 +48,7 @@ JOIN harness_dispatch_outbox b ON b.operation_id=o.operation_id
 LEFT JOIN harness_operation_leases l ON l.operation_id=o.operation_id
 WHERE a.reservation_state IN ('confirmed','retained','released')
  AND l.closed_at IS NULL
+ AND (l.attempts IS NULL OR l.max_attempts IS NULL OR l.attempts<l.max_attempts)
  AND ((l.holder IS NOT NULL AND (l.expires_at<=clock_timestamp()
                                OR l.runtime_deadline<=clock_timestamp()))
       OR (l.holder IS NULL AND b.delivered_at IS NOT NULL

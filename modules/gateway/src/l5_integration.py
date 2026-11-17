@@ -3054,6 +3054,10 @@ class GatewayConfigurationBackend:
         profile = await self.profile(product_id, project_id)
         _, _, available = await self.profile_inputs(profile, product_id, project_id, service_id)
         options = configuration_options(profile, available, service_id)
+        if service_id == "devops":
+            from src.l5_devops_workloads import profile_targets
+
+            options["profile_targets"] = await profile_targets(self, profile, options)
         if service_id == "finops":
             # The existing switch admits inquiries, not adoption setup. A true
             # value is permission to check readiness, never runtime qualification.

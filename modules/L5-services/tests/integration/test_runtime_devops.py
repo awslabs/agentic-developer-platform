@@ -5,7 +5,7 @@ import json
 import os
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -93,6 +93,39 @@ async def test_no_argument_loader_assembles_installed_resources_and_native_adapt
         sent = fixture.infrastructure["sqs"].send_message.call_args.kwargs
         assert sent["QueueUrl"].endswith("/example-devops") and sent["DelaySeconds"] == 3
         assert json.loads(sent["MessageBody"])["work_id"] == "work-one"
+    finally:
+        await fixture.transport.aclose()
+
+
+@pytest.mark.parametrize("drift", [None, "account_id", "role_arn", "region", "selection"])
+async def test_reader_setup_compares_authority_and_identity_across_fresh_sessions(installed_runtime, monkeypatch, drift):
+    fixture = installed_runtime
+    identity = {**fixture.run.admission["provider_identity"], "verified_at": "2026-01-01T00:00:00Z"}
+    renewed = {**identity, "verified_at": "2026-01-01T00:00:01Z"}
+    verified = {"resource_selection": {"resource_arn": "selected-service"}}
+    renewed_verified = verified
+    if drift == "selection":
+        renewed_verified = {"resource_selection": {"resource_arn": "other-service"}}
+    elif drift:
+        renewed[drift] = "other"
+    provider, role_provider = Mock(), Mock()
+    session = AsyncMock(side_effect=[
+        (verified, identity, provider, datetime.now(UTC) + timedelta(minutes=3)),
+        (renewed_verified, renewed, role_provider, datetime.now(UTC) + timedelta(minutes=3)),
+    ])
+    monkeypatch.setattr(runtime_support, "setup_provider_session", session)
+    intent = SimpleNamespace(authorization={"purpose": "devops_resource_verification"},
+                             request={"resource_selection": {"workload_kind": "ecs"}})
+    try:
+        _, adapter = await fixture.service.binding_authorize(intent, fixture.claim)
+        if drift:
+            with pytest.raises(AuthorityRevoked, match="resource role setup selection changed"):
+                await adapter.role_session_factory()
+        else:
+            assert await adapter.role_session_factory() is role_provider
+        assert session.call_args.kwargs["devops_resource_role_setup"] is True
+        assert session.call_args.kwargs["allowed_clients"] == {"iam"}
+        role_provider.client.assert_not_called()
     finally:
         await fixture.transport.aclose()
 

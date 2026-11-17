@@ -27,6 +27,9 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
   const [accessNotice, setAccessNotice] = useState('');
   const closePanel = () => { setPanel(null); setAccessRefresh(value => value + 1); };
   const [options, setOptions] = useState<DevOpsOptions | null>(null);
+  const [profileTargetIndex, setProfileTargetIndex] = useState('');
+  const profileTarget = options?.profile_targets?.[Number(profileTargetIndex)] && profileTargetIndex !== ''
+    ? options.profile_targets[Number(profileTargetIndex)] : undefined;
   const [configuration, setConfiguration] = useState<Versioned<DevOpsConfiguration> | null>(null);
   const [capabilities, setCapabilities] = useState<DevOpsCapability[]>([]);
   const [hosting, setHosting] = useState('');
@@ -64,6 +67,12 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       }
       if (request !== generation.current) return;
       if ([...choices.connections, ...choices.sources].some(ref => !scoped(ref, tenantId, projectId))
+        || choices.profile_targets?.some(target => !/^\d{12}$/.test(target.account_id)
+          || target.region !== target.environment_ref.record_id
+          || target.connection_ref.record_id !== target.environment_ref.source_connection_id
+          || target.connection_ref.record_revision !== target.environment_ref.record_revision
+          || !choices.connections.some(ref => sameConsentScope(ref, target.connection_ref))
+          || !choices.sources.some(ref => sameConsentScope(ref, target.environment_ref)))
         || (current && (!matchesSecurityScope(current.value.scope, current.value.scope, productId, projectId)
           || current.value.scope.tenant_id !== tenantId || current.value.settings.service_id !== 'devops'
           || !scoped(current.value.settings.profile_ref, tenantId, projectId)
@@ -74,14 +83,17 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       setConfiguration(current);
       setCapabilities(current?.value.settings.capabilities ?? (choices.capabilities.includes('investigation') ? ['investigation'] : []));
       const saved = current?.value.settings.devops;
-      setHosting(String(choices.connections.findIndex(ref => sameConsentScope(ref, saved?.hosting_connection_ref))));
+      const preset = !current && choices.sources.length === 1 && choices.profile_targets?.length === 1 ? choices.profile_targets[0] : undefined;
+      setProfileTargetIndex(preset ? '0' : '');
+      setHosting(String(choices.connections.findIndex(ref => sameConsentScope(ref, saved?.hosting_connection_ref ?? preset?.connection_ref))));
       setAccessPolicy(JSON.stringify(saved?.access_policy_ref ?? {}, null, 2));
-      setRegion(saved?.region ?? '');
+      setRegion(saved?.region ?? preset?.region ?? '');
       setSpaceMode(saved?.space_mode ?? 'create');
       setExistingSpace(saved?.existing_space_id ?? '');
-      setSources(choices.sources.flatMap((ref, index) => current?.value.settings.source_refs.some(source => sameConsentScope(source, ref)) ? [String(index)] : []));
+      setSources(choices.sources.flatMap((ref, index) => current?.value.settings.source_refs.some(source => sameConsentScope(source, ref))
+        || preset && sameConsentScope(preset.environment_ref, ref) ? [String(index)] : []));
       setSourcesTouched(false);
-      setAccounts(JSON.stringify(saved?.accounts ?? [], null, 2));
+      setAccounts(JSON.stringify(saved?.accounts ?? (preset ? [{ account_id: preset.account_id, environments: [{ environment_ref: preset.environment_ref }] }] : []), null, 2));
       setIntegrations(JSON.stringify(saved?.integrations ?? [], null, 2));
       setReason('');
       setStale(false);
@@ -102,6 +114,19 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
     return () => { generation.current += 1; };
   }, [load]);
 
+  function selectProfileTarget(index: string) {
+    const target = options?.profile_targets?.[Number(index)];
+    if (!options || index === '' || !target) { setProfileTargetIndex(''); return; }
+    setProfileTargetIndex(index);
+    setHosting(String(options.connections.findIndex(ref => sameConsentScope(ref, target.connection_ref))));
+    setRegion(target.region);
+    setSources(options.sources.flatMap((ref, sourceIndex) => sameConsentScope(ref, target.environment_ref) ? [String(sourceIndex)] : []));
+    setAccounts(JSON.stringify([{ account_id: target.account_id, environments: [{ environment_ref: target.environment_ref }] }], null, 2));
+    setSourcesTouched(Boolean(configuration) || options.sources.length !== 1);
+    setReason('Selected an existing verified Product AWS environment.');
+  }
+
+  const baselineRegion = configuration?.value.settings.region ?? configuration?.value.settings.devops.region ?? profileTarget?.region;
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!options || saving || loading || revoked || stale) return;
@@ -122,8 +147,8 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       (item.field !== 'source_refs' || !sourcesTouched) && (item.field !== 'region' || region === (configuration.value.settings.region ?? configuration.value.settings.devops.region))
     ) ?? [];
     if (sourcesTouched) overrides.push({ field: 'source_refs', value: selectedSources, reason: reason.trim() });
-    if (region !== (configuration?.value.settings.region ?? configuration?.value.settings.devops.region) && region) overrides.push({ field: 'region', value: region.trim(), reason: reason.trim() });
-    if ((sourcesTouched || region !== (configuration?.value.settings.region ?? configuration?.value.settings.devops.region)) && overrides.some(item => !item.reason.trim())) { setError('Explain the explicit Region or environment override before saving.'); return; }
+    if (region !== baselineRegion && region) overrides.push({ field: 'region', value: region.trim(), reason: reason.trim() });
+    if ((sourcesTouched || region !== baselineRegion) && overrides.some(item => !item.reason.trim())) { setError('Explain the explicit Region or environment override before saving.'); return; }
     let selectedAccounts: unknown[];
     let selectedIntegrations: unknown[];
     try {
@@ -146,7 +171,8 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
     if (spaceMode === 'create') delete devops.existing_space_id;
     const choices: Partial<DevOpsSettings> = {
       service_id: 'devops', capabilities, enabled: configuration?.value.settings.enabled ?? false, triggers: configuration?.value.settings.triggers ?? [], devops,
-      ...(sourcesTouched ? { source_refs: selectedSources } : {}), ...(region ? { region: region.trim() } : {}), overrides,
+      ...(sourcesTouched ? { source_refs: selectedSources } : {}),
+      ...(region && (configuration?.value.settings.region || region !== baselineRegion) ? { region: region.trim() } : {}), overrides,
     };
     const request = generation.current;
     setSaving(true); setError(''); setMessage('');
@@ -190,7 +216,9 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       <div className="devops-setup-overview">
         <section className="devops-panel" aria-label="Workload">
           <div className="devops-panel-heading"><h3>Workload</h3><button type="button" onClick={() => setPanel('edit')} disabled={loading || saving || revoked || operations?.workspace?.busy}>Change setup</button></div>
-          {configuration ? <DevOpsSavedSetup configuration={configuration.value} projectId={projectId} /> : <p>Choose the Product environment and AWS connection to begin.</p>}
+          {configuration ? <DevOpsSavedSetup configuration={configuration.value} projectId={projectId} />
+            : <p>{profileTarget ? `Filled from Product profile: ${profileTarget.account_id} · ${profileTarget.region}. Review and save to connect DevOps.`
+              : 'Choose a Product AWS environment to prepare DevOps setup.'}</p>}
           {(activationNotice || configuration && !configuration.value.settings.enabled) && <div className="devops-next-step">
             <p>{activationNotice || 'Workload setup is not complete.'}</p><button type="button" onClick={() => setPanel('edit')}>Complete workload setup</button>
           </div>}
@@ -224,19 +252,25 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       {error && <p role="alert">{error}</p>}
       {stale && <p>Setup changed. Close this panel and refresh setup before saving again.</p>}
       {options && !revoked && <form onSubmit={event => void save(event)} className="devops-edit-form">
-        <div className="devops-form-grid">
-          <label>AWS Region <input value={region} onChange={event => setRegion(event.target.value)} list="devops-regions" /></label>
+        {Boolean(options.profile_targets?.length) && <label>Product AWS environment <select value={profileTargetIndex} onChange={event => selectProfileTarget(event.target.value)}>
+          <option value="">Choose an environment</option>{options.profile_targets!.map((target, index) => <option key={index} value={index}>{target.label ? `${target.label} · ` : ''}{target.account_id} · {target.region}</option>)}
+        </select></label>}
+        {profileTarget && <div aria-label="Filled from Product profile"><strong>Filled from Product profile</strong>
+          <dl className="devops-saved-settings"><div><dt>AWS account</dt><dd>{profileTarget.account_id}</dd></div>
+            <div><dt>Region</dt><dd>{profileTarget.region}</dd></div><div><dt>AWS connection</dt><dd>Linked to this Product environment</dd></div></dl></div>}
+        <details open={!profileTarget}><summary>Individual AWS settings</summary><div className="devops-form-grid">
+          <label>AWS Region <input value={region} onChange={event => { setProfileTargetIndex(''); setRegion(event.target.value); }} list="devops-regions" /></label>
           <datalist id="devops-regions">{options.regions.map(value => <option key={value} value={value} />)}</datalist>
-          <fieldset><legend>Selected project environments</legend>{options.sources.map((ref, index) => <label key={index}><input type="checkbox" checked={sources.includes(String(index))} onChange={event => { setSourcesTouched(true); setSources(current => event.target.checked ? [...current, String(index)] : current.filter(item => item !== String(index))); }} /> {ref.record_id}</label>)}</fieldset>
-          <label>Hosting AWS connection <select value={hosting} onChange={event => setHosting(event.target.value)}><option value="-1">Choose connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{label(ref)}</option>)}</select></label>
+          <fieldset><legend>Selected project environments</legend>{options.sources.map((ref, index) => <label key={index}><input type="checkbox" checked={sources.includes(String(index))} onChange={event => { setProfileTargetIndex(''); setSourcesTouched(true); setSources(current => event.target.checked ? [...current, String(index)] : current.filter(item => item !== String(index))); }} /> {ref.record_id}</label>)}</fieldset>
+          <label>Hosting AWS connection <select value={hosting} onChange={event => { setProfileTargetIndex(''); setHosting(event.target.value); }}><option value="-1">Choose connection</option>{options.connections.map((ref, index) => <option key={index} value={index}>{label(ref)}</option>)}</select></label>
           <label>Workspace provisioning <select value={spaceMode} onChange={event => setSpaceMode(event.target.value as 'create' | 'adopt')}><option value="create">Create and manage with ADP</option><option value="adopt">Use an existing AWS workspace</option></select></label>
           {spaceMode === 'adopt' && <label>Existing workspace ID <input value={existingSpace} onChange={event => setExistingSpace(event.target.value)} /></label>}
-        </div>
-        {(sourcesTouched || region !== (configuration?.value.settings.region ?? configuration?.value.settings.devops.region)) && <label>Reason for explicit Region or environment override <input value={reason} onChange={event => setReason(event.target.value)} /></label>}
+        </div></details>
+        {!profileTarget && (sourcesTouched || region !== baselineRegion) && <label>Reason for explicit Region or environment override <input value={reason} onChange={event => setReason(event.target.value)} /></label>}
         <details><summary>Advanced configuration</summary>
           <p>These references are saved for this Product and project.</p>
           <label>Project access policy reference (revisioned JSON) <textarea value={accessPolicy} onChange={event => setAccessPolicy(event.target.value)} /></label>
-          <label>Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => setAccounts(event.target.value)} /></label>
+          <label>Accounts and workload references (JSON array) <textarea value={accounts} onChange={event => { setProfileTargetIndex(''); setAccounts(event.target.value); }} /></label>
           <label>Integration choices (JSON array) <textarea value={integrations} onChange={event => setIntegrations(event.target.value)} /></label>
           <label><input type="checkbox" checked={capabilities.includes('investigation')} onChange={event => setCapabilities(current => event.target.checked ? [...current.filter(item => item !== 'investigation'), 'investigation'] : current.filter(item => item !== 'investigation'))} /> Enable Investigation</label>
           {capabilities.some(capability => capability !== 'investigation') && <button type="button" onClick={() => setCapabilities(current => current.filter(capability => capability === 'investigation'))}>Remove unavailable selections from draft</button>}

@@ -179,7 +179,9 @@ def documents(env, configuration, publication, observation, effective_inputs):
     assets = {}
     for name, document in (("adapter-manifest.json", manifest), ("adapter-contract.json", contract)):
         payload = encoded(document)
-        require(len(payload) <= 24 * 1024, "expected_document_size")
+        # Full provider schemas travel in the manifest. Use the publisher's
+        # existing envelope bound; the complete release is checked below too.
+        require(len(payload) <= MAX_DOCUMENT, "expected_document_size")
         assets[name] = hashlib.sha256(payload).hexdigest()
     compatibility = {
         "adapter": {

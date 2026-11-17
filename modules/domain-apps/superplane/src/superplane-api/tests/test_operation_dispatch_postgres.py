@@ -364,7 +364,8 @@ async def test_expired_recovery_dispatch_survives_restart_with_original_paid_ids
 
 
 @pytest.mark.parametrize(
-    "ineligible", ["active", "unregistered", "wrong-adp", "closed"]
+    "ineligible",
+    ["active", "unregistered", "wrong-adp", "closed", "attempts-exhausted"],
 )
 async def test_recovery_does_not_schedule_ineligible_or_foreign_leases(
     dispatch, ineligible
@@ -381,6 +382,20 @@ async def test_recovery_does_not_schedule_ineligible_or_foreign_leases(
         elif ineligible == "closed":
             await connection.execute(
                 "UPDATE harness_operation_leases SET closed_at=now()"
+            )
+        elif ineligible == "attempts-exhausted":
+            # Was: this recovery path dispatches straight to Gateway's HTTP
+            # producer rather than through harness_jobs.leases.grant(), so it
+            # never checked attempts against the lease's own max_attempts --
+            # unlike grant()'s own acquisition path, which refuses once
+            # attempts>=max_attempts. A lease already at its ceiling (holder
+            # unset, as left by a recovery attempt that gave up) kept getting
+            # resent by every future sweep, unbounded. Confirmed live on
+            # workspace onboarding operation 6eac3a5a (attempts=4/max=5).
+            await connection.execute(
+                "UPDATE harness_operation_leases SET holder=NULL, "
+                "attempts=max_attempts, expires_at=NULL, runtime_deadline=NULL, "
+                "acquired_at=NULL, attempt_id=NULL"
             )
     assert await dispatcher.recover_once() == ()
     assert not transport.calls

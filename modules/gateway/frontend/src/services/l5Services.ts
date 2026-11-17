@@ -208,6 +208,7 @@ export interface DevOpsOptions {
   regions: string[];
   capabilities: DevOpsCapability[];
   unavailable_reasons: string[];
+  profile_targets?: { account_id: string; region: string; label?: string; connection_ref: RecordReference; environment_ref: RecordReference }[];
 }
 export interface DevOpsSettings {
   classification?: string | null;
