@@ -31,12 +31,12 @@
     {
       "id": "handoff",
       "title": "Publish reproducible evidence for the merged fix",
-      "status": "in_progress",
+      "status": "done",
       "taskIds": [
         "AC-01-c2",
         "AC-01-t3"
       ],
-      "completed": 1,
+      "completed": 2,
       "total": 2
     }
   ],
@@ -156,7 +156,7 @@
       "kind": "test",
       "criterion": "AC-01",
       "title": "Verify the merged PR head and report the pending review to the delivery flow",
-      "status": "in_progress",
+      "status": "done",
       "covers": [
         "AC-01-c1",
         "AC-01-c-wire",
@@ -165,7 +165,7 @@
       "files": [
         ".adp/tasks/8453.json"
       ],
-      "note": "Previously completed for ready PR #10171; revalidating after startup base incorporation. Local branch is ahead of remote; source PR has no formal review, which remains a separate native-flow gate.",
+      "note": "Verified #10152 merge ancestry and its 40 check runs (34 successful, six skipped); reran 26 adapter and 307 gateway focused tests plus 1,032 adapter tests (one Docker skip). Ready PR #10171 carries the handoff on the incorporated base. #10152 has no formal review; native review remains a separate gate.",
       "planStep": {
         "id": "handoff",
         "title": "Publish reproducible evidence for the merged fix"
@@ -178,7 +178,7 @@
       "finished_at": null,
       "run_id": "orch:dd2b93e7-c14d-5065-b96a-c96ca9e06561",
       "attempt": 1,
-      "checkpoint_note": "Previously completed for ready PR #10171; revalidating after startup base incorporation. Local branch is ahead of remote; source PR has no formal review, which remains a separate native-flow gate."
+      "checkpoint_note": "Verified merged source, 34 successful and six skipped CI checks, focused 26+307 tests and full adapter 1,032 passed/one skipped. Handoff PR #10171 stays ready; formal source review remains pending."
     }
   ]
 }
