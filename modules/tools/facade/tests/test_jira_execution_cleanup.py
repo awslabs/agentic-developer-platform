@@ -2,11 +2,11 @@
 
 import hashlib
 import json
-from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
 from tools_facade.encoding import canonical
@@ -54,7 +54,7 @@ def test_confirmed_atlassian_read_failure_closes_without_changing_outcome(tool):
     assert store.cleanup_proved(root(store, identifier))
 
 
-def test_historical_failure_owner_recovery_is_atomic_and_idempotent():
+def test_historical_failure_owner_recovery_is_atomic_and_idempotent(monkeypatch):
     store = ExecutionStore(clock=lambda: 1000)
     tool = "atlassian___search_jira"
     identity, request, identifier = read_operation(store, tool, historical=True)
@@ -64,9 +64,20 @@ def test_historical_failure_owner_recovery_is_atomic_and_idempotent():
         store.lookup(identifier, request, tool, stranger)
     assert denied.value.status_code == 404
     assert root(store, identifier)["unresolved_operations"]["N"] == "1"
-    with ThreadPoolExecutor(max_workers=2) as workers:
-        rows = list(workers.map(lambda _: store.lookup(identifier, request, tool, identity), range(2)))
-    assert all(row["read_error_settled"] == {"BOOL": True} for row in rows)
+    client = store._client()
+    transaction = client.transact_write_items
+
+    def competing_transaction_won(**kwargs):
+        # DynamoDB atomically commits the winning request before rejecting this
+        # stale one. Moto's rollback snapshot is not safe across real threads.
+        transaction(**kwargs)
+        raise ClientError({"Error": {"Code": "TransactionCanceledException"}}, "TransactWriteItems")
+
+    monkeypatch.setattr(store, "_client", lambda: client)
+    monkeypatch.setattr(client, "transact_write_items", competing_transaction_won)
+    recovered = store.lookup(identifier, request, tool, identity)
+    assert recovered["read_error_settled"] == {"BOOL": True}
+    monkeypatch.setattr(client, "transact_write_items", transaction)
     store.lookup(identifier, request, tool, identity)
     assert root(store, identifier)["unresolved_operations"]["N"] == "0"
     assert store.confirm_closed(identifier, tool, identity)["cleanup_status"] == "confirmed"
