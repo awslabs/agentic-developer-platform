@@ -38,9 +38,9 @@ Environment variables:
                             "open" is treated as a misconfiguration and denied.
   GITHUB_TOKEN_SECRET_ARN — Secrets Manager ARN for org-check GitHub token
   AUTH_CODE_TABLE         — DynamoDB table holding pending exchange codes
-                            (#4133). When UNSET the broker falls back to the
-                            legacy tokens-in-URL redirect; see
-                            _emit_session_handoff for why that fallback exists.
+                            (#4133). Required for session handoff; missing
+                            configuration returns a sign-in error without
+                            exposing session tokens.
   IDENTITY_INDEX_TABLE    — Identity-index table carrying the member_org_ids
                             projection (#4849). Read-only. Under
                             ALLOWLIST_MODE=platform this is the authority for
@@ -643,35 +643,19 @@ def _hash_app_state(app_state: str) -> str:
 def _emit_session_handoff(tokens: dict, app_state: str) -> dict:
     """Redirect to the SPA with a single-use exchange code instead of tokens (#4133).
 
-    Falls back to the legacy tokens-in-query redirect when AUTH_CODE_TABLE is
-    unset. That fallback is deliberate rollout safety, not an oversight: this
-    Lambda's code ships via github-auth-broker-deploy.yml while the table ships
-    via gateway-infra-apply.yml, so there is a window where new code runs without
-    its table. Failing closed there would be a *total* login outage — exactly the
-    #3999 code-before-config lockout. Degrading to today's behaviour instead is
-    strictly no worse than main, and self-heals the moment terraform applies.
+    Missing configuration and failed writes both refuse the handoff. The deploy
+    preflight checks AUTH_CODE_TABLE before publishing code, so infrastructure
+    must be configured first instead of using URL credentials during rollout.
     """
-    if not AUTH_CODE_TABLE:
-        logger.warning("AUTH_CODE_TABLE is not configured; falling back to the legacy tokens-in-URL redirect (see #4133)")
-        callback_params = urllib.parse.urlencode(
-            {
-                "id_token": tokens["id_token"],
-                "access_token": tokens["access_token"],
-                "refresh_token": tokens["refresh_token"],
-                "expires_in": str(tokens["expires_in"]),
-                "token_type": "Bearer",
-                "source": "github_broker",
-            }
-        )
-        return _spa_redirect(f"{FRONTEND_URL}/auth/callback?{callback_params}")
+    if not AUTH_CODE_TABLE.strip():
+        logger.error("AUTH_CODE_TABLE is not configured; refusing session handoff")
+        return _redirect_with_error("handoff_failed")
 
     code = secrets.token_urlsafe(32)
     try:
         _put_auth_code(code, tokens, app_state)
     except Exception:
-        # Do NOT fall back to the URL transport here: the table exists, so this is
-        # a real fault (throttle/IAM/outage), not a rollout gap. Leaking tokens
-        # into the URL to paper over it would reintroduce the vulnerability.
+        # A persistence fault must never send session tokens through the URL.
         logger.exception("Failed to persist exchange code")
         return _redirect_with_error("handoff_failed")
 
