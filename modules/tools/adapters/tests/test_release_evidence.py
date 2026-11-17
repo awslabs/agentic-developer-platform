@@ -106,7 +106,6 @@ def test_actual_observation_becomes_bounded_release_and_context(producer, docume
     assert "verified" not in release and "pods" not in release
 
 
-
 def configure_large_schema(state, description_size):
     from tool_adapters.atlassian import READ_TOOLS, WRITE_TOOLS
     from tool_adapters.config import AdapterConfiguration
@@ -114,31 +113,34 @@ def configure_large_schema(state, description_size):
     schema = {"type": "object", "properties": {"cloudId": {"type": "string"}}}
     writes = {name: copy.deepcopy(schema) for name in WRITE_TOOLS}
     writes[next(iter(writes))]["description"] = "x" * description_size
+
     def hash_schema(value):
         return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
-    state.configuration = AdapterConfiguration.model_validate({
-        "schema_version": "1.0",
-        "mode": "observation",
-        "release": state.configuration.release.model_dump(mode="json"),
-        "observation": {
-            "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
-            "core_role_arn": "arn:aws:iam::123456789012:role/fixture-core",
-            "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
-            "edge_provenance_sha256": "a" * 64,
-            "identity_workload": "fixture-atlassian-mcp-oauth-user",
-            "identity_provider": "fixture-atlassian-mcp-user",
-            "config_revision": "a" * 64,
-            "subject_schema_sha256": "b" * 64,
-            "sites_schema_sha256": "c" * 64,
-            "gateway_role_arn": "arn:aws:iam::123456789012:role/fixture-gateway",
-            "read_schemas": {name: schema for name in READ_TOOLS},
-            "read_schemas_sha256": {name: hash_schema(schema) for name in READ_TOOLS},
-            "write_enabled": True,
-            "write_schemas": writes,
-            "write_schemas_sha256": {name: hash_schema(value) for name, value in writes.items()},
-        },
-    })
+    state.configuration = AdapterConfiguration.model_validate(
+        {
+            "schema_version": "1.0",
+            "mode": "observation",
+            "release": state.configuration.release.model_dump(mode="json"),
+            "observation": {
+                "core_authorize_url": "https://core.example.test/internal/v1/tool-adapters/authorize",
+                "core_role_arn": "arn:aws:iam::123456789012:role/fixture-core",
+                "assertion_key_arn": "arn:aws:kms:us-east-1:123456789012:key/11111111-1111-1111-1111-111111111111",
+                "edge_provenance_sha256": "a" * 64,
+                "identity_workload": "fixture-atlassian-mcp-oauth-user",
+                "identity_provider": "fixture-atlassian-mcp-user",
+                "config_revision": "a" * 64,
+                "subject_schema_sha256": "b" * 64,
+                "sites_schema_sha256": "c" * 64,
+                "gateway_role_arn": "arn:aws:iam::123456789012:role/fixture-gateway",
+                "read_schemas": {name: schema for name in READ_TOOLS},
+                "read_schemas_sha256": {name: hash_schema(schema) for name in READ_TOOLS},
+                "write_enabled": True,
+                "write_schemas": writes,
+                "write_schemas_sha256": {name: hash_schema(value) for name, value in writes.items()},
+            },
+        }
+    )
     state.observation["configuration_sha256"] = hashlib.sha256(
         state.configuration.model_dump_json().encode()
     ).hexdigest()
@@ -168,6 +170,7 @@ def test_manifest_over_envelope_limit_is_rejected(producer, document_inputs):
     configure_large_schema(document_inputs, 65536)
     with pytest.raises(ValueError, match="adapter_evidence_expected_document_size"):
         produce(producer, document_inputs)
+
 
 def test_compatibility_pins_refuse_unobserved_configuration(producer, document_inputs):
     state = document_inputs
