@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8450,
-  "updated_at": "2026-11-18T10:31:00.400Z",
+  "updated_at": "2026-11-18T10:34:29.663Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/adapter-unicode-arguments-10189",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "scope_hash": "6d91376c7fc458e6cb07fb21ba30ee7b75363afa29f1e865ef757603c8952a49",
@@ -20,23 +20,23 @@
     {
       "id": "safe-binding",
       "title": "Preserve exact authorization and existing provider contracts",
-      "status": "in_progress",
+      "status": "done",
       "taskIds": [
         "AC-02-c2",
         "AC-02-t4"
       ],
-      "completed": 0,
+      "completed": 2,
       "total": 2
     },
     {
       "id": "stable-recovery",
       "title": "Keep existing schema and recovery contracts stable",
-      "status": "open",
+      "status": "done",
       "taskIds": [
         "AC-03-c2",
         "AC-03-t4"
       ],
-      "completed": 0,
+      "completed": 2,
       "total": 2
     }
   ],
@@ -52,7 +52,7 @@
         "modules/tools/adapters/tool_adapters/atlassian_observe.py",
         "modules/tools/adapters/tool_adapters/atlassian_route.py"
       ],
-      "note": "Exact published PR head reviewed; Jira route hashes with canonical_arguments while matching claims and binding.",
+      "note": "Exact PR head inspected; incoming Jira argument hash matches the facade’s UTF-8 encoding.",
       "planStep": {
         "id": "unicode-routing",
         "title": "Accept approved Unicode text without changing its content"
@@ -61,7 +61,7 @@
       "finished_at": "2026-11-18T10:31:00.400Z",
       "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
       "attempt": 1,
-      "checkpoint_note": "Exact published PR head reviewed; Jira route hashes with canonical_arguments while matching claims and binding."
+      "checkpoint_note": "Exact PR head inspected; incoming Jira argument hash matches the facade’s UTF-8 encoding."
     },
     {
       "id": "AC-01-t2",
@@ -76,7 +76,7 @@
         "modules/tools/adapters/tests/test_atlassian.py",
         "tests/e2e/tools/test_adapter_argument_encoding.py"
       ],
-      "note": "Adapter Jira write-route selector: 3 passed, 63 deselected; additional cross-package assertions remain in AC-03-t4. Ruff checks and formatting also passed.",
+      "note": "Three focused Jira route cases and seven cross-package encoding cases passed; locked adapter suite 1,096 passed, one skipped.",
       "planStep": {
         "id": "unicode-routing",
         "title": "Accept approved Unicode text without changing its content"
@@ -85,35 +85,35 @@
       "finished_at": "2026-11-18T10:31:00.400Z",
       "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
       "attempt": 1,
-      "checkpoint_note": "Adapter Jira write-route selector: 3 passed, 63 deselected; additional cross-package assertions remain in AC-03-t4. Ruff checks and formatting also passed."
+      "checkpoint_note": "Three focused Jira route cases and seven cross-package encoding cases passed; locked adapter suite 1,096 passed, one skipped."
     },
     {
       "id": "AC-02-c2",
       "kind": "code",
       "criterion": "AC-02",
       "title": "Verify Unicode legacy routing retains admission and tamper rejection",
-      "status": "in_progress",
+      "status": "done",
       "covers": [],
       "files": [
         "modules/tools/adapters/tool_adapters/legacy_route.py"
       ],
-      "note": "Next: inspect unchanged admission guards and new UTF-8 hash.",
+      "note": "The diff changes the incoming argument hash only; principal, connection, authorization and dispatch guards remain.",
       "planStep": {
         "id": "safe-binding",
         "title": "Preserve exact authorization and existing provider contracts"
       },
       "started_at": "2026-11-18T10:31:00.400Z",
-      "finished_at": null,
+      "finished_at": "2026-11-18T10:34:29.663Z",
       "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
       "attempt": 1,
-      "checkpoint_note": "Next: inspect unchanged admission guards and new UTF-8 hash."
+      "checkpoint_note": "The diff changes the incoming argument hash only; principal, connection, authorization and dispatch guards remain."
     },
     {
       "id": "AC-02-t4",
       "kind": "test",
       "criterion": "AC-02",
       "title": "Run controlled Slack Unicode and non-finite argument denial regressions",
-      "status": "open",
+      "status": "done",
       "covers": [
         "AC-02-c2"
       ],
@@ -121,60 +121,61 @@
         "modules/tools/adapters/tests/test_legacy_connectors.py",
         "tests/e2e/tools/test_adapter_argument_encoding.py"
       ],
-      "note": "Next focused route and invalid-number checks.",
+      "note": "All 22 legacy-route cases and three non-finite-number rejection cases passed.",
       "planStep": {
         "id": "safe-binding",
         "title": "Preserve exact authorization and existing provider contracts"
       },
-      "started_at": null,
-      "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "Next focused route and invalid-number checks."
+      "started_at": "2026-11-18T10:34:29.663Z",
+      "finished_at": "2026-11-18T10:34:29.663Z",
+      "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
+      "attempt": 1,
+      "checkpoint_note": "All 22 legacy-route cases and three non-finite-number rejection cases passed."
     },
     {
       "id": "AC-03-c2",
       "kind": "code",
       "criterion": "AC-03",
       "title": "Verify schema pins and reconciliation encoding remain unchanged",
-      "status": "open",
+      "status": "done",
       "covers": [],
       "files": [
-        "modules/tools/adapters/tool_adapters/atlassian_observe.py"
+        "modules/tools/adapters/tool_adapters/atlassian_observe.py",
+        "modules/tools/adapters/tool_adapters/atlassian_route.py"
       ],
-      "note": "This node does not alter durable recovery behavior.",
+      "note": "Source inspection confirms schema pins and reconciliation still call the original canonical encoder.",
       "planStep": {
         "id": "stable-recovery",
         "title": "Keep existing schema and recovery contracts stable"
       },
-      "started_at": null,
-      "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "This node does not alter durable recovery behavior."
+      "started_at": "2026-11-18T10:34:29.663Z",
+      "finished_at": "2026-11-18T10:34:29.663Z",
+      "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
+      "attempt": 1,
+      "checkpoint_note": "Source inspection confirms schema pins and reconciliation still call the original canonical encoder."
     },
     {
       "id": "AC-03-t4",
       "kind": "test",
       "criterion": "AC-03",
       "title": "Run controlled schema-pin and recovery encoding checks",
-      "status": "open",
+      "status": "done",
       "covers": [
         "AC-03-c2"
       ],
       "files": [
         "tests/e2e/tools/test_adapter_argument_encoding.py"
       ],
-      "note": "Run cross-package assertions and evaluate applicable CI without claiming unrun checks.",
+      "note": "Seven cross-package encoding checks, full locked adapter suite, Ruff, formatting and diff checks passed. Current-head Tools CI verify succeeded; L5 and image jobs remain pending for the delivery engine.",
       "planStep": {
         "id": "stable-recovery",
         "title": "Keep existing schema and recovery contracts stable"
       },
-      "started_at": null,
-      "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "Run cross-package assertions and evaluate applicable CI without claiming unrun checks."
+      "started_at": "2026-11-18T10:34:29.663Z",
+      "finished_at": "2026-11-18T10:34:29.663Z",
+      "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
+      "attempt": 1,
+      "checkpoint_note": "Seven cross-package encoding checks, full locked adapter suite, Ruff, formatting and diff checks passed. Current-head Tools CI verify succeeded; L5 and image jobs remain pending for the delivery engine."
     }
   ]
 }
