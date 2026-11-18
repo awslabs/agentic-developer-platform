@@ -18,8 +18,19 @@ from src.crew.conversation_index import OWNER_SHELL_PREFIXES
 
 HEX_SHA256 = re.compile(r"^[a-f0-9]{64}$")
 COMPATIBLE_CREW_VERSION = "0.11.2"
-MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
-MAX_MANIFEST_BYTES = 1024 * 1024
+# These two are the SERVER half of a two-sided bound; the host helper
+# modules/user-services/dev-box/image/checkpoint_crew_host.py carries its own copy and checks
+# first. Both must hold the same values, and tests/crew/test_checkpoint_bound_parity.py fails
+# when they drift: raising only the host's (#9869, #9949, #9983) moved the refusal here instead
+# of fixing it, and the owner's box went another four days with no backup while reporting a
+# 422 that named neither the limit nor the size (#10181).
+#
+# Sized from a measured developer home (owner box 2026-11-14): 17,091 files produced a
+# 479 MiB archive and a 2,956,582-byte manifest. The manifest grows with the FILE COUNT, at
+# roughly 173 bytes per path, which is why 1 MiB was the binding constraint while the archive
+# sat inside its own bound.
+MAX_ARCHIVE_BYTES = 2 * 1024 * 1024 * 1024
+MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 ALLOWED_FILES = frozenset({"memory.db", "memory_index.db", "lessons.jsonl", "notifications.jsonl", "telemetry_salt"})
 # Mirrored by the host helper modules/agent-factory/agent/scripts/crew_checkpoint.py (FILES/TREES): a path
 # the helper archives that these rules refuse makes the checkpoint "unsafe archive inventory" and it is never
@@ -67,7 +78,16 @@ EXCLUDED_SUFFIXES = ("-wal", "-shm", ".pid", ".lock", ".sock", ".tmp")
 
 
 class InvalidCheckpointObjectsError(Exception):
-    pass
+    """Refusal to grant or verify checkpoint objects.
+
+    ``reason`` is an authored, non-secret string safe to return to the host. Without it the
+    host could only report "gateway refused begin: 422", which named neither the limit nor
+    the size and cost four days of diagnosis (#10181).
+    """
+
+    def __init__(self, message, *, reason=None):
+        super().__init__(message)
+        self.reason = reason
 
 
 def checkpoint_s3_client(region: str | None = None):
@@ -140,8 +160,15 @@ class VersionedCheckpointObjects:
             item = objects[label]
             digest, size = item["sha256"], item["size"]
             limit = MAX_ARCHIVE_BYTES if label == "archive" else MAX_MANIFEST_BYTES
-            if not HEX_SHA256.fullmatch(digest) or type(size) is not int or not 0 < size <= limit:
+            if not HEX_SHA256.fullmatch(digest) or type(size) is not int or size <= 0:
                 raise InvalidCheckpointObjectsError("invalid checkpoint object")
+            if size > limit:
+                # Name the limit and the measured size. A bare refusal here is indistinguishable
+                # from a corrupt digest, and the host cannot tell the owner what to do about it.
+                raise InvalidCheckpointObjectsError(
+                    f"checkpoint {label} too large: {size} > {limit} bytes",
+                    reason=f"checkpoint_{label}_too_large: {size} > {limit} bytes",
+                )
             key = f"crew-checkpoints/{checkpoint.owner_key}/{checkpoint.id}/{label}"
             checksum = base64.b64encode(bytes.fromhex(digest)).decode("ascii")
             url = _require_sigv4(
