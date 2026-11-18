@@ -271,12 +271,21 @@ async def list_conversations(
     harness: Annotated[str | None, Query()] = None,
     origin: Annotated[str | None, Query()] = None,
     since: Annotated[datetime | None, Query(description="Ignore conversations whose last activity is before this instant")] = None,
+    source: Annotated[str | None, Query(description="`backup` for the Dev Box session index, `gateway` for proxy-derived rows")] = None,
 ) -> JSONResponse:
-    if not _valid_harness(harness) or origin not in (None, ORIGIN_DEV_BOX, ORIGIN_DIRECT):
+    if not _valid_harness(harness) or origin not in (None, ORIGIN_DEV_BOX, ORIGIN_DIRECT) or source not in (None, SOURCE_BACKUP, SOURCE_GATEWAY):
         raise HTTPException(400, detail={"error": "invalid_filter"})
     owner = await crew_owner(db, context)
     identities = {context.user_id} | ({owner.user_id} if owner else set())
-    backups = await backup_conversations(owner, limit=limit, before=before, harness=harness, origin=origin)
+    # `source=backup` is the Dev Box session list: Claude Code, Codex and Kiro Crew as those
+    # tools themselves recorded them, with the titles they assigned and no time window, so
+    # the whole captured history is pageable. The gateway half is proxy-derived and titles a
+    # conversation with its first message, which for Codex is the AGENTS.md preamble -- 43 of
+    # the owner's 50 rows shared one title (#10205).
+    backups = [] if source == SOURCE_GATEWAY else await backup_conversations(owner, limit=limit, before=before, harness=harness, origin=origin)
+    if source == SOURCE_BACKUP:
+        conversations, next_before = merge_pages([], backups, limit)
+        return JSONResponse({"conversations": conversations, "next_before": next_before}, headers=NO_CACHE)
     key_expr = conversation_key()
     key = key_expr.label("key")
     last = func.max(UsageLog.timestamp).label("last_activity_at")

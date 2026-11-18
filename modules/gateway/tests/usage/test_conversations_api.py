@@ -277,6 +277,36 @@ BACKUP_KIRO = _backup(
 )
 
 
+def test_source_backup_is_the_dev_box_session_list_with_the_tools_own_titles(client):
+    """#10205: the owner asked for their Claude Code and Codex sessions, titled as the tools named them.
+
+    The merged list is dominated by the gateway half, which titles a conversation with its
+    FIRST MESSAGE: on the owner's data that made 43 of 50 rows read
+    "# AGENTS.md instructions for ...", because that is what Codex sends first. The real
+    labels live in the Dev Box checkpoint index. `source=backup` asks for that index alone,
+    so every row carries the tool's own title and no gateway twin can displace it.
+    """
+    client.backup.list_conversations.return_value = [BACKUP_CODEX, BACKUP_CLAUDE, BACKUP_KIRO]
+    body = client.get("/v1/me/conversations?source=backup").json()
+    assert [(c["harness"], c["source"]) for c in body["conversations"]] == [
+        ("codex_cli", "backup"),
+        ("claude_code", "backup"),
+        ("kiro_crew", "backup"),
+    ], "only the Dev Box index, so a gateway row cannot replace a titled session"
+    assert all(c["title"] for c in body["conversations"]), "every session keeps the title its tool assigned"
+    # The gateway half is not consulted at all, so its 30-day-shaped cost is not paid either.
+    assert "sess-1" not in [c["conversation_id"] for c in body["conversations"]]
+
+
+def test_source_gateway_excludes_the_backup_index_and_an_unknown_source_is_refused(client):
+    client.backup.list_conversations.return_value = [BACKUP_CODEX, BACKUP_CLAUDE, BACKUP_KIRO]
+    gateway = client.get("/v1/me/conversations?source=gateway").json()
+    assert gateway["conversations"], "the proxy-derived rows are still reachable on their own"
+    assert all(c["source"] == "gateway" for c in gateway["conversations"])
+    # Fail closed on a filter we do not understand rather than silently ignoring it.
+    assert client.get("/v1/me/conversations?source=nope").status_code == 400
+
+
 def test_backup_conversations_join_the_list_and_absorb_their_gateway_twins(client):
     """#9069: one entry per conversation; the Dev Box's gateway-derived twins (same id, or same harness overlapping in time) fold in."""
     client.backup.list_conversations.return_value = [BACKUP_CODEX, BACKUP_CLAUDE, BACKUP_KIRO]

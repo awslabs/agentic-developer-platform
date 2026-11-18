@@ -55,12 +55,18 @@ export const ORIGIN_LABEL: Record<string, string> = { dev_box: 'Dev Box', direct
 export function harnessLabel(harness: string | null): string { return harness ? HARNESS_LABEL[harness] ?? harness : 'Unknown harness'; }
 export function originLabel(origin: string | null): string { return origin ? ORIGIN_LABEL[origin] ?? origin : 'Unknown'; }
 
-export function listConversations(params: { limit?: number; before?: string | null; harness?: string; origin?: string }, signal?: AbortSignal) {
+export function listConversations(
+  params: { limit?: number; before?: string | null; harness?: string; origin?: string; source?: string },
+  signal?: AbortSignal,
+) {
   const query = new URLSearchParams();
   query.set('limit', String(params.limit ?? 50));
   if (params.before) query.set('before', params.before);
   if (params.harness) query.set('harness', params.harness);
   if (params.origin) query.set('origin', params.origin);
+  // `source=backup` is the Dev Box session index: Claude Code, Codex and Kiro Crew with the
+  // titles those tools assigned (#10205).
+  if (params.source) query.set('source', params.source);
   return apiClient.get<ConversationPage>(`/v1/me/conversations?${query.toString()}`, signal);
 }
 
