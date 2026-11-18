@@ -521,6 +521,21 @@ def schemas():
     definitions["Manifest"]["required"].append("source_snapshot_ids")
     definitions["Reason"] = obj({"reason": text(1000)})
     definitions["Finding"] = obj({"finding_id": ref("Id"), "native_id": ref("Id"), "native_job_ref": ref("RecordRef"), "kind": enum("candidate_threat", "static_finding"), "claim": text(10000), "provider_severity": text(64), "validation": enum("candidate", "supported", "contradicted", "unverified"), "source_refs": array(ref("RecordRef")), "evidence": array(ref("ArtifactRef")), "locations": array(text(1024)), "assumptions": array(text(2000)), "mitigations": array(text(2000))})
+    definitions["Finding"]["properties"]["kind"] = enum("candidate_threat", "static_finding", "operational_finding")
+    definitions["Finding"]["properties"]["devops"] = obj({
+        "record_id": ref("Id"), "observed_at": ref("Instant"), "description": text(10000),
+        "resolution_reason": text(10000), "resolution": text(128), "finding_type": text(128),
+        "supporting_observations": array(text(2000)), "related_resources": array(text(2000)),
+    }, optional=("description", "resolution_reason", "resolution", "finding_type"))
+    definitions["Finding"]["allOf"] = [{
+        "if": {"properties": {"kind": {"const": "operational_finding"}}},
+        "then": {"required": ["devops"]}, "else": {"not": {"required": ["devops"]}},
+    }]
+    definitions["FindingsReconcileInput"] = obj({"expected_revision": ref("Version")})
+    definitions["FindingsReconcileReceipt"] = obj({
+        "result_id": ref("Id"), "revision": ref("Version"), "findings_index_version": {"const": 1},
+        "finding_count": {"type": "integer", "minimum": 0}, "added_findings": {"type": "integer", "minimum": 0},
+    })
     definitions["TriageInput"] = obj({"decision": enum("open", "accepted_risk", "false_positive", "resolved"), "reason": text(2000)})
     definitions["Triage"] = obj({"finding_id": ref("Id"), "revision": ref("Version"), "actor_id": ref("Id"), "observed_at": ref("Instant"), "decision": ref("TriageInput")})
     definitions["Cost"] = obj({"kind": enum("unknown", "estimated", "observed"), "currency": enum("USD"), "amount": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"}, "evidence_ref": ref("ArtifactRef")}, optional=("amount", "evidence_ref"))
@@ -597,6 +612,7 @@ def schemas():
         "revision": ref("Version"), "observed_at": ref("Instant"),
         "transform_result": ref("TransformResultDetail")})
     definitions["LegacyResult"] = definitions.pop("Result")
+    definitions["LegacyResult"]["properties"]["findings_index_version"] = {"type": "integer", "const": 1}
     definitions["LegacyResult"]["allOf"].append(
         {"not": {"required": ["service_id"], "properties": {"service_id": {"enum": ["transform", "finops"]}}}})
     definitions["Result"] = {"oneOf": [ref("LegacyResult"), ref("TransformResult"), ref("FinopsResult")]}
@@ -1086,6 +1102,7 @@ OPERATIONS = [
     ("getResult", "get", "/results/{result_id}", None, "Result", "read", "result show", "Result detail and coverage"),
     ("getResultPublicationStatus", "get", "/results/{result_id}/publication-status", None, "ResultPublicationStatus", "read", "result publication", "Publication debt and acknowledged consumer receipts for one result revision"),
     ("listFindings", "get", "/results/{result_id}/findings", None, "FindingList", "read", "findings", "Findings"),
+    ("reconcileDevopsFindings", "post", "/results/{result_id}/findings/reconcile", "FindingsReconcileInput", "FindingsReconcileReceipt", "receipt", "result reconcile-findings", "Repair retained DevOps finding index without native execution"),
     ("prepareContinuumRemediation", "post", "/results/{result_id}/continuum-patches/{artifact_id}/prepare", "ContinuumRemediationPrepareInput", "ContinuumRemediationReceipt", "receipt", "remediation prepare", "Retain reviewed patch and authenticated Task handoff"),
     ("getContinuumRemediationContext", "get", "/results/{result_id}/continuum-patches/{artifact_id}/context", None, "ContinuumRemediationContext", "read", "remediation context", "Enrolled Product repository, reviewed defaults and selected native patches"),
     ("getContinuumRemediationStatus", "get", "/results/{result_id}/continuum-patches/{artifact_id}/status", None, "ContinuumRemediationReceipt", "read", "remediation status", "Read current Task, validated PR and rescan proof without starting work"),
@@ -1107,13 +1124,13 @@ OPERATIONS = [
     ("downloadArtifact", "get", "/artifacts/{artifact_id}/content", None, "ArtifactRef", "read", "artifact download", "Return an authorized artifact reference; download bytes through the scoped HTTP path"),
 ]
 
-# These workflows derive durable idempotency from the immutable remediation
-# receipt. A caller cannot substitute another key to start a second rescan.
-SERVER_IDEMPOTENT = {"prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
+# These operations derive durable idempotency from the retained result or
+# remediation receipt. A caller cannot substitute another key to repeat work.
+SERVER_IDEMPOTENT = {"reconcileDevopsFindings", "prepareContinuumRemediationRescan", "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
 ATTEMPT_SCOPED = {"prepareContinuumRemediation", "getContinuumRemediationStatus", "prepareContinuumRemediationRescan",
                   "startContinuumRemediationRescan", "verifyContinuumRemediation", "mergeContinuumRemediation"}
 # These use Gateway's human Product routes, outside the installed L5 MCP router.
-MCP_UNAVAILABLE = {"launchNativeBrowser", "listContinuumBranches", "prepareContinuumTarget"}
+MCP_UNAVAILABLE = {"reconcileDevopsFindings", "launchNativeBrowser", "listContinuumBranches", "prepareContinuumTarget"}
 
 
 def compact_mcp_schema(value):
@@ -1479,7 +1496,7 @@ def artifacts():
         status = "202" if effect in {"mutate", "binding"} else "200"
         operation = {"operationId": name, "summary": ui, "parameters": parameters, "x-effect": effect,
                      "responses": {status: {"description": "Durable accepted intent" if status == "202" else "Authorized result", "headers": {"ETag": {"schema": schema["$defs"]["ETag"], "description": "Opaque strong token copied verbatim into MCP etag. Required for Configuration, Binding, Triage and TriageList; triage history uses the current triage head, including its empty initial state."}}, "content": {"application/json": {"schema": {"$ref": f"./schemas.json#/$defs/{response}"}}}}}}
-        if name in {"getResultPublicationStatus", "listContinuumBranches", "prepareContinuumTarget"} or "ContinuumRemediation" in name:
+        if name in {"reconcileDevopsFindings", "getResultPublicationStatus", "listContinuumBranches", "prepareContinuumTarget"} or "ContinuumRemediation" in name:
             operation["responses"][status].pop("headers")
         if name == "saveConfiguration":
             operation["responses"]["201"] = operation["responses"]["200"]

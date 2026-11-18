@@ -5320,7 +5320,8 @@
           "type": "string",
           "enum": [
             "candidate_threat",
-            "static_finding"
+            "static_finding",
+            "operational_finding"
           ]
         },
         "claim": {
@@ -5409,6 +5410,62 @@
           },
           "maxItems": 100
         },
+        "devops": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "record_id": {
+              "$ref": "#/$defs/Id"
+            },
+            "observed_at": {
+              "$ref": "#/$defs/Instant"
+            },
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10000
+            },
+            "resolution_reason": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 10000
+            },
+            "resolution": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "finding_type": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "supporting_observations": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "maxItems": 100
+            },
+            "related_resources": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "maxItems": 100
+            }
+          },
+          "required": [
+            "record_id",
+            "observed_at",
+            "supporting_observations",
+            "related_resources"
+          ]
+        },
         "continuum": {
           "type": "object",
           "required": [
@@ -5434,6 +5491,71 @@
         "locations",
         "assumptions",
         "mitigations"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "operational_finding"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "devops"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "devops"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "FindingsReconcileInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "expected_revision": {
+          "$ref": "#/$defs/Version"
+        }
+      },
+      "required": [
+        "expected_revision"
+      ]
+    },
+    "FindingsReconcileReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "result_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "$ref": "#/$defs/Version"
+        },
+        "findings_index_version": {
+          "const": 1
+        },
+        "finding_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "added_findings": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "result_id",
+        "revision",
+        "findings_index_version",
+        "finding_count",
+        "added_findings"
       ]
     },
     "TriageInput": {
@@ -5816,6 +5938,10 @@
         },
         "evidence_ref": {
           "$ref": "#/$defs/ArtifactRef"
+        },
+        "findings_index_version": {
+          "type": "integer",
+          "const": 1
         },
         "continuum": {
           "$ref": "#/$defs/ContinuumResult"

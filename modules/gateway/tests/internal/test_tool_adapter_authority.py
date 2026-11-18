@@ -985,9 +985,12 @@ async def test_gateway_lists_and_calls_all_pinned_multi_page_reads(authority, re
                 "provider_unavailable": (503, "provider_unavailable"),
                 "timeout": (503, "provider_unavailable"),
             }[fault]
+            # Calls require the selected tool's schema. Confluence is on the
+            # missing final page; Jira remains available on the first page.
+            selected_tool = "get_confluence_page" if fault == "catalogue_missing_final" else "get_jira_issue"
             with pytest.raises(httpx.HTTPStatusError) as error:
                 await facade.AgentCoreClient().invoke(
-                    "atlassian___get_jira_issue",
+                    "atlassian___" + selected_tool,
                     {"cloudId": "site-2", "id": "fixture-id"},
                     attempted,
                 )

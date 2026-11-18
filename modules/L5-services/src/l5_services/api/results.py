@@ -170,6 +170,20 @@ def create_results_router(backend_dependency):
             output["next_cursor"] = page[-1]["finding_id"]
         return output
 
+    @router.post("/results/{result_id}/findings/reconcile", operation_id="reconcileDevopsFindings")
+    async def reconcile_devops_findings(product_id: str, project_id: str, service_id: str, result_id: str,
+                                        body: dict, response: Response, backend=Depends(backend_dependency)):
+        if service_id != "devops":
+            raise HTTPException(404, detail={"code": "not_found"})
+        if set(body) != {"expected_revision"} or type(body["expected_revision"]) is not int or body["expected_revision"] < 1:
+            raise HTTPException(422, detail={"code": "validation_error"})
+        from l5_services.devops.findings import reconcile_findings
+
+        store = await scoped(backend, product_id, project_id, service_id)
+        receipt = await reconcile_findings(store, result_id, body["expected_revision"])
+        response.headers["Cache-Control"] = "no-store"
+        return receipt
+
     @router.post("/comparisons", operation_id="compareResults")
     async def compare_results(product_id: str, project_id: str, service_id: str, body: dict,
                               response: Response, backend=Depends(backend_dependency)):

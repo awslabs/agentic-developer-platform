@@ -316,7 +316,7 @@ export const submitDevOpsRun = (productId: string, projectId: string, input: Dev
 export const listDevOpsResults = (productId: string, projectId: string, cursor?: string) =>
   apiClient.get<{ items: DevOpsResult[]; next_cursor?: string }>(`${devOpsPath(productId, projectId)}/results${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const listDevOpsFindings = (productId: string, projectId: string, resultId: string, cursor?: string) =>
-  apiClient.get<{ items: SecurityFinding[]; next_cursor?: string }>(`${devOpsResultPath(productId, projectId, resultId)}/findings${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+  apiClient.get<{ items: DevOpsFinding[]; next_cursor?: string }>(`${devOpsResultPath(productId, projectId, resultId)}/findings${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 export const getDevOpsPublication = (productId: string, projectId: string, publicationId: string) =>
   apiClient.get<SecurityPublication>(`${devOpsPath(productId, projectId)}/publications/${encodeURIComponent(publicationId)}`);
 export const retryDevOpsPublication = (productId: string, projectId: string, publicationId: string, reason: string, receipt = productReceipt()) =>
@@ -614,6 +614,14 @@ export interface SecurityFinding {
   assumptions: string[];
   mitigations: string[];
 }
+
+export type DevOpsFinding = Omit<SecurityFinding, 'kind'> & {
+  kind: SecurityFinding['kind'] | 'operational_finding';
+  devops?: {
+    record_id: string; observed_at: string; finding_type?: string; resolution?: string;
+    resolution_reason?: string; description?: string; supporting_observations: string[]; related_resources: string[];
+  };
+};
 
 export interface SecurityTriage {
   finding_id: string;

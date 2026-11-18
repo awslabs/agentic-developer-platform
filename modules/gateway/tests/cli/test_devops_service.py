@@ -126,6 +126,10 @@ class DevopsGateway(InstalledSecurityGateway):
         elif suffix == "configuration/refresh":
             current = self.configurations[product, project]
             self.respond(200, current, '"' + current["hash"] + '"')
+        elif suffix == "results/" + project + "-result/findings/reconcile":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            assert body == {"expected_revision": 1}
+            self.respond(200, {"result_id": project + "-result", "revision": 1, "findings_index_version": 1, "finding_count": 1, "added_findings": 1})
         elif suffix == "binding-operations":
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             self.respond(202, {"operation_id": project + "-operation", "action": body["action"]})
@@ -351,6 +355,11 @@ def test_cli_operations(installed_devops, tmp_path):
     assert cli("results")["detail"]["items"][0]["run_id"] == run["run_id"]
     result = cli("result", "show", "--result-id", project + "-result")
     assert result["detail"]["native_job_ref"] == run["native_job_ref"]
+    source.write_text(json.dumps({"expected_revision": 1}))
+    repaired = cli("result", "reconcile-findings", "--result-id", project + "-result", "--input", str(source))
+    assert repaired["detail"]["finding_count"] == 1
+    assert DevopsGateway.assessments == 1
+
     assert cli("prevention", "status", "--binding-id", project + "-binding")["detail"]["ready"] is True
     source.write_text(json.dumps({"action": "pause", "configuration_revision": 1}))
     prevention = cli(

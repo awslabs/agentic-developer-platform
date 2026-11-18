@@ -34782,6 +34782,10 @@
                       "evidence_ref": {
                         "$ref": "#e"
                       },
+                      "findings_index_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
                       "continuum": {
                         "type": "object",
                         "additionalProperties": false,
@@ -37036,6 +37040,10 @@
                 "evidence_ref": {
                   "$ref": "#e"
                 },
+                "findings_index_version": {
+                  "type": "integer",
+                  "const": 1
+                },
                 "continuum": {
                   "type": "object",
                   "additionalProperties": false,
@@ -38024,13 +38032,15 @@
                   "kind": {
                     "enum": [
                       "candidate_threat",
-                      "static_finding"
+                      "static_finding",
+                      "operational_finding"
                     ]
                   },
                   "claim": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 10000
+                    "maxLength": 10000,
+                    "$anchor": "e"
                   },
                   "provider_severity": {
                     "type": "string",
@@ -38071,7 +38081,8 @@
                         "media_type": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 128
+                          "maxLength": 128,
+                          "$anchor": "f"
                         },
                         "bytes": {
                           "type": "integer",
@@ -38103,10 +38114,10 @@
                             "lineStart": {
                               "type": "integer",
                               "minimum": 1,
-                              "$anchor": "e"
+                              "$anchor": "g"
                             },
                             "lineEnd": {
-                              "$ref": "#e"
+                              "$ref": "#g"
                             }
                           },
                           "required": [
@@ -38125,10 +38136,48 @@
                       "maxLength": 2000
                     },
                     "maxItems": 100,
-                    "$anchor": "f"
+                    "$anchor": "h"
                   },
                   "mitigations": {
-                    "$ref": "#f"
+                    "$ref": "#h"
+                  },
+                  "devops": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "record_id": {
+                        "$ref": "#a"
+                      },
+                      "observed_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "Z$"
+                      },
+                      "description": {
+                        "$ref": "#e"
+                      },
+                      "resolution_reason": {
+                        "$ref": "#e"
+                      },
+                      "resolution": {
+                        "$ref": "#f"
+                      },
+                      "finding_type": {
+                        "$ref": "#f"
+                      },
+                      "supporting_observations": {
+                        "$ref": "#h"
+                      },
+                      "related_resources": {
+                        "$ref": "#h"
+                      }
+                    },
+                    "required": [
+                      "record_id",
+                      "observed_at",
+                      "supporting_observations",
+                      "related_resources"
+                    ]
                   },
                   "continuum": {
                     "type": "object",
@@ -38155,6 +38204,29 @@
                   "locations",
                   "assumptions",
                   "mitigations"
+                ],
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "operational_finding"
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "devops"
+                      ]
+                    },
+                    "else": {
+                      "not": {
+                        "required": [
+                          "devops"
+                        ]
+                      }
+                    }
+                  }
                 ]
               },
               "maxItems": 100

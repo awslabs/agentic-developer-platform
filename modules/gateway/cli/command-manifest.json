@@ -12760,6 +12760,42 @@
       ]
     },
     {
+      "command": "adp service result reconcile-findings",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "service.mutate",
+      "flags": [
+        "--input",
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/findings/reconcile"
+        ],
+        "schema": "FindingsReconcileInput; repair derived DevOps findings from verified retained evidence only"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "FindingsReconcileReceipt in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.mutate"
+      ],
+      "tests": [
+        "tests/cli/test_devops_service.py"
+      ]
+    },
+    {
       "command": "adp service result publication",
       "helper": "adp-service.py",
       "status": "shipped",

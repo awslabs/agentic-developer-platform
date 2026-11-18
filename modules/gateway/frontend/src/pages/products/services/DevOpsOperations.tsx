@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { devOpsSetupDraft, devOpsSetupTarget, sameConsentScope } from '@/services/l5OwnerConsent';
 import { devOpsSetupStorageKey, readDevOpsSetupReceipt, retainDevOpsSetupReceipt, setupOperationMatches, type DevOpsSetupReceipt } from '@/services/devOpsSetupReceipt';
 import { securityReadinessSummary } from '@/services/l5Services';
-import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsBindingOperation, getDevOpsPrevention, getDevOpsPublication, getDevOpsRun, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, retryDevOpsPublication, startDevOpsBindingOperation, submitDevOpsRun, matchesSecurityScope, type BindingRequest, type DevOpsBinding, type DevOpsConfiguration, type DevOpsEvent, type DevOpsPrevention, type DevOpsResult, type DevOpsRun, type DevOpsRunInput, type SecurityBindingOperation, type SecurityFinding, type SecurityPublication, type Versioned } from '@/services/l5Services';
+import { configureDevOpsPrevention, getDevOpsBinding, getDevOpsBindingOperation, getDevOpsPrevention, getDevOpsPublication, getDevOpsRun, launchDevOpsBrowser, listDevOpsBindings, listDevOpsEvents, listDevOpsFindings, listDevOpsResults, listDevOpsRuns, retryDevOpsPublication, startDevOpsBindingOperation, submitDevOpsRun, matchesSecurityScope, type BindingRequest, type DevOpsBinding, type DevOpsConfiguration, type DevOpsEvent, type DevOpsPrevention, type DevOpsResult, type DevOpsRun, type DevOpsRunInput, type SecurityBindingOperation, type DevOpsFinding, type SecurityPublication, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
 import DevOpsReleaseEvidence, { type DevOpsObservation } from './DevOpsReleaseEvidence';
 import DevOpsKnowledgeEvidence from './DevOpsKnowledgeEvidence';
@@ -16,6 +16,7 @@ import { checkNativeEligibility, nativeEligibilityMatches, nativeAccessError, ty
 import { checkInvestigationReadiness, investigationGapAction, investigationReadbackMatches, type InvestigationReadiness } from '@/services/devOpsReadiness';
 import { appendReadbackPage } from '@/services/l5ReadbackPages';
 import DevOpsInvestigationReport from './DevOpsInvestigationReport';
+import DevOpsFindings from './DevOpsFindings';
 import { reconcileDevOpsRun } from '@/services/l5Services';
 
 export interface DevOpsOperationSections {
@@ -64,7 +65,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     return () => window.clearTimeout(timer);
   }, [nativeCheck]);
   const checkGeneration = useRef(0);
-  const [findings, setFindings] = useState<SecurityFinding[]>([]);
+  const [findings, setFindings] = useState<DevOpsFinding[]>([]);
   const [publication, setPublication] = useState<SecurityPublication | null>(null);
   const [selectedResult, setSelectedResult] = useState('');
   const [runCursor, setRunCursor] = useState<string>();
@@ -756,7 +757,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
       {results.filter(item => item.result_id === selectedResult && item.evidence_ref).map(item =>
         <DevOpsInvestigationReport key={`${scope.tenant_id}:${productId}:${projectId}:${item.result_id}:${item.revision}`}
           productId={productId} projectId={projectId} scope={scope} result={item} onAccessDenied={reportAccessDenied} />)}
-      <ul>{findings.map(item => <li key={item.finding_id}>{item.claim}: {item.validation}</li>)}</ul>
+      <DevOpsFindings findings={findings} />
       {findingCursor && <button type="button" disabled={paging.findings || loading} onClick={() => void loadMore('findings')}>Load more DevOps findings</button>}
       {publication && <p>Context publication {publication.publication_id}: {publication.state}.{' '}
         {['retry_wait', 'unavailable'].includes(publication.state) && <button type="button" disabled={busy} onClick={() => void retryPublication()}>Retry publication</button>}
