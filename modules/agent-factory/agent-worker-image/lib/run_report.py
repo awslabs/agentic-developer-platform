@@ -86,7 +86,10 @@ def enabled() -> bool:
     return _assignment is not None
 
 
-def request(path: str = "", body: dict | None = None, *, timeout: int = 15, max_bytes: int = 32768) -> dict:
+def request(path: str = "", body: dict | None = None, *, timeout: int = 60, max_bytes: int = 32768) -> dict:
+    # Reporting can wait behind gateway authority checks. A 15-second deadline
+    # discarded a completed operations worker's final acknowledgement; retain a
+    # bounded wait without replaying its work or weakening receipt validation.
     if _assignment is None:
         raise RunReportError("run_report_unconfigured", retryable=False)
     base = os.environ.get("ADP_AGENT_CONTROL_ENDPOINT", "").rstrip("/")
