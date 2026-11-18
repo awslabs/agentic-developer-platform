@@ -206,6 +206,7 @@ def test_standalone_helper_uses_old_cli_gateway_without_writing_pinned_bundle(tm
     pinned.mkdir()
     for name in ("adp", "adp_common.py", "adp_deployments.py"):
         shutil.copy2(CLI / name, pinned / name)
+    (pinned / "adp").chmod(0o755)  # Match the installer, not the source file's non-executable mode.
     shutil.copy2(PINNED, pinned / "adp_skills.py")
     source = bundle(tmp_path)
     shutil.copytree(source, pinned / "skills")
@@ -216,7 +217,9 @@ def test_standalone_helper_uses_old_cli_gateway_without_writing_pinned_bundle(tm
     config.write_text(json.dumps({"gateway_url": server["url"]}))
     helper = home / "updater.py"
     shutil.copy2(CLI / "adp_skills.py", helper)
-    env = {**os.environ, "HOME": str(home), "PATH": str(pinned) + os.pathsep + os.environ["PATH"], "ADP_HOME": str(pinned)}
+    # The subprocess uses an absolute Python path. No machine-installed adp may
+    # hide an incomplete pinned fixture or influence Gateway discovery.
+    env = {**os.environ, "HOME": str(home), "PATH": str(pinned), "ADP_HOME": str(pinned)}
     result = subprocess.run(
         [sys.executable, str(helper), "--refresh", "--client", "codex", "--home", str(home)], env=env, capture_output=True, text=True, timeout=20
     )
