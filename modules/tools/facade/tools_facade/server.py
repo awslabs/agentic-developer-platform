@@ -919,7 +919,8 @@ def create_app(*, gateway=None, agentcore=None):
             try:
                 recorded = json.loads(operation["atlassian_binding"]["S"])
                 decision._atlassian_operation = {
-                    **recorded,
+                    # Local recovery metadata is not part of the signed wire contract.
+                    **{key: recorded[key] for key in ("connection", "release", "approval")},
                     "tool": body.tool,
                     "operation_id": operation_key,
                     "execution_id": operation["operation_execution_id"]["S"],
