@@ -90,8 +90,7 @@ def source(monkeypatch):
             return httpx.Response(200, json=tree, headers={} if state["failure"] == "pagination" else {"X-Next-Page": ""})
         if "/blobs/" in path or "/files/" in path:
             data = b"tampered" if state["failure"] == "blob" else CONTENT
-            identity = ({"sha": BLOB} if "/blobs/" in path else
-                        {"blob_id": BLOB, "file_path": "ARCHITECTURE.md", "commit_id": COMMIT})
+            identity = {"sha": BLOB} if "/blobs/" in path else {"blob_id": BLOB, "file_path": "ARCHITECTURE.md", "commit_id": COMMIT}
             if state["failure"] == "wrong_digest_field":
                 identity = {"id": BLOB}
             return httpx.Response(
