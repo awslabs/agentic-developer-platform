@@ -683,6 +683,9 @@ def test_security_agent_session_policies_pin_known_space_and_limit_unknown_creat
             {**registered, "service_role": "arn:aws:iam::210987654321:role/Foreign"},
         )
     assert "securityagent:CreateThreatModel" in check[0]["Action"]
+    assert "securityagent:UpdateAgentSpace" in check[0]["Action"]
+    linked_check = json.loads(_security_setup_policy(identity["account_id"], identity["region"], expires_at, intent, action, space, False))
+    assert all("securityagent:UpdateAgentSpace" not in item["Action"] for item in linked_check["Statement"])
     assert "securityagent:ListThreatModels" in check[0]["Action"]
     assert "securityagent:BatchGetThreatModels" in check[0]["Action"]
     assert "securityagent:CreateAgentSpace" not in check[0]["Action"]

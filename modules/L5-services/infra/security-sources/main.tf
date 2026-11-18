@@ -145,6 +145,38 @@ resource "aws_iam_role_policy" "execution" {
   policy = jsonencode(local.execution_policy)
 }
 
+resource "aws_iam_policy" "connection" {
+  count = var.install_connection_policy ? 1 : 0
+  name  = "${local.role_name}-connection"
+  path  = "/adp/security/"
+  tags  = local.tags
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "SelectedSecuritySourceBytes"
+        Effect   = "Allow"
+        Action   = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"]
+        Resource = "${local.bucket_arn}/security-agent/source/*"
+      },
+      {
+        Sid       = "SelectedSecuritySourceRole"
+        Effect    = "Allow"
+        Action    = "iam:PassRole"
+        Resource  = local.role_arn
+        Condition = { StringEquals = { "iam:PassedToService" = "securityagent.amazonaws.com" } }
+      }
+    ]
+  })
+  lifecycle { prevent_destroy = true }
+}
+
+resource "aws_iam_role_policy_attachment" "connection" {
+  count      = var.install_connection_policy ? 1 : 0
+  role       = element(reverse(split("/", var.selection.connection_role_arn)), 0)
+  policy_arn = aws_iam_policy.connection[0].arn
+}
+
 resource "aws_s3_bucket_policy" "source" {
   bucket = aws_s3_bucket.source.id
   # Wait for role creation and the public-access block; do not import a shared bucket.

@@ -13,6 +13,19 @@ separate from the gateway/platform state. Do not commit generated plans or state
 The native root consumes the original ADP setup identity; it does not create or
 replace the agent space.
 
+For a new Product, set `install_connection_policy = true` in that source root's
+private inputs. It adds a dedicated managed policy to the selected AWS connection
+for this source prefix and service role, preserving its other policies and inline
+quota. Existing installations retain the previous default. Review and apply the
+root in its own private Terraform state before continuing setup.
+
+Then use the Product Security binding's normal **Check** operation in ADP UI,
+CLI or API. For an empty ADP-created workspace, it registers only that Product's
+deterministic source role and bucket, reads them back, and initializes the selected
+threat model. It verifies the original creation receipt and refuses to replace an
+existing source selection. No manual AWS workspace update is required. An absent
+source role or missing connection permission remains a setup prerequisite.
+
 The Product snapshot root publishes the bucket name to
 `/adp/<environment>/gateway/product-source-snapshot-bucket`. Gateway Deploy reads
 that setting into `PRODUCT_SOURCE_SNAPSHOT_BUCKET`. Provision storage before

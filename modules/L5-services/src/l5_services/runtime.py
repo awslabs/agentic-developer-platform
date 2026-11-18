@@ -122,7 +122,12 @@ def factory():
             from datetime import UTC, datetime
             return {"kind": "continuum_integration", "selection": selected, "observed_at": datetime.now(UTC).isoformat()}
 
-        return verified, SecurityBindingAdapter(client, identity, scope_document=scope_document, continuum_readback=continuum_readback)
+        from l5_services.security_source_resources import source_resources
+
+        resources = source_resources(intent.tenant_id, intent.product_id, intent.project_id,
+                                     intent.configuration_id, identity["account_id"], identity["region"])
+        return verified, SecurityBindingAdapter(client, identity, scope_document=scope_document,
+                                               continuum_readback=continuum_readback, source_resources=resources)
 
     async def authorize(run, claim, operation):
         if run.service_id != "security" or run.input.get("capability") not in {"code_review", "threat_model", "vulnerability_remediation"}:

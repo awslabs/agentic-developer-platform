@@ -163,6 +163,7 @@ def _security_setup_policy(
         if owned and operation.action in {"check", "update", "resume"}:
             actions.extend(
                 [
+                    "securityagent:UpdateAgentSpace",
                     "securityagent:AddArtifact",
                     "securityagent:CreateThreatModel",
                     "securityagent:ListThreatModels",
@@ -183,8 +184,11 @@ def _security_setup_policy(
         else:
             # Same deterministic identity as infra/security-sources; no wildcard
             # PassRole when native registration has not yet been persisted.
-            scope = [intent.tenant_id, intent.product_id, intent.project_id, intent.configuration_id]
-            source_role = f"arn:aws:iam::{account_id}:role/adp/security/ADP-Security-{_digest(scope)[:16]}"
+            from l5_services.security_source_resources import source_resources
+
+            source_role = source_resources(intent.tenant_id, intent.product_id, intent.project_id, intent.configuration_id, account_id, region)[
+                "iamRoles"
+            ][0]
         statements.append(
             {
                 "Effect": "Allow",
