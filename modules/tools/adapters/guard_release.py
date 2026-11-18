@@ -13,7 +13,11 @@ MAX_RESPONSE = 16_384
 IDENTITY_TIMEOUT_SECONDS = 15
 # The gateway verifies the workflow, current policy and scoped cloud authority.
 # A valid check can exceed the identity provider's shorter request timeout.
-AUTHORITY_TIMEOUT_SECONDS = 45
+# A single registry request runs consecutive guard checks (the caller's own
+# recheck and the nested one before the provider call), and a queued gateway
+# answers the later check more slowly, so this bound covers an authority reply
+# that is still successful rather than refusing a release that kept authority.
+AUTHORITY_TIMEOUT_SECONDS = 60
 
 
 class GuardRefused(RuntimeError):
