@@ -93,7 +93,7 @@ def test_fragment_edit_preserves_large_unicode_file_and_rejects_replay(workspace
         workspace.write_file("large.py", "value = 3", old_text="value = 2", expected_sha256=before["sha256"])
 
 
-@pytest.mark.parametrize("old,new", [("missing", "new"), ("", "new"), ("v", "x" * 32768)])
+@pytest.mark.parametrize("old,new", [("missing", "new"), ("", "new"), ("v", "x" * 32769)])
 def test_bad_fragment_edit_preserves_original_bytes(workspace, old, new):
     before = workspace.read_file("src/main.py")
     with pytest.raises(WorkspaceError):
@@ -110,6 +110,43 @@ def test_duplicate_fragment_and_new_file_replacement_are_refused(workspace):
     with pytest.raises(WorkspaceError):
         workspace.write_file("missing.py", "new", old_text="old", expected_sha256=None)
     assert not (workspace.root / "missing.py").exists()
+
+
+def test_large_file_pages_and_small_replacement_preserve_complete_source(workspace):
+    text = "# évidence\n" * 6000 + "value = 1\n"
+    (workspace.root / "large.py").write_text(text)
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    pages, offset = [], 0
+    while offset is not None:
+        page = workspace.read_file("large.py", offset=offset, limit=8192, expected_sha256=digest)
+        assert page["sha256"] == digest and len(page["content"].encode()) <= 8192
+        pages.append(page["content"])
+        offset = page["next_offset"]
+    assert "".join(pages) == text
+    workspace.write_file("large.py", "value = 2", old_text="value = 1", expected_sha256=digest)
+    assert (workspace.root / "large.py").read_text() == text.replace("value = 1", "value = 2")
+    with pytest.raises(WorkspaceError, match="changed"):
+        workspace.read_file("large.py", offset=8192, expected_sha256=digest)
+    with pytest.raises(WorkspaceError, match="stale"):
+        workspace.write_file("large.py", "value = 3", old_text="value = 2", expected_sha256=digest)
+
+
+def test_large_file_replacement_bound_refuses_before_writing(workspace):
+    text = "a" * (256 * 1024 - 1) + "z"
+    target = workspace.root / "large.py"
+    target.write_text(text)
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    with pytest.raises(WorkspaceError, match="result exceeds bound"):
+        workspace.write_file("large.py", "zz", old_text="z", expected_sha256=digest)
+    assert target.read_text() == text
+    with pytest.raises(WorkspaceError, match="edit bound"):
+        workspace.write_file("large.py", "whole replacement", expected_sha256=digest)
+
+
+@pytest.mark.parametrize("window", [{"offset": -1}, {"limit": 8193}, {"offset": True}, {"limit": 0}])
+def test_invalid_source_window_is_refused(workspace, window):
+    with pytest.raises(WorkspaceError):
+        workspace.read_file("src/main.py", **window)
 
 
 def test_symlink_components_cannot_read_or_write_host_files(workspace, tmp_path):

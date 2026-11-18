@@ -39,7 +39,12 @@ def read_rows(*, refresh=False):
         page = store.scan(ConsistentRead=True, **cursor)
         rows.extend(page.get("Items", []))
         if "LastEvaluatedKey" not in page:
-            _cache = name, time.monotonic() + 15, rows
+            # A cached lease must not expire while a renewed live registration
+            # remains hidden behind the cache. Re-read at the nearest future
+            # lease boundary; expired/inactive rows still grant no authority.
+            now = time.time()
+            remaining = [int(row.get("lease_until", 0)) - now for row in rows if row.get("active") and int(row.get("lease_until", 0)) > now]
+            _cache = name, time.monotonic() + min([15, *remaining]), rows
             return rows
         cursor = {"ExclusiveStartKey": page["LastEvaluatedKey"]}
     raise ValueError("GitLab registry pagination limit")

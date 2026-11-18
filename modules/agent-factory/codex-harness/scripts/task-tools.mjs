@@ -5,10 +5,12 @@ const string = { type: 'string' };
 const path = { type: 'string', minLength: 1, maxLength: 4096 };
 const sha = { type: 'string', pattern: '^[a-f0-9]{40}$' };
 const definitions = [
-  ['repository.read', 'repository.read', 'Read one UTF-8 file from the authorized workspace, including its digest. Read before editing.', { path }],
+  ['repository.read', 'repository.read', 'Read a UTF-8 workspace file and its full SHA-256 before editing. For large files (up to 256 KiB), set offset=0 and limit=8192, then follow next_offset (character offsets) with expected_sha256 to detect changes between pages. Each page is at most 8 KiB.',
+    { path, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 8192 },
+      expected_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, ['offset', 'limit', 'expected_sha256']],
   ['repository.list', 'repository.read', 'List a bounded page of workspace paths. Use an empty prefix to list the selected source.',
     { prefix: string, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 100 } }],
-  ['repository.write', 'repository.write', 'Write one UTF-8 file using its full observed SHA-256; null only for a new file. For a small edit, supply old_text: replace exactly one occurrence with content, preserving the rest. Prefer these small replacements to rewriting a large file. Result maximum 32768 UTF-8 bytes.',
+  ['repository.write', 'repository.write', 'Write one UTF-8 file using its full observed SHA-256; null only for a new file. For a small edit, supply old_text: replace exactly one occurrence with content, preserving the rest of files up to 256 KiB. Re-read the digest after each edit. New or whole-file writes and replacement content remain limited to 32768 UTF-8 bytes; old_text to 8192 bytes.',
     { path, content: string, expected_sha256: { type: ['string', 'null'], pattern: '^[a-f0-9]{64}$' },
       old_text: { type: 'string', minLength: 1, maxLength: 8192 } }, ['old_text']],
   ['repository.commit', 'repository.write', 'Commit the current workspace changes locally and return the commit and tree. Validate this exact local commit before publication.',

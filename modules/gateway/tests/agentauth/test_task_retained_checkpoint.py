@@ -10,10 +10,38 @@ from unittest.mock import Mock
 import pytest
 import rfc8785
 
-from src.agentauth.task_retained_checkpoint import retained_checkpoint
+from src.agentauth.task_retained_checkpoint import _replay_writes, retained_checkpoint
 from src.tasks.records import payload_digest
 from src.tasks.store import _serialize
 from tests.agentauth.test_task_recovery_eligibility import IDENTITY, TASK, inspect, state  # noqa: F401
+
+
+def test_large_file_fragment_retention_requires_exact_native_digest():
+    before = b"x" * 50000 + b"original"
+    after = b"x" * 50000 + b"fixed"
+    manifest = {"changes": [{"path": "large.py", "deleted": False, "mode": "100644", "content_base64": base64.b64encode(before).decode()}]}
+    args = {"path": "large.py", "old_text": "original", "content": "fixed", "expected_sha256": hashlib.sha256(before).hexdigest()}
+    binding = {
+        "tool": "repository.write",
+        "arguments_json": rfc8785.dumps(args).decode(),
+        "turn_id": "turn",
+        "call_id": "call",
+        "invocation_id": "invocation",
+        "generation": 1,
+        "runtime_attempt_id": "attempt",
+    }
+    row = {
+        **binding,
+        "operation_status": "confirmed",
+        "is_error": False,
+        "request_digest": payload_digest(binding),
+        "content": json.dumps({"result": {"status": "completed", "path": "large.py", "sha256": hashlib.sha256(after).hexdigest()}}),
+    }
+    files, evidence = _replay_writes(manifest, [row])
+    assert files == {"large.py": after} and evidence["requires_review"] is True
+    row["content"] = json.dumps({"result": {"status": "completed", "path": "large.py", "sha256": "0" * 64}})
+    with pytest.raises(ValueError, match="confirmed bytes"):
+        _replay_writes(manifest, [row])
 
 
 @pytest.fixture

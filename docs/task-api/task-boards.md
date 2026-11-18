@@ -92,6 +92,13 @@ terminal Task, authorize a new scan, or bypass a merge gate.
 
 ## Limits and transport
 
+Repository tools support digest-bound pages for source files up to 256 KiB.
+Use `repository.read` with `offset=0`, `limit=8192`, then follow `next_offset`
+with the returned `expected_sha256`. Offsets count characters; each page stays
+within 8 KiB of UTF-8. Small `repository.write` replacements use the full file
+digest and an exactly matching `old_text`; whole-file writes remain limited to
+32 KiB. A stale digest refuses the edit without changing the file.
+
 A board uses one of the existing four input-artifact slots. Individual inputs
 remain limited to 256 KiB and all inputs together to 1 MiB. A board definition
 has at most 32 items and is limited to 32 KiB; its projected progress snapshot

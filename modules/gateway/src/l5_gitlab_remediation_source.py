@@ -3,8 +3,9 @@
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 
-from src.agentauth.root_bindings import root_bindings
+from src.agentauth.root_bindings import RootBinding, root_bindings
 from src.agentauth.task_gitlab_connection import connection_id, resolve_connection
+from src.gitlab.automation_registry import read_rows
 from src.gitlab.managed_source import ManagedGitlabConnection, read
 from src.products.source_routes import connection_access
 
@@ -27,6 +28,26 @@ async def repository(db, actor, run, binding, *, lock=True):
         and row.instance == connection.instance_url
     ]
     if len(candidates) != 1:
+        # An enrolled, active registration whose health lease needs renewal is
+        # unavailable, not an owner revocation. Never use it for authorization;
+        # let the bounded controller retry the same read after reconciliation.
+        try:
+            pending_rows = await run_in_threadpool(read_rows, refresh=True) if not candidates else []
+        except Exception:
+            raise HTTPException(503, detail={"code": "remediation_gitlab_registration_refresh_required"}) from None
+        for row in pending_rows:
+            pending = RootBinding.model_validate_json(row["binding"])
+            if (
+                row.get("active")
+                and pending.source == "gitlab"
+                and pending.tenant_id == actor.org_id
+                and pending.product_id == run.product_id
+                and pending.adp_project_id == run.project_id
+                and str(pending.project_id) == binding.native_id
+                and pending.repo == value["path_with_namespace"]
+                and pending.instance == connection.instance_url
+            ):
+                raise HTTPException(503, detail={"code": "remediation_gitlab_registration_refresh_required"})
         raise HTTPException(409, detail={"code": "remediation_gitlab_automation_unavailable"})
     registration = candidates[0]
     expected = {

@@ -188,7 +188,14 @@ class CodexWorkspace:
             os.close(descriptor)
             raise
 
-    def read_file(self, path):
+    def read_file(self, path, *, offset=None, limit=None, expected_sha256=None):
+        if offset is not None or limit is not None or expected_sha256 is not None:
+            # The existing credential-free text helper binds every UTF-8 page
+            # to the full file digest and keeps each response below 8 KiB.
+            from lib.operations_workspace import read_window
+
+            return read_window(self, path, offset=0 if offset is None else offset,
+                               limit=8192 if limit is None else limit, expected_sha256=expected_sha256)
         parent, name = self._parent(path)
         try:
             descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
@@ -201,7 +208,7 @@ class CodexWorkspace:
                 fcntl.flock(reader.fileno(), fcntl.LOCK_SH)
                 content = reader.read(32769)
             if len(content) > 32768:
-                raise WorkspaceError("Workspace file exceeds tool output bound")
+                raise WorkspaceError("Workspace file exceeds tool output bound; use offset=0, limit=8192 for paged reads")
             return {
                 "path": path,
                 "content": content.decode("utf-8"),
@@ -237,8 +244,9 @@ class CodexWorkspace:
                 ):
                     raise WorkspaceError("Workspace edit requires a regular file with one link")
                 fcntl.flock(descriptor, fcntl.LOCK_EX)
-                old = os.read(descriptor, 32769)
-                if len(old) > 32768:
+                file_bound = 256 * 1024 if old_text is not None else 32768
+                old = os.read(descriptor, file_bound + 1)
+                if len(old) > file_bound:
                     raise WorkspaceError("Workspace file exceeds edit bound")
                 if hashlib.sha256(old).hexdigest() != expected_sha256:
                     raise WorkspaceError("Workspace edit is stale")
@@ -247,7 +255,7 @@ class CodexWorkspace:
                     if original.count(old_text) != 1:
                         raise WorkspaceError("Workspace replacement must match exactly once")
                     content = original.replace(old_text, content, 1)
-                    if len(content.encode()) > 32768:
+                    if len(content.encode()) > file_bound:
                         raise WorkspaceError("Workspace replacement result exceeds bound")
                 os.lseek(descriptor, 0, os.SEEK_SET)
                 os.ftruncate(descriptor, 0)

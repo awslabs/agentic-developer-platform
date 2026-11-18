@@ -120,6 +120,17 @@ def test_fragment_edit_uses_same_authority_and_durable_receipt(tool):
     assert tool.client.tool_authorize.call_count == 3
 
 
+def test_large_file_window_and_fragment_use_bound_task_tools(tool):
+    text = "x" * 40000 + "original"
+    (tool.workspace.root / "main.txt").write_text(text)
+    before = tool.invoke("read", {"path": "main.txt", "offset": 39995, "limit": 100})["result"]
+    assert before["content"] == "xxxxxoriginal" and before["next_offset"] is None
+    result = tool.invoke("write", {"path": "main.txt", "old_text": "original", "content": "fixed", "expected_sha256": before["sha256"]})
+    assert result["result"]["status"] == "completed"
+    assert (tool.workspace.root / "main.txt").read_text() == "x" * 40000 + "fixed"
+    assert tool.client.tool_authorize.call_count == 6
+
+
 def test_revoked_tool_cannot_edit_workspace(tool):
     tool.authority["task"]["tool_grants"] = []
     with pytest.raises(TaskRunClientError):

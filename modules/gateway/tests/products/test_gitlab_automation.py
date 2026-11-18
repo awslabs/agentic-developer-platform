@@ -3,7 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -60,6 +60,26 @@ class MemoryCredentials:
         if self.fail:
             raise ProvisioningError("credential_storage_unavailable")
         self.values[secret_id] = value
+
+
+def test_cached_registration_rereads_at_lease_boundary(monkeypatch):
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(registry.time, "time", clock)
+    monkeypatch.setattr(registry.time, "monotonic", clock)
+    monkeypatch.setattr(registry, "_cache", None)
+    monkeypatch.setenv("ADP_GITLAB_AUTOMATION_TABLE", "fixture-registry")
+    scan = Mock(return_value={"Items": [{"active": True, "lease_until": 102}]})
+    monkeypatch.setattr(registry, "table", lambda: SimpleNamespace(scan=scan))
+    assert registry.read_rows()[0]["lease_until"] == 102
+    scan.return_value = {"Items": [{"active": True, "lease_until": 280}]}
+    clock.return_value = 101
+    assert registry.read_rows()[0]["lease_until"] == 102
+    clock.return_value = 102
+    assert registry.read_rows()[0]["lease_until"] == 280
+    assert scan.call_count == 2
+    scan.return_value = {"Items": [{"active": False, "lease_until": 0}]}
+    clock.return_value = 118
+    assert registry.read_rows() == [{"active": False, "lease_until": 0}]
 
 
 class AutomationGitlab(GitlabFixture):

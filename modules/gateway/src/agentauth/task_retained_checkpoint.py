@@ -39,9 +39,10 @@ def _replay_writes(manifest, tail):
             raise ValueError("Uncommitted edit is not an exact confirmed native write")
         before = files.get(arguments["path"])
         content = arguments["content"]
+        file_bound = 256 * 1024 if arguments.get("old_text") is not None else 32768
         if (
             before is None
-            or len(before) > 32768
+            or len(before) > file_bound
             or not isinstance(content, str)
             or len(content.encode()) > 32768
             or hashlib.sha256(before).hexdigest() != arguments["expected_sha256"]
@@ -54,7 +55,7 @@ def _replay_writes(manifest, tail):
             content = before.decode().replace(old, content, 1)
         after = content.encode()
         result = json.loads(row["content"])["result"]
-        if len(after) > 32768 or result != {"status": "completed", "path": arguments["path"], "sha256": hashlib.sha256(after).hexdigest()}:
+        if len(after) > file_bound or result != {"status": "completed", "path": arguments["path"], "sha256": hashlib.sha256(after).hexdigest()}:
             raise ValueError("Uncommitted edit result differs from the confirmed bytes")
         files[arguments["path"]] = after
         edits.append({"call_id": row["call_id"], "operation_sha256": payload_digest(row), "arguments": arguments, "result": result})

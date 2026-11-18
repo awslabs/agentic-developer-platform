@@ -70,3 +70,43 @@ async def test_gitlab_scan_source_query_preserves_scope_fences(monkeypatch, chan
                 reader.assert_awaited_once_with(db, actor, run, row, lock=True)
     finally:
         await engine.dispose()
+
+
+@pytest.mark.parametrize("change", [None, "inactive", "tenant", "product", "project", "native", "repo", "instance"])
+async def test_only_matching_active_registration_is_retryable_unavailability(monkeypatch, change):
+    connection = gitlab.ManagedGitlabConnection("product", "tenant", "https://gitlab.example.test", 1, "group", "digest", "owner", 7)
+    actor = SimpleNamespace(org_id="tenant")
+    run = SimpleNamespace(product_id="product", project_id="project")
+    registration = gitlab.RootBinding(
+        source="gitlab",
+        producer_role="arn:aws:iam::123456789012:role/producer",
+        tenant_id="tenant",
+        product_id="product",
+        adp_project_id="project",
+        project_id=8,
+        repo="group/repo",
+        instance=connection.instance_url,
+        managed=True,
+        personas={"agent-codex-developer"},
+    )
+    changes = {
+        "tenant": {"tenant_id": "other"},
+        "product": {"product_id": "other"},
+        "project": {"adp_project_id": "other"},
+        "native": {"project_id": 9},
+        "repo": {"repo": "group/other"},
+        "instance": {"instance": "https://other.example.test"},
+    }
+    registration = registration.model_copy(update=changes.get(change, {}))
+    monkeypatch.setattr(gitlab, "connection_access", AsyncMock(return_value=connection))
+    monkeypatch.setattr(gitlab, "read", AsyncMock(return_value=({"path_with_namespace": "group/repo"}, None)))
+    monkeypatch.setattr(gitlab, "root_bindings", lambda: [])
+    monkeypatch.setattr(
+        gitlab, "read_rows", lambda **kw: [{"active": change != "inactive", "lease_until": 0, "binding": registration.model_dump_json()}]
+    )
+    authorize = AsyncMock()
+    monkeypatch.setattr(gitlab, "resolve_connection", authorize)
+    with pytest.raises(HTTPException) as error:
+        await gitlab.repository(None, actor, run, SimpleNamespace(native_id="8"))
+    assert error.value.status_code == (503 if change is None else 409)
+    authorize.assert_not_awaited()
