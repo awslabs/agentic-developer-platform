@@ -23,7 +23,7 @@ import type {
 export interface ProductMap {
   schema_version: number;
   product_id: string;
-  groups: Array<{ id: string; source_id: string; name: string; analyzed_revision: string; publication_id: string }>;
+  groups: Array<{ id: string; source_id: string; name: string; analyzed_revision: string; publication_id: string; indexed_at?: string | null }>;
   components: Array<{ id: string; group_id: string; source_id: string; record_id: string; type: string;
     name: string; file: string; line?: number; responsibility: string; analyzed_revision: string;
     origin: string; coverage: Record<string, unknown>; evidence_refs: Array<{

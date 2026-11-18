@@ -57,7 +57,7 @@ describe('Product profile navigation', () => {
   it('opens one profile with details, connections and projects and edits in place', async () => {
     mount();
     const nav = await screen.findByRole('navigation', { name: 'Product workspace' });
-    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Profile', 'Build', 'Release', 'Operate', 'Insights', 'Agents', 'Knowledge', 'Budget & spend']);
+    expect(within(nav).getAllByRole('button').map(button => button.textContent)).toEqual(['Profile', 'Build', 'Release', 'Operate', 'Insights', 'Agents', 'Knowledge', 'Architecture', 'Budget & spend']);
     expect(within(nav).getByRole('button', { name: 'Profile' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('region', { name: 'Product details and team' })).toHaveTextContent('Coordinate releases');
     expect(screen.getByRole('region', { name: 'Code repositories' })).toBeVisible();

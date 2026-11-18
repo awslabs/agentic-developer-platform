@@ -32,6 +32,7 @@ def group_map(product_id, sources, *, max_nodes=200):
                 "name": source["name"],
                 "analyzed_revision": source["source_revision"],
                 "publication_id": source["publication_id"],
+                "indexed_at": source.get("indexed_at"),
             }
         )
         revisions.add(source["source_revision"])
@@ -118,7 +119,7 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
     candidates = (
         (
             await context_db.execute(
-                text("""SELECT id::text AS asset_id, product_source, metadata, status
+                text("""SELECT id::text AS asset_id, product_source, metadata, status, display_name, source_ref
         FROM knowledge_assets WHERE tenant_id=:tenant AND product_id=:product
         AND status!='removed' AND product_source IS NOT NULL
         ORDER BY id LIMIT 51"""),
@@ -148,7 +149,7 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
         rows = (
             (
                 await context_db.execute(
-                    text("""SELECT p.id::text AS publication_id, p.source_revision,
+                    text("""SELECT p.id::text AS publication_id, p.source_revision, p.created_at AS indexed_at,
             p.artifact_manifest, r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs,
             r.origin, r.coverage, r.from_id, r.to_id, r.relation_type
             FROM understanding_publications AS p
@@ -202,8 +203,12 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
         sources.append(
             {
                 "asset_id": candidate["asset_id"],
-                "name": candidate["product_source"].get("name") or candidate["asset_id"],
+                "name": candidate.get("display_name")
+                or candidate["product_source"].get("name")
+                or candidate.get("source_ref")
+                or candidate["asset_id"],
                 "publication_id": rows[0]["publication_id"],
+                "indexed_at": rows[0]["indexed_at"].isoformat(),
                 "source_revision": rows[0]["source_revision"],
                 "records": rows,
                 "coverage": {

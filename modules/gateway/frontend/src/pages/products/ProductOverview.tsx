@@ -15,6 +15,7 @@ import { productWorkspaces, workspaceFromPath, workspacePath, workspaceService, 
 import ProductServices from './services/ProductServices';
 import { CompactServiceJourney } from './services/L5ServiceJourney';
 import Knowledge from '@/pages/Knowledge';
+import { ProductArchitecture } from '@/components/knowledge/ProductArchitecture';
 import type { ProductPeople as People } from '@/services/products';
 import { isConnectionService } from '@/services/productConnectionSetup';
 import './productWorkspace.css';
@@ -425,6 +426,7 @@ export default function ProductOverview() {
           <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
       </nav>
       {tab === 'knowledge' && productId && <Knowledge productId={productId} projectId={projectId} />}
+      {tab === 'architecture' && productId && projectId && <ProductArchitecture key={productId} productId={productId} projectId={projectId} />}
       <div hidden={tab !== 'budget'} className="space-y-5">
         {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}
         <details id="financial-planning" className="blueprint-card product-card product-financial-planning" open={financialsOpen} onToggle={event => {

@@ -1,3 +1,4 @@
+import { getProductMap, getProductContextConfiguration } from '@/services/knowledge';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -38,6 +39,8 @@ vi.mock('@/services/l5Services', async (importOriginal) => ({
   getWellArchitectedOptions: vi.fn(), getWellArchitectedConfiguration: vi.fn(),
   submitSecurityRun: vi.fn(), submitDevOpsRun: vi.fn(), submitFinOpsRun: vi.fn(), submitTransformRun: vi.fn(), submitWellArchitectedRun: vi.fn(),
 }));
+
+vi.mock('@/services/knowledge', async (original) => ({ ...await original<typeof import('@/services/knowledge')>(), getProductMap: vi.fn(), getProductContextConfiguration: vi.fn() }));
 
 const profile: ProductProfile = { product_id: 'product-1', project_id: 'project-1', tenant_id: 'tenant-a', configuration: {}, revision: 1, product: {
   name: 'Example Planner', purpose: 'Coordinate small releases', intended_users: ['Maintainers'], owner_ref: { kind: 'user', id: 'actor-a' },
@@ -84,6 +87,27 @@ describe('production Product routes', () => {
     for (const read of [l5.getSecurityConfiguration, l5.getDevOpsConfiguration, l5.getFinOpsConfiguration, l5.getTransformConfiguration, l5.getWellArchitectedConfiguration]) {
       vi.mocked(read).mockRejectedValue({ status: 404 });
     }
+  });
+
+  it('opens Architecture through the production route and preserves it across project scopes', async () => {
+    vi.mocked(getProduct).mockImplementation(async (_id, projectId) => ({ ...profile, project_id: projectId }));
+    vi.mocked(listProductScopes).mockResolvedValue(['project-1', 'project-2']);
+    vi.mocked(getProductMap).mockResolvedValue({ schema_version: 1, product_id: 'product-1', groups: [], components: [], edges: [],
+      coverage: { status: 'partial', omissions: ['no_current_publications'], source_count: 0, analyzed_revisions: [], max_nodes: 200, truncated: false } });
+    vi.mocked(getProductContextConfiguration).mockResolvedValue({ product_id: 'product-1', availability: { structure: false } } as Awaited<ReturnType<typeof getProductContextConfiguration>>);
+    await renderApp('/products/product-1/projects/project-1/architecture');
+    expect(await screen.findByRole('heading', { name: 'Architecture' })).toBeVisible();
+    expect(await screen.findByText(/Architecture indexing is unavailable in this deployment/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Architecture', exact: true })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'View sources and indexing status' })).toHaveAttribute('href', '/products/product-1/projects/project-1/knowledge');
+    await userEvent.selectOptions(screen.getByLabelText('Project'), 'project-2');
+    await waitFor(() => expect(getProduct).toHaveBeenLastCalledWith('product-1', 'project-2'));
+    expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-1/projects/project-2/architecture');
+    expect(getProductMap).toHaveBeenCalledWith('product-1', expect.any(AbortSignal));
+    expect(screen.queryByRole('button', { name: 'Architecture indexing settings' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Profile', exact: true }));
+    await userEvent.click(screen.getByRole('button', { name: 'Architecture', exact: true }));
+    expect(await screen.findByRole('heading', { name: 'Architecture' })).toBeVisible();
   });
 
   it('ui_minimal_save: reaches the real create screen and reads a persisted Product independently', async () => {

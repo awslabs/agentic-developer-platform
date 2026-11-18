@@ -1,0 +1,54 @@
+"""Architecture freshness is taken from the qualified structural publication."""
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from src.knowledge import product_map
+
+
+@pytest.mark.asyncio
+async def test_map_exposes_publication_date_with_qualified_revision(monkeypatch):
+    actor = SimpleNamespace(org_id="tenant", user_id="user")
+    source = {
+        "asset_id": "asset",
+        "display_name": "example/repository",
+        "product_source": {"name": "Repository"},
+        "status": "complete",
+        "metadata": {"context_plan": {"binding_generation": 2, "source_revision": "revision"}},
+    }
+    evidence = {"bucket": "bucket", "object_key": "object", "version_id": "version", "sha256": "hash", "start": 0, "end": 5}
+    row = {
+        "publication_id": "publication",
+        "source_revision": "revision",
+        "indexed_at": datetime(2026, 1, 2, tzinfo=UTC),
+        "artifact_manifest": [evidence],
+        "record_id": "file",
+        "kind": "entity",
+        "payload": {"type": "file", "file": "app.py"},
+        "native_ref": {"tenant_id": "tenant", "product_id": "product", "source_id": "asset", "native_revision": "revision"},
+        "evidence_refs": [evidence],
+        "origin": "extracted",
+        "coverage": {"status": "complete"},
+    }
+
+    def result(rows):
+        value = MagicMock()
+        value.mappings.return_value.all.return_value = rows
+        return value
+
+    context = SimpleNamespace(execute=AsyncMock(side_effect=[result([source]), result([row])]))
+    monkeypatch.setattr(product_map, "require_product_access", AsyncMock())
+    monkeypatch.setattr(
+        product_map,
+        "current_grant",
+        AsyncMock(return_value=SimpleNamespace(binding=SimpleNamespace(generation=2, observed={"source_revision": "revision"}))),
+    )
+    value = await product_map.read_product_map(context, object(), actor, "product")
+    assert value["groups"][0]["name"] == "example/repository"
+    assert value["groups"][0]["indexed_at"] == "2026-01-02T00:00:00+00:00"
+    assert value["groups"][0]["analyzed_revision"] == "revision"
+    assert "p.created_at AS indexed_at" in str(context.execute.call_args_list[1].args[0])
+    assert value["components"][0]["file"] == "app.py"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Alert } from '@/components/ui/Alert';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -6,8 +6,11 @@ import { Card } from '@/components/ui/Card';
 import { AssetTypeIcon } from './AssetTypeIcon';
 import { getProductMap, type ProductMap } from '@/services/knowledge';
 
-export function ProductExplore({ productId }: { productId: string }) {
+export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefresh }: {
+  productId: string; emptyState?: ReactNode; refreshKey?: number; onRefresh?: () => void;
+}) {
   const [map, setMap] = useState<ProductMap | null>(null);
+  const [repository, setRepository] = useState('');
   const [selection, setSelection] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -16,6 +19,7 @@ export function ProductExplore({ productId }: { productId: string }) {
   useEffect(() => {
     const controller = new AbortController();
     setMap(null);
+    setRepository('');
     setSelection(null);
     setLoading(true);
     setError(false);
@@ -24,31 +28,41 @@ export function ProductExplore({ productId }: { productId: string }) {
       .catch(() => { if (!controller.signal.aborted) setError(true); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [productId, revision]);
+  }, [productId, revision, refreshKey]);
 
   const activeMap = map?.product_id === productId ? map : null;
-  const selected = activeMap?.components.find(component => component.id === selection);
+  const selected = activeMap?.components.find(component => component.id === selection && (!repository || component.group_id === repository));
+  const groups = activeMap?.groups.filter(group => !repository || group.id === repository) ?? [];
   return <section aria-label="Explore Product architecture" className="mb-6">
     <Card>
       <div className="flex items-center justify-between gap-3">
-        <div><h3 className="text-lg font-semibold">Explore Product architecture</h3>
-          <p className="text-sm">Current, source-backed components and supported calls; unknown relationships are not shown as facts.</p></div>
-        <Button type="button" variant="secondary" size="sm" onClick={() => setRevision(value => value + 1)}>Refresh map</Button>
+        <div><h2 className="text-lg font-semibold">Architecture</h2>
+          <p className="text-sm">Components and relationships across this Product’s repositories. Select a component to inspect its source and calls.</p></div>
+        <Button type="button" variant="secondary" size="sm" onClick={() => onRefresh ? onRefresh() : setRevision(value => value + 1)}>Refresh map</Button>
       </div>
       {loading && <p aria-live="polite">Loading architecture…</p>}
       {error && <Alert variant="warning" title="Architecture unavailable">The map could not be checked. Retry; this is not an empty architecture.</Alert>}
       {activeMap && <>
-        {activeMap.coverage.status !== 'complete' && <Alert variant="warning" title="Incomplete architecture coverage">
+        {activeMap.components.length > 0 && activeMap.coverage.status !== 'complete' && <Alert variant="warning" title="Incomplete architecture coverage">
           {activeMap.coverage.omissions.map(omission => omission.replace(/_/g, ' ')).join(', ') || 'Some sources are unavailable'}.
           {activeMap.coverage.truncated ? ' Map truncated; ' : ' '}Showing available components only.
         </Alert>}
-        <p className="text-sm">Analyzed revisions: {activeMap.coverage.analyzed_revisions.join(', ') || 'none verified'}; sources: {activeMap.coverage.source_count}; limit: {activeMap.coverage.max_nodes} components.</p>
-        {activeMap.groups.length === 0 && <p aria-live="polite">No current architecture has been verified for this Product.</p>}
+        {activeMap.components.length > 0 && <p className="text-sm">Analyzed revisions: {activeMap.coverage.analyzed_revisions.join(', ') || 'none verified'}; sources: {activeMap.coverage.source_count}; limit: {activeMap.coverage.max_nodes} components.</p>}
+        {activeMap.components.length === 0 && <div aria-live="polite"><p>No current architecture has been verified for this Product.</p>{emptyState}</div>}
+        {activeMap.groups.length > 0 && <label className="mt-4 block text-sm font-medium">Repository
+          <select className="ml-3 rounded border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-800" value={repository}
+            onChange={event => { setRepository(event.target.value); setSelection(null); }}>
+            <option value="">All repositories</option>
+            {activeMap.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+          </select>
+        </label>}
         <div className="grid gap-4 md:grid-cols-2">
           <div aria-label="Architecture components">
-            {activeMap.groups.map(group => <div key={group.id} className="mt-4">
+            {groups.map(group => <div key={group.id} className="mt-4">
               <h4 className="flex items-center gap-2 font-semibold"><AssetTypeIcon type="repo" /> {group.name}</h4>
-              <p className="text-sm">Source {group.source_id}; revision {group.analyzed_revision}</p>
+              <p className="text-sm break-all">Indexed revision: {group.analyzed_revision}</p>
+              <p className="text-sm">Last indexed: {group.indexed_at && Number.isFinite(Date.parse(group.indexed_at))
+                ? <time dateTime={group.indexed_at}>{new Date(group.indexed_at).toLocaleString()}</time> : 'Not recorded'}</p>
               <ul>{activeMap.components.filter(component => component.group_id === group.id).map(component =>
                 <li key={component.id}><Button type="button" variant="ghost" onClick={() => setSelection(component.id)}
                   aria-pressed={selection === component.id}>{component.name} <Badge variant="info">{component.type}</Badge></Button></li>)}</ul>
@@ -70,7 +84,7 @@ export function ProductExplore({ productId }: { productId: string }) {
                   Follow call to {related.name}</Button></li>;
               })}</ul>
               {!activeMap.edges.some(edge => edge.from_id === selected.id) && <p>No supported trace is available for this component.</p>}
-            </article> : <p>Select a component to inspect its responsibility, evidence and supported calls.</p>}
+            </article> : activeMap.components.length > 0 && <p>Select a component to inspect its responsibility, evidence and supported calls.</p>}
           </div>
         </div>
       </>}

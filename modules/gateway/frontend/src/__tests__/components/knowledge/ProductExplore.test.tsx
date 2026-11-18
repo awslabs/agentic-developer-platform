@@ -94,3 +94,23 @@ it('does not call a failed or empty map a verified empty architecture', async ()
   render(<ProductExplore productId="product-a" />);
   expect(await screen.findByRole('alert')).toHaveTextContent('not an empty architecture');
 });
+
+it('defaults to all repositories, shows publication freshness and clears evidence when filtering', async () => {
+  vi.mocked(getProductMap).mockResolvedValueOnce({ ...architecture,
+    groups: [{ ...architecture.groups[0], indexed_at: '2026-01-02T03:04:05Z' },
+      { id: 'repository:other', source_id: 'other', name: 'repo-b', analyzed_revision: 'rev-b', publication_id: 'pub-b' }],
+    components: [...architecture.components, { ...architecture.components[0], id: 'other:a', group_id: 'repository:other', name: 'other component' }],
+  });
+  render(<ProductExplore productId="product-a" />);
+  const repository = await screen.findByRole('combobox', { name: 'Repository' });
+  expect(repository).toHaveValue('');
+  expect(document.querySelector('time')).toHaveAttribute('datetime', '2026-01-02T03:04:05Z');
+  expect(screen.getByText('Last indexed: Not recorded')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'start symbol' }));
+  await userEvent.selectOptions(repository, 'repository:other');
+  expect(screen.queryByRole('button', { name: 'start symbol' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('article', { name: 'Component evidence' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'other component symbol' })).toBeInTheDocument();
+  await userEvent.selectOptions(repository, '');
+  expect(screen.getByRole('button', { name: 'start symbol' })).toBeInTheDocument();
+});
