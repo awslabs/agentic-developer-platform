@@ -1,4 +1,4 @@
-"""Owner-authorized, provider-verified replacement of one GitHub repository pin."""
+"""Owner-authorized, provider-verified replacement of one repository pin."""
 
 import re
 from copy import deepcopy
@@ -42,6 +42,7 @@ def _binding_fence(binding):
         binding.provider,
         binding.installation_id,
         binding.credential_id,
+        getattr(binding, "managed_gitlab_product_id", None),
         binding.namespace,
         binding.native_id,
         binding.generation,
@@ -52,6 +53,10 @@ def _binding_fence(binding):
 
 
 def _connection_fence(connection):
+    from src.gitlab.managed_source import ManagedGitlabConnection
+
+    if isinstance(connection, ManagedGitlabConnection):
+        return (connection.id, connection.org_id, connection.revision, connection.subject, connection.native_user_id)
     return tuple(
         getattr(connection, key)
         for key in ("id", "org_id", "provider", "provider_scope_id", "installation_id", "ownership_disputed", "installed_by_user_id")
@@ -86,7 +91,12 @@ async def _scope(db, actor, product_id, project_id, binding_id, *, lock=False):
         binding = await db.get(ProductSourceBinding, (actor.org_id, binding_id), with_for_update=True, populate_existing=True)
     if binding is None or binding.project_id != project_id or binding.unlinked_at is not None:
         raise _conflict("not_found", 404)
-    if binding.kind != "repository" or binding.provider != "github" or not binding.installation_id or binding.credential_id is not None:
+    managed_gitlab = binding.provider == "gitlab" and bool(getattr(binding, "managed_gitlab_product_id", None))
+    if (
+        binding.kind != "repository"
+        or not (managed_gitlab or binding.provider == "github" and binding.installation_id)
+        or binding.credential_id is not None
+    ):
         raise _conflict("repository_pin_unsupported", 422)
     if binding.status == "revoked":
         raise _conflict("connection_unavailable", 404)
@@ -114,7 +124,7 @@ async def _assert_no_active_grant(db, binding):
     for grant in grants:
         selects_source = any(
             isinstance(ref, dict)
-            and ref.get("source_connection_id") == binding.installation_id
+            and ref.get("source_connection_id") == (binding.installation_id or getattr(binding, "managed_gitlab_product_id", None))
             and ref.get("record_type") in {"repository", "repository_commit"}
             and ref.get("record_id") == binding.native_id
             for ref in grant.sources or []
@@ -198,7 +208,11 @@ async def repin(
         await _assert_no_active_grant(db, binding)
         candidate = ProductSourceBinding(**{column.key: deepcopy(getattr(binding, column.key)) for column in ProductSourceBinding.__table__.columns})
         candidate.desired = {**candidate.desired, "source_revision": source_revision}
-        installation = ChannelTenantMap(**{column.key: deepcopy(getattr(connection, column.key)) for column in ChannelTenantMap.__table__.columns})
+        installation = (
+            deepcopy(connection)
+            if getattr(binding, "managed_gitlab_product_id", None)
+            else ChannelTenantMap(**{column.key: deepcopy(getattr(connection, column.key)) for column in ChannelTenantMap.__table__.columns})
+        )
         # Release all database locks before the bounded, read-only provider I/O.
         await db.rollback()
         observation = await observe_binding(candidate, installation)
@@ -307,7 +321,7 @@ async def repin(
                     {
                         "tenant_id": actor.org_id,
                         "project_id": project_id,
-                        "source_connection_id": binding.installation_id,
+                        "source_connection_id": binding.installation_id or getattr(binding, "managed_gitlab_product_id", None),
                         "record_type": "repository_commit",
                         "record_id": binding.native_id,
                         "record_revision": source_revision,

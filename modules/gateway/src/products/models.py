@@ -141,7 +141,7 @@ class ProductSourceBinding(Base):
             name="ck_source_binding_connection",
         ),
         CheckConstraint(
-            "managed_gitlab_product_id IS NULL OR (provider = 'gitlab' AND kind = 'repository')",
+            "managed_gitlab_product_id IS NULL OR (provider = 'gitlab' AND kind IN ('repository', 'document'))",
             name="ck_source_binding_managed_gitlab",
         ),
         CheckConstraint("(status = 'unlinked') = (unlinked_at IS NOT NULL)"),

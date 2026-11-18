@@ -2662,7 +2662,7 @@ class GatewayConfigurationBackend:
             if self.grant is None or self.grant.project_id != project_id:
                 raise HTTPException(404, detail={"code": "not_found"})
             return {
-                (binding.installation_id or binding.credential_id, binding.native_id)
+                (binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None), binding.native_id)
                 for binding in await service_visible_bindings(self.db, self.grant)
             }
         return await _product_call(permitted_source_refs(self.db, self.actor, project_id))

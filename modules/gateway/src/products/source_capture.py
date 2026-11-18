@@ -411,6 +411,20 @@ async def github_document_capture(binding, mapping, request: SourceSnapshotReque
 
 
 async def capture_source(binding, mapping, request: SourceSnapshotRequest, objects: SnapshotObjects) -> CapturedSource:
+    if binding.provider == "gitlab" and getattr(binding, "managed_gitlab_product_id", None):
+        from src.products.gitlab_snapshots import capture
+
+        content, manifest, file_count, media_type = await capture(binding, mapping, request)
+        content_ref = await asyncio.to_thread(objects.put, content, media_type)
+        manifest_ref = await asyncio.to_thread(objects.put, manifest, "application/json")
+        return CapturedSource(
+            source_ref=request.source_ref,
+            exclusions=request.exclusions,
+            content=content_ref,
+            file_manifest=manifest_ref,
+            file_count=file_count,
+            expires_at=request.retain_until,
+        )
     if binding.provider != "github" or mapping is None:
         raise refused("immutable_source_required")
     if binding.kind == "document":

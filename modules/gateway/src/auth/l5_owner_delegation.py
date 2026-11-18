@@ -396,7 +396,8 @@ async def _authorize_repository_pins(backend, scope):
                     ProductSourceBinding.kind == "repository",
                     ProductSourceBinding.native_id == reference.get("record_id"),
                     (ProductSourceBinding.installation_id == reference.get("source_connection_id"))
-                    | (ProductSourceBinding.credential_id == reference.get("source_connection_id")),
+                    | (ProductSourceBinding.credential_id == reference.get("source_connection_id"))
+                    | (ProductSourceBinding.managed_gitlab_product_id == reference.get("source_connection_id")),
                     ProductSourceBinding.unlinked_at.is_(None),
                     ProductSourceBinding.status != "revoked",
                 )
