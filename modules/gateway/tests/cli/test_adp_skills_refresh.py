@@ -25,9 +25,11 @@ PINNED = Path(__file__).parent / "fixtures/pinned_skills_installer.py"
 
 def archive(text="published", extra=()):
     output = io.BytesIO()
-    files = [("MANIFEST.json", json.dumps({"version": "1.0.0", "skills": [
-        {"name": "example", "clients": ["codex", "claude-code"]}]}).encode()),
-        ("skills/example/SKILL.md", text.encode()), ("_shared/template.md", text.encode())]
+    files = [
+        ("MANIFEST.json", json.dumps({"version": "1.0.0", "skills": [{"name": "example", "clients": ["codex", "claude-code"]}]}).encode()),
+        ("skills/example/SKILL.md", text.encode()),
+        ("_shared/template.md", text.encode()),
+    ]
     with tarfile.open(fileobj=output, mode="w:gz") as package:
         for name, body in [*files, *extra]:
             member = tarfile.TarInfo(name)
@@ -48,8 +50,7 @@ def server():
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802 - BaseHTTPRequestHandler protocol
             state["owner_session"] = (self.path, self.headers.get("Authorization"))
-            body = json.dumps({"access_token": "fixture-owner-token", "gateway_url": state["url"],
-                               "expires_at": "2099-01-01T00:00:00Z"}).encode()
+            body = json.dumps({"access_token": "fixture-owner-token", "gateway_url": state["url"], "expires_at": "2099-01-01T00:00:00Z"}).encode()
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -139,12 +140,18 @@ def test_offline_cache_is_verified_and_scoped_to_gateway(tmp_path, server, capsy
     assert (tmp_path / ".codex/skills/example/SKILL.md").read_text() == "published"
 
 
-@pytest.mark.parametrize("extra", [
-    [("../../escaped", b"bad")], [("/absolute", b"bad")], [("skills/../escaped", b"bad")],
-    [("skills/example/link", None)], [("example/SKILL.md", b"collision")],
-    [("skills/example/.adp-provenance.json", b"{}")],
-    [("skills/example/big", b"0" * (4 * 1024 * 1024))],
-])
+@pytest.mark.parametrize(
+    "extra",
+    [
+        [("../../escaped", b"bad")],
+        [("/absolute", b"bad")],
+        [("skills/../escaped", b"bad")],
+        [("skills/example/link", None)],
+        [("example/SKILL.md", b"collision")],
+        [("skills/example/.adp-provenance.json", b"{}")],
+        [("skills/example/big", b"0" * (4 * 1024 * 1024))],
+    ],
+)
 def test_bad_archive_preserves_installed_skills_and_cache(tmp_path, server, extra):
     SKILLS.refresh("codex", server["url"], tmp_path)
     pointer = next((tmp_path / ".adp/skills-cache").rglob("current.json"))
@@ -209,10 +216,10 @@ def test_standalone_helper_uses_old_cli_gateway_without_writing_pinned_bundle(tm
     config.write_text(json.dumps({"gateway_url": server["url"]}))
     helper = home / "updater.py"
     shutil.copy2(CLI / "adp_skills.py", helper)
-    env = {**os.environ, "HOME": str(home), "PATH": str(pinned) + os.pathsep + os.environ["PATH"],
-           "ADP_HOME": str(pinned)}
-    result = subprocess.run([sys.executable, str(helper), "--refresh", "--client", "codex", "--home", str(home)],
-                            env=env, capture_output=True, text=True, timeout=20)
+    env = {**os.environ, "HOME": str(home), "PATH": str(pinned) + os.pathsep + os.environ["PATH"], "ADP_HOME": str(pinned)}
+    result = subprocess.run(
+        [sys.executable, str(helper), "--refresh", "--client", "codex", "--home", str(home)], env=env, capture_output=True, text=True, timeout=20
+    )
     assert result.returncode == 0, result.stderr
     assert (home / ".codex/skills/example/SKILL.md").read_text() == "published"
     assert SKILLS.fingerprint(pinned) == before
@@ -238,20 +245,25 @@ def test_shell_skills_only_fetches_and_rejects_unknown_explicit_selection(tmp_pa
 def test_shell_explicit_deployment_overrides_saved_gateway(tmp_path, server):
     for name in ("first", "second"):
         url = server["url"].replace("/api", f"/{name}/api")
-        result = subprocess.run([sys.executable, str(CLI / "adp_deployments.py"), "--json", "add", name, "--url", url],
-                                capture_output=True, text=True, timeout=20)
+        result = subprocess.run(
+            [sys.executable, str(CLI / "adp_deployments.py"), "--json", "add", name, "--url", url], capture_output=True, text=True, timeout=20
+        )
         assert result.returncode == 0, result.stderr
-    result = subprocess.run(["bash", str(CLI / "adp"), "--deployment", "second", "codex", "setup", "--skills-only"],
-                            capture_output=True, text=True, timeout=20)
+    result = subprocess.run(
+        ["bash", str(CLI / "adp"), "--deployment", "second", "codex", "setup", "--skills-only"], capture_output=True, text=True, timeout=20
+    )
     assert result.returncode == 0, result.stderr
     assert server["seen"] and all(path.startswith("/second/api/cli/") for path, _, _ in server["seen"])
 
 
 def test_managed_owner_identity_resolves_public_gateway_without_forwarding_token(tmp_path, server):
-    env = {**os.environ, "ADP_CREW_TOOLS_URL": server["url"].removesuffix("/api"),
-           "ADP_CREW_TOOLS_TOKEN": "a" * 64, "ADP_CREW_RUN_ID": "11111111-2222-4333-8444-555555555555"}
-    result = subprocess.run(["bash", str(CLI / "adp"), "codex", "setup", "--skills-only"],
-                            env=env, capture_output=True, text=True, timeout=20)
+    env = {
+        **os.environ,
+        "ADP_CREW_TOOLS_URL": server["url"].removesuffix("/api"),
+        "ADP_CREW_TOOLS_TOKEN": "a" * 64,
+        "ADP_CREW_RUN_ID": "11111111-2222-4333-8444-555555555555",
+    }
+    result = subprocess.run(["bash", str(CLI / "adp"), "codex", "setup", "--skills-only"], env=env, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
     assert server["owner_session"] == ("/agent/orchestration/owner-session", "Bearer " + "a" * 64)
     assert all(auth is None and cookie is None for _, auth, cookie in server["seen"])
@@ -259,8 +271,9 @@ def test_managed_owner_identity_resolves_public_gateway_without_forwarding_token
     assert (tmp_path / ".codex/skills/example/SKILL.md").read_text() == "published"
 
 
-@pytest.mark.parametrize("url", ["http://adp.example.com", "https://user:secret@adp.example.com",
-                                 "https://adp.example.com?token=x", "https://adp.example.com/#x"])
+@pytest.mark.parametrize(
+    "url", ["http://adp.example.com", "https://user:secret@adp.example.com", "https://adp.example.com?token=x", "https://adp.example.com/#x"]
+)
 def test_invalid_origin_rejected(url):
     with pytest.raises(ValueError):
         SKILLS.gateway_url(url)

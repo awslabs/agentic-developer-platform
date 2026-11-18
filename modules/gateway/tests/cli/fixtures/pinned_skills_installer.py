@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pre-refresh installer frozen from 17b996309 (only import lint cleaned up).
+"""Pre-refresh installer from 17b996309 with import and formatting cleanup only.
 
 Keep its old provenance handling: existing Crew boxes retain this behavior.
 """
@@ -79,9 +79,9 @@ def sync(client, source, home):
         backup = None
         try:
             shutil.copytree(skill, staging, dirs_exist_ok=True, ignore=IGNORE_BYPRODUCTS)
-            (staging / ".adp-provenance.json").write_text(json.dumps({
-                "source": SOURCE, "version": manifest["version"], "sha256": fingerprint(staging)
-            }) + "\n")
+            (staging / ".adp-provenance.json").write_text(
+                json.dumps({"source": SOURCE, "version": manifest["version"], "sha256": fingerprint(staging)}) + "\n"
+            )
             if target.exists():
                 backup = Path(tempfile.mkdtemp(prefix=f".adp-{name}-old-", dir=destination))
                 backup.rmdir()
