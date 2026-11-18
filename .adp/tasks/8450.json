@@ -1,7 +1,7 @@
 {
   "version": 2,
   "issue": 8450,
-  "updated_at": "2026-11-18T10:29:15.419Z",
+  "updated_at": "2026-11-18T10:31:00.400Z",
   "node_address": "atlassian-adapters-8445-parallel/epic-8445/w09-release/adapter-unicode-arguments-10189",
   "flow_id": "902b4409-f0a6-4b16-82ce-bd878cc45ad3",
   "scope_hash": "6d91376c7fc458e6cb07fb21ba30ee7b75363afa29f1e865ef757603c8952a49",
@@ -9,18 +9,18 @@
     {
       "id": "unicode-routing",
       "title": "Accept approved Unicode text without changing its content",
-      "status": "in_progress",
+      "status": "done",
       "taskIds": [
         "AC-01-c2",
         "AC-01-t2"
       ],
-      "completed": 0,
+      "completed": 2,
       "total": 2
     },
     {
       "id": "safe-binding",
       "title": "Preserve exact authorization and existing provider contracts",
-      "status": "open",
+      "status": "in_progress",
       "taskIds": [
         "AC-02-c2",
         "AC-02-t4"
@@ -46,29 +46,29 @@
       "kind": "code",
       "criterion": "AC-01",
       "title": "Verify the prepared UTF-8 argument binding reaches Jira write routes",
-      "status": "in_progress",
+      "status": "done",
       "covers": [],
       "files": [
         "modules/tools/adapters/tool_adapters/atlassian_observe.py",
         "modules/tools/adapters/tool_adapters/atlassian_route.py"
       ],
-      "note": "Review existing PR #10189 at exact head 552a39c; no edit unless a defect is found.",
+      "note": "Exact published PR head reviewed; Jira route hashes with canonical_arguments while matching claims and binding.",
       "planStep": {
         "id": "unicode-routing",
         "title": "Accept approved Unicode text without changing its content"
       },
       "started_at": "2026-11-18T10:29:15.419Z",
-      "finished_at": null,
+      "finished_at": "2026-11-18T10:31:00.400Z",
       "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
       "attempt": 1,
-      "checkpoint_note": "Review existing PR #10189 at exact head 552a39c; no edit unless a defect is found."
+      "checkpoint_note": "Exact published PR head reviewed; Jira route hashes with canonical_arguments while matching claims and binding."
     },
     {
       "id": "AC-01-t2",
       "kind": "test",
       "criterion": "AC-01",
       "title": "Run controlled Unicode Jira write and facade encoding regressions",
-      "status": "open",
+      "status": "done",
       "covers": [
         "AC-01-c2"
       ],
@@ -76,37 +76,37 @@
         "modules/tools/adapters/tests/test_atlassian.py",
         "tests/e2e/tools/test_adapter_argument_encoding.py"
       ],
-      "note": "Controlled tests only; live provider readback belongs to the later campaign.",
+      "note": "Adapter Jira write-route selector: 3 passed, 63 deselected; additional cross-package assertions remain in AC-03-t4. Ruff checks and formatting also passed.",
       "planStep": {
         "id": "unicode-routing",
         "title": "Accept approved Unicode text without changing its content"
       },
-      "started_at": null,
-      "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "Controlled tests only; live provider readback belongs to the later campaign."
+      "started_at": "2026-11-18T10:31:00.400Z",
+      "finished_at": "2026-11-18T10:31:00.400Z",
+      "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
+      "attempt": 1,
+      "checkpoint_note": "Adapter Jira write-route selector: 3 passed, 63 deselected; additional cross-package assertions remain in AC-03-t4. Ruff checks and formatting also passed."
     },
     {
       "id": "AC-02-c2",
       "kind": "code",
       "criterion": "AC-02",
       "title": "Verify Unicode legacy routing retains admission and tamper rejection",
-      "status": "open",
+      "status": "in_progress",
       "covers": [],
       "files": [
         "modules/tools/adapters/tool_adapters/legacy_route.py"
       ],
-      "note": "Review existing PR behavior; preserve unchanged authorization.",
+      "note": "Next: inspect unchanged admission guards and new UTF-8 hash.",
       "planStep": {
         "id": "safe-binding",
         "title": "Preserve exact authorization and existing provider contracts"
       },
-      "started_at": null,
+      "started_at": "2026-11-18T10:31:00.400Z",
       "finished_at": null,
-      "run_id": null,
-      "attempt": 0,
-      "checkpoint_note": "Review existing PR behavior; preserve unchanged authorization."
+      "run_id": "orch:2224c725-cde8-5dc5-aa24-509a178f03e4",
+      "attempt": 1,
+      "checkpoint_note": "Next: inspect unchanged admission guards and new UTF-8 hash."
     },
     {
       "id": "AC-02-t4",
@@ -121,7 +121,7 @@
         "modules/tools/adapters/tests/test_legacy_connectors.py",
         "tests/e2e/tools/test_adapter_argument_encoding.py"
       ],
-      "note": "Check both approved route and invalid-number rejection.",
+      "note": "Next focused route and invalid-number checks.",
       "planStep": {
         "id": "safe-binding",
         "title": "Preserve exact authorization and existing provider contracts"
@@ -130,7 +130,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Check both approved route and invalid-number rejection."
+      "checkpoint_note": "Next focused route and invalid-number checks."
     },
     {
       "id": "AC-03-c2",
@@ -165,7 +165,7 @@
       "files": [
         "tests/e2e/tools/test_adapter_argument_encoding.py"
       ],
-      "note": "Run relevant pinned local checks and distinguish running GitHub CI from passing checks.",
+      "note": "Run cross-package assertions and evaluate applicable CI without claiming unrun checks.",
       "planStep": {
         "id": "stable-recovery",
         "title": "Keep existing schema and recovery contracts stable"
@@ -174,7 +174,7 @@
       "finished_at": null,
       "run_id": null,
       "attempt": 0,
-      "checkpoint_note": "Run relevant pinned local checks and distinguish running GitHub CI from passing checks."
+      "checkpoint_note": "Run cross-package assertions and evaluate applicable CI without claiming unrun checks."
     }
   ]
 }
