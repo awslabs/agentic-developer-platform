@@ -23,9 +23,10 @@ MAX_PAGES = 20
 
 
 class GitlabFlowClient:
-    def __init__(self, binding, credential, *, client=None):
+    def __init__(self, binding, credential, *, client=None, headers=None):
         self.binding, self.credential = binding, credential
         self.client = client
+        self.headers = headers if headers is not None else {"PRIVATE-TOKEN": credential["token"]}
         self.root = f"{binding.provider_instance}/api/v4/projects/{binding.provider_repository_id}"
         self.observations = []
 
@@ -74,9 +75,7 @@ class GitlabFlowClient:
         owned = self.client is None
         client = self.client or httpx.AsyncClient(timeout=20, follow_redirects=False, trust_env=False)
         try:
-            async with client.stream(
-                method, self.root + path, params=params, json=body, headers={"PRIVATE-TOKEN": self.credential["token"]}, follow_redirects=False
-            ) as response:
+            async with client.stream(method, self.root + path, params=params, json=body, headers=self.headers, follow_redirects=False) as response:
                 if response.status_code not in (200, 201, 204) and not (absent and method == "GET" and response.status_code == 404):
                     code = "gitlab_access_denied" if response.status_code in (401, 403) else "gitlab_provider_unavailable"
                     raise CycleBlockedError(code)

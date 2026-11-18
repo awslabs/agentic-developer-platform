@@ -93,6 +93,10 @@ class TaskGitHubSource(GitHubProvider):
 
 
 async def authorize_source_connection(*, db, tenant, binding):
+    if binding["provider"] == "gitlab":
+        from src.agentauth.task_gitlab_connection import resolve_connection
+
+        return await resolve_connection(db, tenant, binding)
     if binding["provider"] != "github":
         raise OperationRefusedError("Task source provider adapter is unavailable")
     matched = re.fullmatch(r"installation:([1-9][0-9]{0,19})", binding["connection_id"])
@@ -110,6 +114,18 @@ async def authorize_source_connection(*, db, tenant, binding):
 async def fetch_task_source(*, db, tenant, frozen, reauthorize, provider_client=None, selected_commit=None, on_selected=None):
     validate_frozen_repository(frozen)
     binding = frozen["binding"]
+    if binding["provider"] == "gitlab":
+        from src.agentauth.task_gitlab_source import fetch
+
+        return await fetch(
+            db=db,
+            tenant=tenant,
+            frozen=frozen,
+            reauthorize=reauthorize,
+            provider_client=provider_client,
+            selected_commit=selected_commit,
+            on_selected=on_selected,
+        )
 
     async def authorize():
         await reauthorize()

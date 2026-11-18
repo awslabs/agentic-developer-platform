@@ -64,8 +64,25 @@ Managed GitLab Product repositories also support assessment of an explicitly
 pinned commit through the Product source API. Architecture documents select a
 repository, path and commit. Capture uses the consenting owner's current native
 GitLab access and verifies repository membership, commit and blob identities
-before sealing the S3 snapshot. GitLab branch selection, size preflight and repair
-merge-request delivery are not yet supported by this path.
+before sealing the S3 snapshot. Repair of that existing scan can use a registered
+Product GitLab automation connection and an enrolled Task repository policy. The
+same developer Task receives the verified full snapshot, implements the fix, runs
+its detached checks, and publishes a merge request. Automatic merge reuses ADP's
+GitLab pipeline and native rule checks against the exact published head. The
+Product bot publishes the MR; the selected automatic merge uses the consenting
+owner's temporary native OAuth access inside Gateway. Protected-branch rules
+remain unchanged, and the token is revoked when the operation exits. No second
+reviewer Task or rescan is required. GitLab branch selection and size preflight
+remain unavailable in the scan selector; use an explicitly pinned Product source.
+
+GitLab Task bindings include the canonical `provider_instance` and the connection
+identifier `gitlab:<instance-sha256>:<native-project-id>` from the existing Product
+automation registration. The binding's repository, Product relationship and live
+automation must still match. The source is a complete pinned snapshot, bounded to
+1,000 regular files and 16 MiB. Tokens remain inside Gateway. The adapter refuses
+links, submodules, changed source branches, incomplete snapshots and modification
+of native CI configuration. An existing Task branch or uncertain publication is
+left for reconciliation; it is never reset or silently adopted.
 
 In Product → Security, choose the assessment, repository, branch, AWS account,
 region, and **Run once** or **Daily schedule**. Code vulnerabilities use AWS

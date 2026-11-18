@@ -147,9 +147,15 @@ function pullRequestUrl(receipt: SecurityRemediationReceipt): string | undefined
   if (!value) return;
   try {
     const url = new URL(value);
-    if (url.protocol === 'https:' && url.hostname === 'github.com' && !url.username && !url.password
-      && /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/.test(url.pathname)) return url.href;
-  } catch { /* Show a link only for an actual GitHub pull request URL. */ }
+    if (url.protocol !== 'https:' || url.username || url.password) return;
+    if (receipt.publication?.provider === 'gitlab') {
+      // The server verifies the Product-owned instance and native MR identity.
+      // Support managed instances with a subpath, without accepting arbitrary URLs.
+      if (!url.search && !url.hash && Number.isInteger(receipt.publication.number) && receipt.publication.number > 0
+        && /^\/(?:[a-zA-Z0-9_.-]+\/){2,}-\/merge_requests\/[1-9][0-9]*$/.test(url.pathname)
+        && url.pathname.endsWith(`/merge_requests/${receipt.publication.number}`)) return url.href;
+    } else if (url.hostname === 'github.com' && /^\/[^/]+\/[^/]+\/pull\/\d+\/?$/.test(url.pathname)) return url.href;
+  } catch { /* Show only a recognized provider's pull/merge request URL. */ }
 }
 
 type RepairScope = readonly [string, string, string, string];
@@ -520,7 +526,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       </>}
       {!receipt.publication_phase && !receipt.publication_recovery_available && receipt.retry_allowed === false && receipt.retry_blocker && ['failed', 'cancelled'].includes(receipt.task_observation?.state ?? receipt.state)
         && <p>Retry unavailable: {receipt.retry_blocker.message}</p>}
-      {prUrl && <p><a href={prUrl} target="_blank" rel="noopener noreferrer">Open pull request{receipt.publication?.number ? ` #${receipt.publication.number}` : ''}</a></p>}
+      {prUrl && <p><a href={prUrl} target="_blank" rel="noopener noreferrer">Open {receipt.publication?.provider === 'gitlab' ? 'merge request' : 'pull request'}{receipt.publication?.number ? ` #${receipt.publication.number}` : ''}</a></p>}
       {receipt.publication?.validation_status === 'passed' && <p>{hasPublicationAmendment(receipt)
         ? 'Repository checks passed for the original repair revision. GitHub checks on the corrected PR head are tracked separately.'
         : receipt.delivery_mode === 'auto_merge'

@@ -93,6 +93,12 @@ def task_publication_branch(task_id, publication_operation_id=None):
     return "adp-task-" + task_id.removeprefix("tsk_")
 
 
+def publication_url(binding, number):
+    if binding["provider"] == "gitlab":
+        return f"{binding['provider_instance']}/{binding['repository']}/-/merge_requests/{number}"
+    return f"https://github.com/{binding['repository']}/pull/{number}"
+
+
 class TaskGitHubPublication(GitHubProvider):
     def __init__(self, *, token, binding, task_id, manifest, reauthorize, client=None, publication_operation_id=None, reference_token=None):
         self.manifest, self.reauthorize = manifest, reauthorize
@@ -261,6 +267,22 @@ async def publish_task_change(
     ):
         raise OperationRefusedError("Task change exceeds its enrolled source scope")
 
+    if binding["provider"] == "gitlab":
+        from src.agentauth.task_gitlab_publication import publish
+
+        return await publish(
+            db=db,
+            tenant=tenant,
+            task_id=task_id,
+            frozen=frozen,
+            manifest=proposal,
+            title=title,
+            body=body,
+            reauthorize=reauthorize,
+            provider_client=provider_client,
+            publication_operation_id=publication_operation_id,
+        )
+
     async def authorize():
         await reauthorize()
         return await authorize_source_connection(db=db, tenant=tenant, binding=binding)
@@ -300,6 +322,19 @@ async def observe_task_change(*, db, tenant, task_id, frozen, receipt, reauthori
     """Fresh read-only completion observation, using no content-write credential."""
     validate_frozen_repository(frozen)
     binding = frozen["binding"]
+    if binding["provider"] == "gitlab":
+        from src.agentauth.task_gitlab_publication import observe
+
+        return await observe(
+            db=db,
+            tenant=tenant,
+            task_id=task_id,
+            frozen=frozen,
+            receipt=receipt,
+            reauthorize=reauthorize,
+            provider_client=provider_client,
+            publication_operation_id=publication_operation_id,
+        )
     branch = task_publication_branch(task_id, publication_operation_id)
     if (
         receipt.get("task_id") != task_id

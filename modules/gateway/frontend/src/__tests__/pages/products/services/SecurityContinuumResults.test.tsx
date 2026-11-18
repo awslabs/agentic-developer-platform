@@ -44,6 +44,35 @@ function serverReceipt(): SecurityRemediationReceipt {
       expires_at: new Date(Date.now() + 3600000).toISOString(), retry_at: null } };
 }
 
+it('shows the GitLab merge request and confirmed merge without starting another Task or scan', async () => {
+  const url = 'https://gitlab.example.test/gitlab/tenant/product/app/-/merge_requests/42';
+  const saved: SecurityRemediationReceipt = { ...receipt, task_id: 'task', state: 'pr_ready_unverified',
+    auto_rescan: false, delivery_mode: 'auto_merge', publication: { ...publication, provider: 'gitlab', url },
+    ci: { state: 'passed', head_revision: publication.head_revision, reason_codes: [] },
+    merge: { state: 'merged', head_revision: publication.head_revision, merge_commit: 'c'.repeat(40), reason_codes: [] } };
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  expect(await screen.findByRole('link', { name: 'Open merge request #42' })).toHaveAttribute('href', url);
+  expect(screen.getByText('Merged after CI; no rescan requested')).toBeVisible();
+  expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
+  expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
+  expect(api.mergeContinuumRemediation).not.toHaveBeenCalled();
+});
+
+it.each([
+  'javascript:alert(1)', 'http://gitlab.example.test/group/app/-/merge_requests/42',
+  'https://owner:secret@gitlab.example.test/group/app/-/merge_requests/42',
+  'https://gitlab.example.test/group/app/-/merge_requests/43',
+  'https://gitlab.example.test/group/app/-/merge_requests/42?redirect=elsewhere',
+  'https://gitlab.example.test/group/app/-/issues/42',
+])('does not display an invalid GitLab publication link: %s', async url => {
+  vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...receipt, task_id: 'task', state: 'pr_ready_unverified',
+    auto_rescan: false, delivery_mode: 'pull_request', publication: { ...publication, provider: 'gitlab', url } });
+  render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
+  await screen.findByText('Pull request ready; security verification pending');
+  expect(screen.queryByRole('link', { name: /Open merge request/ })).not.toBeInTheDocument();
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;

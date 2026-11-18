@@ -24,7 +24,26 @@ class ConcurrentAttemptError(Exception):
     """Another request already owns the only provider write."""
 
 
-async def advance(*, db, tenant, plan, attempted, prior, authorize, claim, record, authorize_read=None, provider_client=None, effect_fence=None):
+async def advance(
+    *, db, tenant, plan, attempted, prior, authorize, claim, record, authorize_read=None, provider_client=None, effect_fence=None, actor=None
+):
+    if plan["repository"]["binding"]["provider"] == "gitlab":
+        from src.agentauth.task_gitlab_merge import advance as gitlab_advance
+
+        return await gitlab_advance(
+            db=db,
+            tenant=tenant,
+            plan=plan,
+            attempted=attempted,
+            prior=prior,
+            authorize=authorize,
+            claim=claim,
+            record=record,
+            authorize_read=authorize_read,
+            provider_client=provider_client,
+            effect_fence=effect_fence,
+            actor=actor,
+        )
     binding, publication = plan["repository"]["binding"], plan["publication"]
     phase = publication.get("publication_operation_id")
     if phase != plan.get("publication_operation_id"):

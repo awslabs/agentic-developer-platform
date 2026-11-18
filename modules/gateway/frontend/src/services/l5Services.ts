@@ -886,7 +886,7 @@ export interface SecurityRemediationReceipt {
   review_constraints?: string[];
   task_id?: string; verified_revision?: string;
   candidate_run_id?: string; candidate_result_id?: string; candidate_run_state?: string;
-  publication?: { provider: 'github'; url: string; number: number; branch: string; head_revision: string; validation_status: 'passed' };
+  publication?: { provider: 'github' | 'gitlab'; url: string; number: number; branch: string; head_revision: string; validation_status: 'passed' };
   patch_upload?: { patch: string; content_type?: 'application/json' | 'text/plain'; parts: { offset: number; content_length: number; content_sha256: string }[] };
   task_observation?: { state: string; validated_commit?: string; publication_url?: string;
     publication_phase?: 'completed'; phase_completion_receipt?: string;

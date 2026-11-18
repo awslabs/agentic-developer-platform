@@ -223,4 +223,5 @@ async def start(backend, product_id, project_id, result_id, artifact_id, *, atte
         claim=journal.claim,
         record=journal.record,
         effect_fence=claimed_fence,
+        **({"actor": backend.actor} if workflow["plan"]["repository"]["binding"]["provider"] == "gitlab" else {}),
     )

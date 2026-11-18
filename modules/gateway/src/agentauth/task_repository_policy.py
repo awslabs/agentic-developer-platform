@@ -71,6 +71,7 @@ class TaskRemediationDefaults(BaseModel):
 class TaskRepositoryBinding(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     provider: Literal["github", "gitlab"]
+    provider_instance: str | None = None
     connection_id: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_.:-]+$")
     repository_id: str = Field(min_length=1, max_length=32, pattern=r"^[1-9][0-9]*$")
     repository: str = Field(min_length=3, max_length=512)
@@ -88,7 +89,15 @@ class TaskRepositoryBinding(BaseModel):
     def scoped_source(self):
         if self.continuum_branch_source and (self.provider != "github" or self.remediation_defaults is None):
             raise ValueError("Continuum branch source requires GitHub repair enrollment")
-        if not self.continuum_branch_source and bool(self.path_prefixes) != bool(self.source_revision):
+        if self.provider == "github" and self.provider_instance is not None:
+            raise ValueError("GitHub Task bindings use the canonical provider instance")
+        if self.provider == "gitlab":
+            from src.orchestration.repository_connection import RepositoryConnection
+
+            RepositoryConnection(provider="gitlab", instance=self.provider_instance, project_id=int(self.repository_id))
+            if re.fullmatch(r"gitlab:[a-f0-9]{64}:[1-9][0-9]*", self.connection_id) is None:
+                raise ValueError("GitLab Task bindings require a registered Product connection")
+        if self.provider == "github" and not self.continuum_branch_source and bool(self.path_prefixes) != bool(self.source_revision):
             raise ValueError("scoped source requires both paths and an immutable revision")
         if self.path_prefixes and self.provider != "github":
             raise ValueError("scoped source provider is unavailable")
@@ -167,6 +176,7 @@ def repositories(policy, *, derived=False):
             name
             for name in (
                 "validation_checks",
+                "provider_instance",
                 "acceptance_checks",
                 "source_revision",
                 "path_prefixes",

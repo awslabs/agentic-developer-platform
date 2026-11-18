@@ -25,7 +25,7 @@ from src.agentauth.task_publication_background import (
 )
 from src.agentauth.task_publication_diagnostics import failure_diagnostic
 from src.agentauth.task_repository_policy import TaskValidationCheck
-from src.agentauth.task_repository_publication import TaskChangeManifest, task_publication_branch
+from src.agentauth.task_repository_publication import TaskChangeManifest, publication_url, task_publication_branch
 from src.agentauth.task_repository_scope import selected
 from src.tasks.records import payload_digest, task_ops_partition, task_partition
 from src.tasks.store import TaskStoreError, _serialize
@@ -318,7 +318,7 @@ class TaskPublicationService:
             or result.get("branch") != task_publication_branch(identity.task_id)
             or type(result.get("number")) is not int
             or result["number"] < 1
-            or result.get("url") != f"https://github.com/{manifest['repository']}/pull/{result['number']}"
+            or result.get("url") != publication_url(binding["repository_binding"]["binding"], result["number"])
             or (
                 binding["repository_binding"]["binding"].get("path_prefixes")
                 and not re.fullmatch(r"[a-f0-9]{40}", str(result.get("provider_tree", "")))

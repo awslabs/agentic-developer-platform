@@ -127,7 +127,7 @@ async def source_repository(db, actor, run, *, github_client=None, lock=True):
     current repository/connection must remain authorized; original commit lineage
     is proven separately from the Task's immutable staging/publication receipts.
     """
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from src.admin.connections.github_client import GitHubAppClient, github_account_id
     from src.products.l5_branch_sources import repository_owned_by_mapping
@@ -146,10 +146,14 @@ async def source_repository(db, actor, run, *, github_client=None, lock=True):
         .where(
             ProductSourceBinding.tenant_id == actor.org_id,
             ProductSourceBinding.project_id == run.project_id,
-            ProductSourceBinding.installation_id == source["source_connection_id"],
+            or_(
+                (ProductSourceBinding.provider == "github") & (ProductSourceBinding.installation_id == source["source_connection_id"]),
+                (ProductSourceBinding.provider == "gitlab")
+                & (ProductSourceBinding.managed_gitlab_product_id == run.product_id)
+                & (ProductSourceBinding.managed_gitlab_product_id == source["source_connection_id"]),
+            ),
             ProductSourceBinding.native_id == source["record_id"],
             ProductSourceBinding.kind == "repository",
-            ProductSourceBinding.provider == "github",
             ProductSourceBinding.unlinked_at.is_(None),
             ProductSourceBinding.status != "revoked",
         )
@@ -163,6 +167,12 @@ async def source_repository(db, actor, run, *, github_client=None, lock=True):
     if len(matches) != 1:
         raise denied
     binding = matches[0]
+    if binding.provider == "gitlab":
+        from src.l5_gitlab_remediation_source import repository as gitlab_repository
+
+        if target is not None:
+            raise HTTPException(409, detail={"code": "continuum_target_mismatch"})
+        return await gitlab_repository(db, actor, run, binding, lock=lock)
     if target is not None and (binding.id != target["source_binding_id"] or binding.generation != target["source_binding_generation"]):
         raise HTTPException(409, detail={"code": "continuum_target_mismatch"})
     mapping = await connection_access(db, actor, binding, lock=lock, refresh=True)
@@ -306,7 +316,7 @@ async def _task_evidence(actor, run, task_id, request, *, db, lock_sources=True)
         # commit. The confirmed publication maps their validated trees; comparing
         # the commit hashes would reject legitimate publications.
         from src.agentauth.task_publication_service import KEY as PUBLICATION_KEY
-        from src.agentauth.task_repository_publication import task_publication_branch
+        from src.agentauth.task_repository_publication import publication_url, task_publication_branch
 
         publication = repository._get(task_ops_partition(task_id), PUBLICATION_KEY) or {}
         identity_binding = {
@@ -341,7 +351,7 @@ async def _task_evidence(actor, run, task_id, request, *, db, lock_sources=True)
             or not re.fullmatch(r"[a-f0-9]{40}", proof["provider_head"])
             or type(published.get("number")) is not int
             or published["number"] < 1
-            or published.get("url") != f"https://github.com/{expected_repository['repository']}/pull/{published['number']}"
+            or published.get("url") != publication_url(expected_repository, published["number"])
             or published.get("branch") != task_publication_branch(task_id)
             or published.get("state") != "open"
             or published.get("draft") is not False
@@ -357,7 +367,7 @@ async def _task_evidence(actor, run, task_id, request, *, db, lock_sources=True)
             "validated_local_commit": proof["local_head"],
             "requirements": proof["requirements"],
             "publication": {
-                "provider": "github",
+                "provider": expected_repository["provider"],
                 "url": published["url"],
                 "number": published["number"],
                 "branch": published["branch"],

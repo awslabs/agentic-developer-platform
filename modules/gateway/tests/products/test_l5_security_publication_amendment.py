@@ -403,11 +403,14 @@ async def test_native_merge_prepares_exact_d_plan_with_h_scan_evidence(amendment
     receipt = await h.apply()
     monkeypatch.setattr(merge, "selection", AsyncMock(return_value=(None, h.original, None)))
     monkeypatch.setattr(merge, "inspect", AsyncMock(return_value=receipt))
-    monkeypatch.setattr(merge, "task_observation", AsyncMock(return_value=({"publication": receipt["publication"]}, {"binding": {}})))
+    monkeypatch.setattr(
+        merge, "task_observation", AsyncMock(return_value=({"publication": receipt["publication"]}, {"binding": {"provider": "github"}}))
+    )
     monkeypatch.setattr(merge, "authorize", AsyncMock())
 
     async def advance(**arguments):
         plan = arguments["plan"]
+        assert "actor" not in arguments  # GitHub retains its existing provider authority.
         assert plan["publication"]["head_revision"] == D
         assert plan["amendment"]["verified_revision"] == HEAD
         await arguments["authorize"]()
