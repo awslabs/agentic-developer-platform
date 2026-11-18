@@ -273,7 +273,7 @@ async def test_installed_setup_rechecks_current_work_before_native_effect(monkey
     authorization = {"delegation_id": "parent-one", "delegation_revision": 1,
                      "actor_id": "owner-one", "authorized_at": "2026-10-28T00:00:00Z"}
     intent = SimpleNamespace(service_id="security", tenant_id="tenant-one", operation_id="operation-one",
-                             configuration_id="configuration-one", project_id="project-one",
+                             configuration_id="configuration-one", product_id="product-one", project_id="project-one",
                              request={"action": "create", "configuration_revision": 1},
                              scope={"product_id": "product-one"}, authorization=authorization)
     claim = SimpleNamespace(operation_id="operation-one", work_id="work-one", owner="worker-one", fence=2)

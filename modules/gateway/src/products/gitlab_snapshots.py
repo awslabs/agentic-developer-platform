@@ -101,7 +101,7 @@ async def metadata(client, connection, headers, repository, revision):
     return base
 
 
-def blob_bytes(value, *, limit):
+def blob_bytes(value, *, limit, digest_field):
     if (
         not isinstance(value, dict)
         or value.get("encoding") != "base64"
@@ -116,7 +116,7 @@ def blob_bytes(value, *, limit):
     except ValueError:
         raise denied("source_integrity_mismatch") from None
     digest = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data, usedforsecurity=False).hexdigest()
-    if len(data) != value["size"] or digest != value.get("id", value.get("blob_id")):
+    if len(data) != value["size"] or digest != value.get(digest_field):
         raise denied("source_integrity_mismatch")
     return data, digest
 
@@ -136,7 +136,7 @@ async def read_document(binding, connection):
         )
         if value.get("file_path") != path or value.get("commit_id") != revision:
             raise denied("source_integrity_mismatch")
-        content, digest = blob_bytes(value, limit=65536)
+        content, digest = blob_bytes(value, limit=65536, digest_field="blob_id")
         return content, digest
 
 
@@ -224,7 +224,7 @@ async def repository_files(binding, connection, request):
                 headers=headers,
                 limit=min(2 * (limit - total + 2) + 4096, 2 * MAX_BYTES + 4096),
             )
-            data, digest = blob_bytes(value, limit=limit - total)
+            data, digest = blob_bytes(value, limit=limit - total, digest_field="sha")
             if digest != item["id"]:
                 raise denied("source_integrity_mismatch")
             total += len(data)

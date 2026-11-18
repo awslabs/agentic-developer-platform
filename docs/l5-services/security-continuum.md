@@ -90,6 +90,12 @@ delegation and an enrolled Task repository policy for that branch, source scope
 and checks for Continuum repairs. Selecting a branch does not expand repository
 permissions.
 
+To switch back to an explicitly pinned commit through the API, send the relevant
+branch selector as `null` in a configuration edit or refresh, together with the
+reviewed source selection. Omitting the selector preserves it. Clearing it saves
+a new configuration revision and requires fresh execution consent; it does not
+alter earlier runs or admit a scan.
+
 Each scheduled occurrence captures the selected branch once. Retrying that
 occurrence keeps its captured commit. Schedules run only while the saved
 execution consent remains current. The run view shows stages and current updates;
