@@ -26,6 +26,11 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 
+def canonical_arguments(value):
+    """Match the façade's UTF-8 argument bytes without changing schema pins."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
 class ProviderResponseError(ValueError):
     def __init__(self, code, retry_after=None):
         super().__init__(code)

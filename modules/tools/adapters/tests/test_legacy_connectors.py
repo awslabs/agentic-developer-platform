@@ -79,6 +79,18 @@ def test_unapproved_connector_is_not_advertised_or_called(configuration):
             "T12345678:U12345678",
             None,
         ),
+        (
+            "slack",
+            "post_message",
+            {
+                "channel": "C12345678",
+                "text": "Café → 中文 😀 [run:11111111-1111-4111-8111-111111111111]",
+                "run_marker": "11111111-1111-4111-8111-111111111111",
+            },
+            ["users:read", "chat:write"],
+            "T12345678:U12345678",
+            None,
+        ),
     ],
 )
 @pytest.mark.parametrize("transport_id", ["rpc-1", "agentcore-target-2", 2])
@@ -92,7 +104,6 @@ def test_private_legacy_route_requires_core_admission_before_provider(
     from adp_tools.adapter_contracts import Admission
 
     from tool_adapters import legacy_route
-    from tool_adapters.atlassian_observe import canonical
     from tool_adapters.config import AdapterConfiguration
 
     gateway_role = "arn:aws:iam::123456789012:role/fixture-gateway"
@@ -126,7 +137,9 @@ def test_private_legacy_route_requires_core_admission_before_provider(
     binding = {
         "operation_id": "rpc-1",
         "receipt_id": "receipt-1",
-        "payload_sha256": hashlib.sha256(canonical(arguments)).hexdigest(),
+        "payload_sha256": hashlib.sha256(
+            json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest(),
         "release": release,
     }
     claims = {
