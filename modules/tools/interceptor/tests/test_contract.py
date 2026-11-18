@@ -650,8 +650,15 @@ def test_knowledge_rpc_id_type_must_match_before_forwarding(kms, monkeypatch, si
     assert_denied(event, "tool_mismatch")
 
 
-@pytest.mark.parametrize("tool", ["atlassian___get_jira_issue", "atlassian___get_project_context"])
-def test_atlassian_read_interception_binds_scope_site_connection_and_receipt(kms, monkeypatch, tool):
+@pytest.mark.parametrize("tool,scope", [
+    ("atlassian___get_jira_issue", "read:jira:agent-interface"),
+    ("atlassian___get_project_context", "read:jira:agent-interface"),
+    ("atlassian___create_jira_issue", "write:jira:agent-interface"),
+    ("atlassian___update_jira_issue", "write:jira:agent-interface"),
+    ("atlassian___comment_jira_issue", "write:jira:agent-interface"),
+    ("atlassian___transition_jira_issue", "write:jira:agent-interface"),
+])
+def test_atlassian_interception_binds_scope_site_connection_and_receipt(kms, monkeypatch, tool, scope):
     monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
     arguments = {"cloudId": "site-1"}
     if tool == "atlassian___get_project_context":
@@ -660,7 +667,7 @@ def test_atlassian_read_interception_binds_scope_site_connection_and_receipt(kms
     connection = {"id": "connection-1", "revision": "revision-1", "site_id": "site-1"}
     claims = {
         "root_human_id": "user-1", "connection_id": "connection-1", "connection": connection,
-        "adapter_release": release, "connection_scopes": ["read:jira:agent-interface"],
+        "adapter_release": release, "connection_scopes": [scope],
         "binding": {"operation_id": "1", "receipt_id": "receipt-1",
                     "payload_sha256": hashlib.sha256(_encoded(arguments)).hexdigest(), "release": release},
     }
@@ -677,3 +684,24 @@ def test_atlassian_read_interception_binds_scope_site_connection_and_receipt(kms
     assert_denied(signed_event("request.json", body_update=packet,
                               claims_update={**claims, "binding": {**claims["binding"], "receipt_id": "other"}}),
                   "connection_binding_required")
+    if scope == "write:jira:agent-interface":
+        assert_denied(signed_event("request.json", body_update=packet,
+                                  claims_update={**claims, "connection_scopes": ["read:jira:agent-interface"]}),
+                      "scope_not_granted")
+    response = signed_event("request.json", body_update=packet, claims_update=claims)
+    content = [{"type": "text", "text": "provider-result"}]
+    response["mcp"]["gatewayResponse"] = {"statusCode": 200, "body": {
+        "jsonrpc": "2.0", "id": 1, "result": {"content": content},
+    }}
+    returned = handler(response, None)["mcp"]["transformedGatewayResponse"]["body"]["result"]
+    assert returned["content"] == content
+    assert returned["_meta"]["adp_receipt_id"] == "receipt-1"
+
+
+def test_write_scope_does_not_enable_unregistered_atlassian_operations(kms, monkeypatch):
+    monkeypatch.setattr("tools_interceptor.handler.time.time", lambda: 1000)
+    event = signed_event("request.json", claims_update={"connection_scopes": ["write:jira:agent-interface"]},
+                         body_update={"method": "tools/call", "params": {
+                             "name": "atlassian___delete_jira_issue", "arguments": {"cloudId": "site-1"},
+                         }})
+    assert_denied(event, "scope_not_granted")
