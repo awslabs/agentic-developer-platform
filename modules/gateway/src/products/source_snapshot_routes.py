@@ -28,7 +28,6 @@ from src.products.source_snapshots import SourceReadRequest, SourceSnapshot, Sou
 from src.shared.database import get_db
 from src.shared.identity.product_scope import service_product_scope
 from src.shared.models.base import utcnow
-from src.shared.models.vault import ChannelTenantMap
 
 router = APIRouter(
     prefix="/internal/v1/products/{product_id}/projects/{project_id}/source-snapshots",
@@ -142,7 +141,9 @@ async def pin_source_snapshot(
         or body.max_files > 1000
     ):
         raise refused("unsupported_source_snapshot")
-    mapping = await db.get(ChannelTenantMap, binding.installation_id) if binding.installation_id else None
+    from src.products.gitlab_snapshots import capture_connection
+
+    mapping = await capture_connection(db, binding, grant=grant)
     captured = await capture_source(binding, mapping, body, objects)
     checked_grant, checked_binding, checked_permit = await current_authority()
     if (

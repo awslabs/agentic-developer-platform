@@ -85,8 +85,13 @@ class BindingInput(BaseModel):
 
     @model_validator(mode="after")
     def validate_selection(self):
-        if self.connection_ref.kind == "managed_gitlab" and (self.provider != "gitlab" or self.kind != "repository"):
-            raise ValueError("Managed GitLab connections select repositories from the Product home")
+        if self.connection_ref.kind == "managed_gitlab" and (self.provider != "gitlab" or self.kind not in {"repository", "document"}):
+            raise ValueError("Managed GitLab connections select repositories or documents from the Product home")
+        if self.connection_ref.kind == "managed_gitlab" and self.source_revision is not None:
+            if re.fullmatch(r"[a-f0-9]{40}", self.source_revision) is None:
+                raise ValueError("GitLab source_revision must be a full lowercase commit SHA")
+        if self.connection_ref.kind == "managed_gitlab" and self.kind == "document" and self.source_revision is None:
+            raise ValueError("GitLab documents require an immutable repository commit")
         kinds = {
             "sonarqube": "quality_project",
             "argocd": "deployment_application",
@@ -629,7 +634,8 @@ def allowed_source_ref(grant: CredentialServiceDelegation, binding: ProductSourc
             and set(ref) == required_fields
             and ref.get("tenant_id") == grant.tenant_id
             and ref.get("project_id") == grant.project_id
-            and ref.get("source_connection_id") == (binding.installation_id or binding.credential_id)
+            and ref.get("source_connection_id")
+            == (binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None))
             and (
                 ref.get("record_type") == binding.kind
                 or binding.kind == "repository"
@@ -722,7 +728,12 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
         )
         if binding is None or allowed_source_ref(grant, binding) is None:
             continue
-        if binding.credential_id is not None:
+        if getattr(binding, "managed_gitlab_product_id", None):
+            from src.products.gitlab_snapshots import capture_connection
+
+            if await capture_connection(db, binding, grant=grant) is None:
+                continue
+        elif binding.credential_id is not None:
             if binding.credential_id != grant.credential_id and not knowledge:
                 continue
             if knowledge:
@@ -798,8 +809,12 @@ async def service_sources(db: AsyncSession, actor: TokenContext, product_id: str
         "items": [
             {
                 "connection_ref": {
-                    "kind": "github_installation" if binding.installation_id else "credential",
-                    "id": binding.installation_id or binding.credential_id,
+                    "kind": "github_installation"
+                    if binding.installation_id
+                    else "managed_gitlab"
+                    if getattr(binding, "managed_gitlab_product_id", None)
+                    else "credential",
+                    "id": binding.installation_id or binding.credential_id or getattr(binding, "managed_gitlab_product_id", None),
                 },
                 "provider": binding.provider,
                 "resources": [allowed_source_ref(grant, binding)],

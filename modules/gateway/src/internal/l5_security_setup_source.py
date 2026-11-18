@@ -20,7 +20,7 @@ from src.products.source_routes import service_visible_bindings, source_ref_auth
 from src.products.source_snapshots import SourceSnapshotRequest, _aware, store_snapshot, stored_receipt
 from src.shared.identity.product_scope import service_product_scope
 from src.shared.models.base import utcnow
-from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation
+from src.shared.models.vault import CredentialServiceDelegation
 
 
 async def setup_document(body, request, response, db, work_authorizer):
@@ -79,7 +79,9 @@ async def setup_document(body, request, response, db, work_authorizer):
         )
     )
     if previous is None:
-        mapping = await db.get(ChannelTenantMap, binding.installation_id) if binding.installation_id else None
+        from src.products.gitlab_snapshots import capture_connection
+
+        mapping = await capture_connection(db, binding, grant=grant)
         captured = await capture_source(binding, mapping, capture_request, objects)
         if (await current())[3] != before:
             raise denied

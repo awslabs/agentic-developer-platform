@@ -60,6 +60,13 @@ recorded file manifest and archive checksum. Continuum reads that snapshot from
 S3. The scan does not follow subsequent GitHub pushes: its findings and proposed
 repairs remain tied to the recorded commit.
 
+Managed GitLab Product repositories also support assessment of an explicitly
+pinned commit through the Product source API. Architecture documents select a
+repository, path and commit. Capture uses the consenting owner's current native
+GitLab access and verifies repository membership, commit and blob identities
+before sealing the S3 snapshot. GitLab branch selection, size preflight and repair
+merge-request delivery are not yet supported by this path.
+
 In Product → Security, choose the assessment, repository, branch, AWS account,
 region, and **Run once** or **Daily schedule**. Code vulnerabilities use AWS
 Continuum; code scanning uses the Security code-review capability. Threat modeling

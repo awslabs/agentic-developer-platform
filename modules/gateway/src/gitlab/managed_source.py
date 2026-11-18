@@ -90,10 +90,18 @@ async def resolve(db, actor, product_id, *, project_id=None):
 
 
 async def binding_connection(db, actor, binding):
-    if binding.provider != "gitlab" or binding.kind != "repository" or binding.tenant_id != actor.org_id:
+    if binding.provider != "gitlab" or binding.kind not in {"repository", "document"} or binding.tenant_id != actor.org_id:
         return None
     connection = await resolve(db, actor, binding.managed_gitlab_product_id, project_id=binding.project_id)
-    if connection is None or binding.namespace != str(connection.group_id) or not re.fullmatch(r"[1-9][0-9]{0,19}", binding.native_id):
+    repository = binding.native_id
+    if binding.kind == "document":
+        from src.products.github_documents import document_location
+
+        try:
+            repository, _ = document_location(binding)
+        except ValueError:
+            return None
+    if connection is None or binding.namespace != str(connection.group_id) or not re.fullmatch(r"[1-9][0-9]{0,19}", repository):
         return None
     return connection
 
@@ -224,6 +232,10 @@ async def read(connection, method, path, query, body=None):
 
 async def observe(binding, connection, *, now=None):
     try:
+        if binding.kind == "document" or (binding.desired or {}).get("source_revision"):
+            from src.products.gitlab_snapshots import observe as observe_snapshot
+
+            return await observe_snapshot(binding, connection, now=now)
         data, _ = await read(connection, "GET", "projects/" + binding.native_id, {})
         observed_at = now or utcnow()
         return {
