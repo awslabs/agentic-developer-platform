@@ -62,8 +62,15 @@ class Builds:
 
 
 @pytest.fixture
-async def cancelled(session, work, monkeypatch):  # noqa: F811
+async def cancelled(session, work, monkeypatch, request):  # noqa: F811
     claim, execution = await exited(session, work, 1)
+    if getattr(request, "param", None) == "lost":
+        report = await session.get(OrchestrationRunReport, claim.claim_event_id)
+        report.terminal_receipt = None
+        report.worker_receipt = {"recorded_at": datetime.now(UTC).isoformat()}
+        report.block_code, report.retryable = "delivery_recovery_required", False
+        claim.state, claim.release_reason, claim.active_run_id = "released", "abandoned", None
+        await session.flush()
     observed = await observe_results(session)
     assert observed.advanced == 1 and work.node.state == "failed" and execution.status == "concluded"
     report = await session.get(OrchestrationRunReport, claim.claim_event_id)
@@ -330,6 +337,63 @@ async def test_failed_apply_retries_without_claiming_runtime_acceptance(session,
     receipts = (await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == recovery.FAILURE_KIND))).all()
     assert len(receipts) == 1 and json.loads(receipts[0].reason)["outcome"] == "failure"
     assert len(recovery.FAILURE_KIND) <= OrchestrationDecision.__table__.c.kind.type.length
+
+
+@pytest.mark.parametrize("cancelled", ["lost"], indirect=True)
+@pytest.mark.parametrize("retry_enabled", [False, True])
+async def test_lost_worker_settles_failed_workflow_without_inventing_a_terminal_report(session, cancelled, retry_enabled):  # noqa: F811
+    failed_apply(cancelled)
+    if not retry_enabled:
+        session.add(
+            OrchestrationDecision(
+                org_id=cancelled.work.node.org_id,
+                flow_id=cancelled.work.flow.id,
+                kind="flow_recovery_disabled",
+                actor_id="human",
+                actor_kind="human",
+                actor_role="platform_admin",
+                reason="Keep automatic retries disabled while settling the failed workflow.",
+            )
+        )
+    await session.commit()
+    original = deepcopy(cancelled.action.detail)
+    assert await recover(session, cancelled) == ("scheduled" if retry_enabled else "automatic_recovery_disabled")
+    assert cancelled.work.node.state == ("ready" if retry_enabled else "failed")
+    assert cancelled.work.node.attempts == 1 and cancelled.execution.status == "concluded"
+    assert cancelled.claim.state == "released" and cancelled.claim.active_run_id is None
+    assert cancelled.report.terminal_receipt is None
+    assert cancelled.action.status == "failed" and cancelled.lease.state == "free"
+    assert {key: cancelled.action.detail[key] for key in original} == original
+    assert cancelled.action.detail["failure_recovery"]["runtime_acceptance"] is False
+    await session.commit()
+    assert await recover(session, cancelled) == ("not_a_failed_developer" if retry_enabled else "automatic_recovery_disabled")
+    receipts = (await session.scalars(select(OrchestrationDecision).where(OrchestrationDecision.kind == recovery.FAILURE_KIND))).all()
+    assert len(receipts) == 1
+
+
+@pytest.mark.parametrize("cancelled", ["lost"], indirect=True)
+@pytest.mark.parametrize("changed", ["worker", "claim", "fence", "active_job", "active_build", "pending_publication"])
+async def test_lost_worker_release_keeps_existing_exit_and_provider_fences(session, cancelled, changed):  # noqa: F811
+    failed_apply(cancelled)
+    if changed == "worker":
+        cancelled.report.worker_receipt = None
+    elif changed == "claim":
+        cancelled.claim.generation += 1
+    elif changed == "fence":
+        metadata = deepcopy(cancelled.report.dispatch_metadata)
+        metadata["handoff_expect"]["claim_generation"] += 1
+        cancelled.report.dispatch_metadata = metadata
+    elif changed == "active_job":
+        cancelled.jobs[1]["status"] = "in_progress"
+    elif changed == "active_build":
+        cancelled.builds.rows = [build(start=cancelled.started + timedelta(seconds=10), status="IN_PROGRESS")]
+    else:
+        cancelled.lease.publication_pending_digest = "sha256:" + "d" * 64
+    await session.commit()
+    assert await recover(session, cancelled) != "scheduled"
+    assert cancelled.work.node.state == "failed" and cancelled.work.node.attempts == 1
+    assert cancelled.action.status == "prepared" and cancelled.lease.state == "held"
+    assert cancelled.report.terminal_receipt is None
 
 
 @pytest.mark.parametrize("block", [None, "no_resume", "active_job", "active_build", "pending_publication", "revoked_member"])
