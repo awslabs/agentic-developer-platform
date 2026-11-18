@@ -268,7 +268,8 @@ def test_write_transport_never_retries_provider_rate_limit(monkeypatch):
     assert calls == ["tools/call"]
 
 
-def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, monkeypatch):
+@pytest.mark.parametrize("description", ["Plain text", "hook → coach", "Café 中文 😀"])
+def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, monkeypatch, description):
     import base64
     import json
     from unittest.mock import AsyncMock
@@ -310,8 +311,11 @@ def test_approved_jira_writes_private_route_bind_dispatch_and_receipt(release, m
     now = int(time.time() * 1000)
     receipt_id = "receipt-one"
     connection = {"id": "connection-one", "revision": "revision-one", "site_id": "site-one"}
-    arguments = {"cloudId": "site-one"}
-    payload_digest = hashlib.sha256(canonical(arguments)).hexdigest()
+    arguments = {"cloudId": "site-one", "description": description}
+    # The façade signs UTF-8 argument JSON, independently of provider schema pins.
+    payload_digest = hashlib.sha256(
+        json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    ).hexdigest()
     binding = {
         "operation_id": "relay-one",
         "receipt_id": receipt_id,

@@ -21,7 +21,7 @@ SPEC.loader.exec_module(INSTALLER)
 
 
 @pytest.mark.parametrize("client,client_directory", [("codex", ".codex"), ("claude-code", ".claude")])
-@pytest.mark.parametrize("layout", ["default", "adp_home", "prefix_bin", "beside_cli"])
+@pytest.mark.parametrize("layout", ["default", "adp_home", "prefix_bin", "beside_cli", "refreshed"])
 @pytest.mark.parametrize("provider", ["github", "gitlab"])
 def test_installed_writer_resolves_bundle_policy(tmp_path, client, client_directory, layout, provider):
     home = tmp_path / "home"
@@ -46,7 +46,21 @@ def test_installed_writer_resolves_bundle_policy(tmp_path, client, client_direct
             target = bundle / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(archive.extractfile(member).read())
-    INSTALLER.sync(client, bundle, home)
+    if layout == "refreshed":
+        # A stale pinned CLI remains first on PATH; provenance must select the
+        # verified cache's matching policy/templates instead of that bundle.
+        import hashlib
+        body = (output / "adp-skills.tar.gz").read_bytes()
+        cache = home / ".adp/skills-cache/fixture-gateway"
+        cache.mkdir(parents=True)
+        bundle = INSTALLER.cached_bundle(cache, body, hashlib.sha256(body).hexdigest())
+        shutil.copyfile(CLI / "adp", bin_dir / "adp")
+        (bin_dir / "adp").chmod(0o755)
+        stale = bin_dir / "skills/_shared"
+        stale.mkdir(parents=True)
+        (stale.parent / "MANIFEST.json").write_text('{"version":"old"}')
+        (stale / "policy.default.json").write_text("invalid stale policy")
+    INSTALLER.sync(client, bundle, home, refreshed=layout == "refreshed")
     installed = home / client_directory / "skills"
     assert not (installed / "_shared").exists()
     directory = tmp_path / "plan"

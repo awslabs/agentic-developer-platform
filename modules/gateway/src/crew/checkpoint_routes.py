@@ -147,7 +147,13 @@ def _map_error(error):
     if isinstance(error, CheckpointConflictError | CrewLeaseFencedError):
         return HTTPException(409, detail={"error": "checkpoint_conflict"}, headers=NO_CACHE)
     if isinstance(error, InvalidCheckpointObjectsError):
-        return HTTPException(422, detail={"error": "checkpoint_verification_failed"}, headers=NO_CACHE)
+        # `reason` is an authored, non-secret string (a limit and a measured size). The code
+        # stays stable for callers that match on it; the reason is what lets the host tell the
+        # owner which bound it hit instead of only "422" (#10181).
+        detail = {"error": "checkpoint_verification_failed"}
+        if getattr(error, "reason", None):
+            detail["reason"] = error.reason
+        return HTTPException(422, detail=detail, headers=NO_CACHE)
     return HTTPException(503, detail={"error": "checkpoint_unavailable"}, headers=NO_CACHE)
 
 

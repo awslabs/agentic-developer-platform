@@ -227,7 +227,12 @@ def _gateway_post(opener, endpoint: dict, path: str, body: dict, credentials: di
     except HTTPError as error:
         detail = ""
         with contextlib.suppress(Exception):
-            detail = json.loads(error.read(4096)).get("error", "")
+            # The gateway nests its refusal under `detail` (FastAPI's HTTPException shape), so
+            # reading `error` at the top level discarded every reason it sent. That is why a
+            # four-day outage could only be reported as "gateway refused begin: 422" (#10181).
+            body = json.loads(error.read(4096))
+            inner = body.get("detail") if isinstance(body.get("detail"), dict) else body
+            detail = " ".join(str(inner.get(key, "")) for key in ("error", "reason") if inner.get(key)).strip()
         raise CheckpointRefused(f"gateway refused {path.rsplit('/', 1)[-1]}: {error.code} {detail}".strip()) from None
 
 
