@@ -124,6 +124,7 @@ describe('journey model — Issue #5080', () => {
       ['credentials', 'credentials'],
       ['agent_models', 'agent-models'],
       ['gitlab', 'gitlab'],
+      ['chat', 'chats'],
     ] as const)('drops %s entries when the feature is off', (flag, entryId) => {
       expect(useIds({ [flag]: true })).toContain(entryId);
       expect(useIds({ [flag]: false })).not.toContain(entryId);
@@ -132,9 +133,9 @@ describe('journey model — Issue #5080', () => {
     it('hides deferred destinations from both journeys even when all features are enabled', () => {
       const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
       const paths = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)].map((entry) => entry.to);
-      // #9977: GitLab is no longer on this list. The instance, the SSO handoff and
-      // FEATURE_GITLAB_ENABLED are live, so it is a real destination again.
-      for (const path of ['/chat', '/my-conversations', '/admin/indexing', '/superplane']) {
+      // #9977 removed GitLab from this list and #10192 removed /my-conversations: both are
+      // real destinations again. /chat stays deferred, which is why it is still listed here.
+      for (const path of ['/chat', '/admin/indexing', '/superplane']) {
         expect(paths).not.toContain(path);
       }
     });
@@ -183,6 +184,16 @@ describe('journey model — Issue #5080', () => {
       const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
       const all = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)];
       expect(all.filter((entry) => entry.external).map((entry) => entry.to)).toEqual(['/gitlab-launch']);
+    });
+
+    it('offers My conversations but still not a way to start a chat (#10192)', () => {
+      // The owner asked for the history view. /chat was deferred for a separate reason
+      // (#5123: the preview had no way to start one and the page links to none), and this
+      // change deliberately does not reopen it.
+      const journeys = buildJourneys(allFeaturesOn(), PLATFORM_ADMIN);
+      const all = [...journeyEntries(journeys.use), ...journeyEntries(journeys.admin)].map((entry) => entry.to);
+      expect(all).toContain('/my-conversations');
+      expect(all).not.toContain('/chat');
     });
 
     it('hides GitLab when the deployment has not enabled it (#9977)', () => {

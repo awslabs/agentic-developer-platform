@@ -105,12 +105,12 @@ describe('Navigation', () => {
 
   describe('Release navigation', () => {
     it.each([false, true])('hides deferred destinations even with their flags set to %s', (enabled) => {
-      // #9977: GitLab left this list. It is gated on its own flag again, covered above,
-      // so it is deliberately absent here rather than asserted hidden on both settings.
+      // #9977 removed GitLab from this list and #10192 removed My conversations; both are
+      // gated on their own flags now and covered separately. Agent Chat stays deferred.
       mockUseFeatures.mockReturnValue({ chat: enabled, indexing: enabled, superplane: enabled });
       mockUsePermissions.mockReturnValue(permissions({ isPlatformAdmin: () => true }));
       renderNavigation();
-      for (const label of ['Agent Chat', 'My conversations', 'Indexing Status', 'Superplane']) {
+      for (const label of ['Agent Chat', 'Indexing Status', 'Superplane']) {
         expect(screen.queryByRole('link', { name: label })).not.toBeInTheDocument();
       }
       expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument();
@@ -275,6 +275,24 @@ describe('Smart Endpoint navigation', () => {
       // authenticated handoff, and the href is the launch page so a failed handoff
       // lands somewhere that can resume ADP authentication rather than a dead end.
       expect(link).toHaveAttribute('href', '/gitlab-launch');
+    });
+  });
+
+  describe('My conversations (#9027; restored by #10192)', () => {
+    it('is hidden when the chat feature is off', () => {
+      mockUseFeatures.mockReturnValue({ chat: false });
+      renderNavigation();
+      expect(screen.queryByRole('link', { name: /My conversations/ })).not.toBeInTheDocument();
+    });
+
+    it('links to the history page for any authenticated user when chat is on', () => {
+      mockUseFeatures.mockReturnValue({ chat: true });
+      renderNavigation();
+      // No permission predicate: a MEMBER resolves to no permissions on the ID-token path,
+      // so gating this would hide it from the people it is for.
+      expect(screen.getByRole('link', { name: /My conversations/ })).toHaveAttribute('href', '/my-conversations');
+      // Starting a chat stays deferred; only the history view came back.
+      expect(screen.queryByRole('link', { name: 'Agent Chat' })).not.toBeInTheDocument();
     });
   });
 

@@ -214,6 +214,20 @@ function buildUseAdp(features: FeatureFlags, perms: JourneyPermissions): Journey
     });
   }
 
+  // Restored by #10192; see Navigation.tsx for why /chat is still absent. The gate mirrors
+  // the sidebar exactly, which is what the coverage guard (#5123) compares between them.
+  if (features.chat) {
+    work.push({
+      id: 'chats',
+      to: '/my-conversations',
+      // Not "and starting a new chat": this page lists past conversations and contains no
+      // navigation to /chat.
+      label: 'My conversations',
+      description: 'Your conversations across Claude Code, Codex, Kiro Crew and the web chat, newest first.',
+      currentUi: true,
+    });
+  }
+
   if (features.orchestration_engine) {
     work.push({
       id: 'flows',

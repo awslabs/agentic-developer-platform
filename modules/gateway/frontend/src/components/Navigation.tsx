@@ -159,6 +159,18 @@ export function Navigation() {
     navItems.push({ to: '/settings/dev-box', label: 'Dev Box', icon: '🖥️' });
   }
 
+  // My conversations (#9027). Hidden by 7c0325383 for the core release and restored by
+  // #10192: every conversation across harnesses, newest first. Claude Code and Codex
+  // sessions reach it through the Dev Box checkpoint index, so the page is only as current
+  // as the owner's last verified capture (#10181). Same `features.chat` gate as its route's
+  // FeatureGate, so the sidebar and the route cannot disagree.
+  //
+  // Agent Chat (/chat) stays hidden deliberately: this restores the HISTORY view the owner
+  // asked for, not the deferred decision about starting a chat from the navigation.
+  if (features.chat) {
+    navItems.push({ to: '/my-conversations', label: 'My conversations', icon: '💬' });
+  }
+
   navItems.push({ to: '/settings/tools', label: 'My Tools', icon: '⚙️' });
 
   // Connections page — link external services (Issue #465)
