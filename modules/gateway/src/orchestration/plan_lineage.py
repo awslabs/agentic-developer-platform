@@ -29,8 +29,8 @@ class _LineageLookups:
     receipts: dict
     nodes: dict
     flow_slugs: dict
-    # These lookups live only inside one read-only display snapshot. Admission
-    # never uses them; the ORM documents are not changed during that snapshot.
+    # A display snapshot may reuse these. Admission creates fresh lookups for
+    # each receipt verification and never retains them between checks.
     _document_hashes: dict = field(default_factory=dict)
     _graph_indexes: dict = field(default_factory=dict)
 
@@ -110,6 +110,38 @@ class PolicyDisplayLineage:
                 {},
             )
         return await receipt_plan(session, plan, data, _lookups=self._scopes[key])
+
+
+async def _fresh_receipt_history(session, plan, version):
+    """Read one bounded lineage without retaining authority across checks.
+
+    Accepted plans and their approval receipts are verified below exactly as
+    before. Refresh ORM rows too: an earlier check in this session must not
+    hide a subsequent change. Current policy, grants and enforcement posture
+    remain independently resolved by their existing callers.
+    """
+    rows = list(
+        await session.execute(
+            select(OrchestrationAcceptedPlan, OrchestrationDecision)
+            .outerjoin(OrchestrationDecision, OrchestrationDecision.id == OrchestrationAcceptedPlan.accepted_by_decision_id)
+            .where(
+                OrchestrationAcceptedPlan.org_id == plan.org_id,
+                OrchestrationAcceptedPlan.flow_id == plan.flow_id,
+                OrchestrationAcceptedPlan.version.between(version, plan.version),
+            )
+            .execution_options(populate_existing=True)
+            .limit(MAX_HOPS + 2)
+        )
+    )
+    if len(rows) > MAX_HOPS + 1:
+        return None
+    return _LineageLookups(
+        {p.id: p for p, _ in rows},
+        {(p.org_id, p.flow_id, p.version): p for p, _ in rows},
+        {r.id: r for _, r in rows if r is not None},
+        {},
+        {},
+    )
 
 
 def edge_set(document):
@@ -356,6 +388,18 @@ async def execution_plan_matches(session, *, org_id, flow_id, node_id, version, 
 
 async def receipt_plan(session, plan, data, *, node_id=None, _lookups=None):
     """Find the receipt's original plan without changing worker identity rules."""
+    version = data.get("plan_version")
+    if (
+        _lookups is None
+        and node_id is None
+        and plan is not None
+        and type(version) is int
+        and 1 <= version < plan.version
+        and plan.version - version <= MAX_HOPS
+    ):
+        _lookups = await _fresh_receipt_history(session, plan, version)
+        if _lookups is None:
+            return None
     original = await ancestor_plan(session, plan, data.get("plan_version"), node_id=node_id, _lookups=_lookups)
     if original is None and node_id is None:
         original = await _supplement_ancestor(session, plan, data.get("plan_version"), _lookups=_lookups)
