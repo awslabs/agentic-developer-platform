@@ -29,6 +29,10 @@ VENDOR_TOOL_SCOPES = {
     "atlassian___get_jira_issue": "read:jira:agent-interface",
     "atlassian___search_confluence": "search:confluence:agent-interface",
     "atlassian___get_confluence_page": "read:confluence:agent-interface",
+    "atlassian___create_jira_issue": "write:jira:agent-interface",
+    "atlassian___update_jira_issue": "write:jira:agent-interface",
+    "atlassian___comment_jira_issue": "write:jira:agent-interface",
+    "atlassian___transition_jira_issue": "write:jira:agent-interface",
     "slack___get_user": "users:read",
     "slack___post_message": "chat:write",
 }
