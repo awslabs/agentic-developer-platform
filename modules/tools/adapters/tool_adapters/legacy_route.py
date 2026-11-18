@@ -10,7 +10,7 @@ from adp_tools.adapter_contracts import OperationBinding
 from fastapi import HTTPException, Request
 from starlette.responses import JSONResponse, Response
 
-from tool_adapters.atlassian_observe import canonical
+from tool_adapters.atlassian_observe import canonical, canonical_arguments
 from tool_adapters.atlassian_route import _sign_dispatch, authorize_read, require_gateway
 from tool_adapters.dispatch import consume_dispatch
 from tool_adapters.identity_access import retrieve_access_token
@@ -124,7 +124,7 @@ async def legacy_mcp(request: Request, configuration, connector: str):
                 or not 0 < len(str(claims["rpc_id"])) <= 256
                 or binding.operation_id != str(claims["rpc_id"])
                 or claims.get("tool") != connector + "___" + operation
-                or claims.get("arguments_sha256") != hashlib.sha256(canonical(arguments)).hexdigest()
+                or claims.get("arguments_sha256") != hashlib.sha256(canonical_arguments(arguments)).hexdigest()
                 or binding.payload_sha256 != claims["arguments_sha256"]
                 or type(connection) is not dict
                 or connection != claims.get(connector + "_connection")
