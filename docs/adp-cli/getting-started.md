@@ -122,6 +122,51 @@ older deployment does not serve a skills archive, setup notes this and
 continues without installing skills. The CLI may include no skills until a
 deployment publishes them.
 
+To get the latest published skills without updating the CLI or rebuilding a
+Crew bundle, run:
+
+```bash
+adp codex setup --skills-only
+adp claude setup --skills-only
+```
+
+These commands download the skills archive from your selected ADP Gateway,
+verify its SHA-256 checksum and archive contents, and install into your home.
+They leave model settings and locally edited skills untouched. The archive and
+matching shared templates are cached under `~/.adp/skills-cache/`, separately
+for each Gateway. If that Gateway is unavailable, a verified cached copy is
+used; without a cache, the bundled skills seed missing installations. Refreshed
+skills survive subsequent login seeding from an older Crew bundle. Restart
+your coding-agent session after refreshing so it discovers the new skills.
+
+Existing DevBoxes with an older CLI need the small updater once, instead of a
+Crew rebuild. After the Gateway release containing this updater is deployed,
+download it from the same trusted Gateway used for ADP login:
+
+```bash
+mkdir -p "$HOME/.adp/bin"
+curl --fail --silent --show-error --proto '=https' \
+  https://adp.example.com/api/cli/adp_skills.py \
+  -o "$HOME/.adp/bin/adp-skills-update.py.tmp" && \
+  mv "$HOME/.adp/bin/adp-skills-update.py.tmp" "$HOME/.adp/bin/adp-skills-update.py"
+python3 "$HOME/.adp/bin/adp-skills-update.py" --refresh --client codex --home "$HOME" \
+  --gateway-url https://adp.example.com/api
+```
+
+Replace the example Gateway with your deployment. For later refreshes, rerun
+only the Python command; use `--client claude-code` for Claude. Omitting
+`--gateway-url` uses the installed CLI's selected deployment or managed owner
+session. No login token is sent to the public archive endpoints. The old pinned
+CLI's `--skills-only` command still only seeds its bundled copy; use this helper
+until that CLI is upgraded. Old CLIs also leave refreshed skills on logout;
+`python3 "$HOME/.adp/bin/adp-skills-update.py" --remove --home "$HOME"` removes
+unchanged ADP skills from both clients while preserving local edits.
+
+Publishing changed skills still requires publishing the Gateway's archive.
+It does not require replacing users' DevBoxes. Downloaded skills and shared
+templates are retained together so preserved local edits can keep using their
+original resources.
+
 Arguments after a launcher go to that tool:
 
 ```bash
@@ -259,8 +304,10 @@ because the refresh session expired, run `adp login` again.
 requires that exact version to be served; it is not a historical release
 catalog. The update also refreshes the verified skills archive; re-run
 `adp codex setup` or `adp claude setup` to copy updated skills into either
-client. `adp doctor --checks skills` compares the archive version with the CLI
-version and reports drift. `adp update --rollback` restores the previous local
+client, or use `setup --skills-only` for an independent refresh.
+`adp doctor --checks skills` compares the bundled archive version with the CLI
+version; it does not inspect independently refreshed client copies.
+`adp update --rollback` restores the previous local
 executables and skills archive, leaving session data in place. The option
 `--rollback --to VERSION` checks that the locally saved previous version matches.
 

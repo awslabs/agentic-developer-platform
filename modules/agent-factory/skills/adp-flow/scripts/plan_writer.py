@@ -19,6 +19,14 @@ OPERATIONAL_ACTIONS = {"deploy", "operate"}
 
 
 def shared_directory() -> Path:
+    marker = Path(__file__).resolve().parents[1] / ".adp-provenance.json"
+    if marker.is_file():
+        provenance = json.loads(marker.read_text())
+        if provenance.get("source") == "adp-skills":
+            bundle = Path(provenance.get("bundle", ""))
+            if not bundle.is_absolute() or not (bundle / "MANIFEST.json").is_file() or not (bundle / "_shared").is_dir():
+                raise ValueError("refreshed skills bundle is missing; run adp codex setup --skills-only or adp claude setup --skills-only")
+            return bundle / "_shared"
     checkout = Path(__file__).resolve().parents[2] / "_shared"
     if checkout.is_dir():
         return checkout
