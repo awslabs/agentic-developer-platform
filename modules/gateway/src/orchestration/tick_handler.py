@@ -580,31 +580,6 @@ async def _run_locked(factory) -> TickReport:
             recovered_developers = await recover_failed_developers(session)
             logger.info("orchestration developer recovery: scheduled=%d", recovered_developers)
             dispatch_report = await run_dispatch_pass(session)
-            # Last, so the rendered snapshot reflects every transition this
-            # invocation made — including the dispatch just above, which is the
-            # "dependent work started" event #5284 exists to surface. Reads only:
-            # it renders text and resolves each target's installation while the
-            # session is open, and returns the regions for the post-commit flush.
-            #
-            # Wrapped, unlike every pass above it, and the asymmetry is deliberate.
-            # The passes above are the engine's durable work: if one of them fails the
-            # tick must surface that. Projection is a display concern, so it does not
-            # get to cost the tick anything — an unforeseen raise here would reach the
-            # `except` below, roll back, and discard every correct transition this
-            # invocation just made. The pass already contains per-flow handling; this
-            # covers what surrounds it (the flow query, an unforeseen bug) so the
-            # engine's durability never depends on a display feature being correct.
-            try:
-                async with session.begin_nested():
-                    projection_report = await run_tracker_projection_pass(session)
-                    await stage_tracker_publications(session, projection_report)
-                    # A per-flow handler may have caught a SQL error. Detect it
-                    # before RELEASE so only projection work rolls back.
-                    await session.execute(select(1))
-            except Exception:
-                logger.exception("orchestration tracker projection: pass failed; engine state and dispatch are unaffected")
-                projection_report = TrackerProjectionReport()
-                projection_report.errors += 1
         except Exception:
             await session.rollback()
             raise
@@ -641,6 +616,25 @@ async def _run_locked(factory) -> TickReport:
         # Mutates the report in place and never raises: a failed consume or ack is
         # counted, which forces a non-success report.
         await flush_engine_commands(engine_command_report)
+
+        # Render only after engine state is durable and dispatches are queued.
+        # An invocation timeout cannot be caught by the projection's exception
+        # handler; rendering before the engine commit used to discard valid
+        # recovery/dispatch work whenever this display pass ran out of time.
+        # Its outbox has a separate commit so a failed projection never reaches
+        # the provider, while a committed publication remains retryable.
+        try:
+            projection_report = await run_tracker_projection_pass(session)
+            await stage_tracker_publications(session, projection_report)
+            # A per-flow handler may have caught a SQL error. Detect it before
+            # commit so an aborted transaction cannot publish an unstaged region.
+            await session.execute(select(1))
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            logger.exception("orchestration tracker projection: pass failed; engine state and dispatch are unaffected")
+            projection_report = TrackerProjectionReport()
+            projection_report.errors += 1
 
         # Last of the post-commit steps, and deliberately after the durable work and
         # every other flush: projecting progress onto a GitHub issue is a display
