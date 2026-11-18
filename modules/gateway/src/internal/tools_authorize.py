@@ -607,6 +607,7 @@ async def tools_authorize(
     current_connection_scopes = {}
     jira_connection = None
     atlassian_connection = None
+    atlassian_connections = {}
     github_connection = None
     slack_connection = None
     slack_post_ready = False
@@ -722,6 +723,7 @@ async def tools_authorize(
                     **({"arguments": body.arguments} if operation == "get_project_context" and body.action == "call" else {}),
                 )
                 current_connection_scopes["atlassian___" + operation] = scopes
+                atlassian_connections["atlassian___" + operation] = selected
                 atlassian_connection = selected
             except HTTPException as exc:
                 if exc.status_code != 403:
@@ -894,6 +896,20 @@ async def tools_authorize(
             )
             and await permitted(tool.name)
         ]
+        # Personalize only the serialized listing, never the pinned provider catalogue.
+        # The adapter requires the selected UUID even when upstream accepts site URLs.
+        for entry in listing:
+            selected = atlassian_connections.get(entry["name"], {})
+            site_id = selected.get("site_id")
+            if not isinstance(site_id, str) or not site_id:
+                continue
+            cloud_id = entry["inputSchema"].get("properties", {}).get("cloudId")
+            if isinstance(cloud_id, dict):
+                cloud_id.update(
+                    enum=[site_id],
+                    default=site_id,
+                    description=f"Use the selected ADP Atlassian site ID: {site_id}. Pass this exact ID, not the site URL or 'auto'.",
+                )
     else:
         table_name = os.environ.get("WEBHOOK_EVENTS_TABLE")
         if not table_name:
