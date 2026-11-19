@@ -100,8 +100,9 @@ CONTINUATION = {
 
 
 @pytest.mark.parametrize("verb", ["wait", "resume"])
-def test_server_continuation_observation_never_drives_scan_or_merge(clock, verb):
-    pending = {**VALIDATED, "delivery_mode": "auto_merge", "continuation": CONTINUATION}
+@pytest.mark.parametrize("stage", ["waiting_scan", "waiting_publication", "waiting_ci"])
+def test_server_continuation_observation_never_drives_scan_or_merge(clock, verb, stage):
+    pending = {**VALIDATED, "delivery_mode": "auto_merge", "continuation": {**CONTINUATION, "stage": stage}}
     done = {
         **VERIFIED,
         "delivery_mode": "auto_merge",
@@ -111,6 +112,22 @@ def test_server_continuation_observation_never_drives_scan_or_merge(clock, verb)
     client = Client([pending, done])
     assert run(client, verb, "--wait-seconds", "20")["status"] == "ok"
     assert client.calls and all(method == "GET" for method, _, _, _ in client.calls)
+
+
+@pytest.mark.parametrize("stage", ["waiting_publication", "waiting_ci"])
+def test_status_preserves_known_server_phase_without_any_mutation(stage):
+    receipt = {**VALIDATED, "delivery_mode": "auto_merge", "continuation": {**CONTINUATION, "stage": stage}}
+    client = Client([receipt])
+    result = run(client, "status")
+    assert result["detail"]["continuation"]["stage"] == stage
+    assert len(client.calls) == 1 and client.calls[0][0] == "GET"
+
+
+def test_unrecognized_server_phase_remains_unconfirmed():
+    client = Client([{**VALIDATED, "continuation": {**CONTINUATION, "stage": "unexpected"}}])
+    with pytest.raises(service.common.CliError, match="workflow status"):
+        run(client, "status")
+    assert len(client.calls) == 1 and client.calls[0][0] == "GET"
 
 
 @pytest.mark.parametrize("changed", [None, {"schema": "unrecognized"}])

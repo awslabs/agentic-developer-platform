@@ -409,7 +409,7 @@ def remediation_continuation(receipt):
         if (not isinstance(value, dict) or value.get("schema") != "continuum-continuation/v1" or value.get("mode") != "server"
                 or not isinstance(value.get("operation_id"), str) or not value["operation_id"]
                 or value.get("state") not in {"queued", "running", "waiting", "unknown", "blocked", "complete"}
-                or value.get("stage") not in {"waiting_task", "waiting_validation", "waiting_scan", "waiting_merge", "complete"}
+                or value.get("stage") not in {"waiting_task", "waiting_validation", "waiting_publication", "waiting_scan", "waiting_ci", "waiting_merge", "complete"}
                 or "reason_code" not in value or value["reason_code"] is not None and not isinstance(value["reason_code"], str)):
             raise ValueError()
         for field in ("updated_at", "expires_at", "retry_at"):

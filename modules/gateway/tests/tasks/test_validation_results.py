@@ -37,7 +37,7 @@ class Fixture:
         self.read_artifact = Mock(side_effect=lambda *, record: self.bytes[record.artifact_id])
         self.projection = validation_results.ValidationResults(self.repository, self)
 
-    def add(self, status="failed", *, index=0):
+    def add(self, status="failed", *, index=0, **outcome):
         artifact_id = ARTIFACT[:-12] + f"{index:012d}"
         result = {
             "check": "protocol",
@@ -50,6 +50,7 @@ class Fixture:
             "environmentDigest": "d" * 64,
             "archiveSha256": "e" * 64,
             "output": "40 passed, 4 errors",
+            **outcome,
         }
         content = rfc8785.dumps(result)
         digest = hashlib.sha256(content).hexdigest()
@@ -107,6 +108,42 @@ def test_failed_and_passed_checks_are_not_transport_status_or_stdout_counts(cont
     fixture.snapshot()
     assert fixture.read_artifact.call_count == 2, "Verified immutable bytes are reused, not re-fetched on every poll"
     assert fixture.load_artifact.call_count == 4, "Artifact binding remains a live metadata check"
+
+
+@pytest.mark.parametrize("reason", ["timeout", "cancelled", "output_limit"])
+def test_confirmed_stop_without_exit_preserves_failure_and_later_success(reason, contract):
+    fixture = Fixture()
+    fixture.add(reason=reason, exitCode=None, output="")
+    fixture.add(index=1)
+    fixture.add("passed", index=2)
+    result = fixture.snapshot()
+    assert result["status"] == "available"
+    assert [item["status"] for item in result["items"]] == ["failed", "failed", "passed"]
+    assert [item["exit_code"] for item in result["items"]] == [None, 1, 0]
+    assert result["items"][0]["reason"] == reason
+    assert contract(result, "validation-results.schema.json#/$defs/snapshot") == []
+
+
+@pytest.mark.parametrize(
+    "status,reason,code",
+    [
+        ("passed", "completed", None),
+        ("failed", "process_failed", None),
+        ("failed", "completed", None),
+        ("failed", "unknown", None),
+        ("failed", "timeout", False),
+        ("failed", "timeout", "0"),
+    ],
+)
+def test_missing_exit_does_not_establish_arbitrary_failure_or_success(status, reason, code, contract):
+    fixture = Fixture()
+    fixture.add(status, reason=reason, exitCode=code)
+    assert fixture.snapshot()["status"] == "unavailable"
+    valid = Fixture()
+    valid.add()
+    result = valid.snapshot()
+    result["items"][0].update(status=status, reason=reason, exit_code=code)
+    assert contract(result, "validation-results.schema.json#/$defs/snapshot")
 
 
 @pytest.mark.parametrize("fault", ["scope", "task", "digest", "artifact_owner", "artifact_bytes", "arguments", "fake_success", "arbitrary_error"])

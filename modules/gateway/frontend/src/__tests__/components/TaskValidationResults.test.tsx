@@ -6,6 +6,17 @@ import { validation } from '../fixtures/taskValidation';
 vi.mock('@/services/taskBoard', () => ({ readTaskBoardEvidence: vi.fn() }));
 afterEach(() => vi.restoreAllMocks());
 
+it('shows a timeout without fabricating an exit code or hiding a later pass', () => {
+  const snapshot = structuredClone(validation);
+  snapshot.items[0] = { ...snapshot.items[0], reason: 'timeout', exit_code: null };
+  snapshot.items.push({ ...validation.items[0], call_id: 'later-pass', status: 'passed', reason: 'completed', exit_code: 0 });
+  render(<TaskValidationResults taskId={validation.task_id} snapshot={snapshot} stale={false} />);
+  expect(screen.getByText('Reason: timeout · Exit code: Not reported')).toBeVisible();
+  expect(screen.getByText('Reason: completed · Exit code: 0')).toBeVisible();
+  expect(screen.getByRole('article', { name: 'protocol: failed' })).toBeVisible();
+  expect(screen.getByRole('article', { name: 'protocol: passed' })).toBeVisible();
+});
+
 it('downloads the exact owner-scoped immutable evidence without rendering artifact content', async () => {
   vi.mocked(readTaskBoardEvidence).mockResolvedValue(new Blob(['<script>bad</script>']));
   const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:verified');

@@ -4,7 +4,7 @@ import type { TaskBoardReference } from './taskBoard';
 
 export interface TaskValidationResult {
   call_id: string; check: string; commit: string; status: 'passed' | 'failed';
-  reason: string; exit_code: number; completed_at: string; evidence: TaskBoardReference;
+  reason: string; exit_code: number | null; completed_at: string; evidence: TaskBoardReference;
 }
 export interface TaskValidationSnapshot {
   task_id: string; invocation_id: string; generation: number; runtime_attempt_id: string | null;
@@ -31,7 +31,8 @@ export function parseTaskValidation(value: unknown, taskId: string): TaskValidat
       || typeof item.check !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(item.check)
       || typeof item.commit !== 'string' || !/^[a-f0-9]{40}([a-f0-9]{24})?$/.test(item.commit)
       || (item.status !== 'passed' && item.status !== 'failed') || typeof item.reason !== 'string' || !item.reason || item.reason.length > 128
-      || !Number.isSafeInteger(item.exit_code) || Number(item.exit_code) < -2147483648 || Number(item.exit_code) > 2147483647
+      || !(Number.isSafeInteger(item.exit_code) && Number(item.exit_code) >= -2147483648 && Number(item.exit_code) <= 2147483647
+        || item.exit_code === null && item.status === 'failed' && ['timeout', 'cancelled', 'output_limit'].includes(item.reason))
       || (item.status === 'passed' && (item.exit_code !== 0 || item.reason !== 'completed'))
       || typeof item.completed_at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(item.completed_at)
       || !object(item.evidence) || !keys(item.evidence, ['artifact_id', 'content_sha256'])

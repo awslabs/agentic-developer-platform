@@ -18,6 +18,20 @@ it('keeps older servers compatible without inventing a validation success', asyn
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(native))));
   expect(await readTaskValidation(task, new AbortController().signal)).toBeNull();
 });
+it.each(['timeout', 'cancelled', 'output_limit'])('preserves a confirmed %s without a reported exit', reason => {
+  const copy = structuredClone(validation);
+  copy.items[0] = { ...copy.items[0], reason, exit_code: null };
+  copy.items.push({ ...validation.items[0], call_id: 'later-pass', status: 'passed', reason: 'completed', exit_code: 0 });
+  expect(parseTaskValidation(copy, task).items.map(item => item.exit_code)).toEqual([null, 0]);
+});
+it.each([
+  ['passed', 'completed', null], ['failed', 'process_failed', null], ['failed', 'unknown', null],
+  ['failed', 'timeout', false], ['failed', 'timeout', '0'],
+])('refuses an invalid %s/%s exit receipt', (status, reason, exit_code) => {
+  const copy = structuredClone(validation);
+  Object.assign(copy.items[0], { status, reason, exit_code });
+  expect(() => parseTaskValidation(copy, task)).toThrow();
+});
 it.each(['foreign_task', 'stale_attempt', 'unknown', 'bad_digest', 'fake_success', 'extra_fields', 'counts', 'too_many', 'duplicate', 'coerced_status'])('refuses %s evidence', fault => {
   const copy = structuredClone(validation);
   const item = copy.items[0] as unknown as Record<string, unknown>;

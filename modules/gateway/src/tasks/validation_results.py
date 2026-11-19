@@ -110,8 +110,14 @@ class ValidationResults:
                 or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", result["commit"])
                 or not isinstance(result.get("reason"), str)
                 or not 1 <= len(result["reason"]) <= 128
-                or type(result.get("exitCode")) is not int
-                or not -2147483648 <= result["exitCode"] <= 2147483647
+                or not (
+                    type(result.get("exitCode")) is int
+                    and -2147483648 <= result["exitCode"] <= 2147483647
+                    or "exitCode" in result
+                    and result["exitCode"] is None
+                    and result["status"] == "failed"
+                    and result["reason"] in {"timeout", "cancelled", "output_limit"}
+                )
                 or not isinstance(row.get("completed_at"), str)
                 or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", row["completed_at"])
                 or not re.fullmatch(r"art_[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", artifact["artifact_id"])

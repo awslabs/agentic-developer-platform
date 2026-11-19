@@ -39,7 +39,7 @@ export function TaskValidationResults({ taskId, snapshot, stale }: {
     {[...snapshot.items].reverse().map(item => <article key={item.call_id} aria-label={`${item.check}: ${item.status}`} className="space-y-1 border-t py-2 text-sm">
       <p className="font-semibold">{item.check}: {item.status === 'passed' ? 'Passed' : 'Failed'}</p>
       <p className="break-all">Commit: <code>{item.commit}</code></p>
-      <p>Reason: {item.reason.replace(/_/g, ' ')} · Exit code: {item.exit_code}</p>
+      <p>Reason: {item.reason.replace(/_/g, ' ')} · Exit code: {item.exit_code ?? 'Not reported'}</p>
       <p>{item.completed_at}</p>
       <button type="button" className="text-blue-600 underline dark:text-blue-400" disabled={Boolean(downloading)} onClick={() => void evidence(item)}>
         {downloading === item.call_id ? 'Downloading validation evidence…' : 'Download validation evidence'}
