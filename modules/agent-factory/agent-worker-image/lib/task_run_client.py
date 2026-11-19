@@ -518,6 +518,9 @@ class TaskRunClient:
             if name == "task_board.update":
                 payload["report_id"] = body["operation_id"]
             result = self.artifact(payload)
+            if name == "task_artifacts.read":
+                from lib.task_board_rejection import artifact_read_rejected
+                artifact_read_rejected(result, attempt=body["attempt"], payload=body["payload"])
             if name == "task_board.update":
                 from lib.task_board_rejection import board_update_rejected
                 board_update_rejected(result, attempt=body["attempt"], operation_id=body["operation_id"], payload=body["payload"])

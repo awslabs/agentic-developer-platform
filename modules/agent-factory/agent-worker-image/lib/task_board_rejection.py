@@ -8,6 +8,25 @@ import rfc8785
 from lib.task_errors import TaskRunClientError
 
 
+def artifact_read_rejected(result, *, attempt, payload):
+    """Only accept a refusal bound to this exact authenticated read request."""
+    if not isinstance(result, dict):
+        raise TaskRunClientError("Task artifact result unavailable")
+    if not any(key in result for key in ("status", "code", "operation_started", "request_digest")):
+        return False
+    body = {"schema_version": "1.0", "operation": "read_range", "run": attempt["run"], **payload}
+    expected = {"schema_version": "1.0", "operation": "read_range", "run": attempt["run"],
+                "status": "rejected", "code": "task_artifact_read_rejected", "operation_started": False,
+                "artifact_id": payload["artifact_id"], "request_digest": hashlib.sha256(rfc8785.dumps(body)).hexdigest()}
+    if (set(result) != set(expected) | {"message"}
+            or any(result.get(key) != value for key, value in expected.items())
+            or result["operation_started"] is not False
+            or type(result["run"].get("generation")) is not int
+            or not isinstance(result["message"], str) or not 1 <= len(result["message"]) <= 1000):
+        raise TaskRunClientError("Task artifact rejection binding differs")
+    return True
+
+
 def board_update_rejected(result, *, attempt, operation_id, payload):
     """Return true only for an exact, request-bound no-effect receipt.
 

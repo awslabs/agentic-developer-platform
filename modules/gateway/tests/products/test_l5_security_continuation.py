@@ -4,7 +4,7 @@ import asyncio
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -529,3 +529,15 @@ async def test_capture_child_requires_own_lease_and_exact_parent_selection(conti
         with capture_context(reference, child_identity), pytest.raises(HTTPException) as failure:
             await fence(db)
         assert failure.value.detail["code"] == "source_capture_lease_changed"
+
+
+async def test_unconfigured_gateway_does_not_claim_or_stop_shared_work(monkeypatch):
+    from src.l5_queue_registry import publisher
+
+    monkeypatch.delenv("L5_WORK_QUEUE_URL", raising=False)
+    monkeypatch.delenv("L5_DEPLOYMENT_ENV", raising=False)
+    assert publisher("security") is None
+    sessions = Mock(side_effect=AssertionError("Unconfigured gateway must not access continuation state"))
+    assert await flow.claim(sessions) is None
+    await flow.run(sessions, ("tenant", "job", "lease"))
+    sessions.assert_not_called()

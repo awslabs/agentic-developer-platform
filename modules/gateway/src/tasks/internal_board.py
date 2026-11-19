@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 
 from pydantic import ValidationError
 
@@ -59,6 +60,21 @@ def content_bytes(store, record):
     if len(content) != record.content_length or hashlib.sha256(content).hexdigest() != record.content_sha256:
         raise TaskStoreError("Stored artifact differs from its immutable binding")
     return content
+
+
+def rejected_read(base, body):
+    """An authorized read with invalid selectors has no mutable tool effect."""
+    return {
+        **base,
+        "status": "rejected",
+        "code": "task_artifact_read_rejected",
+        "operation_started": False,
+        "artifact_id": body["artifact_id"],
+        "request_digest": payload_digest(body),
+        "message": "No artifact content was returned. Copy the exact artifact ID and SHA-256 from task_artifacts.list; "
+        "do not reconstruct or edit the hash. Use an existing JSON pointer and the returned next_offset, "
+        "then submit a corrected read in a new tool call.",
+    }
 
 
 def reject_preflight(store, attempt, body):
@@ -134,10 +150,18 @@ def execute(store, attempt, body):
         if operation == "read_range":
             record = attached_record(store, attempt, task, body["artifact_id"])
             if body["content_sha256"] != record.content_sha256:
-                raise ValueError("artifact digest mismatch")
-            window = artifact_window(
-                content_bytes(store, record), content_type=record.content_type, pointer=body["pointer"], offset=body["offset"], limit=body["limit"]
-            )
+                return rejected_read(base, body)
+            # Ownership and storage integrity errors remain failures. Only
+            # selectors applied to verified immutable bytes are correctable.
+            content = content_bytes(store, record)
+            try:
+                window = artifact_window(
+                    content, content_type=record.content_type, pointer=body["pointer"], offset=body["offset"], limit=body["limit"]
+                )
+            except json.JSONDecodeError:
+                raise TaskStoreError("Stored JSON artifact is invalid") from None
+            except (ValueError, TypeError, KeyError, IndexError):
+                return rejected_read(base, body)
             return {**base, **metadata(record), **window}
         if not task.get("task_board"):
             raise ValueError("Task has no admitted board")

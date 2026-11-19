@@ -100,6 +100,9 @@ def execute_codex_tool(client, *, task_id, attempt, frame, invoke):
             raise TaskRunClientError("Codex tool execution receipt invalid")
         status = produced["operation_status"]
         status = "unknown" if status == "pending" else status
+        if status == "confirmed" and frame["tool"] == "task_artifacts.read":
+            from lib.task_board_rejection import artifact_read_rejected
+            is_error = artifact_read_rejected(produced["result"], attempt=attempt, payload=frame["payload"])
         if status == "confirmed" and frame["tool"] == "task_board.update":
             from lib.task_board_rejection import board_update_rejected
             is_error = board_update_rejected(produced.get("result"), attempt=attempt,

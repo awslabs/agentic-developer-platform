@@ -223,6 +223,12 @@ def available(now):
 
 
 async def claim(sessions, *, now=None):
+    from src.l5_queue_registry import publisher
+
+    # Probe/chat deployments share the application and database, but do not
+    # install L5 transports. They must never take a lease they cannot execute.
+    if publisher("security") is None:
+        return None
     now = now or datetime.now(UTC)
     async with sessions() as db:
         candidate = await db.scalar(select(ProductOperation).where(available(now)).order_by(ProductOperation.updated_at).limit(1))
@@ -449,6 +455,11 @@ async def run(sessions, identity, *, driver=advance, backend_factory=None):
     from src.l5_integration import GatewayConfigurationBackend
     from src.l5_queue_registry import publisher
 
+    publish = publisher("security")
+    if publish is None:
+        # Configuration may disappear after claim. Preserve the current lease
+        # for a qualified replica to recover; do not turn it into an owner stop.
+        return
     stage = "waiting_task"
     try:
         async with sessions() as peek:
@@ -464,7 +475,7 @@ async def run(sessions, identity, *, driver=advance, backend_factory=None):
                     raise refused()
                 scope = ContinuationScope(job.tenant_id, job.id, job.request_hash, aware(job.expires_at), lease_owner=identity[2])
                 stage = (job.receipt or {}).get("stage", stage)
-                backend = (backend_factory or GatewayConfigurationBackend)(db, subject, publish=publisher("security"))
+                backend = (backend_factory or GatewayConfigurationBackend)(db, subject, publish=publish)
                 with context(scope):
                     await fence(db, read_only=True)
                     state, stage, reason = await driver(backend, job)

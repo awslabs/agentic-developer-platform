@@ -154,3 +154,60 @@ def test_lost_journal_ack_keeps_original_confirmed_error_without_replaying(monke
     _, replay = client.call(frame)
     assert replay["operation_status"] == "confirmed" and replay["is_error"] is True
     assert len(client.requests) == before
+
+
+class ReadClient(BoardClient):
+    def artifact(self, body):
+        if body.get('operation') == 'read_range':
+            self.requests.append(copy.deepcopy(body))
+            if self.fail_board:
+                raise self.fail_board
+            return self.mutate({
+                'schema_version': '1.0', 'operation': 'read_range', 'run': body['run'],
+                'status': 'rejected', 'code': 'task_artifact_read_rejected', 'operation_started': False,
+                'artifact_id': body['artifact_id'], 'request_digest': hashlib.sha256(rfc8785.dumps(body)).hexdigest(),
+                'message': 'Copy the exact immutable artifact digest from the inventory.',
+            })
+        return super().artifact(body)
+
+    def call(self, frame=None):
+        frame = frame or {
+            'protocol_version': 1, 'type': 'tool.request', 'request_id': str(uuid.uuid4()), 'tool': 'task_artifacts.read',
+            'payload': {'artifact_id': 'art_' + str(uuid.uuid4()), 'content_sha256': 'a' * 80,
+                        'pointer': '', 'offset': 12288, 'limit': 12288},
+            'model_call': {'turn_id': str(uuid.uuid4()), 'call_id': str(uuid.uuid4())},
+        }
+        return super().call(frame)
+
+
+def test_invalid_read_is_confirmed_error_with_no_duplicate_execution(monkeypatch):
+    client = ReadClient(monkeypatch)
+    frame, result = client.call()
+    assert result['operation_status'] == 'confirmed' and result['is_error'] is True
+    assert result['result']['operation_started'] is False
+    assert client.artifacts[result['artifact']['artifact_id']] == result['result']
+    count = len(client.requests)
+    assert client.call(frame)[1] == result and len(client.requests) == count
+
+
+@pytest.mark.parametrize('fault', ['digest', 'run', 'started', 'extra', 'http', 'upload', 'unknown', 'missing_status'])
+def test_read_refusal_cannot_hide_unknown_or_cross_request_results(monkeypatch, fault):
+    client = ReadClient(monkeypatch)
+    if fault == 'digest':
+        client.mutate = lambda r: {**r, 'request_digest': 'f' * 64}
+    elif fault == 'run':
+        client.mutate = lambda r: {**r, 'run': {**r['run'], 'task_id': 'other'}}
+    elif fault == 'started':
+        client.mutate = lambda r: {**r, 'operation_started': True}
+    elif fault == 'extra':
+        client.mutate = lambda r: {**r, 'content': 'unverified'}
+    elif fault == 'http':
+        client.fail_board = TaskRunClientError('access denied')
+    elif fault == 'unknown':
+        client.mutate = lambda r: {**r, 'status': 'unknown'}
+    elif fault == 'missing_status':
+        client.mutate = lambda r: {key: value for key, value in r.items() if key != 'status'}
+    else:
+        client.fail_upload = True
+    _, result = client.call()
+    assert result['operation_status'] == 'unknown'

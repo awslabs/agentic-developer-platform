@@ -114,7 +114,7 @@ def test_large_artifact_is_read_incrementally_without_inlining_other_findings(co
     assert "".join(chunks) == "x" * 100000
 
 
-@pytest.mark.parametrize("fault", ["unattached", "foreign_owner", "foreign_task", "wrong_digest", "corrupt_bytes", "missing_pointer"])
+@pytest.mark.parametrize("fault", ["unattached", "foreign_owner", "foreign_task", "corrupt_bytes", "malformed_json"])
 def test_artifact_read_has_no_cross_scope_or_digest_fallback(fault):
     store, identity, body = fixture()
     if fault == "unattached":
@@ -123,14 +123,42 @@ def test_artifact_read_has_no_cross_scope_or_digest_fallback(fault):
         store.load_artifact.return_value = replace(store.load_artifact.return_value, owner_principal_id="other")
     elif fault == "foreign_task":
         store.load_artifact.return_value = replace(store.load_artifact.return_value, task_id="other")
-    elif fault == "wrong_digest":
-        body["content_sha256"] = "b" * 64
     elif fault == "corrupt_bytes":
         store.read_artifact.return_value = b"corrupt"
-    else:
-        body["pointer"] = "/missing"
+    elif fault == "malformed_json":
+        content = b"{"
+        digest = hashlib.sha256(content).hexdigest()
+        store.read_artifact.return_value = content
+        store.load_artifact.return_value = replace(store.load_artifact.return_value, content_sha256=digest, content_length=len(content))
+        body["content_sha256"] = digest
     with pytest.raises((TaskApiError, TaskStoreError)):
         execute(store, identity, body)
+
+
+@pytest.mark.parametrize("fault", ["wrong_digest", "malformed_digest", "missing_pointer", "out_of_range"])
+def test_read_input_refusal_can_be_corrected_without_weakening_integrity(contract, fault):
+    from src.tasks.records import payload_digest
+
+    store, identity, original = fixture()
+    body = deepcopy(original)
+    if fault == "wrong_digest":
+        body["content_sha256"] = "b" * 64
+    elif fault == "malformed_digest":
+        body["content_sha256"] += body["content_sha256"][16:32]
+    elif fault == "missing_pointer":
+        body["pointer"] = "/missing"
+    else:
+        body["offset"] = 100001
+    before = deepcopy(store.repository.read_task.return_value)
+    result = execute(store, identity, body)
+    assert result["status"] == "rejected" and result["code"] == "task_artifact_read_rejected"
+    assert result["operation_started"] is False and result["request_digest"] == payload_digest(body)
+    assert "content" not in result and "content_sha256" not in result
+    assert contract(result, "internal-adapters.schema.json#/$defs/artifact_response") == []
+    assert store.repository.read_task.return_value == before
+    if "digest" in fault:
+        store.read_artifact.assert_not_called()
+    assert execute(store, identity, original)["content"] == "x" * 12288
 
 
 def test_board_page_uses_snapshot_not_user_overwrite():

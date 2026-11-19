@@ -111,6 +111,17 @@ async def test_board_tools_read_publish_and_update_through_real_worker_http(stor
         assert len(board["task_board"]["items"]) == 2
         inventory = await tool("task_artifacts.list", {"offset": 0, "limit": 32})
         assert ARTIFACT in {item["artifact_id"] for item in inventory["artifacts"]}
+        refused = await tool(
+            "task_artifacts.read",
+            {
+                "artifact_id": ARTIFACT,
+                "content_sha256": "a" * 80,
+                "pointer": "",
+                "offset": 0,
+                "limit": 12288,
+            },
+        )
+        assert refused["status"] == "rejected" and "content" not in refused
         window = await tool(
             "task_artifacts.read",
             {
@@ -182,6 +193,8 @@ async def test_board_tools_read_publish_and_update_through_real_worker_http(stor
         ("board_read", 200),
         (None, 201),
         ("list", 200),
+        (None, 201),
+        ("read_range", 200),
         (None, 201),
         ("read_range", 200),
         (None, 201),

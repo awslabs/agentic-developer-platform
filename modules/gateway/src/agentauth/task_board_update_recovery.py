@@ -65,7 +65,27 @@ SCHEMA_SOURCE_HASHES = {
 }
 
 
+ARTIFACT_CONTRACT = "task-artifact-read-malformed-digest-v1"
+ARTIFACT_SOURCE_HASHES = {
+    "worker": {
+        "app/lib/task_run_client.py": "537c2a52f1209a3239fceeea316db63ce6f1ced290bf5e37ec4c7aa375153c1d",
+        "app/lib/task_codex_tools.py": "9026e545f7a1deef2441fbaaae137d95a4239a869abcf86ad21f8be046235c70",
+    },
+    "gateway": {
+        "app/src/tasks/internal_artifacts.py": "bc8888967ebb35cfa406690acfef7229fa3606c13e0b8098e18b0adb7cfa1998",
+        "app/src/tasks/internal_board.py": "749294b3af3a5a60d4a3517dddfe510fc1a5419204d26e0cb23c40912c180bf8",
+        "app/src/tasks/board.py": "03df7e563e590b275f48f00c5c3c207a2c95f324d119224671f27aae6f8699c8",
+        "app/src/tasks/records.py": "ac7e689b77d80ca19eadb4d023ef511d88ffa8ccdcf7a6fc2619d0a8bf25317e",
+        "app/src/tasks/store.py": "d5c6288ae1a3f9ccb8f970dbdc2477669eaf9e79299f59dfb58a4de8ce8bd48d",
+        "app/src/agentauth/task_tool_receipts.py": "53fa4480b3e6eb7e87490c20f1e062461e8817c81f1b422a9ce027a91e4663c0",
+        "app/src/agentauth/task_model.py": "532376bbfc61c0a023ab0bd80f3dff59837828c06b6d778db8ffa04d49a37f44",
+    },
+}
+
+
 def contract_sources(contract):
+    if contract == ARTIFACT_CONTRACT:
+        return ARTIFACT_SOURCE_HASHES
     if contract == CONTRACT:
         return SOURCE_HASHES
     if contract == SCHEMA_CONTRACT:
@@ -77,8 +97,9 @@ _IDENTITY = ("task_id", "invocation_id", "generation", "runtime_attempt_id", "sc
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
-def audit_key(call_id):
-    return "BOARD_UPDATE_RECOVERY#" + hashlib.sha256(call_id.encode()).hexdigest()
+def audit_key(call_id, tool="task_board.update"):
+    prefix = "ARTIFACT_READ_RECOVERY#" if tool == "task_artifacts.read" else "BOARD_UPDATE_RECOVERY#"
+    return prefix + hashlib.sha256(call_id.encode()).hexdigest()
 
 
 def _time(value):
@@ -204,7 +225,7 @@ def _basis(task, grant, operations, validation, events, reports):
     preparations = stopped_source_preparations(task, grant, operations)
     if any(row["operation_status"] != "confirmed" for row in preparations):
         raise ValueError("Repository source preparation must already be confirmed")
-    original = [row for row in operations if not row["arrived_at"].startswith("BOARD_UPDATE_RECOVERY#")]
+    original = [row for row in operations if not row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#"))]
     if any(row not in preparations and not row["arrived_at"].startswith(("MODEL#", "TOOL#", "SOURCE#")) for row in original):
         raise ValueError("Unsupported or published Task operation inventory")
     models = [row for row in original if row["arrived_at"].startswith("MODEL#")]
@@ -213,8 +234,10 @@ def _basis(task, grant, operations, validation, events, reports):
     if len(unresolved) != 1:
         raise ValueError("Exactly one unconfirmed serial board update is required")
     tool = unresolved[0]
+    artifact_read = tool.get("tool") == "task_artifacts.read"
+    tool_name = "task_artifacts.read" if artifact_read else "task_board.update"
     if (
-        tool.get("tool") != "task_board.update"
+        tool.get("tool") != tool_name
         or tool.get("operation_status") != "unknown"
         or tool.get("content") is not None
         or tool.get("is_error") is not False
@@ -247,43 +270,64 @@ def _basis(task, grant, operations, validation, events, reports):
         raise ValueError("Original model row key differs")
     calls = [call for call in model.get("responses_response", {}).get("output", []) if call.get("type") == "function_call"]
     if len(calls) != 1 or any(
-        calls[0].get(key) != value
-        for key, value in {"call_id": tool["call_id"], "namespace": "mcp__adp", "name": codex_tool_name("task_board.update")}.items()
+        calls[0].get(key) != value for key, value in {"call_id": tool["call_id"], "namespace": "mcp__adp", "name": codex_tool_name(tool_name)}.items()
     ):
         raise ValueError("Unknown update does not match one serial confirmed model call")
     arguments = json.loads(tool["arguments_json"])
-    if not isinstance(arguments, dict) or set(arguments) != {"expected_revision", "updates"}:
-        raise ValueError("Historical board request envelope differs")
     schema_errors = []
-    try:
-        command = BoardUpdate.model_validate(arguments).model_dump()
-    except ValidationError as exc:
-        # This exact historical implementation validates this model before any
-        # evidence reads or append_report. Only its known SHA-256 pattern is
-        # recognized here; future schema changes cannot retroactively establish
-        # a no-effect proof for a formerly valid request.
-        command = report_data(arguments)
-        schema_errors = [{"loc": list(error["loc"]), "type": error["type"]} for error in exc.errors()]
-        corrected_shape = deepcopy(arguments)
-        for error in schema_errors:
-            loc = error["loc"]
-            if (
-                error["type"] != "string_pattern_mismatch"
-                or len(loc) != 5
-                or loc[0] != "updates"
-                or type(loc[1]) is not int
-                or loc[2] != "evidence_refs"
-                or type(loc[3]) is not int
-                or loc[4] != "content_sha256"
-            ):
-                raise ValueError("Unsupported historical schema rejection") from None
-            ref = corrected_shape["updates"][loc[1]]["evidence_refs"][loc[3]]
-            if not isinstance(ref["content_sha256"], str) or _DIGEST.fullmatch(ref["content_sha256"]):
-                raise ValueError("Historical evidence digest is not malformed") from None
-            ref["content_sha256"] = "0" * 64
-        # Prove that the rest of the request conforms. These placeholder values
-        # never enter the bound command, artifact store, audit tool or Task.
-        BoardUpdate.model_validate(corrected_shape)
+    if artifact_read:
+        command = arguments
+        if (
+            not isinstance(arguments, dict)
+            or set(arguments) != {"artifact_id", "content_sha256", "pointer", "offset", "limit"}
+            or not isinstance(arguments["content_sha256"], str)
+            or not 1 <= len(arguments["content_sha256"]) <= 200
+            or _DIGEST.fullmatch(arguments["content_sha256"])
+            or arguments["artifact_id"] not in task.get("artifact_ids", [])
+            or arguments["pointer"] != ""
+            or type(arguments["offset"]) is not int
+            or not 0 <= arguments["offset"] <= 1048576
+            or type(arguments["limit"]) is not int
+            or not 1 <= arguments["limit"] <= 12288
+        ):
+            raise ValueError("Only an attached artifact read with a malformed digest can be reconciled")
+        refs = [ref for item in task.get("task_board", {}).get("items", []) for ref in item.get("input_refs", [])]
+        matches = {ref.get("content_sha256", "") for ref in refs if ref.get("artifact_id") == arguments["artifact_id"]}
+        if len(matches) != 1 or not _DIGEST.fullmatch(next(iter(matches))):
+            raise ValueError("Original immutable input artifact digest is unavailable")
+    else:
+        if not isinstance(arguments, dict) or set(arguments) != {"expected_revision", "updates"}:
+            raise ValueError("Historical board request envelope differs")
+        schema_errors = []
+        try:
+            command = BoardUpdate.model_validate(arguments).model_dump()
+        except ValidationError as exc:
+            # This exact historical implementation validates this model before any
+            # evidence reads or append_report. Only its known SHA-256 pattern is
+            # recognized here; future schema changes cannot retroactively establish
+            # a no-effect proof for a formerly valid request.
+            command = report_data(arguments)
+            schema_errors = [{"loc": list(error["loc"]), "type": error["type"]} for error in exc.errors()]
+            corrected_shape = deepcopy(arguments)
+            for error in schema_errors:
+                loc = error["loc"]
+                if (
+                    error["type"] != "string_pattern_mismatch"
+                    or len(loc) != 5
+                    or loc[0] != "updates"
+                    or type(loc[1]) is not int
+                    or loc[2] != "evidence_refs"
+                    or type(loc[3]) is not int
+                    or loc[4] != "content_sha256"
+                ):
+                    raise ValueError("Unsupported historical schema rejection") from None
+                ref = corrected_shape["updates"][loc[1]]["evidence_refs"][loc[3]]
+                if not isinstance(ref["content_sha256"], str) or _DIGEST.fullmatch(ref["content_sha256"]):
+                    raise ValueError("Historical evidence digest is not malformed") from None
+                ref["content_sha256"] = "0" * 64
+            # Prove that the rest of the request conforms. These placeholder values
+            # never enter the bound command, artifact store, audit tool or Task.
+            BoardUpdate.model_validate(corrected_shape)
     if rfc8785.dumps(arguments).decode() != tool["arguments_json"] or rfc8785.dumps(json.loads(calls[0]["arguments"])) != rfc8785.dumps(arguments):
         raise ValueError("Original model and tool arguments differ")
     binding = {key: tool[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
@@ -312,19 +356,19 @@ def _basis(task, grant, operations, validation, events, reports):
             "items": [{key: item[key] for key in BoardItem.model_fields} for item in board["items"]],
         }
     )
-    if type(command["expected_revision"]) is not int or board["revision"] != command["expected_revision"]:
+    if not artifact_read and (type(command["expected_revision"]) is not int or board["revision"] != command["expected_revision"]):
         raise ValueError("Board revision differs from the uncommitted request")
     items = {item["id"]: item for item in board["items"]}
     impossible = (
         []
-        if schema_errors
+        if schema_errors or artifact_read
         else [
             change["item_id"]
             for change in command["updates"]
             if items.get(change["item_id"], {}).get("status") == "blocked" and change["status"] == "validating"
         ]
     )
-    if not schema_errors and (not impossible or any(change["item_id"] not in items for change in command["updates"])):
+    if not artifact_read and not schema_errors and (not impossible or any(change["item_id"] not in items for change in command["updates"])):
         raise ValueError("No historical blocked-to-validating pretransaction rejection is proven")
     if not (
         _time(model["completed_at"])
@@ -358,18 +402,18 @@ def _basis(task, grant, operations, validation, events, reports):
             or job.get("result_digest") != payload_digest(job.get("result"))
         ):
             raise ValueError("Validation job lacks an exact completed native receipt")
-    admitted = [entry for entry in (grant.get("harness") or {}).get("tools", []) if entry.get("permission") == "task_board.update"]
+    admitted = [entry for entry in (grant.get("harness") or {}).get("tools", []) if entry.get("permission") == tool_name]
     if (
-        "task_board.update" not in task.get("tool_grants", [])
-        or "task_board.update" not in grant.get("tool_grants", [])
+        tool_name not in task.get("tool_grants", [])
+        or tool_name not in grant.get("tool_grants", [])
         or len(admitted) != 1
-        or admitted[0].get("definition", {}).get("name") != codex_tool_name("task_board.update")
+        or admitted[0].get("definition", {}).get("name") != codex_tool_name(tool_name)
         or any(not grant.get("workload_" + key) for key in ("uid", "name", "namespace"))
     ):
         raise ValueError("Exact admitted tool and historical workload are required")
     history = _verify_history(task, events, reports, command)
     return {
-        "contract": SCHEMA_CONTRACT if schema_errors else CONTRACT,
+        "contract": ARTIFACT_CONTRACT if artifact_read else SCHEMA_CONTRACT if schema_errors else CONTRACT,
         "task": {key: task[key] for key in (*_IDENTITY, "version", "state", "child_exit", "terminal_event_id", "event_sequence")},
         "task_sha256": payload_digest(task),
         "grant_sha256": payload_digest(grant),
@@ -409,7 +453,7 @@ def validate_proof(proof, basis):
 def has_update_closure(*, repository, task, grant, operations, validation, tool):
     """Read-only successor exception, never a usable runtime tool receipt."""
     try:
-        audits = [row for row in operations if row["arrived_at"].startswith("BOARD_UPDATE_RECOVERY#")]
+        audits = [row for row in operations if row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#"))]
         if len(audits) != 1:
             return False
         audit = audits[0]
@@ -417,7 +461,7 @@ def has_update_closure(*, repository, task, grant, operations, validation, tool)
         plan = audit["plan"]
         if (
             audit.get("event_id") != task_ops_partition(task["task_id"])
-            or audit.get("arrived_at") != audit_key(tool["call_id"])
+            or audit.get("arrived_at") != audit_key(tool["call_id"], tool["tool"])
             or audit.get("record_type") != "TASK_OPS"
             or audit.get("schema_version") != "1.0"
             or audit.get("phase") != "complete"
@@ -440,7 +484,7 @@ async def reconcile_board_update(repository, *, task_id, validation_table, evide
     task, grant, operations, validation, events, reports = context
     basis = _basis(*context)
     tool = basis["tool"]
-    prior = [row for row in operations if row["arrived_at"].startswith("BOARD_UPDATE_RECOVERY#")]
+    prior = [row for row in operations if row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#"))]
     if prior:
         if not has_update_closure(repository=repository, task=task, grant=grant, operations=operations, validation=validation, tool=tool):
             raise ValueError("Stored board-update closure differs from immutable native evidence")
@@ -457,7 +501,9 @@ async def reconcile_board_update(repository, *, task_id, validation_table, evide
         return {"status": "review", "snapshot": snapshot, "plan": plan, "task_resumed": False, "tool_output_available": False}
     if snapshot != expected_snapshot:
         raise ValueError("Recovery snapshot changed; review a fresh preview")
-    audit = base_item(partition=task_ops_partition(task_id), sort_key=audit_key(tool["call_id"]), record_type="TASK_OPS", scope=task["scope"]) | {
+    audit = base_item(
+        partition=task_ops_partition(task_id), sort_key=audit_key(tool["call_id"], tool["tool"]), record_type="TASK_OPS", scope=task["scope"]
+    ) | {
         "phase": "complete",
         "snapshot": snapshot,
         "plan": plan,

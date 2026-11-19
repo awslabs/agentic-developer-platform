@@ -818,6 +818,9 @@
         },
         {
           "$ref": "#/$defs/BoardUpdateRejection"
+        },
+        {
+          "$ref": "#/$defs/ArtifactReadRejection"
         }
       ]
     },
@@ -865,6 +868,53 @@
         "board_revision": {
           "type": "integer",
           "minimum": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      }
+    },
+    "ArtifactReadRejection": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Confirmed invalid selector on an authorized immutable artifact read. No content is returned. Ownership, storage integrity and transport failures never use this response.",
+      "required": [
+        "schema_version",
+        "run",
+        "operation",
+        "status",
+        "code",
+        "operation_started",
+        "artifact_id",
+        "request_digest",
+        "message"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "1.0"
+        },
+        "run": {
+          "$ref": "internal-adapters.schema.json#/$defs/run_binding"
+        },
+        "operation": {
+          "const": "read_range"
+        },
+        "status": {
+          "const": "rejected"
+        },
+        "code": {
+          "const": "task_artifact_read_rejected"
+        },
+        "operation_started": {
+          "const": false
+        },
+        "artifact_id": {
+          "$ref": "common.schema.json#/$defs/artifact_id"
+        },
+        "request_digest": {
+          "$ref": "common.schema.json#/$defs/sha256_digest"
         },
         "message": {
           "type": "string",

@@ -542,3 +542,78 @@ async def test_large_complete_inventory_uses_small_transaction_and_audit(recover
     assert sizes == [7]
     task, grant, operations, validation, _, _ = _read(state.repo, TASK, "validation")
     assert has_update_closure(repository=state.repo, task=task, grant=grant, operations=operations, validation=validation, tool=state.tool)
+
+
+def artifact_read_case(state):
+    from src.agentauth.task_board_update_recovery import ARTIFACT_CONTRACT
+
+    artifact_id = "art_" + uuid(71)
+    state.task["artifact_ids"] = [artifact_id]
+    reference = {"artifact_id": artifact_id, "content_sha256": "e" * 64, "pointer": ""}
+    state.task["task_board"]["items"][0]["input_refs"] = [reference]
+    state.events[1]["data"]["board_items"][0]["input_refs"] = [reference]
+    for row in (state.task, state.grant):
+        row["tool_grants"] = ["task_artifacts.read"]
+    state.grant["harness"]["tools"] = [{"permission": "task_artifacts.read", "definition": {"name": codex_tool_name("task_artifacts.read")}}]
+    arguments = {"artifact_id": artifact_id, "content_sha256": "e" * 80, "pointer": "", "offset": 12288, "limit": 12288}
+    state.tool.update(tool="task_artifacts.read", arguments_json=rfc8785.dumps(arguments).decode())
+    state.tool["request_digest"] = payload_digest(
+        {key: state.tool[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
+    )
+    state.model["responses_response"]["output"][0].update(name=codex_tool_name("task_artifacts.read"), arguments=state.tool["arguments_json"])
+    for row in (state.task, state.tool, state.model, *state.events):
+        state.client.put_item(TableName="requests", Item=_serialize(row))
+    state.client.put_item(TableName="authority", Item=_serialize_authority(state.grant))
+    return ARTIFACT_CONTRACT
+
+
+async def test_malformed_artifact_read_requires_separate_provenance_audit(recovery):
+    state = recovery
+    contract = artifact_read_case(state)
+    before = stored(state)
+    assert (await eligible(state))["allowed"] is False
+    preview = await reconcile_board_update(**state.args)
+    assert preview["plan"]["basis"]["contract"] == contract
+    assert stored(state) == before
+    result = await reconcile_board_update(**state.args, apply=True, expected_snapshot=preview["snapshot"])
+    assert result["status"] == "complete" and result["task_resumed"] is False
+    assert state.repo._get(task_ops_partition(TASK), state.tool["arrived_at"])["operation_status"] == "unknown"
+    assert state.repo._get(task_ops_partition(TASK), audit_key(state.tool["call_id"], "task_artifacts.read"))["phase"] == "complete"
+    assert (await eligible(state))["allowed"] is True
+    assert await reconcile_board_update(**state.args) == result
+
+
+@pytest.mark.parametrize("fault", ["valid_digest", "foreign_artifact", "source_hash", "active_task", "missing_model", "source_provenance", "race"])
+async def test_artifact_recovery_preserves_native_gates(recovery, fault):
+    state = recovery
+    artifact_read_case(state)
+    if fault in {"valid_digest", "foreign_artifact"}:
+        arguments = json.loads(state.tool["arguments_json"])
+        arguments["content_sha256" if fault == "valid_digest" else "artifact_id"] = "e" * 64 if fault == "valid_digest" else "art_" + uuid(99)
+        state.tool["arguments_json"] = rfc8785.dumps(arguments).decode()
+        state.tool["request_digest"] = payload_digest(
+            {key: state.tool[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
+        )
+        state.model["responses_response"]["output"][0]["arguments"] = state.tool["arguments_json"]
+    elif fault == "source_hash":
+        state.task["task_board"]["items"][0]["input_refs"][0]["content_sha256"] = "e" * 80
+    elif fault == "active_task":
+        state.task["state"] = "running"
+    elif fault == "missing_model":
+        state.model["responses_response"]["output"] = []
+    elif fault == "source_provenance":
+        state.evidence.read.side_effect = lambda basis: {**proof(basis), "image_provenance": {}}
+    for row in (state.task, state.tool, state.model):
+        state.client.put_item(TableName="requests", Item=_serialize(row))
+    before = stored(state)
+    if fault == "race":
+        preview = await reconcile_board_update(**state.args)
+        state.task["version"] += 1
+        state.client.put_item(TableName="requests", Item=_serialize(state.task))
+        with pytest.raises(ValueError, match="snapshot changed"):
+            await reconcile_board_update(**state.args, apply=True, expected_snapshot=preview["snapshot"])
+    else:
+        with pytest.raises((ValueError, TypeError)):
+            await reconcile_board_update(**state.args)
+        assert stored(state) == before
+    assert (await eligible(state))["allowed"] is False

@@ -5,7 +5,7 @@ requested batch could not commit. The historical worker failed closed after a
 Gateway refusal, and its original tool receipt and Task failure remain intact.
 An unknown result alone never permits recovery.
 
-`modules/gateway/scripts/reconcile-task-board-update.py` handles two reviewed
+`modules/gateway/scripts/reconcile-task-board-update.py` handles reviewed
 historical contracts: a forbidden `blocked` to `validating` transition, or a
 malformed evidence SHA-256 string rejected by the request schema. Each requires
 an unchanged board at the requested revision and its own pinned historical
@@ -15,6 +15,15 @@ errors cannot use it. Both implementations validate before writing anything. A c
 batch atomically advances the monotonic board revision and writes both its event
 and report. A terminal Task version prevents any earlier in-flight transaction
 from committing afterward.
+
+The same audited maintenance command also handles a stopped `task_artifacts.read`
+with a malformed SHA-256 string. This separate contract requires an attached
+input artifact with an immutable digest recorded on the admitted board, an exact
+model-bound read request, and the original Gateway implementation that rejects
+the digest before reading content. A valid-length digest, foreign artifact,
+arbitrary read failure, or missing provenance cannot use this recovery. Its
+separate `ARTIFACT_READ_RECOVERY#…` audit preserves the unknown tool output and
+all ordinary successor-admission gates.
 
 The operator must provide the exact stopped Task, deployment tables and account,
 historical workload and Gateway image digests, and a Gateway request observed in
@@ -63,6 +72,12 @@ board commands and invalid evidence hashes or pointers detected before a write.
 The agent can read the board and artifact inventory and submit a corrected new
 tool call. Existing reports, corrupt stored data, transport failures, and errors
 after a possible commit still retain an uncertain outcome.
+
+Artifact reads now return a request-bound corrective error for a mismatched
+digest or invalid selector on verified immutable bytes. The worker verifies that
+receipt, retains it as an artifact, and lets the same agent correct its next
+call. Access refusals, corrupt evidence, failed artifact uploads, and unknown
+journal settlement remain failures.
 
 A stopped Task that committed after restoring a retained checkpoint may fail
 before exporting a fresh validation manifest. Recovery can preserve that commit

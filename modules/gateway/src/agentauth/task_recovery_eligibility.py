@@ -212,6 +212,7 @@ def _read(repository, task_id, tenant, principal, validation_table):
         )
     model_rows = []
     unresolved_reads = []
+    unresolved_artifact_reads = []
     unresolved_updates = []
     unresolved_validations = []
     publications = []
@@ -231,6 +232,8 @@ def _read(repository, task_id, tenant, principal, validation_table):
         if row.get("operation_status") != "confirmed" and not rejected_no_send:
             if key.startswith("TOOL#") and row.get("tool") == "task_board.read":
                 unresolved_reads.append(row)
+            elif key.startswith("TOOL#") and row.get("tool") == "task_artifacts.read":
+                unresolved_artifact_reads.append(row)
             elif key.startswith("TOOL#") and row.get("tool") == "task_board.update":
                 unresolved_updates.append(row)
             elif key.startswith("TOOL#") and row.get("tool") == "change.create":
@@ -301,6 +304,13 @@ def _read(repository, task_id, tenant, principal, validation_table):
             repository=repository, task=task, grant=grant, operations=operations, validation=[native, *jobs], tool=unresolved_updates[0]
         ):
             return blocked("task_operation_outcome_unconfirmed", "A board update lacks its audited native no-effect reconciliation.")
+    if unresolved_artifact_reads:
+        from src.agentauth.task_board_update_recovery import has_update_closure
+
+        if len(unresolved_artifact_reads) != 1 or not has_update_closure(
+            repository=repository, task=task, grant=grant, operations=operations, validation=[native, *jobs], tool=unresolved_artifact_reads[0]
+        ):
+            return blocked("task_operation_outcome_unconfirmed", "An artifact read lacks its audited immutable-digest rejection proof.")
     return {
         "task": task,
         "grant": grant,
