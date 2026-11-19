@@ -1,0 +1,114 @@
+{
+  "repository": "adp-superplane-skypilot",
+  "tag": "dependabot-runtime-f4fbaf21d9bf",
+  "digest": "sha256:565b3a3090688a4e325d7b8b13ec99207a935d858ed2e02bcf206af57e758636",
+  "platform_digest": "sha256:a679708f020cafb74fea791e923f1e54147a1a66f531cafeab18e10a585bca6f",
+  "config_digest": "sha256:873649ed213a08ece41a596928ac36b48b58dc38ee2b0f7f9af75541fa60b35c",
+  "source_revision": "f4fbaf21d9bf4e45599787283509e922c915c6c5",
+  "registry_manifest_verified": true,
+  "record_type": "sanitized-publication-summary",
+  "status": "published",
+  "review_date": "2026-11-19",
+  "source_recipe": "modules/domain-apps/superplane/images/skypilot/high-maintenance/Dockerfile.runtime",
+  "build_arguments": {
+    "BASE_IMAGE_digest": "sha256:398c9bf405f449c9fcc51a2752e830c329e02c211cbc8bdf114b67c76a100851",
+    "MAINTENANCE_IMAGE_digest": "sha256:f794f5fbf71042bc6c659bd040b014991d216e30f3145224c5f885890f7c7649"
+  },
+  "maintenance_donor": {
+    "tag": "dependabot-donor-f4fbaf21d9bf",
+    "digest": "sha256:f794f5fbf71042bc6c659bd040b014991d216e30f3145224c5f885890f7c7649",
+    "platform_digest": "sha256:08dddd3b3820d2991011b3ac2d307468cb10f20c1e820c5dec80f748624e87d6",
+    "config_digest": "sha256:bf0de11c7cdeee28f75900c4afe40adfaaeab113c7bcd0b88340c716d711ec6c"
+  },
+  "observed_versions": {
+    "GitPython": "3.2.1",
+    "aiohttp": "3.14.5",
+    "msgpack": "1.2.3",
+    "pyasn1": "0.6.5",
+    "yarl": "1.25.1",
+    "setuptools": "81.0.0",
+    "cryptography": "46.0.7+adp1",
+    "ray": "2.58.0",
+    "skypilot": "0.12.3",
+    "pillow": "12.3.0+adp1",
+    "PyJWT": "2.14.0",
+    "pip": "26.3",
+    "virtualenv": "21.7.13+adp2"
+  },
+  "pip_vendored_msgpack": "1.2.4",
+  "ray_private_versions": [
+    [
+      "async-timeout",
+      "5.0.1"
+    ],
+    [
+      "attrs",
+      "26.1.0"
+    ],
+    [
+      "frozenlist",
+      "1.8.0"
+    ],
+    [
+      "multidict",
+      "6.7.1"
+    ],
+    [
+      "multidict",
+      "6.9.1"
+    ],
+    [
+      "aiosignal",
+      "1.4.0"
+    ],
+    [
+      "yarl",
+      "1.25.1"
+    ],
+    [
+      "aiohttp",
+      "3.14.5"
+    ],
+    [
+      "propcache",
+      "0.5.4"
+    ],
+    [
+      "propcache",
+      "0.5.2"
+    ],
+    [
+      "typing_extensions",
+      "4.16.0"
+    ],
+    [
+      "aiohappyeyeballs",
+      "2.7.1"
+    ],
+    [
+      "idna",
+      "3.20"
+    ],
+    [
+      "idna",
+      "3.15"
+    ]
+  ],
+  "validation": {
+    "pip_check": "passed",
+    "http_websocket_global_and_ray": "passed",
+    "messagepack_asn1": "passed",
+    "git_commit_clone": "passed",
+    "api_health_status_task_restart": "passed",
+    "ssh_git_scp_sftp": "passed",
+    "tls": "passed",
+    "jwt_valid_and_invalid_tokens": "passed",
+    "crypto_and_codecs": "passed",
+    "python39_seed_offline_install": "passed"
+  },
+  "scan_summary": "docs/security/runs/2026-11-19/dependabot/scan-summary.json",
+  "scope": "Candidate artifacts and release references only; no running deployment or cloud provisioning. Operational registry identity and raw evidence remain private.",
+  "manifest_byte_identity_verified": true,
+  "matches_scanned_local_root": true,
+  "reference": "registry.example.invalid/adp-superplane-skypilot@sha256:565b3a3090688a4e325d7b8b13ec99207a935d858ed2e02bcf206af57e758636"
+}

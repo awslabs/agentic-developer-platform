@@ -8,11 +8,12 @@ The operation replaces CPython with the same-ABI 3.10.22 release while preservin
 provider site-packages, and installs the patched kubectl 1.35.9 build. It replaces
 the three embedded provider Go helpers with the reviewed
 `../go-security` artifacts, replaces canonical and root-local `uv`/`uvx` executables with uv 0.13.4, and
-installs certifi 2026.10.19, GitPython 3.1.62, urllib3 2.8.0, pip 26.2.2, Brotli 1.2.1 and python-discovery 1.6.0. These seven wheels come from
-checksum-pinned official PyPI downloads. Virtualenv 21.7.13+adp1 retains the
-existing dependency solve and refreshes its two embedded pip trust stores.
-The Python 3.10+ seed is official pip 26.2.2; the Python 3.9 seed is the same
-pip 26.0.1 code with certifi 2026.10.19, identified as 26.0.1+adp1. The builder
+installs certifi 2026.10.19, GitPython 3.2.1, aiohttp 3.14.5, msgpack 1.2.3, pyasn1 0.6.5, yarl 1.25.1,
+urllib3 2.8.0, pip 26.3, Brotli 1.2.1 and python-discovery 1.6.0. These eleven wheels come from
+checksum-pinned official PyPI downloads. Virtualenv 21.7.13+adp2 retains the
+existing dependency solve and refreshes both embedded pip seeds.
+The Python 3.10+ seed is official pip 26.3; the Python 3.9 seed is the same
+pip 26.0.1 code with certifi 2026.10.19 and msgpack 1.2.4, identified as 26.0.1+adp2. The builder
 preserves licenses, regenerates wheel RECORD hashes, and updates the existing
 seed hash checks. `seed-source-lock.json` and `seed-receipt.json` retain inputs
 and output identities. The matching Pillow 12.2.0+adp1 or
@@ -25,7 +26,7 @@ upstream-test and publication-parity evidence remains in `../go-security`.
 The installer fails on an unreviewed Python, SkyPilot, package version or tool
 hash. Installation runs without network or dependency resolution; the full
 provider environment must pass `pip check`, and every distribution outside the
-nine explicit updates must retain its version. This is a locked installation,
+thirteen explicit updates must retain its version. This is a locked installation,
 not a bypass for incompatible provider requirements. Existing Ray, crypto, cloud SDK, JWT and system-package fixes remain in their
 recipes. PEP 440 local versions satisfy both existing provider Pillow pins
 without changing provider SDK metadata.
@@ -33,12 +34,15 @@ The installer retains source locks, acceptance scripts and an installation
 receipt under `/opt/adp-security/high-maintenance`.
 
 Build this directory as a donor, validate it against each supported baseline,
-publish it to the retained image repository, then update all consumer
+publish it to the retained image repository, then update the SkyPilot consumer
 Dockerfiles with the resulting digest. The consumer `RUN --mount` prevents wheel
 payloads from being retained as extra runtime layers. Preserve the existing
 consumer user, entrypoint, command and deployment configuration.
 
-`Dockerfile.runtime` applies this same bundle to the current qualified release.
+`Dockerfile.runtime` applies only the seven dependency updates to the current
+qualified release, using `install_dependencies.py`. Build it from the parent
+`images/skypilot` directory. This path preserves the release's existing stdlib,
+OS and provider fixes instead of reapplying earlier maintenance stages.
 Build it with the reviewed donor, run the runtime acceptance checks, publish the
 result, and update `releases/superplane.lock.yaml` with the registry digest and
 publication receipt. This keeps the release-pinned scan on the maintained runtime.
@@ -79,3 +83,20 @@ The same donor also supplies source-built Pillow 13.0.0+adp1 for the reviewed
 Python 3.11/3.13 amd64 image recipes. All Pillow wheels link Brotli 1.2.1,
 including the FreeType WOFF2 path; upgrading only the Python Brotli module
 would leave the privately bundled decoder unchanged.
+
+The November 19 dependency update covers the 21 reviewed High Dependabot alerts
+for GitPython, aiohttp, msgpack and pyasn1. yarl 1.25.1 is required by patched
+aiohttp. Both installers also replace aiohttp and yarl inside Ray's private
+runtime-env agent directory. They remove the superseded metadata for those two
+packages and verify that unrelated distributions retain their versions.
+`verify_dependencies.py` checks HTTP and WebSocket round trips through both
+import paths, private-environment dependency compatibility, MessagePack and ASN.1
+round trips. Existing Git, provider, TLS, codec, SSH and JWT acceptance still
+applies. Updating these packages does not imply that unrelated image findings
+are closed or that running workloads have been rolled out.
+
+The final scan also identified pip's private msgpack copy. Official pip 26.3
+supplies msgpack 1.2.4 for the runtime and Python 3.10+ virtualenv seed. The
+Python 3.9 seed retains pip 26.0.1 with that same namespaced pure-Python msgpack
+copy and its license; Python 3.9 import, round-trip and offline-install checks
+qualify the resulting 26.0.1+adp2 seed.

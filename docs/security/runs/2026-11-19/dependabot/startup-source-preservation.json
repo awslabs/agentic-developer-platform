@@ -1,0 +1,19 @@
+{
+  "baseline_digest": "sha256:398c9bf405f449c9fcc51a2752e830c329e02c211cbc8bdf114b67c76a100851",
+  "candidate_digest": "sha256:565b3a3090688a4e325d7b8b13ec99207a935d858ed2e02bcf206af57e758636",
+  "matching_file_count": 929,
+  "checked_trees": [
+    "sky",
+    "email",
+    "setuptools/_vendor"
+  ],
+  "additional_files": [
+    "ssh",
+    "sshd",
+    "sftp-server",
+    "ray_dist.jar",
+    "ca-certificates.crt"
+  ],
+  "all_compared_bytes_equal": true,
+  "base_layers_preserved": true
+}

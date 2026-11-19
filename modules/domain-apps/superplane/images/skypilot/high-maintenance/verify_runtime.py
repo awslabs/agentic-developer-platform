@@ -36,6 +36,7 @@ def main():
         raise RuntimeError("Acceptance requires assertions")
     assert sys.version_info[:3] == (3, 10, 22)
     root = Path(__file__).resolve().parent
+    run(sys.executable, str(root / "verify_dependencies.py"))
     run(sys.executable, str(root / "verify_critical.py"))
     run(sys.executable, str(root / "verify_tls.py"))
     run(sys.executable, str(root / "verify_brotli.py"))
@@ -135,13 +136,12 @@ def main():
         )
         assert run(str(venv / "bin/python"), "-c", "print(6*7)") == "42"
         assert (
-            run(str(venv / "bin/python"), "-m", "pip", "--version").split()[1]
-            == "26.2.2"
+            run(str(venv / "bin/python"), "-m", "pip", "--version").split()[1] == "26.3"
         )
         run(
             str(venv / "bin/python"),
             "-c",
-            "from pip._vendor import certifi; assert certifi.__version__ == '2026.10.19'",
+            "from pip._vendor import certifi; assert certifi.__version__ == '2026.10.23'; from pip._vendor import msgpack; assert msgpack.__version__ == '1.2.4'",
         )
         uv_env = home / "uv-env"
         run("uv", "venv", "--offline", "--python", sys.executable, str(uv_env), env=env)

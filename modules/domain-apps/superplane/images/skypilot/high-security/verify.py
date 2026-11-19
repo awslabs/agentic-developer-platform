@@ -27,7 +27,7 @@ for encoding in ("PNG", "JPEG", "TIFF", "WEBP"):
         decoded.load()
         assert decoded.size == (16, 16)
 target = "/usr/local/lib/python3.10/site-packages/ray/_private/runtime_env/agent/thirdparty_files"
-code = f"import sys;sys.path.insert(0,{target!r});import aiohttp;assert aiohttp.__version__=='3.14.3';print(aiohttp.__file__)"
+code = f"import sys;sys.path.insert(0,{target!r});import aiohttp;assert aiohttp.__version__=='3.14.5';print(aiohttp.__file__)"
 subprocess.run([sys.executable, "-c", code], check=True)
 check()
 assert pyexpat.EXPAT_VERSION == "expat_2.8.5"
@@ -37,7 +37,7 @@ print(
             "skypilot": sky.__version__,
             "vastai": "import/client passed",
             "image_codecs": "passed",
-            "ray_aiohttp": "3.14.3",
+            "ray_aiohttp": "3.14.5",
         }
     )
 )
