@@ -400,3 +400,43 @@ def test_legacy_context_allowance_does_not_reject_bound_instructions(persona):
     value["instructions"] = definition["instructions"]
     validated, _ = harness.validate_snapshot(value)
     assert validated.instructions == value["instructions"]
+
+
+@pytest.mark.parametrize("names", [["behavior"], ["z-check", "a-check"]])
+def test_validation_schema_discovers_enrolled_check_names(frozen, names):
+    from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+    from src.agentauth.task_tool_policy import codex_tool_name
+
+    arguments, _, file = frozen
+    catalogue = json.loads(file.read_text())
+    tool = {
+        "permission": "validation.run",
+        "capability": "tests.run",
+        "definition": {
+            "type": "function",
+            "name": codex_tool_name("validation.run"),
+            "description": "Run enrolled check.",
+            "parameters": {
+                "type": "object",
+                "properties": {"check": {"type": "string"}, "commit": {"type": "string"}},
+                "required": ["check", "commit"],
+                "additionalProperties": False,
+            },
+            "strict": False,
+        },
+    }
+    catalogue["tools"] = [tool]
+    file.write_text(json.dumps(catalogue))
+    args = {
+        **arguments,
+        "tool_grants": ["validation.run"],
+        "model_binding": {**arguments["model_binding"], "request_shape_version": TASK_RESPONSES_TOOLS_REQUEST_SHAPE},
+        "service_policy": {**arguments["service_policy"], "allowed_tools": ["validation.run"]},
+        "repository_binding": {"binding": {"validation_checks": [{"name": name} for name in names]}},
+    }
+    value = harness.freeze_harness(**args)
+    assert value["tools"][0]["definition"]["parameters"]["properties"]["check"]["enum"] == sorted(names)
+    assert json.loads(file.read_text()) == catalogue
+    for bad in [[], [{"name": "arbitrary command"}], [{"name": "duplicate"}] * 2]:
+        with pytest.raises(harness.TaskHarnessError):
+            harness.freeze_harness(**{**args, "repository_binding": {"binding": {"validation_checks": bad}}})

@@ -107,6 +107,13 @@ def execute_codex_tool(client, *, task_id, attempt, frame, invoke):
             from lib.task_board_rejection import board_update_rejected
             is_error = board_update_rejected(produced.get("result"), attempt=attempt,
                                             operation_id=frame["request_id"], payload=frame["payload"])
+        if status == "confirmed" and frame["tool"] == "validation.run" and not is_error:
+            if produced.get("result", {}).get("status") == "rejected":
+                from adp_platform_common.task_validation import is_check_rejection
+
+                if not is_check_rejection(produced["result"], attempt=attempt, payload=frame["payload"]):
+                    raise TaskRunClientError("Validation check rejection binding differs")
+                is_error = True
         content = _content({"result": produced.get("result"), "artifact": produced.get("artifact")}) if status == "confirmed" else None
     except Exception:
         # Execution may have happened. Retain an unknown result where current

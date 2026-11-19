@@ -211,3 +211,31 @@ def test_success_shaped_tool_error_does_not_become_validation_evidence():
     evidence.add(validation(), is_error=True)
     with pytest.raises(TaskStoreError, match="receipt is invalid"):
         evidence.read()
+
+
+@pytest.mark.parametrize("fault", [None, "digest", "started", "commit", "artifact"])
+def test_unknown_check_correction_never_counts_as_validation(fault):
+    from adp_platform_common.task_validation import check_rejection
+
+    evidence = Evidence()
+    attempt = {
+        "run": {key: getattr(evidence.identity, key) for key in ("task_id", "invocation_id", "generation")},
+        "runtime_attempt_id": evidence.identity.runtime_attempt_id,
+    }
+    rejection = check_rejection(attempt=attempt, payload={"check": "acceptance", "commit": COMMIT}, allowed_checks=["enrolled"])
+    if fault == "digest":
+        rejection["request_digest"] = "0" * 64
+    elif fault == "started":
+        rejection["operation_started"] = True
+    elif fault == "commit":
+        rejection = check_rejection(attempt=attempt, payload={"check": "acceptance", "commit": "f" * 40}, allowed_checks=["enrolled"])
+    _, ref = evidence.add(rejection, is_error=True)
+    if fault == "artifact":
+        evidence.contents[ref] = b"{}"
+    if fault:
+        with pytest.raises(TaskStoreError):
+            evidence.read()
+    else:
+        assert evidence.read() == []
+        evidence.add(validation())
+        assert len(evidence.read(tree=TREE)) == 1

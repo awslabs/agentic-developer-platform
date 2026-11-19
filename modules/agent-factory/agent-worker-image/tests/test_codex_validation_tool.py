@@ -61,7 +61,6 @@ def tool(tmp_path):
         {"argv": ["arbitrary"]},
         {"repository_path": "/home/ubuntu"},
         {"image": "mutable:latest"},
-        {"check": "unadmitted"},
     ],
 )
 def test_child_cannot_replace_command_workspace_image_or_check(tool, extra):

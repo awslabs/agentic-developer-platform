@@ -296,7 +296,7 @@ def validate_harness(value, *, persona, model_binding, limits):
         raise TaskHarnessError("invalid protected task harness") from error
 
 
-def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grants=(), env=None, task_board=False):
+def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grants=(), env=None, task_board=False, repository_binding=None):
     """Called before reservations/admission; authority comes only from server config."""
     if model_binding["transport"] != "openai_responses":
         return None
@@ -345,6 +345,19 @@ def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grant
         if len(reviewed) > 64 or len({tool.permission for tool in reviewed}) != len(reviewed):
             raise TaskHarnessError("invalid reviewed tool catalogue")
         tools = [tool for tool in reviewed if tool.permission in tool_grants]
+        if repository_binding is not None:
+            for tool in tools:
+                if tool.permission != "validation.run":
+                    continue
+                from adp_platform_common.task_validation import check_names
+
+                names = check_names([check["name"] for check in repository_binding["binding"]["validation_checks"]])
+                parameter = tool.definition["parameters"]["properties"]["check"]
+                if parameter.get("type") != "string" or any(name not in parameter.get("enum", names) for name in names):
+                    raise TaskHarnessError("Enrolled checks differ from the reviewed tool schema")
+                # Narrow the model's choices from protected repository policy;
+                # neither repository prose nor a Task argument supplies names.
+                parameter["enum"] = names
         if set(tool_grants) != {tool.permission for tool in tools}:
             raise TaskHarnessError("admitted tool lacks reviewed implementation schema")
         permitted = set(service_policy.get("allowed_tools", [])) | (set(TASK_BOARD_TOOLS) if task_board else set())

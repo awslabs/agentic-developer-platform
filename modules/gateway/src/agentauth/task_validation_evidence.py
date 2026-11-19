@@ -122,7 +122,13 @@ class TaskValidationEvidence:
             if len(encoded) != artifact["byte_length"] or hashlib.sha256(encoded).hexdigest() != artifact["content_sha256"]:
                 raise ValueError()
             if row["is_error"]:
-                if not _is_board_milestone_correction(result):
+                from adp_platform_common.task_validation import is_check_rejection
+
+                attempt = {
+                    "run": {key: getattr(identity, key) for key in ("task_id", "invocation_id", "generation")},
+                    "runtime_attempt_id": identity.runtime_attempt_id,
+                }
+                if not _is_board_milestone_correction(result) and not is_check_rejection(result, attempt=attempt, payload=arguments):
                     raise ValueError()
             else:
                 if (

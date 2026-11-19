@@ -257,7 +257,26 @@ def _derived_checkpoint(state, artifacts, mutations, position):
         or sources[0].get("commit") != binding["source_revision"]
     ):
         raise ValueError("Retained checkpoint lacks its bound native source receipt")
-    manifest, history, pointer, record = _input_ancestor(state, artifacts)
+    writes = [row for row in mutations[:position] if row["tool"] == "repository.write"]
+    source_inventory = None
+    inputs = state["grant"].get("input", {}).get("inputs", {})
+    if "repository_checkpoint" in inputs:
+        manifest, history, pointer, record = _input_ancestor(state, artifacts)
+        ancestor = pointer | {"byte_length": record.content_length, "manifest_sha256": payload_digest(manifest)}
+    else:
+        from src.agentauth.task_retained_source import source_manifest
+
+        if "repository_checkpoint" in state["task"].get("input_payload", {}).get("inputs", {}):
+            raise ValueError("Retained checkpoint input differs from protected grant")
+        manifest, source_inventory = source_manifest(state, artifacts, sources[0], writes)
+        _manifest(manifest, binding)
+        history = []
+        ancestor = {
+            "kind": "retained_source_archive",
+            "source_sha256": payload_digest(sources[0]),
+            "archive_sha256": sources[0]["archive_sha256"],
+            "base_tree": manifest["base_tree"],
+        }
     ordered = sorted(mutations, key=lambda row: _times(row)[0])
     if ordered != mutations or any(_times(previous)[1] > _times(current)[0] for previous, current in zip(ordered, ordered[1:])):
         raise ValueError("Retained write and commit ordering is ambiguous")
@@ -298,6 +317,13 @@ def _derived_checkpoint(state, artifacts, mutations, position):
         if item["path"] in touched:
             item["content_base64"] = base64.b64encode(files[item["path"]]).decode()
     _manifest(derived, binding)
+    if source_inventory is not None:
+        from src.agentauth.task_retained_source import tree
+
+        for path in touched:
+            source_inventory[path] = (source_inventory[path][0], files[path])
+        if tree(source_inventory) != derived["tree"]:
+            raise ValueError("Reconstructed source and confirmed writes differ from committed tree")
     if not isinstance(history, list) or len(history) > 128 or any(not isinstance(row, dict) for row in history):
         raise ValueError("Retained validation history is invalid")
     witness = max(witnesses, key=lambda row: _times(row)[1])
@@ -307,7 +333,7 @@ def _derived_checkpoint(state, artifacts, mutations, position):
         "validation": [row | {"historical": True} for row in history],
         "provenance": {
             "kind": "confirmed_native_writes",
-            "ancestor": pointer | {"byte_length": record.content_length, "manifest_sha256": payload_digest(manifest)},
+            "ancestor": ancestor,
             "restored_state": {
                 "call_id": witness["call_id"],
                 "operation_sha256": payload_digest(witness),

@@ -28,7 +28,7 @@ phases:
         python3 test/run-isolated.py -- npm run build
         BOARD_FIXTURE_ENV=$(mktemp -d /tmp/adp-board-fixtures.XXXXXX)
         python3 test/run-isolated.py -- python3 -m venv "$BOARD_FIXTURE_ENV"
-        python3 test/run-isolated.py -- "$BOARD_FIXTURE_ENV/bin/python" -m pip install -e "../../gateway[dev]"
+        python3 test/run-isolated.py -- "$BOARD_FIXTURE_ENV/bin/python" -m pip install -e "../../gateway[dev]" "../../../libs/python/adp-common"
         /usr/bin/docker pull public.ecr.aws/docker/library/alpine@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0
         /usr/bin/docker build --network=none --pull=false --build-arg BASE_IMAGE=public.ecr.aws/docker/library/alpine@sha256:85fe1e81d6758c208f3e1eed4338a1997e19d4be002d4dd32d3100c9a8c010a0 -t adp-task-board-validation:ci test/fixtures/detached-checks
         TASK_BOARD_VALIDATION_IMAGE=$(/usr/bin/docker image inspect --format='{{.Id}}' adp-task-board-validation:ci)

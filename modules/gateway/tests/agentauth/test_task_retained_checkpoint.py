@@ -715,3 +715,69 @@ async def test_derived_checkpoint_rechecks_the_whole_inventory_after_artifact_ac
     s.args["artifacts"].read_artifact.side_effect = mutate
     with pytest.raises(ValueError, match="changed during read"):
         retained_checkpoint(**s.args)
+
+
+def native_archive(files):
+    import io
+    import tarfile
+
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:gz") as archive:
+        for path, (mode, content) in files.items():
+            entry = tarfile.TarInfo("source/" + path)
+            entry.size, entry.mode = len(content), int(mode, 8)
+            archive.addfile(entry, io.BytesIO(content))
+    return data.getvalue()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [None, "bytes", "chunk", "key", "source_tree", "commit_tree", "write_hash", "unknown_tool"])
+async def test_original_source_and_native_edits_retain_exact_pre_validation_commit(restored, fault):
+    import io
+
+    from src.agentauth.task_retained_source import tree
+
+    s = restored
+    files = {"repair.py": ("100644", b"original code\n"), "untouched.txt": ("100644", b"keep\n")}
+    raw = native_archive(files)
+    base = tree(files)
+    final = tree({**files, "repair.py": ("100644", b"repaired code\n")})
+    s.base.grant["input"]["inputs"].pop("repository_checkpoint")
+    s.base.task["input_payload"]["inputs"].pop("repository_checkpoint")
+    s.witness = seal_operation(s.witness, result=json.loads(s.witness["content"])["result"] | {"tree": base})
+    s.commit = seal_operation(s.commit, result=json.loads(s.commit["content"])["result"] | {"tree": final})
+    sha = hashlib.sha256(raw).hexdigest()
+    s.source.update(
+        archive_sha256=sha,
+        byte_length=len(raw),
+        chunk_bytes=512 * 1024,
+        chunk_sha256=[sha],
+        object_key="tasks/sources/" + payload_digest(s.source["binding"]) + "/" + sha,
+    )
+    reader = SimpleNamespace(bucket="fixture", s3=SimpleNamespace(get_object=Mock(side_effect=lambda **kw: {"Body": io.BytesIO(raw)})))
+    s.args["artifacts"] = reader
+    if fault == "bytes":
+        raw = b"changed"
+    elif fault == "chunk":
+        s.source["chunk_sha256"] = ["0" * 64]
+    elif fault == "key":
+        s.source["object_key"] = "tasks/sources/other"
+    elif fault == "source_tree":
+        s.witness = seal_operation(s.witness, result=json.loads(s.witness["content"])["result"] | {"tree": "0" * 40})
+    elif fault == "commit_tree":
+        s.commit = seal_operation(s.commit, result=json.loads(s.commit["content"])["result"] | {"tree": "0" * 40})
+    elif fault == "write_hash":
+        s.write = seal_operation(s.write, arguments=json.loads(s.write["arguments_json"]) | {"expected_sha256": "0" * 64})
+    elif fault == "unknown_tool":
+        s.base.client.put_item(TableName="requests", Item=_serialize(s.write | {"arrived_at": "TOOL#shell", "tool": "shell.run"}))
+    await refresh_derived(s)
+    if fault:
+        with pytest.raises(ValueError):
+            retained_checkpoint(**s.args)
+    else:
+        result = retained_checkpoint(**s.args)
+        assert result["manifest"]["tree"] == final and result["manifest"]["base_tree"] == base
+        assert result["requires_fresh_validation"] is True and result["validation"] == []
+        assert result["provenance"]["ancestor"]["kind"] == "retained_source_archive"
+        assert [item["path"] for item in result["manifest"]["changes"]] == ["repair.py"]
+        assert base64.b64decode(result["manifest"]["changes"][0]["content_base64"]) == b"repaired code\n"

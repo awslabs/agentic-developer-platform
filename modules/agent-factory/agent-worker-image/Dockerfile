@@ -406,6 +406,10 @@ COPY modules/agent-factory/agent-worker-image/codex-control-hook.py /app/codex-c
 COPY --chown=agent:agent modules/agent-factory/agent-worker-image/entrypoint.py /app/entrypoint.py
 COPY --chown=agent:agent modules/agent-factory/agent-worker-image/lib/ /app/lib/
 
+# Dependency-free shared validation contract; Gateway uses the same package.
+COPY --chown=agent:agent libs/python/adp-common/src/adp_platform_common/__init__.py libs/python/adp-common/src/adp_platform_common/task_validation.py /app/adp_platform_common/
+RUN cd /app && python3 -c 'from adp_platform_common.task_validation import check_names; assert check_names(["unit"]) == ["unit"]'
+
 # Commit-scoped validation runner (implementation is included in lib/ above).
 RUN printf '#!/bin/sh\nexec python3 -m lib.validation "$@"\n' > /usr/local/bin/adp-validate && \
     chmod +x /usr/local/bin/adp-validate

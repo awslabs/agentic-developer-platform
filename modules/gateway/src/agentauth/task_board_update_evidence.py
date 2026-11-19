@@ -13,7 +13,7 @@ from datetime import timedelta
 from uuid import UUID
 
 from src.agentauth.task_board_read_evidence import _envelope, _events, image_sources
-from src.agentauth.task_board_update_recovery import ARTIFACT_CONTRACT, CONTRACT, SCHEMA_CONTRACT, _time, contract_sources
+from src.agentauth.task_board_update_recovery import ARTIFACT_CONTRACT, CONTRACT, SCHEMA_CONTRACT, VALIDATION_CONTRACT, _time, contract_sources
 from src.tasks.records import payload_digest
 
 
@@ -76,7 +76,8 @@ class HistoricalBoardUpdateEvidence:
         completed = _time(tool["completed_at"]).timestamp() * 1000
         if (
             any(value.get("path") != "/internal/v1/agent/task/artifact" or value.get("method") != "POST" for _, value in (first, last))
-            or last[1].get("status_code") != (400 if contract in {SCHEMA_CONTRACT, ARTIFACT_CONTRACT} else 409)
+            or last[1].get("status_code")
+            != (200 if contract == VALIDATION_CONTRACT else 400 if contract in {SCHEMA_CONTRACT, ARTIFACT_CONTRACT} else 409)
             or not claimed <= first[0]["timestamp"] <= last[0]["timestamp"] < completed + 1000
         ):
             raise ValueError("Historical Gateway implementation was not observed in the rejected update window")

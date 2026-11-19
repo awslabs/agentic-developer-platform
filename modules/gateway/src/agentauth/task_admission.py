@@ -254,6 +254,7 @@ class TaskAdmission:
                 limits=limits,
                 service_policy=policy,
                 tool_grants=tool_grants,
+                **({"repository_binding": repository_binding} if repository_binding is not None else {}),
                 **({"task_board": True} if task_board is not None else {}),
             )
             if harness is not None:

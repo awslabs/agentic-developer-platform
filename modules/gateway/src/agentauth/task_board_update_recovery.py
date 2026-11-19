@@ -83,7 +83,26 @@ ARTIFACT_SOURCE_HASHES = {
 }
 
 
+VALIDATION_CONTRACT = "task-validation-unadmitted-check-before-executor-v1"
+VALIDATION_SOURCE_HASHES = {
+    "gateway": {
+        "app/src/agentauth/task_tool_receipts.py": "53fa4480b3e6eb7e87490c20f1e062461e8817c81f1b422a9ce027a91e4663c0",
+        "app/src/tasks/internal_artifacts.py": "bc8888967ebb35cfa406690acfef7229fa3606c13e0b8098e18b0adb7cfa1998",
+        "app/src/tasks/internal_board.py": "5279cba11d543244f8797464dc9e831f07b7ef878750eea280b62a5a471aa4e7",
+        "app/src/tasks/store.py": "d5c6288ae1a3f9ccb8f970dbdc2477669eaf9e79299f59dfb58a4de8ce8bd48d",
+    },
+    "worker": {
+        "app/lib/codex_validation_tool.py": "c6741623703a9b06b16e5b10e8fc9730cbb09a72b09ac046946b6cf7989e3ee8",
+        "app/lib/task_board_milestones.py": "a236e81f8242d3f0b5d1eb99369e628ec9a879e0df65e064994ff4e74e351894",
+        "app/lib/task_codex_tools.py": "f82173a2dfe20977d4680acf2b3ed1a42492f0c4eb614c235bfefd1fdb47b3b0",
+        "app/lib/task_run_client.py": "2c05515840d57981e31d7d84a964aa5d4c802de53ecd1c93b770884072723358",
+    },
+}
+
+
 def contract_sources(contract):
+    if contract == VALIDATION_CONTRACT:
+        return VALIDATION_SOURCE_HASHES
     if contract == ARTIFACT_CONTRACT:
         return ARTIFACT_SOURCE_HASHES
     if contract == CONTRACT:
@@ -98,7 +117,7 @@ _DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
 def audit_key(call_id, tool="task_board.update"):
-    prefix = "ARTIFACT_READ_RECOVERY#" if tool == "task_artifacts.read" else "BOARD_UPDATE_RECOVERY#"
+    prefix = {"task_artifacts.read": "ARTIFACT_READ_RECOVERY#", "validation.run": "VALIDATION_INPUT_RECOVERY#"}.get(tool, "BOARD_UPDATE_RECOVERY#")
     return prefix + hashlib.sha256(call_id.encode()).hexdigest()
 
 
@@ -225,7 +244,11 @@ def _basis(task, grant, operations, validation, events, reports):
     preparations = stopped_source_preparations(task, grant, operations)
     if any(row["operation_status"] != "confirmed" for row in preparations):
         raise ValueError("Repository source preparation must already be confirmed")
-    original = [row for row in operations if not row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#"))]
+    original = [
+        row
+        for row in operations
+        if not row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#", "VALIDATION_INPUT_RECOVERY#"))
+    ]
     if any(row not in preparations and not row["arrived_at"].startswith(("MODEL#", "TOOL#", "SOURCE#")) for row in original):
         raise ValueError("Unsupported or published Task operation inventory")
     models = [row for row in original if row["arrived_at"].startswith("MODEL#")]
@@ -235,7 +258,8 @@ def _basis(task, grant, operations, validation, events, reports):
         raise ValueError("Exactly one unconfirmed serial board update is required")
     tool = unresolved[0]
     artifact_read = tool.get("tool") == "task_artifacts.read"
-    tool_name = "task_artifacts.read" if artifact_read else "task_board.update"
+    validation_input = tool.get("tool") == "validation.run"
+    tool_name = "validation.run" if validation_input else "task_artifacts.read" if artifact_read else "task_board.update"
     if (
         tool.get("tool") != tool_name
         or tool.get("operation_status") != "unknown"
@@ -275,7 +299,24 @@ def _basis(task, grant, operations, validation, events, reports):
         raise ValueError("Unknown update does not match one serial confirmed model call")
     arguments = json.loads(tool["arguments_json"])
     schema_errors = []
-    if artifact_read:
+    if validation_input:
+        from adp_platform_common.task_validation import check_rejection
+
+        from src.agentauth.task_repository_policy import TaskRepositoryBinding
+
+        frozen = grant.get("repository_binding")
+        if not isinstance(frozen, dict) or set(frozen) != {"alias", "binding"}:
+            raise ValueError("Validation repository grant is unavailable")
+        enrolled = TaskRepositoryBinding.model_validate(frozen["binding"])
+        # This pre-executor guard is defined by the historical image below.
+        # A present check, invalid commit, or missing policy is not proof.
+        check_rejection(
+            attempt={"run": {key: task[key] for key in _IDENTITY[:3]}, "runtime_attempt_id": task["runtime_attempt_id"]},
+            payload=arguments,
+            allowed_checks=[check.name for check in enrolled.validation_checks],
+        )
+        command = arguments
+    elif artifact_read:
         command = arguments
         if (
             not isinstance(arguments, dict)
@@ -356,19 +397,25 @@ def _basis(task, grant, operations, validation, events, reports):
             "items": [{key: item[key] for key in BoardItem.model_fields} for item in board["items"]],
         }
     )
-    if not artifact_read and (type(command["expected_revision"]) is not int or board["revision"] != command["expected_revision"]):
+    if not (artifact_read or validation_input) and (
+        type(command["expected_revision"]) is not int or board["revision"] != command["expected_revision"]
+    ):
         raise ValueError("Board revision differs from the uncommitted request")
     items = {item["id"]: item for item in board["items"]}
     impossible = (
         []
-        if schema_errors or artifact_read
+        if schema_errors or artifact_read or validation_input
         else [
             change["item_id"]
             for change in command["updates"]
             if items.get(change["item_id"], {}).get("status") == "blocked" and change["status"] == "validating"
         ]
     )
-    if not artifact_read and not schema_errors and (not impossible or any(change["item_id"] not in items for change in command["updates"])):
+    if (
+        not (artifact_read or validation_input)
+        and not schema_errors
+        and (not impossible or any(change["item_id"] not in items for change in command["updates"]))
+    ):
         raise ValueError("No historical blocked-to-validating pretransaction rejection is proven")
     if not (
         _time(model["completed_at"])
@@ -392,6 +439,8 @@ def _basis(task, grant, operations, validation, events, reports):
         or native[0].get("validation_operation_count", 0) != len(jobs)
     ):
         raise ValueError("Exact closed validation inventory is required")
+    if validation_input and jobs:
+        raise ValueError("An unadmitted-check closure requires no validation jobs")
     for job in jobs:
         if (
             job.get("identity") != identity
@@ -413,7 +462,13 @@ def _basis(task, grant, operations, validation, events, reports):
         raise ValueError("Exact admitted tool and historical workload are required")
     history = _verify_history(task, events, reports, command)
     return {
-        "contract": ARTIFACT_CONTRACT if artifact_read else SCHEMA_CONTRACT if schema_errors else CONTRACT,
+        "contract": VALIDATION_CONTRACT
+        if validation_input
+        else ARTIFACT_CONTRACT
+        if artifact_read
+        else SCHEMA_CONTRACT
+        if schema_errors
+        else CONTRACT,
         "task": {key: task[key] for key in (*_IDENTITY, "version", "state", "child_exit", "terminal_event_id", "event_sequence")},
         "task_sha256": payload_digest(task),
         "grant_sha256": payload_digest(grant),
@@ -453,7 +508,11 @@ def validate_proof(proof, basis):
 def has_update_closure(*, repository, task, grant, operations, validation, tool):
     """Read-only successor exception, never a usable runtime tool receipt."""
     try:
-        audits = [row for row in operations if row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#"))]
+        audits = [
+            row
+            for row in operations
+            if row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#", "VALIDATION_INPUT_RECOVERY#"))
+        ]
         if len(audits) != 1:
             return False
         audit = audits[0]
@@ -484,7 +543,9 @@ async def reconcile_board_update(repository, *, task_id, validation_table, evide
     task, grant, operations, validation, events, reports = context
     basis = _basis(*context)
     tool = basis["tool"]
-    prior = [row for row in operations if row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#"))]
+    prior = [
+        row for row in operations if row["arrived_at"].startswith(("BOARD_UPDATE_RECOVERY#", "ARTIFACT_READ_RECOVERY#", "VALIDATION_INPUT_RECOVERY#"))
+    ]
     if prior:
         if not has_update_closure(repository=repository, task=task, grant=grant, operations=operations, validation=validation, tool=tool):
             raise ValueError("Stored board-update closure differs from immutable native evidence")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preview/apply an audited historical board no-effect closure; never resume."""
+"""Preview/apply a historical board/artifact/validation-input no-effect audit; never resume."""
 
 import argparse
 import asyncio

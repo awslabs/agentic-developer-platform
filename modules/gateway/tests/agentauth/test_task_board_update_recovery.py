@@ -617,3 +617,75 @@ async def test_artifact_recovery_preserves_native_gates(recovery, fault):
             await reconcile_board_update(**state.args)
         assert stored(state) == before
     assert (await eligible(state))["allowed"] is False
+
+
+def unknown_validation(state):
+    from src.agentauth.task_repository_policy import TaskRepositoryBinding
+
+    state.tool["tool"] = "validation.run"
+    state.tool["arguments_json"] = rfc8785.dumps({"check": "not-enrolled", "commit": "a" * 40}).decode()
+    state.tool["request_digest"] = payload_digest(
+        {key: state.tool[key] for key in ("turn_id", "call_id", "tool", "arguments_json", "invocation_id", "generation", "runtime_attempt_id")}
+    )
+    state.model["responses_response"]["output"][0].update(arguments=state.tool["arguments_json"], name=codex_tool_name("validation.run"))
+    state.task["tool_grants"] = state.grant["tool_grants"] = ["validation.run"]
+    state.grant["harness"]["tools"] = [{"permission": "validation.run", "definition": {"name": codex_tool_name("validation.run")}}]
+    binding = TaskRepositoryBinding(
+        provider="github",
+        connection_id="connection",
+        repository_id="123",
+        repository="org/repo",
+        base_branch="main",
+        validation_checks=[{"name": "enrolled", "image": "sha256:" + "a" * 64, "argv": ["true"]}],
+    )
+    state.grant["repository_binding"] = {"alias": "repo", "binding": binding.model_dump()}
+    for row in (state.task, state.tool, state.model):
+        state.client.put_item(TableName="requests", Item=_serialize(row))
+    state.client.put_item(TableName="authority", Item=_serialize_authority(state.grant))
+
+
+@pytest.mark.asyncio
+async def test_unadmitted_check_no_job_audit_preserves_failed_task_and_normal_admission(recovery):
+    from src.agentauth.task_board_update_recovery import VALIDATION_CONTRACT
+
+    state = recovery
+    unknown_validation(state)
+    before = stored(state)
+    assert (await eligible(state))["allowed"] is False
+    preview = await reconcile_board_update(**state.args)
+    assert stored(state) == before and preview["plan"]["basis"]["contract"] == VALIDATION_CONTRACT
+    await reconcile_board_update(**state.args, apply=True, expected_snapshot=preview["snapshot"])
+    assert (await eligible(state))["allowed"] is True
+    after = stored(state)
+    assert after["authority"] == before["authority"] and after["validation"] == before["validation"]
+    added = [_deserialize(row) for row in after["requests"] if row not in before["requests"]]
+    assert len(added) == 1 and added[0]["arrived_at"].startswith("VALIDATION_INPUT_RECOVERY#")
+    assert all(row in after["requests"] for row in before["requests"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["enrolled", "policy", "job", "model", "sources", "active", "unsettled"])
+async def test_unadmitted_check_audit_requires_exact_policy_no_jobs_and_history(recovery, fault):
+    state = recovery
+    unknown_validation(state)
+    if fault == "enrolled":
+        state.grant["repository_binding"]["binding"]["validation_checks"][0]["name"] = "not-enrolled"
+    elif fault == "policy":
+        del state.grant["repository_binding"]
+    elif fault == "job":
+        state.client.put_item(TableName="validation", Item=_serialize({"event_id": task_partition(TASK), "arrived_at": "VALIDATION#unexpected"}))
+    elif fault == "model":
+        state.model["responses_response"]["output"][0]["arguments"] = "{}"
+    elif fault == "sources":
+        state.evidence.read.side_effect = lambda basis: proof({**basis, "contract": CONTRACT})
+    elif fault == "active":
+        state.validation["validation_active_operation"] = "active"
+    else:
+        state.model["reservation_status"] = "reserved"
+    state.client.put_item(TableName="authority", Item=_serialize_authority(state.grant))
+    state.client.put_item(TableName="requests", Item=_serialize(state.model))
+    state.client.put_item(TableName="validation", Item=_serialize(state.validation))
+    before = stored(state)
+    with pytest.raises(ValueError):
+        await reconcile_board_update(**state.args)
+    assert stored(state) == before

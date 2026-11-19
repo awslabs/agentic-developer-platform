@@ -1,5 +1,6 @@
 """SCN-01–04: independent Product architecture identity and boundary fixtures."""
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -31,6 +32,7 @@ def publication(source=SOURCE, revision="rev-a", *, name="same-name", partial=Fa
         }
         return {
             "publication_id": "published-" + source,
+            "indexed_at": datetime(2026, 1, 1, tzinfo=UTC),
             "source_revision": revision,
             "artifact_manifest": [
                 {
@@ -185,5 +187,6 @@ async def test_map_filters_revoked_sources_before_assembly(monkeypatch, product_
     monkeypatch.setattr(product_map, "current_grant", grant)
     result = await product_map.read_product_map(Context(), object(), actor, PRODUCT)
     assert result["components"] and OTHER not in str(result)
+    assert result["groups"][0]["indexed_at"] == "2026-01-01T00:00:00+00:00"
     assert result["coverage"]["status"] == "partial"
     assert result["coverage"]["omissions"] == ["unavailable_sources"]

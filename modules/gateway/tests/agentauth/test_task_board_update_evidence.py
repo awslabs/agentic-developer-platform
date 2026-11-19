@@ -169,3 +169,17 @@ def test_image_source_hash_mismatch_cannot_return_a_proof(historical, monkeypatc
     monkeypatch.setattr(module, "image_sources", mismatch)
     with pytest.raises(ValueError, match="sources differ"):
         historical.evidence._read(historical.basis)
+
+
+def test_validation_input_contract_requires_own_original_worker_sources(historical):
+    from src.agentauth.task_board_update_recovery import VALIDATION_CONTRACT, VALIDATION_SOURCE_HASHES
+
+    state = historical
+    state.basis["contract"] = VALIDATION_CONTRACT
+    with pytest.raises(ValueError):
+        state.evidence._read(state.basis)
+    edit_event(state.gateway[1], value={"status_code": 200})
+    proof = state.evidence._read(state.basis)
+    validate_proof(proof, state.basis)
+    assert proof["sources"] == VALIDATION_SOURCE_HASHES
+    assert proof["request_evidence"]["http_receipt_attributed_to_task"] is False

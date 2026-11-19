@@ -284,12 +284,28 @@ def _read(repository, task_id, tenant, principal, validation_table):
         if closure is None:
             return blocked("task_publication_reconciliation_required", "The stopped publication lacks its exact independent audit.")
     if unresolved_validations:
+        from src.agentauth.task_board_update_recovery import has_update_closure
         from src.agentauth.task_validation_recovery import cancelled_validation_tool
 
-        try:
-            cancelled_validation_tool(task=task, grant=grant, operations=operations, tools=unresolved_validations, jobs=jobs)
-        except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
-            return blocked("task_operation_outcome_unconfirmed", "The pending validation tool lacks exact native cancelled-job evidence.")
+        corrected_input = (
+            not jobs
+            and len(unresolved_validations) == 1
+            and has_update_closure(
+                repository=repository,
+                task=task,
+                grant=grant,
+                operations=operations,
+                validation=[native],
+                tool=unresolved_validations[0],
+            )
+        )
+        if not corrected_input:
+            try:
+                cancelled_validation_tool(task=task, grant=grant, operations=operations, tools=unresolved_validations, jobs=jobs)
+            except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+                return blocked(
+                    "task_operation_outcome_unconfirmed", "The pending validation tool lacks native cancellation or audited input-refusal evidence."
+                )
     if unresolved_reads:
         from src.agentauth.task_board_read_recovery import has_read_closure
 
