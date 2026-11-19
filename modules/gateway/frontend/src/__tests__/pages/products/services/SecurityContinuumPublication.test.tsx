@@ -1,3 +1,4 @@
+import { revealDetails } from '../../../fixtures/revealDetails';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
@@ -53,11 +54,11 @@ it('continues just publication and keeps the original completed board', async ()
   const button = await screen.findByRole('button', { name: 'Continue publication' });
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
   fireEvent.click(button); fireEvent.click(button);
-  expect(await screen.findByText('Publishing the completed repair')).toBeVisible();
-  expect(screen.getByText(/2 passing checks are retained from 2 validation runs/)).toBeVisible();
-  expect(screen.getByText(/Original repair Task and completed board/)).toBeVisible();
+  expect(revealDetails(await screen.findByText('Publishing the completed repair'))).toBeVisible();
+  expect(revealDetails(screen.getByText(/2 passing checks are retained from 2 validation runs/))).toBeVisible();
+  expect(revealDetails(screen.getByText(/Saved Task board:/))).toBeVisible();
   expect(screen.getByText('Saved Task board: original-task')).toBeInTheDocument();
-  expect(screen.getByText(/You can leave this page/)).toBeVisible();
+  expect(revealDetails(screen.getByText(/You can leave this page/))).toBeVisible();
   expect(api.continueContinuumPublication).toHaveBeenCalledOnce();
   expect(api.continueContinuumPublication).toHaveBeenCalledWith('product', 'project', 'result', 'patch', null);
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
@@ -68,7 +69,7 @@ it('continues just publication and keeps the original completed board', async ()
 it('polls publication into the verification stage even though the old Task is failed', async () => {
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(publishing);
   mount();
-  expect(await screen.findByText('Publishing the completed repair')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Publishing the completed repair'))).toBeVisible();
   vi.useFakeTimers();
   const scanning: SecurityRemediationReceipt = { ...publishing, state: 'rescan_pending', candidate_run_id: 'verification-run', candidate_run_state: 'running',
     publication_phase: { ...publishing.publication_phase!, state: 'confirmed' },
@@ -76,7 +77,7 @@ it('polls publication into the verification stage even though the old Task is fa
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(scanning);
   // Refresh schedules the next server-owned poll under the fake timer clock.
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' })); });
-  expect(screen.getByText('Verification scan in progress')).toBeVisible();
+  expect(revealDetails(screen.getByText('Verification scan in progress'))).toBeVisible();
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   expect(vi.mocked(api.getContinuumRemediationStatus).mock.calls.length).toBeGreaterThan(2);
   expect(api.startContinuumRemediationRescan).not.toHaveBeenCalled();
@@ -88,13 +89,13 @@ it('unknown publication remains a stop with no retry or fresh Task button', asyn
     publication_phase: { ...publishing.publication_phase!, state: 'unknown', diagnostic: { stage: 'ref_create', category: 'workflows_permission_required', http_status: 403 } },
     continuation: { ...publishing.continuation!, state: 'blocked' } });
   mount();
-  expect(await screen.findByText('Publication outcome needs confirmation')).toBeVisible();
-  expect(screen.getByText(/ref create; workflows permission required \(HTTP 403\)/)).toBeVisible();
+  expect(revealDetails(await screen.findByText('Publication outcome needs confirmation'))).toBeVisible();
+  expect(revealDetails(screen.getByText(/ref create; workflows permission required \(HTTP 403\)/))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Continue publication' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
   expect(api.continueContinuumPublication).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
-  expect(screen.getByText('The original publication attempt stopped. Its outcome and response remain recorded.')).toBeVisible();
+  expect(revealDetails(screen.getByText('The original publication attempt stopped. Its outcome and response remain recorded.'))).toBeVisible();
   expect(screen.queryByText(/ADP continues the publication step/)).not.toBeInTheDocument();
 });
 
@@ -103,7 +104,7 @@ it('does not treat an unrecognized phase receipt as completion', async () => {
     publication_phase: { ...publishing.publication_phase!, source_task_id: 'different-task' } });
   mount();
   fireEvent.click(await screen.findByRole('button', { name: 'Continue publication' }));
-  expect(await screen.findByText(/Publication admission could not be confirmed/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Publication admission could not be confirmed/))).toBeVisible();
   await waitFor(() => expect(api.continueContinuumPublication).toHaveBeenCalledOnce());
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
 });
@@ -115,12 +116,12 @@ it('admits one explicit recovery and displays the original refusal separately', 
   const button = await screen.findByRole('button', { name: 'Recover publication' });
   expect(api.continueContinuumPublication).not.toHaveBeenCalled();
   fireEvent.click(button); fireEvent.click(button);
-  expect(await screen.findByText('Recovering publication of the completed repair')).toBeVisible();
-  const original = within(screen.getByRole('region', { name: 'Publication recovery' }));
-  expect(original.getByText(/original publication attempt stopped/)).toBeVisible();
-  expect(original.getByText('Publication response: ref create; refused (HTTP 403).')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Publication recovery attempt' })).getByText('Recovery is queued.')).toBeVisible();
-  expect(screen.getByText('You can leave this page. ADP continues the saved workflow and records its progress.')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Recovering publication of the completed repair'))).toBeVisible();
+  const original = within(screen.getByLabelText('Publication recovery'));
+  expect(revealDetails(original.getByText(/original publication attempt stopped/))).toBeVisible();
+  expect(revealDetails(original.getByText('Publication response: ref create; refused (HTTP 403).'))).toBeVisible();
+  expect(revealDetails(within(screen.getByRole('region', { name: 'Publication recovery attempt' })).getByText('Recovery is queued.'))).toBeVisible();
+  expect(revealDetails(screen.getByText('You can leave this page. ADP continues the saved workflow and records its progress.'))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Recover publication' })).not.toBeInTheDocument();
   expect(api.continueContinuumPublication).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch', null);
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
@@ -133,7 +134,7 @@ it.each([undefined, false, 'true'])('requires explicit boolean eligibility, rece
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...refused,
     publication_ref_recovery_available: available } as SecurityRemediationReceipt);
   mount();
-  expect(await screen.findByText('Publication outcome needs confirmation')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Publication outcome needs confirmation'))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Recover publication' })).not.toBeInTheDocument();
   expect(api.continueContinuumPublication).not.toHaveBeenCalled();
 });
@@ -152,9 +153,9 @@ it.each([false, true])('restores and observes a recovery without browser mutatio
     ...(autoRescan ? { candidate_run_id: 'retained-verification', candidate_run_state: 'running' } : {}) };
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(completed);
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' })); });
-  expect(screen.getByText(autoRescan ? 'Verification scan in progress' : 'Pull request ready; security verification pending')).toBeVisible();
-  expect(screen.getByText('Recovery confirmed publication.')).toBeVisible();
-  expect(screen.getByText('Publication response: ref create; refused (HTTP 403).')).toBeVisible();
+  expect(revealDetails(screen.getByText(autoRescan ? 'Verification scan in progress' : 'Pull request ready; security verification pending'))).toBeVisible();
+  expect(revealDetails(screen.getByText('Recovery confirmed publication.'))).toBeVisible();
+  expect(revealDetails(screen.getByText('Publication response: ref create; refused (HTTP 403).'))).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open pull request #42' })).toHaveAttribute('href', 'https://github.com/example/app/pull/42');
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   expect(api.continueContinuumPublication).not.toHaveBeenCalled();
@@ -170,8 +171,8 @@ it('retains an unknown recovery as a stop even if an eligibility flag is also pr
       diagnostic: { stage: 'ref_create', category: 'refused', http_status: 403 } },
     continuation: { ...recovering.continuation!, state: 'blocked' } });
   mount();
-  expect(await screen.findByText('Publication recovery outcome needs confirmation')).toBeVisible();
-  expect(screen.getByText(/Recovery stopped with an unconfirmed outcome/)).toBeVisible();
+  expect(revealDetails(await screen.findByText('Publication recovery outcome needs confirmation'))).toBeVisible();
+  expect(revealDetails(screen.getByText(/Recovery stopped with an unconfirmed outcome/))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Recover publication' })).not.toBeInTheDocument();
   expect(screen.queryByText(/You can leave this page/)).not.toBeInTheDocument();
   expect(api.continueContinuumPublication).not.toHaveBeenCalled();
@@ -185,7 +186,7 @@ it.each([
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...recovering,
     publication_ref_recovery: { ...recovering.publication_ref_recovery!, ...change } } as unknown as SecurityRemediationReceipt);
   mount();
-  expect(await screen.findByText('Publication recovery status needs confirmation')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Publication recovery status needs confirmation'))).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Publication recovery attempt' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Recover publication' })).not.toBeInTheDocument();
   expect(api.continueContinuumPublication).not.toHaveBeenCalled();
@@ -196,13 +197,13 @@ it('requires a fresh saved-status read after a recovery response is lost', async
   vi.mocked(api.continueContinuumPublication).mockRejectedValue(new Error('response lost'));
   mount();
   fireEvent.click(await screen.findByRole('button', { name: 'Recover publication' }));
-  expect(await screen.findByText(/Publication admission could not be confirmed/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Publication admission could not be confirmed/))).toBeVisible();
   expect(screen.getByRole('button', { name: 'Recover publication' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Recover publication' }));
   expect(api.continueContinuumPublication).toHaveBeenCalledOnce();
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(recovering);
   fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' }));
-  expect(await screen.findByText('Recovering publication of the completed repair')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Recovering publication of the completed repair'))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Recover publication' })).not.toBeInTheDocument();
   expect(api.continueContinuumPublication).toHaveBeenCalledOnce();
 });
@@ -212,10 +213,10 @@ it('rejects a recovery response for another attempt even when Task and publicati
   vi.mocked(api.continueContinuumPublication).mockResolvedValue({ ...recovering, attempt_id: 'different-attempt' });
   mount();
   fireEvent.click(await screen.findByRole('button', { name: 'Recover publication' }));
-  expect(await screen.findByText(/Publication admission could not be confirmed/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Publication admission could not be confirmed/))).toBeVisible();
   expect(screen.getByRole('button', { name: 'Recover publication' })).toBeDisabled();
   expect(screen.queryByRole('region', { name: 'Publication recovery attempt' })).not.toBeInTheDocument();
-  expect(screen.getByText('Publication response: ref create; refused (HTTP 403).')).toBeVisible();
+  expect(revealDetails(screen.getByText('Publication response: ref create; refused (HTTP 403).'))).toBeVisible();
   expect(api.continueContinuumPublication).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch', null);
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
 });
@@ -225,7 +226,7 @@ it('does not transfer a recovery to browser automation when its continuation is 
   delete incomplete.continuation;
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(incomplete);
   mount();
-  expect(await screen.findByText('Automatic workflow status needs confirmation')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Automatic workflow status needs confirmation'))).toBeVisible();
   expect(screen.queryByRole('button', { name: /Continue repair/ })).not.toBeInTheDocument();
   expect(screen.queryByText(/You can leave this page/)).not.toBeInTheDocument();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();

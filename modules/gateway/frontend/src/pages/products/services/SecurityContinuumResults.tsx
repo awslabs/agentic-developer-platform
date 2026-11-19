@@ -3,12 +3,13 @@ import { TaskEventStream } from '@/components/TaskEventStream';
 import { confirmedPublicationAmendment, hasPublicationAmendment, SecurityContinuumAmendment } from './SecurityContinuumAmendment';
 import { confirmedRemediationCi, ciNeedsAttention, SecurityContinuumCi } from './SecurityContinuumCi';
 import SecurityContinuumSource from './SecurityContinuumSource';
+import { SecurityBadge } from './SecurityPresentation';
 import { getContinuumRemediationContext, getContinuumRemediationStatus, planContinuumRemediationRescan,
   prepareContinuumRemediation, startContinuumRemediationRescan, startContinuumRemediationTask,
   verifyContinuumRemediation, uploadContinuumPatchArtifacts, mergeContinuumRemediation,
   getContinuumRemediationAttempts, retryContinuumRemediation, continueContinuumPublication,
   type SecurityResult, type SecurityRemediationReceipt, type SecurityRemediationContext, type ContinuumArtifact,
-  type SecurityRemediationAttempt, type SecurityRemediationAttempts } from '@/services/l5Services';
+  type SecurityRemediationAttempt, type SecurityRemediationAttempts, type SecurityFinding } from '@/services/l5Services';
 
 const stopped = new Set(['failed', 'partial', 'cancelled', 'blocked', 'expired', 'outcome_unknown']);
 function confirmedContinuation(receipt: SecurityRemediationReceipt) {
@@ -158,6 +159,29 @@ function pullRequestUrl(receipt: SecurityRemediationReceipt): string | undefined
   } catch { /* Show only a recognized provider's pull/merge request URL. */ }
 }
 
+function remediationState(receipt: SecurityRemediationReceipt, serverManaged: boolean) {
+  // A completed developer Task is only one phase. Delivery must be confirmed
+  // before the whole remediation is presented as complete.
+  const amendment = confirmedPublicationAmendment(receipt);
+  const phase = confirmedPublicationPhase(receipt);
+  const recovery = confirmedPublicationRefRecovery(receipt);
+  if (ciNeedsAttention(receipt)
+    || hasPublicationAmendment(receipt) && (!amendment || ['unknown', 'blocked'].includes(amendment.state))
+    || 'publication_phase' in receipt && (!phase || !recovery && ['unknown', 'blocked'].includes(phase.state))
+    || 'publication_ref_recovery' in receipt && (!recovery || recovery.state === 'unknown')
+    || !phase && stopped.has(receipt.task_observation?.state ?? '')
+    || stopped.has(receipt.state) || receipt.state === 'findings_remain' || receipt.state === 'delivery_limit_exceeded'
+    || stopped.has(receipt.candidate_run_state ?? '') || stopped.has(receipt.rescan_readiness?.state ?? '')) return 'Needs attention';
+  if (receipt.merge?.state === 'outcome_unknown' || receipt.merge?.state === 'blocked'
+    || serverManaged && (!confirmedContinuation(receipt) || ['blocked', 'unknown'].includes(receipt.continuation!.state))) return 'Needs attention';
+  const continuation = confirmedContinuation(receipt);
+  if (continuation && continuation.state !== 'complete' && Date.parse(continuation.expires_at) <= Date.now()) return 'Needs attention';
+  if (amendment && ['prepared', 'running'].includes(amendment.state)) return 'In progress';
+  if (receipt.merge?.state === 'merged') return 'Completed';
+  if (receipt.delivery_mode !== 'auto_merge' && (receipt.fixed || receipt.state === 'pr_ready_unverified' && !receipt.auto_rescan)) return 'Ready for review';
+  return 'In progress';
+}
+
 type RepairScope = readonly [string, string, string, string];
 async function currentRepair(scope: RepairScope) {
   const originalFallback = async (historyNotFound = false) => {
@@ -207,8 +231,8 @@ function RepairHistory({ attempts, currentAttemptId }: { attempts: SecurityRemed
   const [openTask, setOpenTask] = useState<string>();
   const earlier = attempts.filter(attempt => attempt.attempt_id !== (currentAttemptId ?? null));
   if (!earlier.length) return null;
-  return <section aria-label="Repair attempt history">
-    <h6>Earlier repair attempts</h6>
+  return <details aria-label="Repair attempt history">
+    <summary>Earlier repair attempts</summary>
     <ol>{earlier.map(attempt => <li key={attempt.attempt_id ?? 'original'}>
       <p>Attempt {attempt.attempt_number}: {attempt.state.replace(/_/g, ' ')}.</p>
       {attempt.error && <p>{attempt.error.message} ({attempt.error.code})</p>}
@@ -220,16 +244,17 @@ function RepairHistory({ attempts, currentAttemptId }: { attempts: SecurityRemed
         {openTask === attempt.task_id && <TaskEventStream taskId={attempt.task_id} isOpen />}
       </>}
     </li>)}</ol>
-  </section>;
+  </details>;
 }
 
 function Patch({ productId, projectId, result, artifact, patches, productAutoRescan, productDeliveryMode,
-  hasSavedRepair, onSavedRepairChange }: {
+  hasSavedRepair, onSavedRepairChange, visible = true, selectionResolved = true, findingView = false }: {
   productId: string; projectId: string; result: SecurityResult; artifact: ContinuumArtifact; patches: ContinuumArtifact[];
   productAutoRescan?: boolean;
   productDeliveryMode?: 'pull_request' | 'auto_merge';
   hasSavedRepair: boolean;
-  onSavedRepairChange: (artifactId: string, saved: boolean) => void;
+  onSavedRepairChange: (artifactId: string, ids: string[], confirmed: boolean) => void;
+  visible?: boolean; selectionResolved?: boolean; findingView?: boolean;
 }) {
   const [context, setContext] = useState<SecurityRemediationContext | null>(null);
   const [receipt, setRetainedReceipt] = useState<SecurityRemediationReceipt | null>(null);
@@ -269,8 +294,8 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
 
   const hasReceipt = Boolean(receipt);
   useEffect(() => {
-    onSavedRepairChange(artifact.artifactId, hasReceipt);
-  }, [artifact.artifactId, hasReceipt, onSavedRepairChange]);
+    if (hasReceipt || !loading) onSavedRepairChange(artifact.artifactId, receipt?.patch_artifact_ids ?? (hasReceipt ? [artifact.artifactId] : []), ready);
+  }, [artifact.artifactId, hasReceipt, receipt?.patch_artifact_ids, loading, ready, onSavedRepairChange]);
 
   useEffect(() => {
     alive.current = true;
@@ -476,24 +501,36 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       {' '}Change the default for new repairs in this Product’s Security settings. {deliveryMode === 'auto_merge' ? 'A failed CI check keeps the PR open. GitHub’s required approvals still apply.' : 'Review and merge the pull request through the repository’s usual process.'}</p>}
   </>;
   const handoffAction = !serverManaged && (!receipt?.task_id || (!watching && !finished(receipt))) && <button type="button"
-      disabled={busy || loading || !ready || receipt?.state === 'delivery_limit_exceeded' || (!receipt && deliveryMode === 'auto_merge' && !context?.auto_merge_allowed)} onClick={() => void handoff()}>
+      disabled={busy || loading || !ready || !receipt && !selectionResolved || receipt?.state === 'delivery_limit_exceeded' || (!receipt && deliveryMode === 'auto_merge' && !context?.auto_merge_allowed)} onClick={() => void handoff()}>
       {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : deliveryMode === 'auto_merge' ? 'Repair and merge' : (autoRescan ? 'Repair and verify' : 'Repair and open PR')}
     </button>;
-  return <article className="security-panel">
-    <h5>{receipt ? 'Saved repair' : 'Proposed fix'} for issue {artifact.issue_id}</h5>
+  return <article className="security-panel security-remediation" hidden={!visible}>
+    <div className="security-panel-heading"><h4>{findingView ? 'Remediation' : `${receipt ? 'Saved repair' : 'Proposed fix'} for issue ${artifact.issue_id}`}</h4>
+      <SecurityBadge value={loading ? 'Loading' : !ready ? 'Status unavailable' : receipt ? remediationState(receipt, serverManaged) : 'Not started'} /></div>
     {loading && <p role="status">Loading saved repair settings…</p>}
-    {receipt && <div aria-live="polite">
-      {receipt.attempt_number && receipt.attempt_number > 1 && <p>Repair attempt {receipt.attempt_number}. This attempt uses the original scan findings; the previous Task is retained below.</p>}
+    {receipt && <div>
       <p role="status">{progress(receipt, serverManaged)}</p>
+      {prUrl ? <div className="security-remediation-link"><a href={prUrl} target="_blank" rel="noopener noreferrer">Open {receipt.publication?.provider === 'gitlab' ? 'merge request' : 'pull request'}{receipt.publication?.number ? ` ${receipt.publication.provider === 'gitlab' ? '!' : '#'}${receipt.publication.number}` : ''}<span aria-hidden="true"> ↗</span></a>
+        <span>{currentMerge?.state === 'merged' ? 'Merged' : confirmedRemediationCi(receipt)?.state === 'blocked' ? 'Created · CI needs attention' : 'Created'}</span></div>
+        : <p className="product-muted">{receipt.publication ? 'PR/MR link could not be confirmed.' : 'A PR/MR has not been confirmed yet.'}</p>}
+      <dl className="security-remediation-stages" aria-label="Remediation stages">
+        <div><dt>Code fix</dt><dd>{receipt.task_observation?.state === 'completed' ? 'Completed' : receipt.task_observation?.state?.replace(/_/g, ' ') ?? (receipt.task_id ? 'In progress' : 'Not started')}</dd></div>
+        <div><dt>Validation</dt><dd>{receipt.publication?.validation_status === 'passed' ? hasPublicationAmendment(receipt) ? 'Passed for original fix' : 'Passed' : 'Not yet confirmed'}</dd></div>
+        <div><dt>CI</dt><dd>{confirmedRemediationCi(receipt)?.state === 'passed' ? 'Passed' : confirmedRemediationCi(receipt)?.state === 'blocked' ? 'Needs attention' : confirmedRemediationCi(receipt)?.state === 'pending' ? 'In progress' : 'Not yet confirmed'}</dd></div>
+        <div><dt>{deliveryMode === 'auto_merge' ? 'Automatic merge' : 'Review'}</dt><dd>{currentMerge?.state === 'merged' ? 'Completed' : deliveryMode !== 'auto_merge' ? 'Repository review' : currentMerge?.state === 'blocked' || confirmedRemediationCi(receipt)?.state === 'blocked' ? 'Blocked' : 'Pending'}</dd></div>
+      </dl>
+      {selectedIds.length > 1 && <p className="product-muted">This repair includes {selectedIds.length} selected fixes in the same PR/MR.</p>}
+      <SecurityContinuumCi receipt={receipt} />
+      {receipt.task_id && <TaskEventStream taskId={receipt.task_id} isOpen={visible} presentation="timeline" onTerminal={() => void refresh()} />}
+      <details className="security-remediation-details"><summary>Workflow details and actions</summary>
       {serverManaged && !continuation && <p role="alert">Automatic workflow status could not be confirmed. Refresh the saved status before taking further action.</p>}
       {ready && continuation && activeContinuation(receipt) && Date.parse(continuation.expires_at) > Date.now() && !finished(receipt)
         && <p>You can leave this page. ADP continues the saved workflow and records its progress.</p>}
-      {continuation?.reason_code && <p>Workflow: {continuation.reason_code.replace(/_/g, ' ')}.</p>}
       {!publicationPhase && receipt.task_observation?.state === 'failed' && receipt.task_observation.error && <p role="alert">
         {receipt.task_observation.error.message} ({receipt.task_observation.error.code})
         {' '}This Task has stopped; continuing this saved repair cannot restart it.
       </p>}
-      {publicationPhase && <section aria-label="Publication recovery">
+      {publicationPhase && <details aria-label="Publication recovery"><summary>PR/MR recovery details</summary>
         <p>Completed fixes and {publicationPhase.retained_check_count} passing checks are retained from {publicationPhase.retained_validation_count} validation runs.</p>
         <p>{['unknown', 'blocked'].includes(publicationPhase.state)
           ? 'The original publication attempt stopped. Its outcome and response remain recorded.'
@@ -501,7 +538,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
             ? 'The completed repair was published. Verification and delivery use your saved choices.'
             : 'ADP is publishing the completed fixes using the retained checks.'}</p>
         {publicationPhase.diagnostic && <p>Publication response: {publicationPhase.diagnostic.stage.replace(/_/g, ' ')}; {publicationPhase.diagnostic.category.replace(/_/g, ' ')}{publicationPhase.diagnostic.http_status ? ` (HTTP ${publicationPhase.diagnostic.http_status})` : ''}.</p>}
-      </section>}
+      </details>}
       {publicationRefRecovery && <section aria-label="Publication recovery attempt">
         <h6>Publication recovery attempt</h6>
         <p>{publicationRefRecovery.state === 'queued' ? 'Recovery is queued.'
@@ -511,7 +548,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
         {publicationRefRecovery.diagnostic && <p>Recovery response: {publicationRefRecovery.diagnostic.stage.replace(/_/g, ' ')}; {publicationRefRecovery.diagnostic.category.replace(/_/g, ' ')}{publicationRefRecovery.diagnostic.http_status ? ` (HTTP ${publicationRefRecovery.diagnostic.http_status})` : ''}.</p>}
       </section>}
       <SecurityContinuumAmendment receipt={receipt} />
-      <SecurityContinuumCi receipt={receipt} />
+      {hasPublicationAmendment(receipt) && receipt.publication?.validation_status === 'passed' && <p>Repository checks passed for the original repair revision. CI for the corrected PR/MR revision is tracked separately.</p>}
       {canRecoverPublicationRef && <>
         <p>The saved fix and passing checks are available for one publication recovery.</p>
         <button type="button" disabled={busy || !ready} onClick={() => void continuePublication()}>Recover publication</button>
@@ -526,12 +563,6 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       </>}
       {!receipt.publication_phase && !receipt.publication_recovery_available && receipt.retry_allowed === false && receipt.retry_blocker && ['failed', 'cancelled'].includes(receipt.task_observation?.state ?? receipt.state)
         && <p>Retry unavailable: {receipt.retry_blocker.message}</p>}
-      {prUrl && <p><a href={prUrl} target="_blank" rel="noopener noreferrer">Open {receipt.publication?.provider === 'gitlab' ? 'merge request' : 'pull request'}{receipt.publication?.number ? ` #${receipt.publication.number}` : ''}</a></p>}
-      {receipt.publication?.validation_status === 'passed' && <p>{hasPublicationAmendment(receipt)
-        ? 'Repository checks passed for the original repair revision. GitHub checks on the corrected PR head are tracked separately.'
-        : receipt.delivery_mode === 'auto_merge'
-          ? 'Repair validation passed. Required CI checks gate this Task’s automatic merge.'
-          : 'Repository checks passed. The pull request follows the repository’s normal review process.'}</p>}
       <button type="button" disabled={busy} onClick={() => void refresh()}>Refresh repair status</button>
       {receipt.fixed && <p>Verified in revision {receipt.verified_revision}. Merge and deployment status are tracked separately.</p>}
       {receipt.state === 'findings_remain' && <p>The complete verification scan still reports findings. Review its results before treating this repair as complete.</p>}
@@ -546,21 +577,19 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
         onClick={() => void continueMerge()}>{receipt.merge.state === 'outcome_unknown' ? 'Reconcile merge outcome' : 'Continue automatic merge'}</button>}
       {currentMerge?.state === 'merged' && currentMerge.merge_commit && <p>Merged commit: {currentMerge.merge_commit}. Deployment status is tracked separately.</p>}
       <details><summary>Repair references</summary><p>State: {receipt.state}. Task: {receipt.task_id ?? 'not submitted'}.</p>
+        {receipt.attempt_number && receipt.attempt_number > 1 && <p>Repair attempt {receipt.attempt_number}. Earlier attempts are retained below.</p>}
+        {continuation?.reason_code && <p>Workflow: {continuation.reason_code.replace(/_/g, ' ')}.</p>}
         {publicationPhase && <p>Publication operation: {publicationPhase.operation_id}. State: {publicationPhase.state}. Original Task: {receipt.task_observation?.state}.</p>}
         {publicationRefRecovery && <p>Publication recovery operation: {publicationRefRecovery.operation_id}. State: {publicationRefRecovery.state}.</p>}
         {receipt.candidate_run_id && <p>Verification run: {receipt.candidate_run_id}. State: {receipt.candidate_run_state ?? 'pending'}.</p>}
         {receipt.candidate_result_id && <p>Verification result: {receipt.candidate_result_id}.</p>}
       </details>
+      </details>
     </div>}
     {receipt && handoffAction}
-    {receipt?.task_id && (publicationPhase
-      ? <details><summary>Original repair Task and completed board</summary>
-        <TaskEventStream taskId={receipt.task_id} isOpen presentation="progress" />
-      </details>
-      : <TaskEventStream taskId={receipt.task_id} isOpen presentation="progress" onTerminal={() => void refresh()} />)}
-    {receipt && repairChoices}
     <details open={!receipt && !(hasSavedRepair && ready && !loading)}>
       <summary>{receipt ? 'Repair settings and selected patches' : 'Review and start this repair'}</summary>
+      {receipt && repairChoices}
       <details><summary>Review patch</summary><pre style={{ overflow: 'auto', maxHeight: '24rem' }}>{patch.patch}</pre></details>
       <button type="button" onClick={() => {
         const url = URL.createObjectURL(new Blob([patch.patch], { type: 'text/plain' }));
@@ -576,7 +605,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
           Include patch {item.artifactId} for issue {item.issue_id}
         </label>)}
       </fieldset>}
-      {context && <p>Repository: {context.repository.repository}. Repairs use this Product’s saved validation checks and GitHub connection.</p>}
+      {context && <p>Repository: {context.repository.repository}. Repairs use this Product’s saved validation checks and repository connection.</p>}
       {!receipt && deliveryMode === 'auto_merge' && context && !context.auto_merge_allowed && <p role="alert">Automatic merge is not enabled in this repository’s ADP policy. Choose Create a PR or have the repository owner enable it.</p>}
       {Boolean(criteria?.length) && <details><summary>Required validation</summary><ul>{criteria?.map((item, index) => <li key={index}>{item}</li>)}</ul></details>}
       {Boolean(constraints?.length) && <details><summary>Retained review constraints</summary>
@@ -590,24 +619,31 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   </article>;
 }
 
-export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; productAutoRescan?: boolean; productDeliveryMode?: 'pull_request' | 'auto_merge' }) {
-  const [savedRepairs, setSavedRepairs] = useState<Record<string, boolean>>({});
+export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; finding?: SecurityFinding; productAutoRescan?: boolean; productDeliveryMode?: 'pull_request' | 'auto_merge' }) {
+  const [savedRepairs, setSavedRepairs] = useState<Record<string, { ids: string[]; confirmed: boolean }>>({});
   const scopeKey = `${props.productId}:${props.projectId}:${props.result.result_id}`;
-  const onSavedRepairChange = useCallback((artifactId: string, saved: boolean) => {
+  const onSavedRepairChange = useCallback((artifactId: string, ids: string[], confirmed: boolean) => {
     const key = `${scopeKey}:${artifactId}`;
-    setSavedRepairs(current => Boolean(current[key]) === saved ? current : { ...current, [key]: saved });
+    setSavedRepairs(current => JSON.stringify(current[key]) === JSON.stringify({ ids, confirmed }) ? current : { ...current, [key]: { ids, confirmed } });
   }, [scopeKey]);
   const continuum = props.result.continuum;
   if (!continuum) return null;
   const patches = continuum.artifacts.filter(item => ['PATCH', 'REMEDIATION_PROPOSAL'].includes(item.artifactType));
-  const isSaved = (artifact: ContinuumArtifact) => Boolean(savedRepairs[`${scopeKey}:${artifact.artifactId}`]);
+  const isSaved = (artifact: ContinuumArtifact) => Boolean(savedRepairs[`${scopeKey}:${artifact.artifactId}`]?.ids.length);
   const hasSavedRepair = patches.some(isSaved);
   // Stable keys retain each repair's actions and event stream when saved work
   // moves ahead of unused proposals. DOM and reading order stay aligned.
   const orderedPatches = [...patches].sort((left, right) => Number(isSaved(right)) - Number(isSaved(left)));
-  return <section aria-label="Continuum remediation"><h4>Vulnerability remediation</h4>
-    <p>{hasSavedRepair ? 'Your saved repair and Task progress are shown first. Other proposed repairs are collapsed below.' : patches.length ? 'Review the proposed fixes, then start a repair. ADP works through related findings together, runs repository checks, and opens one pull request for the selected fixes. New repairs show a task board below as the agent works. A verification rescan is optional in the Product’s Security settings. Progress is saved with each repair.' : 'No patch was returned for this scan. Review the validation evidence and findings.'}</p>
+  const issue = props.finding?.continuum?.issue_id;
+  const matches = (id: string) => patches.some(patch => patch.artifactId === id && patch.issue_id === issue);
+  const savedForFinding = patches.filter(patch => savedRepairs[`${scopeKey}:${patch.artifactId}`]?.ids.some(matches));
+  const selectionResolved = !props.finding || patches.every(patch => savedRepairs[`${scopeKey}:${patch.artifactId}`]?.confirmed);
+  return <section aria-label="Continuum remediation">
+    {!props.finding && <h4>Vulnerability remediation</h4>}
+    {props.finding && !patches.some(patch => patch.issue_id === issue) && <><h4>Remediation</h4><p>No automated fix is available for this finding. Review the recommended mitigation above.</p></>}
     {orderedPatches.map(artifact => <Patch key={`${scopeKey}:${artifact.artifactId}`} {...props} artifact={artifact} patches={patches}
+      visible={!props.finding || (savedForFinding.length ? savedForFinding.includes(artifact) : artifact.issue_id === issue)}
+      findingView={Boolean(props.finding)} selectionResolved={selectionResolved}
       hasSavedRepair={hasSavedRepair} onSavedRepairChange={onSavedRepairChange} />)}
   </section>;
 }

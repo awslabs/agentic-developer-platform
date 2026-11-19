@@ -383,8 +383,8 @@ describe('Security results', () => {
     vi.mocked(getSecurityResult).mockResolvedValue(nativeResult);
     mount(); await selectResult();
     expect(await screen.findByRole('heading', { name: 'Threat modeling' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Result summary')).toHaveTextContent('Source coverage');
-    expect(screen.getByLabelText('Result summary')).not.toHaveTextContent(/unknown|not requested|Result delivery/);
+    expect(screen.getByLabelText('Security result detail')).toHaveTextContent('coverage complete');
+    expect(screen.queryByLabelText('Result summary')).not.toBeInTheDocument();
     expect(screen.getByText(/Result result-one, revision/)).not.toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: /Review access to source.*Candidate threat.*high/ }));
     const detail = await screen.findByLabelText('Finding detail');
@@ -400,7 +400,7 @@ describe('Security results', () => {
     vi.mocked(getSecurityResult).mockResolvedValue({ ...partial, coverage_mode: 'full_snapshot' });
     mount(); await selectResult();
     expect(await screen.findByRole('heading', { name: 'Code scanning' })).toBeVisible();
-    expect(screen.getByText('Coverage is incomplete or unknown. Review the findings, but do not treat unchecked sources as clean.')).toBeVisible();
+    expect(screen.getByText('Coverage is incomplete or unknown. Some sources may not have been checked.')).toBeVisible();
   });
 
   it('renders native code locations as file and line references instead of React objects', async () => {
@@ -411,7 +411,7 @@ describe('Security results', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Review access to source.*src\/auth.ts:21–29/ }));
     const detail = await screen.findByLabelText('Finding detail');
     expect(within(detail).getByText(/Locations: src\/auth.ts:21–29/)).toBeInTheDocument();
-    expect(within(detail).getByText(/config\/policy.yaml/)).toBeInTheDocument();
+    expect(within(detail).getByText('src/auth.ts:21–29, config/policy.yaml')).toBeVisible();
     expect(screen.queryByText(/undefined|\[object Object\]/)).not.toBeInTheDocument();
   });
 

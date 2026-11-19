@@ -602,6 +602,7 @@ export interface SecurityResult {
 export type SecurityFindingLocation = string | { filePath: string; lineStart?: number; lineEnd?: number };
 
 export interface SecurityFinding {
+  continuum?: { issue_id?: string | null };
   finding_id: string;
   native_id: string;
   claim: string;

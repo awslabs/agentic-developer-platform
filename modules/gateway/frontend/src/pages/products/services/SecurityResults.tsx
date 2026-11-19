@@ -246,9 +246,11 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
   }
 
   const finding = findings.find(item => item.finding_id === findingId);
+  const longDescription = Boolean(finding && finding.claim.length > 480);
+  const excerpt = finding && longDescription ? `${finding.claim.slice(0, 300).replace(/\s+\S*$/, '')}…` : finding?.claim;
   const latestTriage = triage?.value.items.reduce<SecurityTriage | null>((latest, item) => !latest || item.revision > latest.revision ? item : latest, null);
   return <section id="security-results" aria-label="Security results" className="security-workspace security-panel">
-    <div className="security-panel-heading"><div><h3>Assessment results</h3><p>Review findings, understand the evidence, and record your decision.</p></div>
+    <div className="security-panel-heading"><div><h3>Findings and remediation</h3></div>
       {configuration && <button type="button" onClick={() => void refresh()} disabled={busy}>Refresh Security results</button>}
     </div>
     {error && <p role="alert">{error}</p>}
@@ -256,20 +258,62 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
       {(!selectedRunId || results.length > 1) && <label className="block">Previous run results <select value={selectedId} onChange={event => void inspect(event.target.value)}>
         <option value="">Select a result</option>{results.map(item => <option key={item.result_id} value={item.result_id}>{securityResultName(item)} · {securityDate(item.observed_at)} · {item.finding_count ?? "Unknown"} findings · {item.result_id.length > 16 ? item.result_id.slice(0, 8) : item.result_id}</option>)}
       </select></label>}
-      {selectedRunId && <p className="product-muted">Showing findings and repair progress for the selected run.</p>}
       {!results.length && <p className="security-empty">{loadingResults ? 'Loading results for the selected assessment…' : selectedRunId ? 'No result has been registered for this run yet. Its latest assessment status is shown above.' : 'No Security results are visible. This does not establish a completed or passed scan.'}</p>}
       {resultCursor && <button type="button" disabled={busy || loadingResults} onClick={() => void loadMoreResults()}>Load more results</button>}
       {result && <div aria-label="Security result detail" className="space-y-4">
-        <div className="security-panel-heading"><div><h3>{securityResultName(result)}</h3><p>{securityDate(result.observed_at)}</p></div>{result.provider_outcome && <SecurityBadge value={result.provider_outcome} />}</div>
-        <div className="security-metrics" aria-label="Result summary">
-          <div className="security-metric"><strong>{result.finding_count ?? '—'}</strong><span>Reported findings</span></div>
-          <div className="security-metric"><SecurityBadge value={result.coverage} /><span>Source coverage</span></div>
-          {result.publication_id && <div className="security-metric"><SecurityBadge value={publication?.state ?? 'unavailable'} /><span>Result delivery</span></div>}
+        {!selectedRunId && <div className="security-panel-heading"><div><h3>{securityResultName(result)}</h3><p>{securityDate(result.observed_at)}</p></div>{result.provider_outcome && <SecurityBadge value={result.provider_outcome} />}</div>}
+        {result.coverage !== 'complete' && <p className="security-note">Coverage is incomplete or unknown. Some sources may not have been checked.</p>}
+        <div className="security-findings-layout">
+        <section aria-label="Findings" className="security-findings-sidebar">
+        <h3>Findings <span className="product-muted">({result.finding_count ?? findings.length})</span></h3>
+        <p className="product-muted">Select a finding to view its details and remediation.</p>
+        <div className="security-list security-finding-list" aria-label="Finding list">
+          {[...findings].sort((a, b) => securitySeverityRank(a.provider_severity) - securitySeverityRank(b.provider_severity)).map(item => <button type="button" className="security-list-row" key={item.finding_id} aria-pressed={findingId === item.finding_id} onClick={() => void inspectFinding(item.finding_id)}>
+            <span><strong>{item.claim}</strong><small>{item.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} · {item.locations[0] ? securityLocationLabel(item.locations[0]) : 'See source evidence'}</small></span><SecurityBadge value={item.provider_severity} />
+          </button>)}
         </div>
-        <p className="security-note">{result.coverage === 'complete' ? 'Assessment coverage is complete. Findings are provider claims that need review; this is not a guarantee of security.' : 'Coverage is incomplete or unknown. Review the findings, but do not treat unchecked sources as clean.'}</p>
-        <SecurityContinuumResults key={result.result_id} productId={productId} projectId={projectId} result={result}
+        <ServiceDisclosure title="Select finding by reference">
+        <label className="block">Visible findings <select value={findingId} onChange={event => void inspectFinding(event.target.value)}>
+          <option value="">Select a finding</option>{findings.map(item => <option key={item.finding_id} value={item.finding_id}>{item.finding_id} — {item.provider_severity}</option>)}
+        </select></label>
+        </ServiceDisclosure>
+        {!findings.length && <p className="security-empty">No findings returned in this page. Zero findings does not prove a passed scan.</p>}
+        {findingCursor && <button type="button" disabled={busy || loadingFindings} onClick={() => void loadMoreFindings()}>Load more findings</button>}
+        </section>
+        <div className="security-selected-finding">
+        {!finding && <p className="security-empty">Select a finding from the list.</p>}
+        {finding && <div aria-label="Finding detail" className="security-panel">
+          <div className="security-panel-heading"><h3>Finding details</h3><SecurityBadge value={finding.provider_severity} /></div>
+          <p className="security-claim">{excerpt}</p>
+          <p className="product-muted">{finding.locations.map(securityLocationLabel).join(', ') || 'No location provided'}</p>
+          {longDescription && <details><summary>Full finding description</summary><p className="whitespace-pre-wrap break-words">{finding.claim}</p></details>}
+          {finding.mitigations.length > 0 && <div className="security-mitigations"><h4>Recommended mitigation</h4><ul>{finding.mitigations.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+          {finding.assumptions.length > 0 && <div><h4>Assumptions to verify</h4><ul>{finding.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
+          <SecurityContinuumResults key={result.result_id} productId={productId} projectId={projectId} result={result} finding={finding}
           productAutoRescan={configuration.value.settings.continuum_auto_rescan === true}
           productDeliveryMode={configuration.value.settings.continuum_delivery_mode ?? 'pull_request'} />
+          {!result.continuum && <section aria-label="Remediation"><h4>Remediation</h4><p>Automated remediation is not available for this assessment. Follow the recommended mitigation above.</p></section>}
+          <ServiceDisclosure title="Finding evidence and review" hint="Sources, assumptions and review decision">
+          <p>Provider severity: {finding.provider_severity}; validation: {finding.validation}; human triage: {latestTriage?.decision.decision ?? 'not recorded'}.</p>
+          <ServiceDisclosure title="Finding evidence" hint="Locations, source references and provider identifiers"><div className="security-technical">
+          <p>{finding.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} {finding.finding_id} (native {finding.native_id}): {finding.claim}</p>
+          <p>Source revisions: {finding.source_refs.map(label).join('; ') || 'Unavailable'}</p>
+          <p>Locations: {finding.locations.map(securityLocationLabel).join('; ') || 'Unavailable'}; evidence: {finding.evidence.map(item => `${item.artifact_id} (revision ${item.version})`).join('; ') || 'Unavailable'}</p>
+          <p>Assumptions: {finding.assumptions.join('; ') || 'None recorded'}; mitigations: {finding.mitigations.join('; ') || 'None recorded'}</p>
+          </div></ServiceDisclosure>
+          <h4>Review decision</h4>
+          <button type="button" disabled={busy} onClick={() => void inspectFinding(finding.finding_id)}>Refresh finding triage</button>
+          {triage && <div>
+            <label className="block">Triage decision <select value={decision} onChange={event => setDecision(event.target.value as SecurityTriageInput['decision'])}>
+              {(['open', 'accepted_risk', 'false_positive', 'resolved'] as const).map(item => <option key={item} value={item}>{item.replace(/_/g, ' ')}</option>)}
+            </select></label>
+            <label className="block">Triage reason <textarea value={triageReason} onChange={event => setTriageReason(event.target.value)} /></label>
+            <button type="button" disabled={busy || !triageReason.trim()} onClick={() => void saveTriage()}>Save triage decision</button>
+          </div>}
+          </ServiceDisclosure>
+        </div>}
+        </div>
+        </div>
         <ServiceDisclosure title="Assessment evidence and references" hint="Source revisions, run identifiers and publication receipt">
         <div className="security-technical">
         <p>Result {result.result_id}, revision {result.revision}; run {result.run_id}; native job {'record_type' in result.native_job_ref ? label(result.native_job_ref) : result.native_job_ref.threat_model_job_id}</p>
@@ -307,41 +351,6 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
             : 'Resolved findings cannot be inferred from partial or incomparable coverage.'}</p>
         </div>}
         </ServiceDisclosure>
-        <div className="security-panel-heading"><div><h3>Findings to review</h3><p>{findings.length} loaded{findingCursor ? ' · more findings available' : ''}. Candidate threats need independent validation.</p></div></div>
-        <div className="security-list security-finding-list" aria-label="Finding list">
-          {[...findings].sort((a, b) => securitySeverityRank(a.provider_severity) - securitySeverityRank(b.provider_severity)).map(item => <button type="button" className="security-list-row" key={item.finding_id} aria-pressed={findingId === item.finding_id} onClick={() => void inspectFinding(item.finding_id)}>
-            <span><strong>{item.claim}</strong><small>{item.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} · {item.locations[0] ? securityLocationLabel(item.locations[0]) : 'See source evidence'}</small></span><SecurityBadge value={item.provider_severity} />
-          </button>)}
-        </div>
-        <ServiceDisclosure title="Select finding by reference">
-        <label className="block">Visible findings <select value={findingId} onChange={event => void inspectFinding(event.target.value)}>
-          <option value="">Select a finding</option>{findings.map(item => <option key={item.finding_id} value={item.finding_id}>{item.finding_id} — {item.provider_severity}</option>)}
-        </select></label>
-        </ServiceDisclosure>
-        {!findings.length && <p className="security-empty">No findings returned in this page. Zero findings does not prove a passed scan.</p>}
-        {findingCursor && <button type="button" disabled={busy || loadingFindings} onClick={() => void loadMoreFindings()}>Load more findings</button>}
-        {finding && <div aria-label="Finding detail" className="security-panel">
-          <div className="security-panel-heading"><h3>{finding.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'}</h3><SecurityBadge value={finding.provider_severity} /></div>
-          <p className="security-claim">{finding.claim}</p>
-          <div className="security-mitigations"><h4>Recommended mitigation</h4>{finding.mitigations.length ? <ul>{finding.mitigations.map((item, index) => <li key={index}>{item}</li>)}</ul> : <p>No mitigation was supplied. Review the evidence before deciding the next action.</p>}</div>
-          {finding.assumptions.length > 0 && <div><h4>Assumptions to verify</h4><ul>{finding.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
-          <p>Provider severity: {finding.provider_severity}; validation: {finding.validation}; human triage: {latestTriage?.decision.decision ?? 'not recorded'}.</p>
-          <ServiceDisclosure title="Finding evidence" hint="Locations, source references and provider identifiers"><div className="security-technical">
-          <p>{finding.kind === 'candidate_threat' ? 'Candidate threat' : 'Static finding'} {finding.finding_id} (native {finding.native_id}): {finding.claim}</p>
-          <p>Source revisions: {finding.source_refs.map(label).join('; ') || 'Unavailable'}</p>
-          <p>Locations: {finding.locations.map(securityLocationLabel).join('; ') || 'Unavailable'}; evidence: {finding.evidence.map(item => `${item.artifact_id} (revision ${item.version})`).join('; ') || 'Unavailable'}</p>
-          <p>Assumptions: {finding.assumptions.join('; ') || 'None recorded'}; mitigations: {finding.mitigations.join('; ') || 'None recorded'}</p>
-          </div></ServiceDisclosure>
-          <h4>Review decision</h4>
-          <button type="button" disabled={busy} onClick={() => void inspectFinding(finding.finding_id)}>Refresh finding triage</button>
-          {triage && <div>
-            <label className="block">Triage decision <select value={decision} onChange={event => setDecision(event.target.value as SecurityTriageInput['decision'])}>
-              {(['open', 'accepted_risk', 'false_positive', 'resolved'] as const).map(item => <option key={item} value={item}>{item.replace(/_/g, ' ')}</option>)}
-            </select></label>
-            <label className="block">Triage reason <textarea value={triageReason} onChange={event => setTriageReason(event.target.value)} /></label>
-            <button type="button" disabled={busy || !triageReason.trim()} onClick={() => void saveTriage()}>Save triage decision</button>
-          </div>}
-        </div>}
       </div>}
     </>}
   </section>;

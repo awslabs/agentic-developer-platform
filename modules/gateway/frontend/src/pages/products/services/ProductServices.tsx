@@ -3,7 +3,7 @@ import type { SecurityConfiguration as Configuration, Versioned } from '@/servic
 import SecurityConfiguration from './SecurityConfiguration';
 import SecurityBindings from './SecurityBindings';
 import SecurityRuns from './SecurityRuns';
-import SecurityResults from './SecurityResults';
+import SecurityResults from './SecurityResultsBrowser';
 import { ServiceJourney, type L5Service } from './L5ServiceJourney';
 import { productServices } from './productServiceNavigation';
 import './productServiceSelection.css';

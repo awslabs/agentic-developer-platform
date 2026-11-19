@@ -1,3 +1,4 @@
+import { revealDetails } from '../../../fixtures/revealDetails';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
@@ -53,17 +54,17 @@ it('uses one retry action to submit the linked board Task and retain the origina
   mount();
   const button = await screen.findByRole('button', { name: 'Retry repair' });
   fireEvent.click(button); fireEvent.click(button);
-  expect(await screen.findByText(/Repair attempt 2/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair attempt 2/))).toBeVisible();
   await waitFor(() => expect(api.verifyContinuumRemediation).toHaveBeenCalledWith('product', 'project', 'result', 'patch', 'successor-task', undefined, 'successor'));
   expect(api.retryContinuumRemediation).toHaveBeenCalledTimes(1);
   expect(api.retryContinuumRemediation).toHaveBeenCalledWith('product', 'project', 'result', 'patch', 'original-task',
     'Continue the repair with a task board using the retained scan evidence.');
   expect(api.startContinuumRemediationTask).toHaveBeenCalledWith({ ...prepared, state: 'reviewed' });
-  const history = within(screen.getByRole('region', { name: 'Repair attempt history' }));
-  expect(history.getByText('Attempt 1: failed.')).toBeVisible();
-  expect(history.getByText(/Original Task failed before model work/)).toBeVisible();
-  expect(screen.getByText('Delivery: Create a PR for review.')).toBeVisible();
-  expect(screen.getByText(/Verification rescan not selected/)).toBeVisible();
+  const history = within(screen.getByLabelText('Repair attempt history'));
+  expect(revealDetails(history.getByText('Attempt 1: failed.'))).toBeVisible();
+  expect(revealDetails(history.getByText(/Original Task failed before model work/))).toBeVisible();
+  expect(revealDetails(screen.getByText('Delivery: Create a PR for review.'))).toBeVisible();
+  expect(revealDetails(screen.getByText(/Verification rescan not selected/))).toBeVisible();
   expect(readTaskEvents).toHaveBeenLastCalledWith('successor-task', undefined, expect.any(AbortSignal), expect.any(Function));
   fireEvent.click(history.getByRole('button', { name: 'View attempt 1 Task updates' }));
   expect(readTaskEvents).toHaveBeenLastCalledWith('original-task', undefined, expect.any(AbortSignal), expect.any(Function));
@@ -75,9 +76,9 @@ it('uses one retry action to submit the linked board Task and retain the origina
 it('restores the latest attempt and its original settings on reload without restarting either Task', async () => {
   vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue(currentHistory);
   mount();
-  expect(await screen.findByText(/Repair attempt 2/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair attempt 2/))).toBeVisible();
   expect(api.getContinuumRemediationStatus).toHaveBeenCalledWith('product', 'project', 'result', 'patch', 'successor');
-  expect(screen.getByText(/Original Task failed before model work/)).toBeVisible();
+  expect(revealDetails(screen.getByText(/Original Task failed before model work/))).toBeVisible();
   expect(screen.getByRole('button', { name: 'Continue repair' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
@@ -90,8 +91,8 @@ it('loads the selected attempt without waiting for an unavailable original statu
   vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, _a, attempt) =>
     attempt ? running : new Promise(() => {}));
   mount();
-  expect(await screen.findByText(/Repair attempt 2/)).toBeVisible();
-  expect(screen.getByText(/Original Task failed before model work/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair attempt 2/))).toBeVisible();
+  expect(revealDetails(screen.getByText(/Original Task failed before model work/))).toBeVisible();
   expect(api.getContinuumRemediationStatus).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch', 'successor');
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
@@ -107,8 +108,8 @@ it('retains the original as read-only fallback when the selected status cannot b
     return original;
   });
   mount();
-  expect(await screen.findByText(/Repair history could not be confirmed/)).toBeVisible();
-  expect(screen.getByText('Repair Task failed')).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair history could not be confirmed/))).toBeVisible();
+  expect(revealDetails(screen.getByText('Repair Task failed'))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
@@ -121,7 +122,7 @@ it.each(['unavailable history', 'selected attempt missing', 'original attempt mi
     current_attempt_id: failure === 'selected attempt missing' ? 'successor' : null, attempts: [originalSummary] });
   vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
   mount();
-  expect(await screen.findByText(/Repair settings or saved progress could not be loaded/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair settings or saved progress could not be loaded/))).toBeVisible();
   expect(screen.getByRole('button', { name: 'Repair and merge' })).toBeDisabled();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
@@ -147,7 +148,7 @@ it.each([
   vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: null, attempts: [originalSummary],
     ...change } as unknown as SecurityRemediationAttempts);
   mount();
-  expect(await screen.findByText(/Repair history could not be confirmed/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair history could not be confirmed/))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Repair and merge' })).not.toBeInTheDocument();
   expect(api.getContinuumRemediationStatus).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch');
@@ -160,7 +161,7 @@ it('does not infer a fresh repair from malformed history and an absent original 
   vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: '', attempts: [] });
   vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
   mount();
-  expect(await screen.findByText(/Repair settings or saved progress could not be loaded/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair settings or saved progress could not be loaded/))).toBeVisible();
   expect(screen.getByRole('button', { name: 'Repair and merge' })).toBeDisabled();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
 });
@@ -169,7 +170,7 @@ it('keeps a status for a different selected attempt read-only', async () => {
   vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue(currentHistory);
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(original);
   mount();
-  expect(await screen.findByText(/Repair history could not be confirmed/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair history could not be confirmed/))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
 });
@@ -230,7 +231,7 @@ it('shows the native recovery stop without offering a new attempt', async () => 
   vi.mocked(api.getContinuumRemediationAttempts).mockResolvedValue({ current_attempt_id: null, attempts: [{ ...originalSummary,
     retry_allowed: false, retry_blocker: { code: 'task_recovery_unconfirmed', message: 'Validation cleanup has not been confirmed.' } }] });
   mount();
-  expect(await screen.findByText('Retry unavailable: Validation cleanup has not been confirmed.')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Retry unavailable: Validation cleanup has not been confirmed.'))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
@@ -239,8 +240,8 @@ it('shows the native recovery stop without offering a new attempt', async () => 
 it('shows the original failure but disables recovery when the current attempt cannot be established', async () => {
   vi.mocked(api.getContinuumRemediationAttempts).mockRejectedValue(new Error('history unavailable'));
   mount();
-  expect(await screen.findByText(/Repair history could not be confirmed/)).toBeVisible();
-  expect(screen.getByText('Repair Task failed')).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Repair history could not be confirmed/))).toBeVisible();
+  expect(revealDetails(screen.getByText('Repair Task failed'))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
 });
@@ -251,7 +252,7 @@ it.each(['status', 'history'])('disables previously eligible retry when refresh 
   if (failure === 'status') vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue(new Error('status unavailable'));
   else vi.mocked(api.getContinuumRemediationAttempts).mockRejectedValue(new Error('history unavailable'));
   fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' }));
-  expect(await screen.findByText(/Saved repair progress could not be read/)).toBeVisible();
+  expect(revealDetails(await screen.findByText(/Saved repair progress could not be read/))).toBeVisible();
   expect(screen.getByRole('button', { name: 'Retry repair' })).toBeDisabled();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
 });

@@ -29,9 +29,9 @@ export const securityLocationLabel = (location: SecurityFindingLocation) => type
 
 export function SecurityBadge({ value }: { value: string }) {
   const normalized = value.toLowerCase();
-  const tone = ['succeeded', 'completed', 'complete', 'ready', 'supported', 'enabled'].includes(normalized) ? 'success'
+  const tone = ['succeeded', 'completed', 'complete', 'ready', 'supported', 'enabled', 'passed', 'merged'].includes(normalized) ? 'success'
     : ['critical', 'high', 'failed', 'expired'].includes(normalized) ? 'danger'
-      : ['partial', 'medium', 'degraded', 'overdue', 'suspected_stalled', 'outcome_unknown'].includes(normalized) ? 'warning'
-        : ['running', 'in_progress', 'collecting', 'queued', 'materializing', 'submitting', 'admitted'].includes(normalized) ? 'active' : 'neutral';
+      : ['partial', 'medium', 'degraded', 'overdue', 'suspected_stalled', 'outcome_unknown', 'needs attention', 'blocked'].includes(normalized) ? 'warning'
+        : ['running', 'in_progress', 'in progress', 'collecting', 'queued', 'materializing', 'submitting', 'admitted'].includes(normalized) ? 'active' : 'neutral';
   return <span className={`security-badge security-badge--${tone}`}>{value.replace(/_/g, ' ')}</span>;
 }

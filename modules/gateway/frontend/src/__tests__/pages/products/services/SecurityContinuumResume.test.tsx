@@ -1,3 +1,4 @@
+import { revealDetails } from '../../../fixtures/revealDetails';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
@@ -153,12 +154,12 @@ it('submits and restores one linked board attempt through the real UI transport 
   vi.stubGlobal('fetch', fetchMock);
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   fireEvent.click(await screen.findByRole('button', { name: 'Retry repair' }));
-  expect(await screen.findByText('Applying the repair, running checks, and opening a pull request')).toBeVisible();
-  expect(screen.getByText('Attempt 1: failed.')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Applying the repair, running checks, and opening a pull request'))).toBeVisible();
+  expect(revealDetails(screen.getByText('Attempt 1: failed.'))).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' }));
   await waitFor(() => expect(calls).toEqual(['context', 'attempts', 'status', 'retry', 'task-artifacts', 'prepare',
     'task-artifacts', 'prepare', 'tasks', 'verify', 'attempts', 'status']));
-  expect(screen.getByText(/Repair attempt 2/)).toBeVisible();
-  expect(screen.getByText(/Original Task stopped before model work/)).toBeVisible();
+  expect(revealDetails(screen.getByText(/Repair attempt 2/))).toBeVisible();
+  expect(revealDetails(screen.getByText(/Original Task stopped before model work/))).toBeVisible();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });

@@ -16,6 +16,13 @@ const reference = { tenant_id: 'tenant-one', project_id: 'project-one', source_c
 const options = { connections: [reference, { ...reference, record_id: 'connection-two', source_connection_id: 'connection-two' }], sources: [], regions: [], capabilities: ['threat_model' as const], unavailable_reasons: ['region_options_unavailable'] };
 const configuration = { value: { scope: { tenant_id: 'tenant-one', product_id: 'product-one', project_id: 'project-one', relationship_revision: '5' }, configuration_id: 'config-one', revision: 2, state: 'needs_input', handoff_state: 'linked', inherited_fields: ['purpose', 'classification', 'source_refs'], gaps: ['region'], hash: 'old', settings: { purpose: 'Secure collaboration tools', classification: 'Confidential', profile_ref: { ...reference, record_type: 'product', record_id: 'product-one', record_revision: '4' }, capabilities: ['threat_model' as const], source_refs: [{ ...reference, record_type: 'document', record_revision: '12' }], enabled: false, visibility: 'only_me' as const, exclusions: [], overrides: [], triggers: [] } }, etag: '"old"' };
 
+
+function provideResultRun() {
+  const run = { run_id: 'run-one', scope: configuration.value.scope, revision: 1, state: 'succeeded', provider_state: 'completed', deadline_at: '2026-10-27T13:00:00Z' };
+  vi.mocked(listSecurityRuns).mockResolvedValue({ items: [run] });
+  vi.mocked(getSecurityRun).mockResolvedValue({ value: run, etag: '"run-one"' });
+}
+
 describe('Security configuration', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -333,11 +340,16 @@ describe('Security configuration', () => {
   });
 
   it('clears every Security panel after a denied result read and only restores access on a fresh load', async () => {
+    provideResultRun();
+    vi.mocked(getSecurityResult).mockResolvedValue({ result_id: 'result-one', run_id: 'run-one', scope: configuration.value.scope, finding_count: 93, native_job_ref: reference, revision: 1, observed_at: '2026-10-27T12:00:00Z', coverage: 'complete', coverage_mode: 'documents' });
+    vi.mocked(listSecurityFindings).mockResolvedValue({ items: [] });
     vi.mocked(listSecurityResults).mockResolvedValueOnce({ items: [{ result_id: 'result-one', run_id: 'run-one', scope: configuration.value.scope, finding_count: 93 } as never] })
       .mockRejectedValueOnce({ status: 403 }).mockResolvedValueOnce({ items: [] });
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     await userEvent.click(screen.getByRole('link', { name: 'Results' }));
-    await screen.findByRole('option', { name: /result-one/ });
+    await screen.findByRole('option', { name: /run-one/ });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Run', exact: true }), 'run-one');
+    await screen.findByText(/Reported finding count: 93/);
     expect(screen.getByRole('region', { name: 'Security configuration' })).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Previously shown details have been removed');
@@ -376,6 +388,7 @@ describe('Security configuration', () => {
   });
 
   it.each([403, 404])('clears the entire workspace after reconciliation returns %s until an explicit fresh read', async (status) => {
+    provideResultRun();
     const unknown = { operation_id: 'operation-one', action: 'create', state: 'outcome_unknown', revision: 1, gaps: [] };
     const result = { result_id: 'result-one', run_id: 'run-one', scope: configuration.value.scope, finding_count: 93,
       native_job_ref: reference, observed_at: '2026-10-27T12:00:00Z',
@@ -391,8 +404,8 @@ describe('Security configuration', () => {
     vi.mocked(reconcileSecurityBindingOperation).mockRejectedValue({ status });
     render(<ProductServices productId="product-one" projectId="project-one" tenantId="tenant-one" />);
     await userEvent.click(screen.getByRole('link', { name: 'Results' }));
-    await screen.findByRole('option', { name: /result-one/ });
-    await userEvent.selectOptions(screen.getByLabelText('Previous run results'), 'result-one');
+    await screen.findByRole('option', { name: /run-one/ });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Run', exact: true }), 'run-one');
     await screen.findByText(/Reported finding count: 93/);
     const panels = ['Security configuration', 'Security bindings', 'Security assessments', 'Security results'];
     for (const panel of panels) expect(document.querySelector(`[aria-label="${panel}"]`)).toBeInTheDocument();

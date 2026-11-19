@@ -1,3 +1,4 @@
+import { revealDetails } from '../../../fixtures/revealDetails';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
@@ -78,9 +79,9 @@ it.each(['prepared', 'running'] as const)('shows %s correction ahead of the orig
   saved.merge = { state: 'blocked', head_revision: originalHead, reason_codes: ['ci_failure'] };
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
   mount();
-  expect(await screen.findByText(state === 'prepared' ? 'CI correction prepared' : 'Correcting the pull request’s CI workflow')).toBeVisible();
-  expect(screen.getByRole('region', { name: 'CI workflow correction' })).toBeVisible();
-  expect(screen.getByText('Saved Task board: original-task')).toBeVisible();
+  expect(revealDetails(await screen.findByText(state === 'prepared' ? 'CI correction prepared' : 'Correcting the pull request’s CI workflow'))).toBeVisible();
+  expect(revealDetails(screen.getByRole('region', { name: 'CI workflow correction' }))).toBeVisible();
+  expect(revealDetails(screen.getByText('Saved Task board: original-task'))).toBeVisible();
   expect(screen.queryByText('Automatic merge needs attention')).not.toBeInTheDocument();
   expect(screen.queryByText('Merge: ci failure.')).not.toBeInTheDocument();
   expect(screen.queryByText('Corrected PR head')).not.toBeInTheDocument();
@@ -97,7 +98,7 @@ it.each(['missing', 'blocked', 'unknown', 'expired'] as const)('keeps the %s con
   mount();
   const statuses = { missing: 'Automatic workflow status needs confirmation', blocked: 'Automatic workflow needs attention',
     unknown: 'Automatic workflow outcome needs confirmation', expired: 'Workflow permission has expired; confirm the saved outcome' };
-  expect(await screen.findByText(statuses[gate])).toBeVisible();
+  expect(revealDetails(await screen.findByText(statuses[gate]))).toBeVisible();
   expect(screen.queryByText('Correcting the pull request’s CI workflow')).not.toBeInTheDocument();
   expect(screen.queryByText(/You can leave this page/)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Continue repair|Repair and merge/ })).not.toBeInTheDocument();
@@ -111,8 +112,8 @@ it.each(['unknown', 'blocked'] as const)('retains the %s outcome without showing
   saved.continuation!.state = 'blocked';
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
   mount();
-  expect(await screen.findByText(state === 'unknown' ? 'CI correction outcome needs confirmation' : 'CI correction needs attention')).toBeVisible();
-  expect(screen.getByText('CI correction: ci correction unconfirmed.')).toBeVisible();
+  expect(revealDetails(await screen.findByText(state === 'unknown' ? 'CI correction outcome needs confirmation' : 'CI correction needs attention'))).toBeVisible();
+  expect(revealDetails(screen.getByText('CI correction: ci correction unconfirmed.'))).toBeVisible();
   expect(screen.queryByText('Corrected PR head')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Continue automatic merge|Reconcile merge|Retry repair/ })).not.toBeInTheDocument();
   noMutations();
@@ -127,16 +128,16 @@ it.each([true, false])('shows a confirmed correction with independent revision e
   saved.merge = { state: 'waiting', head_revision: correctedHead, reason_codes: [] };
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
   mount();
-  expect(await screen.findByText('Waiting for GitHub checks before merging')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Waiting for GitHub checks before merging'))).toBeVisible();
   const panel = within(screen.getByRole('region', { name: 'CI workflow correction' }));
   expect(panel.getByText('Original repair validation revision').nextElementSibling).toHaveTextContent(originalHead);
   expect(panel.getByText('Corrected PR head').nextElementSibling).toHaveTextContent(correctedHead);
   if (scanned) expect(panel.getByText('Verification scan revision').nextElementSibling).toHaveTextContent(originalHead);
   else expect(panel.queryByText('Verification scan revision')).not.toBeInTheDocument();
-  expect(panel.getByText(/the CI correction does not rerun it/)).toBeVisible();
-  expect(screen.getByText(/Repository checks passed for the original repair revision/)).toBeVisible();
+  expect(revealDetails(panel.getByText(/the CI correction does not rerun it/))).toBeVisible();
+  expect(revealDetails(screen.getByText(/Repository checks passed for the original repair revision/))).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open pull request #42' })).toHaveAttribute('href', saved.publication!.url);
-  expect(screen.getByText('Saved Task board: original-task')).toBeVisible();
+  expect(revealDetails(screen.getByText('Saved Task board: original-task'))).toBeVisible();
   noMutations();
 });
 
@@ -179,8 +180,8 @@ it.each([
   }
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
   mount();
-  expect(await screen.findByText('CI correction status needs confirmation')).toBeVisible();
-  expect(screen.getByText(/The saved CI correction could not be confirmed/)).toBeVisible();
+  expect(revealDetails(await screen.findByText('CI correction status needs confirmation'))).toBeVisible();
+  expect(revealDetails(screen.getByText(/The saved CI correction could not be confirmed/))).toBeVisible();
   expect(screen.queryByRole('region', { name: 'CI workflow correction' })).not.toBeInTheDocument();
   expect(screen.queryByText(/Merged commit:/)).not.toBeInTheDocument();
   expect(screen.queryByText(/^Merged;/)).not.toBeInTheDocument();
@@ -200,23 +201,23 @@ it('observes and reloads the corrected merge without rerunning a Task, validatio
   completed.continuation!.state = 'complete'; completed.continuation!.stage = 'complete';
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(completed);
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(screen.getByText('Merged; fix verified in the scanned revision')).toBeVisible();
-  expect(screen.getByText(`Merged commit: ${mergeCommit}. Deployment status is tracked separately.`)).toBeVisible();
-  expect(screen.getByText(`Verified in revision ${originalHead}. Merge and deployment status are tracked separately.`)).toBeVisible();
+  expect(revealDetails(screen.getByText('Merged; fix verified in the scanned revision'))).toBeVisible();
+  expect(revealDetails(screen.getByText(`Merged commit: ${mergeCommit}. Deployment status is tracked separately.`))).toBeVisible();
+  expect(revealDetails(screen.getByText(`Verified in revision ${originalHead}. Merge and deployment status are tracked separately.`))).toBeVisible();
   expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(3);
   noMutations();
   view.unmount(); vi.useRealTimers(); mount();
-  expect(await screen.findByText('Merged; fix verified in the scanned revision')).toBeVisible();
-  expect(screen.getByText('Saved Task board: original-task')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Merged; fix verified in the scanned revision'))).toBeVisible();
+  expect(revealDetails(screen.getByText('Saved Task board: original-task'))).toBeVisible();
   expect(within(screen.getByRole('region', { name: 'CI workflow correction' })).getByText('Corrected PR head').nextElementSibling).toHaveTextContent(correctedHead);
   noMutations();
 });
 
 it('does not describe inherited original checks as checks passed on the corrected PR head', async () => {
   mount();
-  expect(await screen.findByText('CI correction published; preparing GitHub merge checks')).toBeVisible();
+  expect(revealDetails(await screen.findByText('CI correction published; preparing GitHub merge checks'))).toBeVisible();
   expect(screen.queryByText('Checks passed; preparing automatic merge')).not.toBeInTheDocument();
-  expect(screen.getByText(/Repository checks passed for the original repair revision/)).toBeVisible();
+  expect(revealDetails(screen.getByText(/Repository checks passed for the original repair revision/))).toBeVisible();
   noMutations();
 });
 
@@ -233,12 +234,12 @@ it.each([
   if (runState) { saved.candidate_run_id = 'verification-run'; saved.candidate_run_state = runState; }
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(saved);
   mount();
-  expect(await screen.findByText(headline)).toBeVisible();
+  expect(revealDetails(await screen.findByText(headline))).toBeVisible();
   expect(screen.queryByText('CI correction published; preparing GitHub merge checks')).not.toBeInTheDocument();
   const correction = within(screen.getByRole('region', { name: 'CI workflow correction' }));
   expect(correction.getByText('Original repair validation revision').nextElementSibling).toHaveTextContent(originalHead);
   expect(correction.getByText('Corrected PR head').nextElementSibling).toHaveTextContent(correctedHead);
-  expect(screen.getByText('Original repair Task and completed board')).toBeVisible();
+  expect(revealDetails(screen.getByText('Saved Task board: original-task'))).toBeVisible();
   expect(screen.getByText('Saved Task board: original-task')).toBeInTheDocument();
   expect(screen.getByText(/Original Task: failed/)).toBeInTheDocument();
   noMutations();
@@ -254,7 +255,7 @@ it.each(['blocked', 'unknown', 'expired'] as const)('keeps the %s workflow stop 
   const headline = gate === 'blocked' ? 'Automatic workflow needs attention'
     : gate === 'unknown' ? 'Automatic workflow outcome needs confirmation'
       : 'Workflow permission has expired; confirm the saved outcome';
-  expect(await screen.findByText(headline)).toBeVisible();
+  expect(revealDetails(await screen.findByText(headline))).toBeVisible();
   expect(screen.queryByText('Verification scan in progress')).not.toBeInTheDocument();
   noMutations();
 });
@@ -264,7 +265,7 @@ it('updates from scan progress to merge checks and restores that stage without r
   scanning.state = 'rescan_pending'; scanning.candidate_run_id = 'verification-run'; scanning.candidate_run_state = 'running';
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(scanning);
   const view = mount();
-  expect(await screen.findByText('Verification scan in progress')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Verification scan in progress'))).toBeVisible();
   const verified = recoveredScanReceipt();
   verified.state = 'verified_in_revision'; verified.fixed = true; verified.verified_revision = originalHead;
   verified.publication_amendment!.scan_revision = originalHead;
@@ -274,15 +275,15 @@ it('updates from scan progress to merge checks and restores that stage without r
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh repair status' })); });
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(verified);
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(screen.getByText('CI correction published; preparing GitHub merge checks')).toBeVisible();
+  expect(revealDetails(screen.getByText('CI correction published; preparing GitHub merge checks'))).toBeVisible();
   expect(screen.queryByText('Verification scan in progress')).not.toBeInTheDocument();
   const checking = { ...verified, merge: { state: 'waiting' as const, head_revision: correctedHead, reason_codes: [] } };
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(checking);
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(screen.getByText('Waiting for GitHub checks before merging')).toBeVisible();
+  expect(revealDetails(screen.getByText('Waiting for GitHub checks before merging'))).toBeVisible();
   noMutations();
   view.unmount(); vi.useRealTimers(); mount();
-  expect(await screen.findByText('Waiting for GitHub checks before merging')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Waiting for GitHub checks before merging'))).toBeVisible();
   expect(screen.getByText('Saved Task board: original-task')).toBeInTheDocument();
   expect(screen.getByText(/Original Task: failed/)).toBeInTheDocument();
   noMutations();
@@ -297,7 +298,7 @@ it('keeps a receipt with amendment metadata under server ownership when other re
     { attempt_id: null, attempt_number: 1, predecessor_task_id: null, task_id: 'original-task', state: 'failed', retry_allowed: true, retry_blocker: null },
   ] });
   mount();
-  expect(await screen.findByText('CI correction outcome needs confirmation')).toBeVisible();
+  expect(revealDetails(await screen.findByText('CI correction outcome needs confirmation'))).toBeVisible();
   expect(screen.queryByRole('button', { name: /Continue publication|Recover publication|Continue repair|Retry repair/ })).not.toBeInTheDocument();
   noMutations();
 });

@@ -1,3 +1,4 @@
+import { revealDetails } from '../../../fixtures/revealDetails';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import SecurityContinuumResults from '@/pages/products/services/SecurityContinuumResults';
@@ -56,13 +57,13 @@ afterEach(() => vi.useRealTimers());
 
 it('keeps one repair Task and its periodic updates while CI gates automatic merge', async () => {
   mount();
-  expect(await screen.findByText('Waiting for required CI checks')).toBeVisible();
-  expect(screen.getByText(/No further Continuum scan will run/)).toBeVisible();
+  expect(revealDetails(await screen.findByText('Waiting for required CI checks'))).toBeVisible();
+  expect(revealDetails(screen.getByText(/No further Continuum scan will run/))).toBeVisible();
   await waitFor(() => expect(readTaskEvents).toHaveBeenCalledWith('developer-task', undefined, expect.any(AbortSignal), expect.any(Function)));
   const stream = vi.mocked(readTaskEvents).mock.calls[0];
   act(() => stream[3]({ kind: 'event', event: { sequence: 1, type: 'progress.updated',
     timestamp: new Date().toISOString(), data: { stage: 'review', message: 'Reviewed the combined fixes against all selected findings.' } } }));
-  expect(screen.getByRole('region', { name: 'Repair Task progress' })).toHaveTextContent('Reviewed the combined fixes against all selected findings.');
+  expect(screen.getByRole('region', { name: 'Remediation activity' })).toHaveTextContent('Reviewed the combined fixes against all selected findings.');
   expect(new Set(vi.mocked(readTaskEvents).mock.calls.map(([id]) => id))).toEqual(new Set(['developer-task']));
   expectNoMutations();
 });
@@ -71,19 +72,19 @@ it('observes CI and the same Task’s automatic merge without a rescan or browse
   const saved = receipt();
   vi.useFakeTimers();
   await act(async () => { mount(); });
-  expect(screen.getByText('Waiting for required CI checks')).toBeVisible();
+  expect(revealDetails(screen.getByText('Waiting for required CI checks'))).toBeVisible();
   const passed: SecurityRemediationReceipt = { ...saved, ci: { state: 'passed', head_revision: head, reason_codes: [] },
     continuation: { ...saved.continuation!, stage: 'waiting_merge' } };
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue(passed);
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(screen.getByText('CI passed; preparing automatic merge')).toBeVisible();
+  expect(revealDetails(screen.getByText('CI passed; preparing automatic merge'))).toBeVisible();
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...passed,
     merge: { state: 'merged', head_revision: head, reason_codes: [], merge_commit: 'c'.repeat(40) },
     continuation: { ...passed.continuation!, stage: 'complete', state: 'complete' } });
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(screen.getByText('Merged after CI; no rescan requested')).toBeVisible();
+  expect(revealDetails(screen.getByText('Merged after CI; no rescan requested'))).toBeVisible();
   expect(screen.queryByText('Merged; security verification pending')).not.toBeInTheDocument();
-  expect(screen.getByText(/The repair and CI results do not replace or change the original scan findings/)).toBeVisible();
+  expect(revealDetails(screen.getByText(/The repair and CI results do not replace or change the original scan findings/))).toBeVisible();
   const reads = vi.mocked(api.getContinuumRemediationStatus).mock.calls.length;
   await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
   expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(reads);
@@ -99,7 +100,7 @@ it.each([false, true])('keeps the PR open on blocked CI and rechecks the same Ta
     merge: { state: 'blocked', head_revision: currentHead, reason_codes: ['failing_checks'] },
     continuation: { ...saved.continuation!, stage: 'waiting_ci', state: 'blocked', reason_code: 'failing_checks' } });
   mount();
-  expect(await screen.findByText('CI failed or blocked; pull request remains open')).toBeVisible();
+  expect(revealDetails(await screen.findByText('CI failed or blocked; pull request remains open'))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Continue automatic merge' })).not.toBeInTheDocument();
   expectNoMutations();
   vi.mocked(api.mergeContinuumRemediation).mockResolvedValue({ ...saved,
@@ -107,7 +108,7 @@ it.each([false, true])('keeps the PR open on blocked CI and rechecks the same Ta
     merge: { state: 'merged', head_revision: currentHead, reason_codes: [], merge_commit: 'c'.repeat(40) },
     continuation: { ...saved.continuation!, stage: 'complete', state: 'complete' } });
   fireEvent.click(screen.getByRole('button', { name: 'Recheck CI' }));
-  expect(await screen.findByText('Merged after CI; no rescan requested')).toBeVisible();
+  expect(revealDetails(await screen.findByText('Merged after CI; no rescan requested'))).toBeVisible();
   expect(api.mergeContinuumRemediation).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch', undefined);
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
@@ -120,7 +121,7 @@ it.each([false, true])('rejects CI for an earlier PR revision, amended=%s', asyn
   vi.mocked(api.getContinuumRemediationStatus).mockResolvedValue({ ...saved,
     ci: { state: 'passed', head_revision: 'c'.repeat(40), reason_codes: [] } });
   mount();
-  expect(await screen.findByText('CI status needs confirmation')).toBeVisible();
+  expect(revealDetails(await screen.findByText('CI status needs confirmation'))).toBeVisible();
   expect(screen.queryByText('Required CI checks passed for the current PR revision.')).not.toBeInTheDocument();
   expectNoMutations();
 });

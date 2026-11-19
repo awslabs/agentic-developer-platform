@@ -11,7 +11,7 @@ function terminalStatus(value?: string) {
 
 /** Durable Task events are bounded evidence, not a native client transcript. */
 export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'evidence' }: {
-  taskId: string; isOpen: boolean; onTerminal?: () => void; presentation?: 'evidence' | 'progress';
+  taskId: string; isOpen: boolean; onTerminal?: () => void; presentation?: 'evidence' | 'progress' | 'timeline';
 }) {
   const [events, setEvents] = useState<TaskEvent[]>([]);
   const [status, setStatus] = useState('Connecting…');
@@ -27,12 +27,19 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
   const cursor = useRef<string | undefined>(undefined);
   const sequence = useRef(0);
   const history = useRef<TaskEvent[]>([]);
+  const timeline = useRef<HTMLOListElement | null>(null);
+  const followLatest = useRef(true);
+  const [readingHistory, setReadingHistory] = useState(false);
   const callback = useRef(onTerminal); callback.current = onTerminal;
   useEffect(() => {
     cursor.current = undefined; sequence.current = 0; history.current = []; currentBoard.current = null;
     setEvents([]); setGap(false); setBoard(null); setBoardStale(false); setTaskStatus(undefined);
     currentValidation.current = null; setValidation(null); setValidationStale(false);
+    followLatest.current = true; setReadingHistory(false);
   }, [taskId]);
+  useEffect(() => {
+    if (timeline.current && followLatest.current) timeline.current.scrollTop = timeline.current.scrollHeight;
+  }, [events, isOpen]);
   useEffect(() => {
     if (!isOpen) return;
     const controller = new AbortController();
@@ -134,6 +141,38 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
     return () => { controller.abort(); window.clearTimeout(reconnect); window.clearTimeout(validationTimer); };
   }, [taskId, isOpen, attempt]);
   if (!isOpen) return null;
+  if (presentation === 'timeline') return <section aria-label="Remediation activity" className="security-remediation-activity">
+    <div className="security-panel-heading"><h4>Remediation activity</h4><span role="status">{status}</span></div>
+    <p className="product-muted">Updates from the ADP developer Task. Merge status is shown above.</p>
+    {gap && <p role="status">Some older updates are no longer available.</p>}
+    <ol ref={timeline} className="security-activity-timeline" aria-label="Remediation timeline" aria-live="polite" aria-relevant="additions" tabIndex={0}
+      onScroll={event => {
+        const list = event.currentTarget;
+        followLatest.current = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+        setReadingHistory(!followLatest.current);
+      }}>
+      {events.filter(event => event.type !== 'board.item.updated' && (typeof event.data.message === 'string' || event.type.startsWith('task.') || event.type === 'progress.updated')).map(event => <li key={event.sequence}>
+        <time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString(undefined, {
+          month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+        })}</time>
+        <strong>{typeof event.data.stage === 'string' ? event.data.stage.replace(/[_.-]/g, ' ') : event.type.replace(/[_.-]/g, ' ')}</strong>
+        {typeof event.data.message === 'string' && <p className="whitespace-pre-wrap break-words">{event.data.message}</p>}
+      </li>)}
+    </ol>
+    {readingHistory && <button type="button" onClick={() => {
+      followLatest.current = true; setReadingHistory(false);
+      if (timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight;
+    }}>Latest updates ↓</button>}
+    {!events.length && <p className="product-muted">{taskStatus && terminalStatus(taskStatus)
+      ? 'No retained activity messages are available. The recorded Task status is shown above.'
+      : 'Waiting for Task updates…'}</p>}
+    <details><summary>Task details and validation checks</summary>
+      {board && <TaskBoard taskId={taskId} board={board} taskStatus={taskStatus} stale={boardStale} />}
+      {validation && <TaskValidationResults taskId={taskId} snapshot={validation} stale={validationStale} />}
+      <button type="button" onClick={() => setAttempt(value => value + 1)}>Reconnect stream</button>
+      <details><summary>Technical event details</summary><pre className="whitespace-pre-wrap break-words text-sm">{JSON.stringify(events, null, 2)}</pre></details>
+    </details>
+  </section>;
   return <section aria-label={presentation === 'progress' ? 'Repair Task progress' : 'Task event stream'} className="mt-4 space-y-2">
     <h3 className="font-semibold">{presentation === 'progress' ? 'Repair Task progress' : 'Task event stream'}</h3>
     <p className="text-sm">{presentation === 'progress'
