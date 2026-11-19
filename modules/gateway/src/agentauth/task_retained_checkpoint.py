@@ -320,6 +320,45 @@ def _derived_checkpoint(state, artifacts, mutations, position):
     }
 
 
+def _confirmed_write_refusal(row):
+    """Recognize host refusals raised before an existing file is truncated.
+
+    A rejected result alone is insufficient: output serialization can fail after
+    a write. Keep unknown outcomes and all commits in the mutation inventory.
+    These exact reasons correspond to the pre-write guards in CodexWorkspace.
+    """
+    if row.get("tool") != "repository.write":
+        return False
+    try:
+        result = json.loads(row["content"])["result"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(result, dict) or result.get("status") != "rejected":
+        return False
+    arguments, result = _native_result(row)
+    return (
+        set(arguments) in ({"path", "content", "expected_sha256"}, {"path", "content", "expected_sha256", "old_text"})
+        and len(row["arguments_json"].encode()) <= 32768
+        and isinstance(arguments["path"], str)
+        and isinstance(arguments["content"], str)
+        and len(arguments["content"].encode()) <= 32768
+        and isinstance(arguments["expected_sha256"], str)
+        and re.fullmatch(r"[a-f0-9]{64}", arguments["expected_sha256"]) is not None
+        and ("old_text" not in arguments or isinstance(arguments["old_text"], str) and 0 < len(arguments["old_text"].encode()) <= 8192)
+        and isinstance(result, dict)
+        and set(result) == {"status", "reason"}
+        and result["status"] == "rejected"
+        and result["reason"]
+        in {
+            "Workspace edit requires a regular file with one link",
+            "Workspace file exceeds edit bound",
+            "Workspace edit is stale",
+            "Workspace replacement must match exactly once",
+            "Workspace replacement result exceeds bound",
+        }
+    )
+
+
 def retained_checkpoint(repository, artifacts, *, task_id, tenant, principal, validation_table, proof):
     state = _read(repository, task_id, tenant, principal, validation_table)
     if "allowed" in state:
@@ -331,7 +370,9 @@ def retained_checkpoint(repository, artifacts, *, task_id, tenant, principal, va
         or proof["validation_inventory_sha256"] != payload_digest({"meta": state["validation"], "jobs": state["jobs"]})
     ):
         raise ValueError("Stopped checkpoint inventory changed")
-    mutations = [row for row in state["operations"] if row.get("tool") in {"repository.write", "repository.commit"}]
+    mutations = [
+        row for row in state["operations"] if row.get("tool") in {"repository.write", "repository.commit"} and not _confirmed_write_refusal(row)
+    ]
     if not mutations:
         return None
     mutations.sort(key=lambda row: (row["completed_at"], row["arrived_at"]))

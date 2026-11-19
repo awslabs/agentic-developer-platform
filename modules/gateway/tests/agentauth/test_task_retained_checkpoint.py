@@ -16,6 +16,69 @@ from src.tasks.store import _serialize
 from tests.agentauth.test_task_recovery_eligibility import IDENTITY, TASK, inspect, state  # noqa: F401
 
 
+def refused_write(base, *, reason="Workspace file exceeds edit bound"):
+    arguments = {"path": "src/app.js", "content": "replacement", "old_text": "original", "expected_sha256": "a" * 64}
+    binding = {
+        "turn_id": "turn",
+        "call_id": "refused-write",
+        "tool": "repository.write",
+        "arguments_json": rfc8785.dumps(arguments).decode(),
+        **{key: IDENTITY[key] for key in ("invocation_id", "generation", "runtime_attempt_id")},
+    }
+    return {
+        **base.operation,
+        **binding,
+        "arrived_at": "TOOL#refused-write",
+        "operation_status": "confirmed",
+        "is_error": False,
+        "request_digest": payload_digest(binding),
+        "claimed_at": "2026-01-01T01:00:01Z",
+        "completed_at": "2026-01-01T01:00:02Z",
+        "content": json.dumps({"result": {"status": "rejected", "reason": reason}}),
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", [None, "post_write_refusal", "unknown_reason", "completed", "extra_result", "digest", "is_error", "commit"])
+async def test_pre_write_refusal_needs_no_checkpoint_but_unknown_effects_stay_blocked(state, fault):  # noqa: F811
+    row = refused_write(state)
+    if fault in {"post_write_refusal", "unknown_reason"}:
+        row["content"] = json.dumps(
+            {"result": {"status": "rejected", "reason": "workspace_result_exceeds_bound" if fault == "post_write_refusal" else "unknown"}}
+        )
+    elif fault == "completed":
+        row["content"] = json.dumps({"result": {"status": "completed", "reason": "Workspace file exceeds edit bound"}})
+    elif fault == "extra_result":
+        row["content"] = json.dumps({"result": {"status": "rejected", "reason": "Workspace file exceeds edit bound", "partial_write": True}})
+    elif fault == "digest":
+        row["request_digest"] = "0" * 64
+    elif fault == "is_error":
+        row["is_error"] = True
+    elif fault == "commit":
+        row["tool"] = "repository.commit"
+    state.client.put_item(TableName="requests", Item=_serialize(row))
+    proof = (await inspect(state))["proof"]
+    before = state.client.scan(TableName="requests")["Items"]
+    artifacts = Mock()
+    args = dict(
+        repository=state.repository,
+        artifacts=artifacts,
+        task_id=TASK,
+        tenant="tenant",
+        principal="human:owner",
+        validation_table="validation",
+        proof=proof,
+    )
+    if fault is None:
+        assert retained_checkpoint(**args) is None
+    else:
+        with pytest.raises((ValueError, KeyError, TypeError)):
+            retained_checkpoint(**args)
+    assert state.client.scan(TableName="requests")["Items"] == before
+    artifacts.load_artifact.assert_not_called()
+    state.budget.settle_admission.assert_not_called()
+
+
 def test_large_file_fragment_retention_requires_exact_native_digest():
     before = b"x" * 50000 + b"original"
     after = b"x" * 50000 + b"fixed"
@@ -97,6 +160,17 @@ async def test_failed_check_still_retains_tree_without_certifying_new_validation
     assert result["manifest"] == s.manifest
     assert result["validation"][0]["result"]["status"] == "failed"
     assert result["predecessor_task_id"] == TASK
+
+
+@pytest.mark.asyncio
+async def test_refused_write_after_a_commit_keeps_the_confirmed_checkpoint(checkpoint):
+    s = checkpoint
+    s.base.client.put_item(TableName="requests", Item=_serialize(refused_write(s.base)))
+    s.args["proof"] = (await inspect(s.base))["proof"]
+    result = retained_checkpoint(**s.args)
+    assert result["manifest"] == s.manifest
+    assert "uncommitted_work" not in result
+    assert result["validation"][0]["result"]["status"] == "failed"
 
 
 @pytest.mark.asyncio
