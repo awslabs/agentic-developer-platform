@@ -326,6 +326,11 @@ def normalize_lambda_result(response, tool):
 
 class AgentCoreClient:
     async def invoke(self, tool, arguments, decision):
+        from tools_facade.atlassian_input import site_input_error
+
+        error = site_input_error(tool, arguments, decision)
+        if error is not None:
+            return error
         gateway_tool = gateway_tool_name(tool)
         result = await self._request("tools/call", gateway_tool, arguments, decision)
         return normalize_lambda_result(result, tool)
