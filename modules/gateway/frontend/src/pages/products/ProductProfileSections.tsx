@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Button, Modal } from '@/components/ui';
 import { ProviderIcon } from '@/components/ui/ProviderIcon';
-import { getSharedProductProfile, productReceipt, updateSharedProductProfile, type ProfileBacklogLink, type ProfileEnvironment, type ProfileResource, type ProfileSection, type SharedProductProfile, type SharedProfilePatch, type ProductProfile } from '@/services/products';
+import { getSharedProductProfile, productReceipt, updateSharedProductProfile, type ProfileLink, type ProfileEnvironment, type ProfileResource, type ProfileSection, type SharedProductProfile, type SharedProfilePatch, type ProductProfile } from '@/services/products';
 import ProductSources from './ProductSources';
 import ProductConnectionSetup from './ProductConnectionSetup';
 import ProductGitlabHome from './ProductGitlabHome';
@@ -13,7 +13,19 @@ import { workspacePath } from './productWorkspaceNavigation';
 
 const sectionNames = { details: 'Product details', repositories: 'Code repositories', environments: 'Environments', backlog: 'Backlog', knowledge: 'Knowledge' };
 const environmentClasses = [['development', 'Dev'], ['test', 'Test'], ['staging', 'Staging'], ['production', 'Prod'], ['other', 'Other']] as const;
-const backlogProviders = { jira: 'Jira', github: 'GitHub Projects', gitlab: 'GitLab' };
+const linkProviders = { jira: 'Jira', github: 'GitHub', gitlab: 'GitLab' };
+const linkSections = {
+  backlog_links: {
+    name: 'backlog', title: 'Backlog link', placeholder: 'e.g. Engineering backlog',
+    providers: { ...linkProviders, github: 'GitHub Projects' },
+    help: 'Paste a project, board or issue-list link. Access uses the person or agent’s existing sign-in.',
+  },
+  plan_links: {
+    name: 'plan', title: 'Plan link', placeholder: 'e.g. Release 2.0 plan', providers: linkProviders,
+    help: 'Paste a roadmap, project plan or release milestone link. Access uses the person or agent’s existing sign-in.',
+  },
+};
+type LinkKind = keyof typeof linkSections;
 const providerName = (provider: string) => ({ github: 'GitHub', aws: 'AWS', 'atlassian-mcp': 'Jira', gitlab: 'GitLab' })[provider] ?? provider;
 
 type Props = { productId: string; projectId: string; revision: number; projects: Record<string, string>; productProfile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'>; onSaved: () => void; children: ReactNode };
@@ -31,8 +43,10 @@ export default function ProductProfileSections({ productId, projectId, revision,
   const [connectionSection, setConnectionSection] = useState<'advanced' | undefined>();
   const [environment, setEnvironment] = useState<ProfileEnvironment | null>(null);
   const [repository, setRepository] = useState<ProfileResource | null>(null);
-  const [backlogLink, setBacklogLink] = useState<ProfileBacklogLink | null>(null);
-  const [backlogError, setBacklogError] = useState('');
+  const [profileLink, setProfileLink] = useState<ProfileLink | null>(null);
+  const [linkKind, setLinkKind] = useState<LinkKind>('backlog_links');
+  const [linkError, setLinkError] = useState('');
+  const linkSection = linkSections[linkKind];
   const [query, setQuery] = useState('');
   const [showAll, setShowAll] = useState(false);
   const [awsRevision, setAwsRevision] = useState(0);
@@ -73,7 +87,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
     try {
       await updateSharedProductProfile(productId, write.revision, write.patch, write.receipt);
       pending.current = null;
-      setEnvironment(null); setRepository(null); setBacklogLink(null);
+      setEnvironment(null); setRepository(null); setProfileLink(null);
       setMessage('Product Profile saved.');
       onSaved();
       await refresh();
@@ -133,36 +147,42 @@ export default function ProductProfileSections({ productId, projectId, revision,
   const targets = resources.filter(r => r.kind === 'environment' || r.kind === 'deployment_application');
   const backlog = resources.filter(r => r.kind === 'tracker' || r.kind === 'tracker_team');
   const backlogLinks = profile?.backlog_links ?? [];
+  const planLinks = profile?.plan_links ?? [];
   const documents = resources.filter(r => r.kind === 'document');
 
-  function editBacklog(link: ProfileBacklogLink) {
-    setBacklogError(''); setMessage(''); setBacklogLink({ ...link });
+  function editLink(kind: LinkKind, link: ProfileLink) {
+    setLinkError(''); setMessage(''); setLinkKind(kind); setProfileLink({ ...link });
   }
-  function saveBacklog() {
-    if (!backlogLink) return;
-    const { id, ...link } = backlogLink;
+  function saveLink() {
+    if (!profileLink) return;
+    const { id, ...link } = profileLink;
     link.label = link.label.trim(); link.url = link.url.trim();
     try {
       const url = new URL(link.url);
       if (url.protocol !== 'https:' || url.username || url.password || /[\\\s\u0000-\u001f]/.test(link.url)) throw new Error('invalid');
-    } catch { setBacklogError('Enter an HTTPS link without embedded credentials.'); return; }
-    if (!link.label || backlogLinks.some(item => item.id !== id && item.label.toLowerCase() === link.label.toLowerCase())) {
-      setBacklogError('Give this backlog a unique name.'); return;
+    } catch { setLinkError('Enter an HTTPS link without embedded credentials.'); return; }
+    if (!link.label || profile?.[linkKind]?.some(item => item.id !== id && item.label.toLowerCase() === link.label.toLowerCase())) {
+      setLinkError(`Give this ${linkSection.name} a unique name.`); return;
     }
-    setBacklogError('');
-    void save({ backlog_links: { [id]: link } });
+    setLinkError('');
+    void save({ [linkKind]: { [id]: link } });
   }
+  const linkRows = (kind: LinkKind) => (profile?.[kind] ?? []).map(link => <li key={link.id} className="product-profile-resource"><ProviderIcon provider={link.provider} />
+    <div className="min-w-0 flex-1"><a className="product-text-button break-words" href={link.url} target="_blank" rel="noopener noreferrer"><strong>{link.label}</strong></a>
+      <p className="product-muted">{linkSections[kind].providers[link.provider]}</p><p className="product-muted break-all text-sm">{link.url}</p></div>
+    <Button variant="secondary" disabled={disabled} aria-label={`Edit ${link.label}`} onClick={() => editLink(kind, link)}>Edit</Button>
+  </li>);
 
   return <>
     <section id="product-connections" className="blueprint-card product-card space-y-3" aria-label="Product Profile completion">
-      <div className="product-section-heading"><div><h2>Profile</h2><p className="product-muted">Your product’s code, environments, backlog and knowledge.</p></div></div>
+      <div className="product-section-heading"><div><h2>Profile</h2><p className="product-muted">Your product’s code, environments, backlog, plans and knowledge.</p></div></div>
       {error && <p role="alert">{error} <button type="button" className="product-text-button" onClick={() => void refresh()}>Retry</button></p>}
       {!profile && !error && <p role="status">Loading Profile…</p>}
       {profile && <><p>{profile.completion.completed} of {profile.completion.applicable} sections complete</p>
         <progress className="product-progress" aria-label="Profile completion" max={100} value={profile.completion.percentage}>{profile.completion.percentage}%</progress>
         <nav aria-label="Profile sections" className="product-profile-links">{profile.completion.sections.map(section => <a key={section.id} href={`#product-${section.id}`}>
           {sectionNames[section.id]}{section.status === 'complete' ? ' ✓' : section.status === 'not_applicable' ? ' · Not applicable' : section.status === 'unavailable' ? ' · Unavailable' : ' · Add details'}
-        </a>)}</nav><p className="product-muted">Completion reflects saved information. Connection health is shown separately.</p></>}
+        </a>)}<a href="#product-plans">Plans &amp; timelines</a></nav><p className="product-muted">Completion reflects saved information. Connection health is shown separately.</p></>}
       {message && <p role="status">{message}</p>}
       {retryWrite && <Button variant="secondary" disabled={saving} onClick={() => void save(pending.current!.patch)}>Check save status</Button>}
     </section>
@@ -213,16 +233,19 @@ export default function ProductProfileSections({ productId, projectId, revision,
     <section id="product-backlog" className="blueprint-card product-card space-y-3" aria-label="Backlog">
       <div className="product-section-heading"><div><h2>Backlog</h2><p className="product-muted">Where your product’s work is planned. Add links to Jira, GitHub Projects or GitLab.</p></div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" disabled={disabled} onClick={() => editBacklog({ id: crypto.randomUUID(), label: '', provider: 'jira', url: '' })}>Add backlog link</Button>
+          <Button variant="secondary" disabled={disabled} onClick={() => editLink('backlog_links', { id: crypto.randomUUID(), label: '', provider: 'jira', url: '' })}>Add backlog link</Button>
         </div></div>
-      <ul>{backlogLinks.map(link => <li key={link.id} className="product-profile-resource"><ProviderIcon provider={link.provider} />
-        <div className="min-w-0 flex-1"><a className="product-text-button break-words" href={link.url} target="_blank" rel="noopener noreferrer"><strong>{link.label}</strong></a>
-          <p className="product-muted">{backlogProviders[link.provider]}</p><p className="product-muted break-all text-sm">{link.url}</p></div>
-        <Button variant="secondary" disabled={disabled} aria-label={`Edit ${link.label}`} onClick={() => editBacklog(link)}>Edit</Button>
-      </li>)}{backlog.map(resource => resourceLine(resource))}</ul>
+      <ul>{linkRows('backlog_links')}{backlog.map(resource => resourceLine(resource))}</ul>
       {!backlogLinks.length && !backlog.length && <p className="product-muted">No backlog added yet.</p>}
       <p className="product-muted">Links use your existing sign-in. An ADP connection is optional.</p>
       <div className="flex flex-wrap gap-4"><button type="button" className="product-text-button" disabled={disabled} onClick={event => openConnectionSetup(event.currentTarget, 'jira')}>Connect Jira</button>{applicability('backlog')}</div>
+    </section>
+    <section id="product-plans" className="blueprint-card product-card space-y-3" aria-label="Plans & timelines">
+      <div className="product-section-heading"><div><h2>Plans &amp; timelines</h2><p className="product-muted">Roadmaps, project plans and release milestones for your product.</p></div>
+        <Button variant="secondary" disabled={disabled} onClick={() => editLink('plan_links', { id: crypto.randomUUID(), label: '', provider: 'jira', url: '' })}>Add plan link</Button></div>
+      <ul>{linkRows('plan_links')}</ul>
+      {!planLinks.length && <p className="product-muted">No plans added yet.</p>}
+      <p className="product-muted">Shared with your product team and agents. Dates and milestones stay in the linked plans.</p>
     </section>
     <section id="product-knowledge" className="blueprint-card product-card space-y-3" aria-label="Product Knowledge">
       <div className="product-section-heading"><div><h2>Knowledge</h2><p className="product-muted">Shared documents and reference material for everyone on the product team.</p></div>
@@ -244,21 +267,21 @@ export default function ProductProfileSections({ productId, projectId, revision,
         {retryWrite && <Button type="button" variant="secondary" disabled={saving} onClick={() => void save(pending.current!.patch)}>Check save status</Button>}
       </form>}
     </Modal>
-    <Modal isOpen={!!backlogLink} onClose={() => { if (!saving && !retryWrite) setBacklogLink(null); }} title="Backlog link" size="md">
-      {backlogLink && <form className="product-workspace space-y-4" onSubmit={event => { event.preventDefault(); saveBacklog(); }}>
-        <label className="block">Name<input className="product-profile-input" required maxLength={200} value={backlogLink.label} disabled={disabled}
-          placeholder="e.g. Engineering backlog" onChange={event => setBacklogLink({ ...backlogLink, label: event.target.value })} /></label>
-        <label className="block">Source<select className="product-profile-input" value={backlogLink.provider} disabled={disabled}
-          onChange={event => setBacklogLink({ ...backlogLink, provider: event.target.value as ProfileBacklogLink['provider'] })}>
-          {Object.entries(backlogProviders).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+    <Modal isOpen={!!profileLink} onClose={() => { if (!saving && !retryWrite) setProfileLink(null); }} title={linkSection.title} size="md">
+      {profileLink && <form className="product-workspace space-y-4" onSubmit={event => { event.preventDefault(); saveLink(); }}>
+        <label className="block">Name<input className="product-profile-input" required maxLength={200} value={profileLink.label} disabled={disabled}
+          placeholder={linkSection.placeholder} onChange={event => setProfileLink({ ...profileLink, label: event.target.value })} /></label>
+        <label className="block">Source<select className="product-profile-input" value={profileLink.provider} disabled={disabled}
+          onChange={event => setProfileLink({ ...profileLink, provider: event.target.value as ProfileLink['provider'] })}>
+          {Object.entries(linkSection.providers).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
-        <label className="block">Link<input className="product-profile-input" type="url" required maxLength={2048} value={backlogLink.url} disabled={disabled}
-          placeholder="https://…" onChange={event => setBacklogLink({ ...backlogLink, url: event.target.value })} /></label>
-        <p className="product-muted">Paste a project, board or issue-list link. Access uses the person or agent’s existing sign-in.</p>
-        {backlogError && <p role="alert">{backlogError}</p>}
-        <div className="flex flex-wrap gap-3"><Button type="submit" disabled={disabled}>Save backlog link</Button>
-          {backlogLinks.some(link => link.id === backlogLink.id) && <Button type="button" variant="secondary" disabled={disabled} onClick={() => void save({ backlog_links: { [backlogLink.id]: null } })}>Remove link</Button>}
-          <Button type="button" variant="secondary" disabled={saving || retryWrite} onClick={() => setBacklogLink(null)}>Cancel</Button></div>
+        <label className="block">Link<input className="product-profile-input" type="url" required maxLength={2048} value={profileLink.url} disabled={disabled}
+          placeholder="https://…" onChange={event => setProfileLink({ ...profileLink, url: event.target.value })} /></label>
+        <p className="product-muted">{linkSection.help}</p>
+        {linkError && <p role="alert">{linkError}</p>}
+        <div className="flex flex-wrap gap-3"><Button type="submit" disabled={disabled}>Save {linkSection.name} link</Button>
+          {profile?.[linkKind]?.some(link => link.id === profileLink.id) && <Button type="button" variant="secondary" disabled={disabled} onClick={() => void save({ [linkKind]: { [profileLink.id]: null } })}>Remove link</Button>}
+          <Button type="button" variant="secondary" disabled={saving || retryWrite} onClick={() => setProfileLink(null)}>Cancel</Button></div>
         {message && <p role="status">{message}</p>}
         {retryWrite && <Button type="button" variant="secondary" disabled={saving} onClick={() => void save(pending.current!.patch)}>Check save status</Button>}
       </form>}

@@ -17,7 +17,7 @@ from src.products.models import ProductProjectBinding, ProductSourceBinding, Pro
 
 ResourceID = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 EnvironmentID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
-BacklogLinkID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
+ProfileLinkID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
 Section = Literal["repositories", "environments", "backlog", "knowledge"]
 
 
@@ -35,7 +35,7 @@ class NamedEnvironment(BaseModel):
     deployment_target: str = Field(default="", max_length=512)
 
 
-class BacklogLink(BaseModel):
+class ProfileLink(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     label: str = Field(min_length=1, max_length=200)
     provider: Literal["jira", "github", "gitlab"]
@@ -46,7 +46,7 @@ class BacklogLink(BaseModel):
     def safe_link(cls, value):
         parsed = HttpUrl(value)
         if parsed.scheme != "https" or parsed.username or parsed.password or "\\" in value or any(c.isspace() or ord(c) < 32 for c in value):
-            raise ValueError("Use an HTTPS backlog link without embedded credentials")
+            raise ValueError("Use an HTTPS link without embedded credentials")
         return str(parsed)
 
 
@@ -55,7 +55,8 @@ class SharedProfilePatch(BaseModel):
     repositories: dict[ResourceID, RepositorySettings] = Field(default_factory=dict, max_length=200)
     default_repository: ResourceID | None = None
     environments: dict[EnvironmentID, NamedEnvironment | None] = Field(default_factory=dict, max_length=200)
-    backlog_links: dict[BacklogLinkID, BacklogLink | None] = Field(default_factory=dict, max_length=200)
+    backlog_links: dict[ProfileLinkID, ProfileLink | None] = Field(default_factory=dict, max_length=200)
+    plan_links: dict[ProfileLinkID, ProfileLink | None] = Field(default_factory=dict, max_length=200)
     not_applicable: list[Section] | None = Field(default=None, max_length=4)
     gitlab_ci: CiSettings | None = None
 
@@ -220,15 +221,20 @@ async def apply_patch(db, actor, product, patch):
     named = environments(settings, resources)
     if patch.get("environments") and (len(named) > 200 or len({v["name"].casefold() for v in named.values()}) != len(named)):
         raise HTTPException(422, detail={"code": "profile_environment_names_must_be_unique"})
-    if "backlog_links" in patch:
-        links = settings.setdefault("backlog_links", {})
-        for lid, value in patch["backlog_links"].items():
+    for field, error_code in (
+        ("backlog_links", "profile_backlog_labels_must_be_unique"),
+        ("plan_links", "profile_plan_labels_must_be_unique"),
+    ):
+        if field not in patch:
+            continue
+        links = settings.setdefault(field, {})
+        for lid, value in patch[field].items():
             if value is None:
                 links.pop(lid, None)
             else:
                 links[lid] = value
         if len(links) > 200 or len({v["label"].casefold() for v in links.values()}) != len(links):
-            raise HTTPException(422, detail={"code": "profile_backlog_labels_must_be_unique"})
+            raise HTTPException(422, detail={"code": error_code})
     if patch.get("not_applicable") is not None:
         settings["not_applicable"] = patch["not_applicable"]
     if patch.get("gitlab_ci") is not None:
@@ -301,6 +307,7 @@ async def shared_profile(db, actor, product, *, service_grant=None, settings=Non
         "environments": [{"id": eid, **value} for eid, value in named.items()],
         # These are Product metadata, not verified sources or credential grants.
         "backlog_links": [{"id": lid, **value} for lid, value in settings.get("backlog_links", {}).items()],
+        "plan_links": [{"id": lid, **value} for lid, value in settings.get("plan_links", {}).items()],
         "not_applicable": settings.get("not_applicable", []),
         "gitlab_ci": await ci_view(db, actor, product, resources, settings),
         "completion": completion(product, configured_resources, settings, configured_environments, knowledge_count),

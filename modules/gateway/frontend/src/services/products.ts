@@ -381,13 +381,14 @@ export interface ProfileEnvironment {
   id: string; name: string; environment_class: 'development' | 'test' | 'staging' | 'production' | 'other';
   resource_id: string; deployment_target: string;
 }
-export interface ProfileBacklogLink {
+export interface ProfileLink {
   id: string; label: string; provider: 'jira' | 'github' | 'gitlab'; url: string;
 }
 export interface SharedProductProfile {
   product_id: string; revision: number; base_project_id: string | null; can_edit: boolean;
   resources: ProfileResource[]; environments: ProfileEnvironment[]; not_applicable: ProfileSection[]; knowledge_count: number | null;
-  backlog_links?: ProfileBacklogLink[];
+  backlog_links?: ProfileLink[];
+  plan_links?: ProfileLink[];
   gitlab_ci?: { environments: { id: string; name: string; authorized: boolean; can_authorize: boolean }[] };
   completion: { completed: number; applicable: number; percentage: number;
     sections: { id: 'details' | ProfileSection; status: 'complete' | 'missing' | 'not_applicable' | 'unavailable' }[] };
@@ -396,7 +397,8 @@ export interface SharedProfilePatch {
   repositories?: Record<string, { purpose: 'product_code' | 'reference'; label?: string }>;
   default_repository?: string | null;
   environments?: Record<string, Omit<ProfileEnvironment, 'id'> | null>;
-  backlog_links?: Record<string, Omit<ProfileBacklogLink, 'id'> | null>;
+  backlog_links?: Record<string, Omit<ProfileLink, 'id'> | null>;
+  plan_links?: Record<string, Omit<ProfileLink, 'id'> | null>;
   not_applicable?: ProfileSection[];
   gitlab_ci?: { environments: string[] };
 }

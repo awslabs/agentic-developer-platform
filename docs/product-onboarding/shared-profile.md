@@ -4,8 +4,8 @@ The Profile tab belongs to a Product. Switching the workspace Project changes
 Build, budgets and execution scope; it does not change the Profile resource list
 or section completion.
 
-The Profile contains Product details, Code repositories, Environments, Backlog
-and Knowledge. Repository purpose is Product code or Reference; a Product may
+The Profile contains Product details, Code repositories, Environments, Backlog,
+Plans & timelines and Knowledge. Repository purpose is Product code or Reference; a Product may
 choose one default code repository. This is separate from the delivery home
 repository used for epics. Named environments have a type, a connected account
 or deployment application, and an optional deployment target. Dev and Prod can
@@ -45,6 +45,15 @@ or local machine. Saving a link does not sign in, fetch its contents, create a
 credential, verify provider access or authorize a tool operation. Do not put
 credentials in a link.
 
+Use **Add plan link** in **Plans & timelines** for roadmaps, project plans and
+release milestones. Each entry has **Name**, **Source** (a dropdown with **Jira**,
+**GitHub** and **GitLab**) and **Link**. Add multiple entries, including several
+from the same system, and edit or remove each independently. These links are
+shared Product context across its Projects. They do not change Backlog entries.
+Agents can discover the links through the Product API and CLI and read the plans
+using their existing authorized provider access. Dates and milestones remain in
+the linked plans; saving a link does not fetch or synchronize their contents.
+
 The GitLab creation handoff requires both the updated Gateway and the GitLab
 SSO validator installed by
 [`configure-portal-sso.py`](../../modules/source-control/gitlab/scripts/configure-portal-sso.py).
@@ -81,6 +90,12 @@ history contracts. It is stored in the existing JSON configuration, so no new
 database migration is needed. Self-hosted Jira, GitHub and GitLab URLs are
 supported; only HTTPS links without embedded credentials are accepted.
 
+`profile_configuration.plan_links` uses the same entry structure, partial-map
+updates, 200-entry limit and revision/history contracts. Names are unique within
+the Plans & timelines section; a plan and a backlog may have the same name.
+Reads return a `plan_links` array alongside `backlog_links`. Both lists are
+stored in the existing Product JSON configuration.
+
 For example, the shared Profile read and `adp product show --json` return:
 
 ```json
@@ -109,6 +124,28 @@ adp product show --product "$PRODUCT_ID" --project "$PROJECT_ID" --json \
   | jq '.detail.shared_profile.backlog_links'
 ```
 
+To discover the Product's project and release plans:
+
+```bash
+adp product show --product "$PRODUCT_ID" --project "$PROJECT_ID" --json \
+  | jq '.detail.shared_profile.plan_links'
+```
+
+Each returned plan has `id`, `label`, `provider` and `url`, for example:
+
+```json
+{
+  "plan_links": [
+    {
+      "id": "release-plan",
+      "label": "Release 2.0 plan",
+      "provider": "gitlab",
+      "url": "https://gitlab.example.test/example/platform/-/milestones/2"
+    }
+  ]
+}
+```
+
 Audit receipts retain raw `profile_configuration`; responses derive the authorized
 `shared_profile`. Its `revision` identifies the saved settings, while
 `catalogue_revision` identifies the current Product resource catalogue. Source
@@ -129,6 +166,8 @@ require a named connected target; backlog requires a named link or linked tracke
 requires a shared asset or linked document. Optional sections can be marked not
 applicable. Missing sections link directly to their card. Connection verification
 and ingestion health are separate from saved configuration completion.
+Plans & timelines is optional reference context and does not change the five
+completion sections. Its navigation link is always available in the Profile.
 
 Product team and platform-admin visibility checks remain in effect. Resource
 metadata is redacted when the actor cannot access the underlying connection.
