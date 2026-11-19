@@ -25,7 +25,7 @@ def prepare(configuration, output, *, for_registration=False):
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     for name in ("package.json", "package-lock.json"):
         shutil.copyfile(root / name, output / name)
-    for name in ("static", "tests"):
+    for name in ("static", "tests", "vendor"):
         shutil.copytree(root / name, output / name, ignore=shutil.ignore_patterns("dist"))
     manifest = (root / "manifest.template.yml").read_text()
     if for_registration:

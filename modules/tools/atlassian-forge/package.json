@@ -2,17 +2,36 @@
   "name": "adp-atlassian-forge",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": "^22.23.4 || ^24.22.1 || >=26.12.1"
+  },
   "scripts": {
     "build": "vite build static --base ./",
     "test": "node --test tests/*.test.mjs",
     "forge": "forge"
   },
   "dependencies": {
-    "@forge/bridge": "7.2.1"
+    "@forge/bridge": "7.3.0"
   },
   "devDependencies": {
-    "@forge/cli": "14.2.0",
-    "@forge/manifest": "13.7.0",
+    "@forge/cli": "file:vendor/forge-cli-15.1.0-adp.1.tgz",
+    "@forge/manifest": "13.9.0",
     "vite": "8.3.5"
+  },
+  "overrides": {
+    "brace-expansion@1.x": "1.1.22",
+    "brace-expansion@5.x": "5.0.13",
+    "compression": "1.8.2",
+    "launch-editor": "2.14.2",
+    "lodash": "4.18.1",
+    "minimatch@3.x": "3.1.5",
+    "minimatch@>=7": "11.0.9",
+    "picomatch@2.x": "2.3.2",
+    "prosemirror-view": "1.42.9",
+    "tar-fs@2.x": "2.1.5",
+    "tmp": "0.2.7",
+    "webpack-dev-middleware": "7.4.6",
+    "ws@7.x": "7.5.14",
+    "ws@8.x": "8.23.0"
   }
 }

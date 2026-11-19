@@ -1,0 +1,9 @@
+{
+  "upstream": {
+    "url": "https://registry.npmjs.org/@forge/cli/-/cli-15.1.0.tgz",
+    "integrity": "sha512-P5pddcGgTd1bUZivMUi9o62fIxdtBhu8fnH6A7zKXuptmtYq5FQDJsUh+WOLlnpO0MIJvfprZJ/ZJ3ZotITuww==",
+    "version": "15.1.0"
+  },
+  "version": "15.1.0-adp.1",
+  "change": "Remove upstream npm-shrinkwrap.json so the project lockfile and overrides control all installed dependencies; retain every runtime and license file."
+}

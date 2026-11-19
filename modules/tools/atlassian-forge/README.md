@@ -13,7 +13,10 @@ ADP cannot create those identities or override their organization policies.
 Use an environment-specific app/remote configuration for independently deployed
 ADP environments.
 
-Install the pinned tooling with `npm ci --ignore-scripts` in this directory. The
+Use Node.js 22.23.4 or later in the 22.x line (or another release allowed by
+`package.json`). Install the pinned tooling with `npm ci --ignore-scripts` in this
+directory. The [maintained CLI package](vendor/README.md) keeps nested dependencies
+under the same audited lockfile. The
 Forge CLI reads `FORGE_EMAIL` and `FORGE_API_TOKEN` from its environment. Supply
 them through a secure credential mechanism; do not commit them, include them in
 a command argument, or paste them into an issue or chat. The application never
