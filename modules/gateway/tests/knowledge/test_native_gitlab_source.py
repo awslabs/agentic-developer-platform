@@ -80,3 +80,19 @@ async def test_pinned_source_remains_pinned(source, monkeypatch):
         AsyncMock(side_effect=[{"id": 42, "path_with_namespace": "group/nested/repo", "default_branch": "main"}, {"id": "a" * 40}]),
     )
     assert (await gitlab.describe(source))["tracks_default_branch"] is False
+
+
+async def test_product_indexing_uses_verified_gitlab_commit_not_profile_observation(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from src.knowledge import product_sources
+
+    source = SimpleNamespace(binding=SimpleNamespace(provider="gitlab", observed={"source_revision": "observation-sha256:" + "a" * 64}))
+    describe = AsyncMock(return_value={"source_revision": "b" * 40})
+    monkeypatch.setattr(product_sources, "describe_source", describe)
+    assert await product_sources.indexing_revision(source) == "b" * 40
+    describe.assert_awaited_once_with(source)
+    describe.side_effect = HTTPException(409, "source revoked")
+    with pytest.raises(HTTPException):
+        await product_sources.indexing_revision(source)

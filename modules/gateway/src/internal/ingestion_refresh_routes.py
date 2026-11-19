@@ -198,7 +198,7 @@ async def plan_periodic_refresh(db, gateway_db, row):
 
     from src.knowledge.capability_configuration import load
     from src.knowledge.index_request_routes import new_index_operation, operation_query, require_project, require_sources
-    from src.knowledge.product_sources import current_grant
+    from src.knowledge.product_sources import current_grant, indexing_revision
 
     if not row["product_id"] or not await db.scalar(text("SELECT to_regclass('product_context_configurations') IS NOT NULL")):
         return False
@@ -234,7 +234,7 @@ async def plan_periodic_refresh(db, gateway_db, row):
         grant = await current_grant(gateway_db, row["tenant_id"], row["product_id"], row["product_source"])
         project_id = grant.project.id
         generation = grant.binding.generation
-        source_revision = (grant.binding.observed or {}).get("source_revision")
+        source_revision = await indexing_revision(grant)
     else:
         project_id = await gateway_db.scalar(
             select(ProductProjectBinding.project_id)

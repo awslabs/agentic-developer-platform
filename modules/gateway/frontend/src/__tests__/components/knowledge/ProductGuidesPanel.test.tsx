@@ -7,7 +7,7 @@ import { getProductGuide, listProductGuides, type ProductGuide } from '@/service
 vi.mock('@/services/knowledge', () => ({ listProductGuides: vi.fn(), getProductGuide: vi.fn() }));
 
 const guide: ProductGuide = {
-  guide_id: '00000000-0000-0000-0000-000000000001', source_id: 'source-a',
+  guide_id: '00000000-0000-0000-0000-000000000001', source_id: 'source-a', source_name: 'Learning service', indexed_at: '2026-11-19T06:00:00Z',
   analyzed_revision: 'revision-a', producer_version: 'markdown-v1', configuration_revision: 1,
   coverage: { status: 'partial', omitted_uncited_sections: 1 },
   sections: [{ guide_id: '00000000-0000-0000-0000-000000000001', section_id: 'section-a',
@@ -26,16 +26,13 @@ beforeEach(() => {
 it('lists and reads the same qualified sections and filters Product guides', async () => {
   render(<ProductGuidesPanel productId="product-a" />);
   expect(screen.getByRole('status', { name: '' })).toHaveTextContent('Loading guides');
-  await userEvent.type(screen.getByRole('textbox', { name: 'Guide source' }), 'source-a');
-  await userEvent.type(screen.getByRole('textbox', { name: 'Guide role' }), 'developer');
-  await userEvent.type(screen.getByRole('textbox', { name: 'Guide objective' }), 'understand');
-  await userEvent.click(screen.getByRole('button', { name: 'Filter guides' }));
-  await waitFor(() => expect(listProductGuides).toHaveBeenCalledWith('product-a',
-    { source: 'source-a', role: 'developer', objective: 'understand' }, expect.any(AbortSignal)));
+  expect(await screen.findByText(/Learning service/)).toBeVisible();
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  expect(document.querySelector('time')).toHaveAttribute('datetime', guide.indexed_at);
   await userEvent.click(await screen.findByRole('button', { name: 'Usage' }));
   expect(await screen.findByRole('article', { name: 'Guide sections' })).toHaveTextContent('revision-a');
   expect(screen.getByRole('article', { name: 'Guide sections' })).toHaveTextContent('app.py');
-  expect(screen.getByText(/Partial coverage: 1 uncited section/)).toBeInTheDocument();
+  expect(screen.getByText(/This guide covers part/)).toBeInTheDocument();
   expect(getProductGuide).toHaveBeenCalledWith('product-a', guide.guide_id, expect.any(AbortSignal));
 });
 
@@ -43,7 +40,7 @@ it('shows empty and stale read states without displaying an older revision', asy
   vi.mocked(listProductGuides).mockResolvedValueOnce({ guides: [] }).mockResolvedValue({ guides: [guide] });
   vi.mocked(getProductGuide).mockResolvedValue({ ...guide, analyzed_revision: 'revision-b' });
   render(<ProductGuidesPanel productId="product-a" />);
-  expect(await screen.findByText(/No source-backed guides/)).toBeInTheDocument();
+  expect(await screen.findByText(/No guides have been indexed/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Refresh guides' }));
   await userEvent.click(await screen.findByRole('button', { name: 'Usage' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('changed');
@@ -81,13 +78,28 @@ it('shows unavailable documentation and map stages without hiding available sect
     status: 'partial', unavailable_stages: ['documentation', 'optional_map'],
   } });
   render(<ProductGuidesPanel productId="product-a" />);
-  expect(await screen.findByText(/Partial guide coverage: documentation, optional_map unavailable/)).toBeInTheDocument();
+  expect(await screen.findByText(/Some guides could not be indexed/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Usage' }));
   expect(await screen.findByRole('article', { name: 'Guide sections' })).toHaveTextContent('app.py');
   vi.mocked(listProductGuides).mockResolvedValue({ guides: [], coverage: {
     status: 'partial', unavailable_stages: ['documentation'],
   } });
   await userEvent.click(screen.getByRole('button', { name: 'Refresh guides' }));
-  expect(await screen.findByText(/No source-backed guides/)).toBeInTheDocument();
-  expect(screen.getByText(/Partial guide coverage: documentation unavailable/)).toBeInTheDocument();
+  expect(await screen.findByText(/No guides have been indexed/)).toBeInTheDocument();
+  expect(screen.getByText(/Some guides could not be indexed/)).toBeInTheDocument();
+});
+
+it('filters by repository name and discards an outstanding read on filter change', async () => {
+  const other = { ...guide, guide_id: 'other-guide', source_id: 'source-b', source_name: 'Web app',
+    sections: [{ ...guide.sections[0], title: 'Web overview' }] };
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [guide, other] });
+  let finish!: (value: ProductGuide) => void;
+  vi.mocked(getProductGuide).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  render(<ProductGuidesPanel productId="product-a" />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Usage' }));
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Repository' }), 'source-b');
+  finish(guide);
+  expect(screen.queryByRole('button', { name: 'Usage' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Web overview' })).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
 });

@@ -42,6 +42,28 @@ export async function getProductMap(productId: string, signal?: AbortSignal): Pr
   return result;
 }
 
+export interface ProductTrace {
+  target: string;
+  status: 'ok' | 'partial' | 'not_found';
+  paths: Array<{ entities: Array<{ record_id: string; source_revision: string;
+    payload: { name?: string; file?: string; line?: number }; native_ref: { product_id: string } }> }>;
+  gaps: Array<{ after_id: string; reason: string }>;
+  truncated: boolean;
+}
+
+export async function getProductTrace(productId: string, target: string, sourceId: string): Promise<ProductTrace> {
+  const result = await apiClient.post<ProductTrace>(`/agent-context/products/${encodeURIComponent(productId)}/trace`, {
+    target, source_filters: [sourceId], max_depth: 3, max_nodes: 100,
+  });
+  if (result?.target !== target || !Array.isArray(result.paths) || !Array.isArray(result.gaps)
+    || !['ok', 'partial', 'not_found'].includes(result.status)
+    || result.paths.some(path => !Array.isArray(path.entities)
+      || path.entities.some(entity => entity.native_ref?.product_id !== productId))) {
+    throw new Error('The trace changed or is unavailable. Refresh the map and try again.');
+  }
+  return result;
+}
+
 export interface ProductGuideSection {
   guide_id: string;
   section_id: string;
@@ -59,6 +81,8 @@ export interface ProductGuideSection {
 export interface ProductGuide {
   guide_id: string;
   source_id: string;
+  source_name?: string;
+  indexed_at?: string | null;
   analyzed_revision: string;
   producer_version: string;
   configuration_revision: number;
@@ -517,4 +541,19 @@ function transformStage(raw: {
     metrics: raw.metrics,
     workerPod: raw.worker_pod,
   };
+}
+
+export interface ProductIndexReceipt {
+  operation_id: string; configuration_revision: number; state: string;
+  source_states?: Record<string, string>;
+}
+export async function indexProductSource(productId: string, assetId: string, revision: number, key: string): Promise<ProductIndexReceipt> {
+  return apiClient.post(`/agent-context/products/${encodeURIComponent(productId)}/index-requests/from-source`, {
+    asset_id: assetId, expected_configuration_revision: revision, idempotency_key: key,
+  });
+}
+export async function getProductIndexRequest(productId: string, operationId: string): Promise<ProductIndexReceipt> {
+  const result = await apiClient.get<ProductIndexReceipt>(`/agent-context/products/${encodeURIComponent(productId)}/index-requests/${encodeURIComponent(operationId)}`);
+  if (result.operation_id !== operationId) throw new Error('Could not confirm indexing progress.');
+  return result;
 }

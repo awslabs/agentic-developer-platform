@@ -8,6 +8,7 @@ from datetime import timedelta
 
 from adp_platform_common.understanding import IndexReceipt, IndexRequest
 from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth.dependencies import get_current_user
 from src.knowledge.capability_configuration import load
 from src.knowledge.product_access import require_product_access
-from src.knowledge.product_sources import current_grant
+from src.knowledge.product_sources import current_grant, indexing_revision
 from src.products.models import ProductOperation, ProductProjectBinding, Project
 from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
@@ -128,7 +129,7 @@ async def require_sources(context_db, gateway_db, tenant_id, product_id, project
             if binding.project.id != project_id:
                 raise HTTPException(404, detail={"code": "not_found"})
             generation = binding.binding.generation
-            revision = (binding.binding.observed or {}).get("source_revision")
+            revision = await indexing_revision(binding)
         else:
             if kind == "binding":
                 raise HTTPException(409, detail={"code": "source_unavailable"})
@@ -239,3 +240,75 @@ async def get_index_request(
     receipt["deadline_at"] = operation.retry_at.isoformat() if operation.retry_at else None
     response.headers["Cache-Control"] = "no-store"
     return receipt
+
+
+class SourceIndexRequest(BaseModel):
+    """The UI selects an existing source; the server pins its current authority."""
+
+    model_config = ConfigDict(extra="forbid")
+    asset_id: uuid.UUID
+    expected_configuration_revision: int = Field(ge=1)
+    idempotency_key: str = Field(min_length=16, max_length=128)
+
+
+@router.post("/from-source", status_code=202)
+async def index_existing_source(
+    product_id: str,
+    body: SourceIndexRequest,
+    response: Response,
+    context_db: AsyncSession = Depends(get_agent_context_db),
+    gateway_db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    from src.knowledge.routes import _authorize_read, _can_manage, _fetch_asset_by_id
+
+    asset = await _fetch_asset_by_id(context_db, str(body.asset_id))
+    if asset is None or str(asset.product_id) != product_id or asset.status == "removed":
+        raise HTTPException(404, "Product source not found")
+    access = await _authorize_read(asset, actor, gateway_db, write=True)
+    if not _can_manage(asset, actor, access):
+        raise HTTPException(403, "Only the contributor or Product owner can index this source")
+    if asset.refresh_enabled is False:
+        raise HTTPException(409, "Source updates are disabled. Enable updates for this source before indexing guides or maps.")
+    revision, configuration = await load(context_db, actor.org_id, product_id)
+    if revision != body.expected_configuration_revision:
+        raise HTTPException(409, "Indexing settings changed. Refresh before indexing.")
+    binding_id = (asset.product_source or {}).get("binding_id")
+    selected = next(
+        (
+            source
+            for source in configuration.sources
+            if (source.kind == "binding" and source.id == binding_id) or (source.kind == "asset" and source.id == str(asset.id))
+        ),
+        None,
+    )
+    if selected is None:
+        raise HTTPException(409, "Select this source in Architecture indexing settings before indexing guides or maps.")
+    if not asset.product_source:
+        raise HTTPException(409, "Guides and maps require a connected Product repository.")
+    grant = await current_grant(gateway_db, actor.org_id, product_id, asset.product_source)
+    native_revision = await indexing_revision(grant)
+    if not native_revision:
+        raise HTTPException(409, "Repository revision is unavailable. Refresh the Product connection.")
+    if not KEY_PATTERN.fullmatch(body.idempotency_key):
+        raise HTTPException(422, "Invalid indexing request key")
+    previous = await gateway_db.scalar(operation_query(actor.org_id, access.member_id, hashlib.sha256(body.idempotency_key.encode()).hexdigest()))
+    if previous is not None:
+        frozen = IndexRequest.model_validate(previous.request)
+        if (
+            previous.product_id != product_id
+            or len(frozen.sources) != 1
+            or frozen.sources[0].source_id != selected.id
+            or frozen.configuration_revision != revision
+        ):
+            raise HTTPException(409, "Indexing request key was already used for a different source or configuration")
+        response.headers["Cache-Control"] = "no-store"
+        return receipt_for(previous)
+    request = IndexRequest(
+        project_id=grant.project.id,
+        profile_revision=str(access.product.revision),
+        configuration_revision=revision,
+        sources=[{"source_id": selected.id, "binding_generation": grant.binding.generation, "native_revision": native_revision}],
+        idempotency_key=body.idempotency_key,
+    )
+    return await create_index_request(product_id, request, response, context_db, gateway_db, actor)

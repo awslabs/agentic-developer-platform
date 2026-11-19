@@ -385,6 +385,8 @@ def snapshot_frame(
     task_board: dict | None = None,
     validation_results: dict | None = None,
     publication_status: dict | None = None,
+    input_artifact_refs: list | None = None,
+    consumed_artifact_refs: list | None = None,
 ) -> dict:
     """Build the opening SSE frame: current state, deliberately not a position.
 
@@ -408,6 +410,8 @@ def snapshot_frame(
         **({"task_board": task_board} if task_board is not None else {}),
         **({"validation_results": validation_results} if validation_results is not None else {}),
         **({"publication_status": publication_status} if publication_status is not None else {}),
+        **({"input_artifact_refs": input_artifact_refs} if input_artifact_refs is not None else {}),
+        **({"consumed_artifact_refs": consumed_artifact_refs} if consumed_artifact_refs is not None else {}),
     }
 
 

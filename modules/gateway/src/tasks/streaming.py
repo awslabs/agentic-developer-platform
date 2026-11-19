@@ -182,6 +182,8 @@ async def stream_events(
         logger.warning("Task API stream refused: task storage unavailable", exc_info=True)
         raise errors.prerequisite_unavailable("Task storage is unavailable.") from None
 
+    from src.tasks.snapshot import artifact_evidence
+
     yield encode_snapshot(
         snapshot_frame(
             task_id=record.task_id,
@@ -192,6 +194,7 @@ async def stream_events(
             task_board=record.task_board,
             validation_results=validation_results.for_record(projection, record),
             publication_status=publication_status.for_record(publication, record),
+            **artifact_evidence(record),
         )
     )
 

@@ -95,7 +95,7 @@ async def connected(registry, monkeypatch):  # noqa: F811
     return r
 
 
-async def add(r, *, binding=BINDING, keep_updated=False, user="member", product=A):
+async def add(r, *, binding=BINDING, keep_updated=False, user="member", product=A, profile_managed=False):
     async with r.sessions() as db, r.sessions() as gateway:
         return await routes.register_asset(
             AssetCreateRequest(
@@ -109,6 +109,7 @@ async def add(r, *, binding=BINDING, keep_updated=False, user="member", product=
             db,
             gateway,
             actor(user),
+            profile_managed=profile_managed,
         )
 
 
@@ -1483,9 +1484,21 @@ async def test_source_migration_is_required_before_new_routes_are_available(regi
     assert error.value.detail["code"] == "knowledge_source_setup_required"
 
 
-async def test_changed_binding_can_be_explicitly_reconnected_without_losing_knowledge(connected):
+@pytest.mark.parametrize("profile_managed", [False, True])
+async def test_changed_binding_can_be_explicitly_reconnected_without_losing_knowledge(connected, profile_managed):
     r = connected
-    asset = await add(r, keep_updated=True)
+    if profile_managed:
+        async with r.engine.begin() as db:
+            await db.run_sync(lambda conn: migrate(conn, "020_product_context_configuration.py"))
+        async with r.sessions() as db:
+            await db.execute(
+                text("""INSERT INTO product_context_configurations
+                (tenant_id,product_id,revision,schema_version,configuration,updated_by)
+                VALUES ('org-a',:product,1,1,CAST(:configuration AS jsonb),'member')"""),
+                {"product": A, "configuration": json.dumps({"profile_sources": {"enabled": True}})},
+            )
+            await db.commit()
+    asset = await add(r, keep_updated=True, profile_managed=profile_managed)
     await finish(r, asset)
     async with r.sessions() as db:
         await db.execute(update(ProductSourceBinding).where(ProductSourceBinding.id == BINDING).values(generation=2))
@@ -1497,6 +1510,7 @@ async def test_changed_binding_can_be_explicitly_reconnected_without_losing_know
     assert reconnected.id == asset.id
     current = (await listing(r))["items"][0]
     assert current["eligible"] is True and current["revision"] == 2
+    assert current["profile_managed"] is profile_managed
     assert (await tick(r))["queued"] == 1
 
 
@@ -1520,3 +1534,52 @@ async def test_repository_rename_reconnects_the_same_asset(connected, monkeypatc
         result = await api.include_source(A, BINDING, api.IncludeSource(source_ref=entry["source_ref"], keep_updated=True), db, gateway, actor())
         assert result.id == asset.id and result.source_ref == entry["source_ref"]
         assert await db.scalar(text("SELECT COUNT(*) FROM knowledge_assets")) == 1
+
+
+async def test_source_index_button_pins_current_scope_and_replays_receipt(product_index_pair):
+    r, first, second, app, request = product_index_pair
+    body = {"asset_id": first.id, "expected_configuration_revision": request["configuration_revision"], "idempotency_key": "source-button-request-1"}
+    url = f"/agent-context/products/{A}/index-requests/from-source"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+        accepted = await client.post(url, json=body)
+        assert accepted.status_code == 202, accepted.text
+        receipt = accepted.json()
+        assert receipt["sources"] == [request["sources"][0]]
+        assert receipt["project_id"] == request["project_id"]
+        assert receipt["configuration_revision"] == request["configuration_revision"]
+        assert (await client.post(url, json=body)).json() == receipt
+        assert (await client.post(url, json={**body, "asset_id": second.id})).status_code == 409
+        assert (await tick(r))["queued"] == 1
+        assert r.messages[-1]["registry_asset_id"] == first.id
+        async with r.sessions() as db:
+            plan = await db.scalar(text("SELECT metadata->'context_plan' FROM knowledge_assets WHERE id=:id"), {"id": first.id})
+            assert plan["operation_id"] == receipt["operation_id"]
+            assert plan["source_id"] == BINDING
+        assert (await tick(r))["queued"] == 0
+
+
+@pytest.mark.parametrize("change", ["configuration", "foreign_product", "disabled", "revoked", "unselected", "missing_revision"])
+async def test_source_index_button_rejects_changed_authority(product_index_pair, change):
+    r, first, second, app, request = product_index_pair
+    body = {"asset_id": first.id, "expected_configuration_revision": request["configuration_revision"], "idempotency_key": "source-button-request-2"}
+    product = B if change == "foreign_product" else A
+    async with r.sessions() as db:
+        if change == "configuration":
+            body["expected_configuration_revision"] += 1
+        elif change == "disabled":
+            await db.execute(text("UPDATE knowledge_assets SET refresh_enabled=false WHERE id=:id"), {"id": first.id})
+        elif change == "revoked":
+            await db.execute(update(ProductSourceBinding).where(ProductSourceBinding.id == BINDING).values(status="revoked"))
+        elif change == "unselected":
+            await db.execute(
+                text("UPDATE product_context_configurations SET configuration=jsonb_set(configuration,'{sources}','[]') WHERE product_id=:product"),
+                {"product": A},
+            )
+        elif change == "missing_revision":
+            await db.execute(update(ProductSourceBinding).where(ProductSourceBinding.id == BINDING).values(observed={}))
+        await db.commit()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+        result = await client.post(f"/agent-context/products/{product}/index-requests/from-source", json=body)
+        assert result.status_code == (404 if change == "foreign_product" else 409), result.text
+    async with r.sessions() as db:
+        assert (await db.scalars(select(ProductOperation))).all() == []

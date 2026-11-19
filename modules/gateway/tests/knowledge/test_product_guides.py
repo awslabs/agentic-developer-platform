@@ -1,6 +1,7 @@
 """Source-qualified guide read and isolation assertions for SCN-01."""
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -19,6 +20,9 @@ from src.shared.database_agent_context import get_agent_context_db
 def example(tenant="tenant-a", product="product-a", guide="00000000-0000-0000-0000-000000000001"):
     return {
         "guide_id": guide,
+        "indexed_at": datetime(2026, 11, 19, 6, 0, tzinfo=UTC),
+        "display_name": "Learning service",
+        "source_ref": "https://example.test/repo",
         "asset_id": "asset-a",
         "source_revision": "rev-a",
         "producer_version": "markdown-v1",
@@ -91,6 +95,8 @@ async def test_http_list_and_detail_share_current_publication(monkeypatch):
         detail = await client.get(f"{base}/{row['guide_id']}")
         assert listing.status_code == detail.status_code == 200
         assert listing.json()["guides"] == [detail.json()]
+        assert detail.json()["source_name"] == "Learning service"
+        assert detail.json()["indexed_at"] == "2026-11-19T06:00:00+00:00"
         assert detail.headers["cache-control"] == "no-store"
         assert (await client.get(base, params={"role": "other"})).json() == {"guides": []}
         assert (await client.get(f"{base}/{row['guide_id']}", params={"role": "other"})).status_code == 404

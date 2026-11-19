@@ -39,7 +39,7 @@ it('uses keyboard-accessible component buttons, follows supported calls and show
   expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('version v1, bytes 0–3');
   await userEvent.click(screen.getByRole('button', { name: 'Follow call to finish' }));
   expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('Defines finish');
-  expect(screen.getByText(/No supported trace is available/)).toBeInTheDocument();
+  expect(screen.getByText(/No outgoing calls are shown/)).toBeInTheDocument();
 });
 
 it('retains inspectable components while describing incomplete coverage', async () => {

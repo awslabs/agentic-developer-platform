@@ -14,8 +14,8 @@ type Capability = keyof ProductContextConfiguration['capabilities'];
 
 const capabilities: Array<{ name: Capability; label: string }> = [
   { name: 'search', label: 'Search' },
-  { name: 'structure', label: 'Structure' },
-  { name: 'documentation', label: 'Documentation' },
+  { name: 'structure', label: 'Architecture maps' },
+  { name: 'documentation', label: 'Guides' },
   { name: 'impact', label: 'Impact analysis' },
 ];
 
@@ -177,7 +177,7 @@ export function ProductContextSetup({ productId, onChanged }: { productId: strin
               <input type="checkbox" checked={checked} disabled={!editable || (!eligible && !checked) || !!choicesError}
                 onChange={event => toggleSource(source, event.target.checked)} />
               {source.kind === 'binding' ? <AssetTypeIcon type="repo" /> : <AssetTypeIcon type={type} />}
-              <span>{label} ({source.kind === 'binding' ? 'repository binding' : type}){availability && availability !== 'available' ? ` — ${availability === 'connection_unavailable' ? 'connection unavailable' : 'read invalidated'}` : ''}</span>
+              <span>{label} ({source.kind === 'binding' ? 'repository' : type}){availability && availability !== 'available' ? ` — ${availability === 'connection_unavailable' ? 'connection unavailable' : 'read invalidated'}` : ''}</span>
             </label>;
           })}
         </fieldset>
@@ -189,14 +189,15 @@ export function ProductContextSetup({ productId, onChanged }: { productId: strin
               if (state === 'saved') setState('ready');
             }} />{label}
             {draft.capabilities[name] && name === 'impact' && !draft.capabilities.structure
-              ? <span>({view.availability.structure ? 'includes Structure automatically' : 'requires Structure; engine unavailable'})</span>
+              ? <span>({view.availability.structure ? 'includes Architecture maps automatically' : 'requires Architecture maps; engine unavailable'})</span>
               : view.reasons[name] === 'required_by_impact'
                 ? draft.capabilities.impact && !draft.capabilities.structure && <span>(included for Impact analysis)</span>
-                : view.reasons[name] && <span>({view.reasons[name] === 'requires_structure' ? 'requires Structure' : 'engine unavailable'})</span>}
+                : view.reasons[name] && <span>({view.reasons[name] === 'requires_structure' ? 'requires Architecture maps' : 'engine unavailable'})</span>}
             {!view.availability[name] && <span>(unavailable)</span>}
           </label>)}
         </fieldset>
-        <fieldset disabled={!editable} className="grid gap-3 sm:grid-cols-3">
+        <details><summary className="cursor-pointer font-medium">Advanced settings</summary>
+        <fieldset disabled={!editable} className="mt-4 grid gap-3 sm:grid-cols-3">
           <legend className="mb-2 font-medium text-gray-900 dark:text-white">Engines</legend>
           {(['search', 'structure', 'documentation'] as const).map(name => <Select key={name} id={`context-engine-${name}`} label={`${name[0].toUpperCase()}${name.slice(1)} engine`}
             value={draft.engines[name]} options={[{ value: draft.engines[name], label: draft.engines[name] }]}
@@ -218,6 +219,7 @@ export function ProductContextSetup({ productId, onChanged }: { productId: strin
               }))} />)}
           </div>
         </fieldset>
+        </details>
         {view.coverage === 'partial' && <p role="status">Partial coverage: a selected source is unavailable or its read was invalidated. Saved selections are retained.</p>}
         {Object.entries(view.reasons).some(([name, reason]) => reason !== 'required_by_impact' && draft.capabilities[name as Capability]) && <p role="status">Some requested capabilities cannot run yet; check dependencies and engine availability above.</p>}
         {state === 'saved' && <p role="status">Settings saved at revision {view.revision}. Indexing progress is shown separately below.</p>}

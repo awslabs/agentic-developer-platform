@@ -31,6 +31,7 @@ async def read_guides(context_db, gateway_db, actor, product_id, *, guide_id=Non
         parameters["objective"] = objective
     query = """SELECT p.id::text AS guide_id, p.asset_id::text AS asset_id,
         p.source_revision, p.producer_version, p.configuration_revision, p.binding_generation,
+        p.created_at AS indexed_at, asset.display_name, asset.source_ref,
         r.record_id, r.payload, r.evidence_refs, r.coverage, asset.product_source
         FROM understanding_publications p
         JOIN understanding_records r ON r.publication_id=p.id AND r.kind='item'
@@ -76,6 +77,8 @@ async def read_guides(context_db, gateway_db, actor, product_id, *, guide_id=Non
                 {
                     "guide_id": row["guide_id"],
                     "source_id": source_id,
+                    "source_name": row.get("display_name") or row.get("source_ref") or "Repository",
+                    "indexed_at": row["indexed_at"].isoformat() if row.get("indexed_at") else None,
                     "analyzed_revision": row["source_revision"],
                     "producer": "documentation",
                     "producer_version": row["producer_version"],

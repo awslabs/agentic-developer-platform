@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
+import { readTaskEvents, type TaskEvent, type TaskEvidence as Evidence } from '@/services/taskActivity';
 import { applyTaskBoardUpdate, type TaskBoardSnapshot } from '@/services/taskBoard';
+import { TaskEvidence } from './TaskEvidence';
 import { TaskBoard } from './TaskBoard';
 import { readTaskValidation, sameValidationAttempt, type TaskValidationSnapshot } from '@/services/taskValidation';
 import { TaskValidationResults } from './TaskValidationResults';
@@ -13,6 +14,7 @@ function terminalStatus(value?: string) {
 export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'evidence' }: {
   taskId: string; isOpen: boolean; onTerminal?: () => void; presentation?: 'evidence' | 'progress' | 'timeline';
 }) {
+  const [evidence, setEvidence] = useState<Evidence | null>(null);
   const [events, setEvents] = useState<TaskEvent[]>([]);
   const [status, setStatus] = useState('Connecting…');
   const [gap, setGap] = useState(false);
@@ -33,6 +35,7 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
   const callback = useRef(onTerminal); callback.current = onTerminal;
   useEffect(() => {
     cursor.current = undefined; sequence.current = 0; history.current = []; currentBoard.current = null;
+    setEvidence(null);
     setEvents([]); setGap(false); setBoard(null); setBoardStale(false); setTaskStatus(undefined);
     currentValidation.current = null; setValidation(null); setValidationStale(false);
     followLatest.current = true; setReadingHistory(false);
@@ -74,12 +77,14 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
       window.clearTimeout(validationTimer);
       validationTimer = window.setTimeout(() => void refreshValidation(), 250);
     }
+    setEvidence(null);
     setStatus('Connecting…');
     void readTaskEvents(taskId, cursor.current, controller.signal, update => {
       if (controller.signal.aborted) return;
       if (update.kind === 'snapshot') {
         terminal = terminalStatus(update.status);
         setTaskStatus(update.status);
+        setEvidence(update.evidence ?? null);
         currentBoard.current = update.taskBoard ?? null;
         setBoard(currentBoard.current); setBoardStale(false);
         applyValidation(update.validationResults ?? null);
@@ -136,6 +141,7 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
         }
         setStatus('Task stream unavailable. Access may have changed or retained history may have expired.');
         setBoardStale(true);
+        setEvidence(null);
       }
     });
     return () => { controller.abort(); window.clearTimeout(reconnect); window.clearTimeout(validationTimer); };
@@ -166,6 +172,7 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
     {!events.length && <p className="product-muted">{taskStatus && terminalStatus(taskStatus)
       ? 'No retained activity messages are available. The recorded Task status is shown above.'
       : 'Waiting for Task updates…'}</p>}
+    <TaskEvidence taskId={taskId} evidence={evidence} />
     <details><summary>Task details and validation checks</summary>
       {board && <TaskBoard taskId={taskId} board={board} taskStatus={taskStatus} stale={boardStale} />}
       {validation && <TaskValidationResults taskId={taskId} snapshot={validation} stale={validationStale} />}
@@ -179,6 +186,7 @@ export function TaskEventStream({ taskId, isOpen, onTerminal, presentation = 'ev
       ? 'Live updates from the ADP developer Task. Repository checks and security verification are confirmed separately above.'
       : 'Retained Task events; this is not a full native agent transcript.'}</p>
     <p role="status">{status}</p>
+    <TaskEvidence taskId={taskId} evidence={evidence} />
     {board && <TaskBoard taskId={taskId} board={board} taskStatus={taskStatus} stale={boardStale} />}
     {validation && <TaskValidationResults taskId={taskId} snapshot={validation} stale={validationStale} />}
     {gap && <p role="status">Some event history is omitted from this view.</p>}

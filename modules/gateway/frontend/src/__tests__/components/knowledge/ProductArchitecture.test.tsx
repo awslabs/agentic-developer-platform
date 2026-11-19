@@ -1,10 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { ProductArchitecture } from '@/components/knowledge/ProductArchitecture';
-import { getProductMap, getProductContextConfiguration, type ProductContextConfigurationView } from '@/services/knowledge';
+import { getProductMap, getProductContextConfiguration, listProductGuides, type ProductContextConfigurationView } from '@/services/knowledge';
 
-vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), getProductContextConfiguration: vi.fn() }));
+vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), getProductContextConfiguration: vi.fn(), listProductGuides: vi.fn() }));
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -32,4 +33,15 @@ it('does not interpret a failed configuration read as disabled indexing', async 
   expect(await screen.findByText(/Indexing settings could not be checked/)).toBeVisible();
   expect(screen.queryByText(/Architecture indexing is off/)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Architecture indexing settings' })).not.toBeInTheDocument();
+});
+
+it('opens guides from Architecture and keeps Chat bound to the same Product', async () => {
+  vi.mocked(getProductContextConfiguration).mockResolvedValue({ product_id: 'product', can_configure: false,
+    availability: { structure: false, documentation: true }, effective: { capabilities: { documentation: false } } } as ProductContextConfigurationView);
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
+  render(<MemoryRouter><ProductArchitecture productId="product" projectId="project" /></MemoryRouter>);
+  await userEvent.click(screen.getByRole('button', { name: 'Guides', exact: true }));
+  expect(await screen.findByText(/Guides are off for this Product/)).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Explore Product architecture' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Ask about this Product' })).toHaveAttribute('href', '/chat?product=product&project=project');
 });

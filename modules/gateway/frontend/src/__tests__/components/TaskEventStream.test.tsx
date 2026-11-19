@@ -261,3 +261,14 @@ it('does not overwrite a newer failure with an earlier delayed read or keep resu
   view.rerender(<TaskEventStream taskId="other-task" isOpen />);
   expect(screen.queryByRole('region', { name: 'Repository check results' })).not.toBeInTheDocument();
 });
+
+it('distinguishes supplied evidence from final citations and clears it on Task switch', () => {
+  const ref = { artifact_id: 'artifact', version: 1, content_sha256: 'a'.repeat(64) };
+  const view = render(<TaskEventStream taskId="task" isOpen />);
+  act(() => send({ kind: 'snapshot', status: 'running', evidence: { supplied: [ref], cited: null } }));
+  expect(screen.getByRole('region', { name: 'Task evidence' })).toHaveTextContent('Use has not been reported yet');
+  act(() => send({ kind: 'snapshot', status: 'completed', evidence: { supplied: [ref], cited: [ref] } }));
+  expect(screen.getByRole('region', { name: 'Task evidence' })).toHaveTextContent('1 cited in the final report');
+  view.rerender(<TaskEventStream taskId="other-task" isOpen />);
+  expect(screen.queryByRole('region', { name: 'Task evidence' })).not.toBeInTheDocument();
+});

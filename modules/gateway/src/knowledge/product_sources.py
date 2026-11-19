@@ -203,3 +203,11 @@ async def source_token(db, authority):
         permissions={"contents": "read", "metadata": "read"},
     )
     return token
+
+
+async def indexing_revision(source):
+    """Pin GitLab content to a commit, never a profile observation digest."""
+    if getattr(source.binding, "provider", "github") == "gitlab":
+        details = await describe_source(source)
+        return details["source_revision"]
+    return (source.binding.observed or {}).get("source_revision")

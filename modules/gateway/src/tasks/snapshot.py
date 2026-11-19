@@ -28,6 +28,18 @@ from src.tasks.read_store import TaskRecord
 NONTERMINAL_STATUSES = frozenset({"accepted", "queued", "running", "waiting_for_input", "cancel_requested"})
 
 
+def artifact_evidence(record: TaskRecord) -> dict:
+    """Share the same supplied/cited distinction with HTTP and stream readers."""
+    if not record.input_artifact_refs:
+        return {}
+    body = {"input_artifact_refs": [dict(ref) for ref in record.input_artifact_refs]}
+    if record.status not in NONTERMINAL_STATUSES and isinstance(record.result, dict):
+        evidence = (record.result.get("report") or {}).get("evidence_refs", [])
+        consumed = {ref.get("artifact_id") for ref in evidence if isinstance(ref, dict) and ref.get("source") == "artifact"}
+        body["consumed_artifact_refs"] = [dict(ref) for ref in record.input_artifact_refs if ref.get("artifact_id") in consumed]
+    return body
+
+
 def render(record: TaskRecord, *, request_id: str, validation_results: dict | None = None, publication_status: dict | None = None) -> dict:
     """Build the snapshot body for ``GET /v1/tasks/{task_id}``.
 
@@ -90,12 +102,7 @@ def render(record: TaskRecord, *, request_id: str, validation_results: dict | No
     if record.task_board is not None:
         body["task_board"] = record.task_board
 
-    if record.input_artifact_refs:
-        body["input_artifact_refs"] = [dict(ref) for ref in record.input_artifact_refs]
-        if not nonterminal and isinstance(record.result, dict):
-            evidence = (record.result.get("report") or {}).get("evidence_refs", [])
-            consumed = {ref.get("artifact_id") for ref in evidence if isinstance(ref, dict) and ref.get("source") == "artifact"}
-            body["consumed_artifact_refs"] = [dict(ref) for ref in record.input_artifact_refs if ref.get("artifact_id") in consumed]
+    body.update(artifact_evidence(record))
 
     if validation_results is not None:
         body["validation_results"] = validation_results

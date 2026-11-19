@@ -185,6 +185,8 @@
         "status": { "$ref": "common.schema.json#/$defs/task_status" },
         "high_water_cursor": { "$ref": "common.schema.json#/$defs/nullable_event_cursor" },
         "oldest_event_cursor": { "$ref": "common.schema.json#/$defs/nullable_event_cursor" },
+        "input_artifact_refs": { "type": "array", "maxItems": 4, "items": { "$ref": "public-api.schema.json#/$defs/attached_artifact_ref" } },
+        "consumed_artifact_refs": { "type": "array", "maxItems": 4, "items": { "$ref": "public-api.schema.json#/$defs/attached_artifact_ref" } },
         "advances_last_event_id": {
           "const": false,
           "description": "Fixed false. A snapshot frame must never be treated as a durable event cursor."

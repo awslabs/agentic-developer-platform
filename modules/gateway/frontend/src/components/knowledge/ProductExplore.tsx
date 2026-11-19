@@ -3,6 +3,9 @@ import { Alert } from '@/components/ui/Alert';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
+import { sourceLabel } from './sourceLabel';
+import { IndexedAt } from './IndexedAt';
+import { ProductComponentTrace } from './ProductComponentTrace';
 import { AssetTypeIcon } from './AssetTypeIcon';
 import { getProductMap, type ProductMap } from '@/services/knowledge';
 
@@ -47,43 +50,46 @@ export function ProductExplore({ productId, emptyState, refreshKey = 0, onRefres
           {activeMap.coverage.omissions.map(omission => omission.replace(/_/g, ' ')).join(', ') || 'Some sources are unavailable'}.
           {activeMap.coverage.truncated ? ' Map truncated; ' : ' '}Showing available components only.
         </Alert>}
-        {activeMap.components.length > 0 && <p className="text-sm">Analyzed revisions: {activeMap.coverage.analyzed_revisions.join(', ') || 'none verified'}; sources: {activeMap.coverage.source_count}; limit: {activeMap.coverage.max_nodes} components.</p>}
-        {activeMap.components.length === 0 && <div aria-live="polite"><p>No current architecture has been verified for this Product.</p>{emptyState}</div>}
+        {activeMap.components.length > 0 && <details className="mt-2 text-sm"><summary className="cursor-pointer">Index details</summary><p>Analyzed revisions: {activeMap.coverage.analyzed_revisions.join(', ') || 'none verified'}; sources: {activeMap.coverage.source_count}; limit: {activeMap.coverage.max_nodes} components.</p></details>}
+        {activeMap.components.length === 0 && <div aria-live="polite" className="min-w-0 break-words"><p>No current architecture has been verified for this Product.</p>{emptyState}</div>}
         {activeMap.groups.length > 0 && <label className="mt-4 block text-sm font-medium">Repository
           <select className="ml-3 rounded border border-gray-300 bg-white px-3 py-2 dark:border-gray-600 dark:bg-gray-800" value={repository}
             onChange={event => { setRepository(event.target.value); setSelection(null); }}>
             <option value="">All repositories</option>
-            {activeMap.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            {activeMap.groups.map(group => <option key={group.id} value={group.id}>{sourceLabel(group.name)}</option>)}
           </select>
         </label>}
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid min-w-0 gap-4 md:grid-cols-2">
           <div aria-label="Architecture components">
             {groups.map(group => <div key={group.id} className="mt-4">
-              <h4 className="flex items-center gap-2 font-semibold"><AssetTypeIcon type="repo" /> {group.name}</h4>
-              <p className="text-sm break-all">Indexed revision: {group.analyzed_revision}</p>
-              <p className="text-sm">Last indexed: {group.indexed_at && Number.isFinite(Date.parse(group.indexed_at))
-                ? <time dateTime={group.indexed_at}>{new Date(group.indexed_at).toLocaleString()}</time> : 'Not recorded'}</p>
+              <h4 className="flex items-center gap-2 font-semibold"><AssetTypeIcon type="repo" /> {sourceLabel(group.name)}</h4>
+              <details className="text-sm"><summary className="cursor-pointer">Indexed revision</summary><p className="break-all">{group.analyzed_revision}</p></details>
+              <p className="text-sm"><IndexedAt value={group.indexed_at} /></p>
               <ul>{activeMap.components.filter(component => component.group_id === group.id).map(component =>
                 <li key={component.id}><Button type="button" variant="ghost" onClick={() => setSelection(component.id)}
-                  aria-pressed={selection === component.id}>{component.name} <Badge variant="info">{component.type}</Badge></Button></li>)}</ul>
+                  className="max-w-full break-all text-left" aria-pressed={selection === component.id}>{component.name} <Badge variant="info">{component.type}</Badge></Button></li>)}</ul>
             </div>)}
           </div>
-          <div aria-live="polite">
+          <div aria-live="polite" className="min-w-0 break-words">
             {selected ? <article aria-label="Component evidence">
               <h4 className="font-semibold">{selected.name}</h4>
               <p>{selected.responsibility}</p>
-              <p className="text-sm">{selected.file}{selected.line ? `:${selected.line}` : ''} · Source {selected.source_id} · analyzed revision {selected.analyzed_revision} · {selected.origin}</p>
+              <p className="text-sm break-all">{selected.file}{selected.line ? `:${selected.line}` : ''}</p>
+              <details className="mt-3 text-sm"><summary className="cursor-pointer">Source details</summary>
+              <p className="break-all">{selected.file}{selected.line ? `:${selected.line}` : ''} · Source {selected.source_id} · analyzed revision {selected.analyzed_revision} · {selected.origin}</p>
               <h5 className="font-semibold">Source evidence</h5>
               <ol>{selected.evidence_refs.map((ref, index) => <li key={`${ref.version_id}:${ref.start}:${index}`}>
                 {ref.object_key}: version {ref.version_id}, bytes {ref.start}–{ref.end}
               </li>)}</ol>
-              <h5 className="font-semibold">Supported calls</h5>
+              </details>
+              <h5 className="mt-3 font-semibold">Calls from this component</h5>
               <ul>{activeMap.edges.filter(edge => edge.from_id === selected.id).map(edge => {
                 const related = activeMap.components.find(component => component.id === edge.to_id);
                 return related && <li key={edge.id}><Button type="button" variant="ghost" onClick={() => setSelection(related.id)}>
                   Follow call to {related.name}</Button></li>;
               })}</ul>
-              {!activeMap.edges.some(edge => edge.from_id === selected.id) && <p>No supported trace is available for this component.</p>}
+              {!activeMap.edges.some(edge => edge.from_id === selected.id) && <p>No outgoing calls are shown in this map.</p>}
+              <ProductComponentTrace key={selected.id} productId={productId} target={selected.record_id} sourceId={selected.source_id} revision={selected.analyzed_revision} />
             </article> : activeMap.components.length > 0 && <p>Select a component to inspect its responsibility, evidence and supported calls.</p>}
           </div>
         </div>

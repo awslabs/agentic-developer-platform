@@ -274,6 +274,10 @@ async def register_asset(
                 raise HTTPException(403, detail="Only the contributor or Product owner can connect this existing information")
             previous = getattr(row, "product_source", None)
             if previous:
+                # Reconnecting a changed binding must retain the Product-wide
+                # policy that owns this source, including future disable/exclude.
+                if previous.get("profile_managed"):
+                    product_source["profile_managed"] = True
                 identity_fields = (
                     "provider",
                     "connection_revision",

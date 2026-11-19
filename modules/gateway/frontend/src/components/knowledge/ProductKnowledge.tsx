@@ -3,20 +3,18 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
+import { sourceLabel as sourceName } from './sourceLabel';
 import { AddAssetDialog } from './AddAssetDialog';
 import {
   listAssets, listProductKnowledgeSources, getProductContextConfiguration,
-  setProductContextConfiguration, includeProductKnowledgeSource, reindexAsset, deleteAsset,
-  type ProductKnowledgeSource, type ProductContextConfigurationView,
+  setProductContextConfiguration, includeProductKnowledgeSource, reindexAsset, deleteAsset, indexProductSource, getProductIndexRequest, updateKnowledgeRefresh,
+  type ProductKnowledgeSource, type ProductContextConfigurationView, type ProductIndexReceipt,
 } from '@/services/knowledge';
 import type { KnowledgeAsset } from '@/types';
 
 const indexing = new Set(['registered', 'queued', 'indexing']);
 const successful = new Set(['indexed', 'complete', 'completed']);
 
-function sourceName(name: string, type = 'repo') {
-  return type === 'repo' && name.startsWith('tenant-') ? name.split('/').pop() || name : name;
-}
 function message(error: unknown) {
   const detail = (error as { detail?: string | { message?: string } })?.detail;
   return typeof detail === 'string' ? detail : detail?.message || (error instanceof Error ? error.message : 'Could not update sources. Please refresh and try again.');
@@ -43,7 +41,15 @@ export function ProductKnowledge({ productId }: { productId: string }) {
   const [profileError, setProfileError] = useState('');
   const [busy, setBusy] = useState(false);
   const [add, setAdd] = useState(false);
+  const [indexRequests, setIndexRequests] = useState<Record<string, ProductIndexReceipt>>({});
+  const indexRequestsRef = useRef<Record<string, ProductIndexReceipt>>({});
+  const indexKeys = useRef<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
+  const currentProduct = useRef(productId);
+  currentProduct.current = productId;
+  useEffect(() => {
+    indexRequestsRef.current = {}; indexKeys.current = {}; setIndexRequests({});
+  }, [productId]);
   const alive = useRef(true);
   const version = useRef(0);
   const saving = useRef(false);
@@ -53,7 +59,7 @@ export function ProductKnowledge({ productId }: { productId: string }) {
     const attempt = ++version.current;
     const current = () => alive.current && attempt === version.current;
     setLoading(true);
-    const [inventory, profile, settings] = await Promise.allSettled([
+    const [inventory, profile, settings, operations] = await Promise.allSettled([
       (async () => {
         const items: KnowledgeAsset[] = [];
         let result;
@@ -75,6 +81,8 @@ export function ProductKnowledge({ productId }: { productId: string }) {
         return items;
       })(),
       getProductContextConfiguration(productId),
+      Promise.all(Object.entries(indexRequestsRef.current).map(async ([assetId, receipt]) => [assetId,
+        ['queued', 'running'].includes(receipt.state) ? await getProductIndexRequest(productId, receipt.operation_id) : receipt] as const)),
     ]);
     if (!current()) return;
     if (inventory.status === 'fulfilled') {
@@ -83,6 +91,10 @@ export function ProductKnowledge({ productId }: { productId: string }) {
     setSources(profile.status === 'fulfilled' ? profile.value : []);
     setConfiguration(settings.status === 'fulfilled' ? settings.value : null);
     setProfileError(profile.status === 'rejected' || settings.status === 'rejected' ? 'Automatic ingestion settings are unavailable. Refresh to retry.' : '');
+    if (operations.status === 'fulfilled') {
+      indexRequestsRef.current = Object.fromEntries(operations.value);
+      setIndexRequests(indexRequestsRef.current);
+    } else setError('Indexing progress could not be checked. Refresh to try again.');
     setLoading(false);
   }, [productId, pages]);
 
@@ -106,7 +118,7 @@ export function ProductKnowledge({ productId }: { productId: string }) {
     } catch (failure) {
       if (alive.current) {
         setError((failure as { status?: number }).status === 409
-          ? 'This source or its settings changed. Refresh before trying again.' : message(failure));
+          ? (typeof (failure as { detail?: unknown }).detail === 'string' ? message(failure) : 'This source or its settings changed. Refresh before trying again.') : message(failure));
       }
     } finally { saving.current = false; if (alive.current) { setBusy(false); setLoading(false); } }
   }
@@ -116,6 +128,27 @@ export function ProductKnowledge({ productId }: { productId: string }) {
     return setProductContextConfiguration(productId, configuration.revision, {
       ...configuration.requested, profile_sources: { enabled, excluded_binding_ids: excluded },
     });
+  }
+  async function reindex(asset: KnowledgeAsset) {
+    if (!configuration) throw new Error('Indexing settings are unavailable. Refresh to try again.');
+    const enriched = configuration.effective.capabilities.documentation || configuration.effective.capabilities.structure;
+    if (!enriched || asset.assetType !== 'repo') {
+      const result = await reindexAsset(asset.id);
+      if (alive.current && currentProduct.current === productId) {
+        delete indexRequestsRef.current[asset.id];
+        setIndexRequests({ ...indexRequestsRef.current });
+      }
+      return result;
+    }
+    const current = indexRequestsRef.current[asset.id];
+    if (current && ['queued', 'running'].includes(current.state)) return;
+    const requestKey = `${asset.id}:${configuration.revision}`;
+    const key = indexKeys.current[requestKey] ??= crypto.randomUUID();
+    const receipt = await indexProductSource(productId, asset.id, configuration.revision, key);
+    if (!alive.current || currentProduct.current !== productId) return;
+    indexRequestsRef.current = { ...indexRequestsRef.current, [asset.id]: receipt };
+    setIndexRequests(indexRequestsRef.current);
+    delete indexKeys.current[requestKey];
   }
   const automatic = configuration?.requested.profile_sources?.enabled ?? false;
   const exclusions = configuration?.requested.profile_sources?.excluded_binding_ids ?? [];
@@ -158,12 +191,17 @@ export function ProductKnowledge({ productId }: { productId: string }) {
               const profile = profileFor(asset);
               const name = sourceName(asset.displayName || asset.sourceRef, asset.assetType);
               const indexedAt = asset.lastIndexedAt;
+              const operation = indexRequests[asset.id];
+              const operationStatus = operation ? ({ queued: 'Queued', running: 'Indexing', failed: 'Indexing failed', partial: 'Partially indexed' } as Record<string, string>)[operation.state] : undefined;
               return <tr key={asset.id} className="grid grid-cols-[auto_minmax(0,1fr)] sm:table-row">
                 <td className="col-span-2 min-w-0 px-5 py-4 sm:max-w-xs">
                   <button className="block max-w-full truncate text-left font-medium text-gray-900 underline-offset-4 hover:underline focus-visible:underline dark:text-white" title={asset.displayName || asset.sourceRef} onClick={() => setSelected(asset.id)}>{name}</button>
                   <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{profile?.provider === 'gitlab' ? 'GitLab repository' : profile?.provider === 'github' || asset.sourceRef.startsWith('https://github.com/') ? 'GitHub repository' : asset.assetType === 'doc' ? 'Document' : asset.assetType === 'url' ? 'Website' : 'Repository'}</p>
                 </td>
-                <td className="px-5 pb-4 sm:py-4"><Badge variant={successful.has(asset.status) ? 'success' : asset.status === 'failed' ? 'danger' : asset.status === 'partial' ? 'warning' : 'info'}>{status(asset)}</Badge></td>
+                <td className="px-5 pb-4 sm:py-4">
+                  <Badge variant={profile?.needs_reconnect ? 'warning' : operationStatus ? (operation?.state === 'failed' ? 'danger' : 'info') : successful.has(asset.status) ? 'success' : asset.status === 'failed' ? 'danger' : asset.status === 'partial' ? 'warning' : 'info'}>{profile?.needs_reconnect ? 'Connection needs attention' : operationStatus || status(asset)}</Badge>
+                  {profile?.needs_reconnect && <p className="mt-1 text-xs text-gray-500">Open the source to reconnect. The last successful index date is retained.</p>}
+                </td>
                 <td className="px-5 pb-4 text-gray-600 dark:text-gray-300 sm:whitespace-nowrap sm:py-4"><span className="block text-xs text-gray-500 sm:hidden">Last indexed</span>{indexedAt ? <time dateTime={indexedAt}>{date(indexedAt)}</time> : successful.has(asset.status) ? 'Date unavailable' : 'Not yet indexed'}</td>
               </tr>;
             })}
@@ -203,9 +241,13 @@ export function ProductKnowledge({ productId }: { productId: string }) {
         <dl className="space-y-2 text-sm"><div><dt className="text-gray-500">Indexing status</dt><dd>{status(currentAsset)}</dd></div><div><dt className="text-gray-500">Last indexed</dt><dd>{currentAsset.lastIndexedAt ? date(currentAsset.lastIndexedAt) : successful.has(currentAsset.status) ? 'Date unavailable' : 'Not yet indexed'}</dd></div></dl>
         {(currentAsset.lastError || profileFor(currentAsset)?.error) && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{currentAsset.lastError || profileFor(currentAsset)?.error}</p>}
         {error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{error}</p>}
-        {currentAsset.canManage && <div className="flex gap-2">
+        {currentAsset.canManage && <div className="flex flex-wrap gap-2">
           {selectedProfile?.needs_reconnect && selectedProfile.can_manage && <Button variant="secondary" disabled={busy || loading || !selectedProfile.source_ref} onClick={() => void reconnect(selectedProfile)}>Reconnect source</Button>}
-          <Button variant="secondary" disabled={busy || !!selectedProfile?.needs_reconnect || indexing.has(currentAsset.status)} onClick={() => void mutate(() => reindexAsset(currentAsset.id))}>Reindex</Button>
+          {selectedProfile && !selectedProfile.profile_managed && selectedProfile.keep_updated === false && selectedProfile.revision &&
+            (configuration?.effective.capabilities.documentation || configuration?.effective.capabilities.structure) &&
+            <Button variant="secondary" disabled={busy || loading || !!selectedProfile.needs_reconnect}
+              onClick={() => void mutate(() => updateKnowledgeRefresh(currentAsset.id, true, selectedProfile.revision!))}>Enable source updates</Button>}
+          <Button variant="secondary" disabled={busy || loading || !configuration || !!selectedProfile?.needs_reconnect || indexing.has(currentAsset.status) || ['queued', 'running'].includes(indexRequests[currentAsset.id]?.state)} onClick={() => void mutate(() => reindex(currentAsset))}>Reindex</Button>
           <Button variant="danger" disabled={busy || loading || !!profileError} onClick={() => void mutate(async () => {
             const profile = profileFor(currentAsset);
             if (profile?.profile_managed && automatic && !exclusions.includes(profile.binding_id)) await saveProfile(automatic, [...exclusions, profile.binding_id]);

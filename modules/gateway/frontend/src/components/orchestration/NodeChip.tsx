@@ -50,6 +50,7 @@ export interface NodeChipProps {
    */
   execution?: React.ReactNode;
   activityStatus?: React.ReactNode;
+  productScope?: { productId: string; projectId: string };
 }
 
 /**
@@ -74,7 +75,7 @@ function reasonBadge(node: GraphNode): string | null {
   return null;
 }
 
-export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTitle, controls, execution, activityStatus }: NodeChipProps) {
+export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTitle, controls, execution, activityStatus, productScope }: NodeChipProps) {
   const evaluationHold = node.kind === 'eval' && ['admission', 'evidence_wait'].includes(node.delivery_progress?.stage ?? '');
   const display = evaluationHold ? 'stalled' : toDisplayState(node);
   const current = isCurrentPosition(node);
@@ -184,6 +185,10 @@ export function NodeChip({ node, blockedBy = [], dependencies, dependencyWaveTit
           )}
           {node.kind !== 'story' && !!node.delivery_progress?.validations?.length && <DeliveryChecks checks={node.delivery_progress.validations} />}
           {node.kind !== 'story' && <UnblockOptions node={node} />}
+          {node.kind === 'story' && productScope && <nav aria-label="Product knowledge for this story" className="mt-3 flex flex-wrap gap-3 text-sm">
+            <Link className="text-blue-600 underline" to={`/products/${encodeURIComponent(productScope.productId)}/projects/${encodeURIComponent(productScope.projectId)}/architecture`}>Explore architecture</Link>
+            <Link className="text-blue-600 underline" to={`/chat?${new URLSearchParams({ product: productScope.productId, project: productScope.projectId })}`}>Ask about this Product</Link>
+          </nav>}
           {node.kind === 'story' && <StoryJourney node={node} execution={execution} />}
           {node.kind === 'story' && node.run_insight && <StoryTaskBoard key={node.run_insight.run_id} insight={node.run_insight} accepted={node.state === 'passed'} />}
           {node.kind === 'story' && <NodeFilePlan groups={node.file_groups} />}

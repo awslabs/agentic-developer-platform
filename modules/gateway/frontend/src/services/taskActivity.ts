@@ -15,6 +15,21 @@ export interface TaskEvent {
 export interface TaskUpdate {
   kind: 'snapshot' | 'event'; event?: TaskEvent; cursor?: string; status?: string; taskBoard?: TaskBoardSnapshot | null;
   validationResults?: TaskValidationSnapshot;
+  evidence?: TaskEvidence;
+}
+export interface TaskArtifactRef { artifact_id: string; version: number; content_sha256: string }
+export interface TaskEvidence { supplied: TaskArtifactRef[]; cited: TaskArtifactRef[] | null }
+
+export function parseTaskEvidence(input: unknown, consumed: unknown): TaskEvidence {
+  const valid = (value: unknown): value is TaskArtifactRef[] => Array.isArray(value) && value.length <= 4
+    && value.every(ref => ref && typeof ref.artifact_id === 'string' && Number.isSafeInteger(ref.version)
+      && ref.version > 0 && typeof ref.content_sha256 === 'string' && /^[a-f0-9]{64}$/.test(ref.content_sha256));
+  if (!valid(input) || (consumed !== undefined && (!valid(consumed)
+    || consumed.some(ref => !input.some(supplied => supplied.artifact_id === ref.artifact_id
+      && supplied.version === ref.version && supplied.content_sha256 === ref.content_sha256))))) {
+    throw new TaskStreamError(503);
+  }
+  return { supplied: input, cited: consumed === undefined ? null : consumed as TaskArtifactRef[] };
 }
 export class TaskStreamError extends Error {
   constructor(readonly status: number) { super(`Task event stream unavailable (${status})`); }
@@ -58,6 +73,7 @@ export async function readTaskEvents(taskId: string, cursor: string | undefined,
           if (event.task_id !== taskId || event.schema_version !== '1.0') throw new TaskStreamError(503);
           if (kind === 'snapshot' && event.frame === 'snapshot' && event.advances_last_event_id === false && !id) {
             update({ kind, status: event.status,
+              ...(event.input_artifact_refs !== undefined ? { evidence: parseTaskEvidence(event.input_artifact_refs, event.consumed_artifact_refs) } : {}),
               ...(event.validation_results !== undefined ? { validationResults: parseTaskValidation(event.validation_results, taskId) } : {}),
               ...(event.task_board !== undefined ? { taskBoard: event.task_board === null ? null : parseTaskBoard(event.task_board) } : {}) });
           } else if (kind === 'event' && Number.isSafeInteger(event.sequence) && event.sequence > 0 &&

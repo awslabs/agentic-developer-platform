@@ -8,7 +8,7 @@ vi.mock('@/services/contextStorage', () => ({ getContextStorage: vi.fn() }));
 import type { KnowledgeAsset } from '@/types';
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'owner', orgId: 'tenant' } }) }));
 vi.mock('@/contexts/ToastContext', () => ({ useToast: () => ({ error: vi.fn(), success: vi.fn() }) }));
-vi.mock('@/services/knowledge', () => ({ listAssets: vi.fn(), listProductKnowledgeSources: vi.fn(), getProductContextConfiguration: vi.fn(), setProductContextConfiguration: vi.fn(), deleteAsset: vi.fn(), reindexAsset: vi.fn(), includeProductKnowledgeSource: vi.fn() }));
+vi.mock('@/services/knowledge', () => ({ listAssets: vi.fn(), listProductKnowledgeSources: vi.fn(), getProductContextConfiguration: vi.fn(), setProductContextConfiguration: vi.fn(), deleteAsset: vi.fn(), reindexAsset: vi.fn(), indexProductSource: vi.fn(), getProductIndexRequest: vi.fn(), includeProductKnowledgeSource: vi.fn() }));
 const requested: api.ProductContextConfiguration = {
   schema_version: 1, profile_sources: { enabled: false, excluded_binding_ids: ['excluded'] }, sources: [{ kind: 'binding', id: 'kept' }],
   capabilities: { search: true, structure: true, documentation: true, impact: false },
@@ -95,6 +95,8 @@ describe('simple Product Knowledge inventory', () => {
   it('allows reconnecting a source while preserving its refresh preference', async () => {
     vi.mocked(api.listProductKnowledgeSources).mockResolvedValue({ product_id: 'coach', after: null, items: [{ binding_id: 'binding', eligible: true, included: true, can_manage: true, asset_id: asset.id, source_ref: asset.sourceRef, needs_reconnect: true, keep_updated: true }] });
     render(<Knowledge productId="coach" />);
+    expect(await within(screen.getByRole('table')).findByText('Connection needs attention')).toBeVisible();
+    expect(within(screen.getByRole('table')).getByText(/last successful index date is retained/)).toBeVisible();
     await userEvent.click(await within(screen.getByRole('table')).findByText('coach'));
     const dialog = screen.getByRole('dialog');
     expect(within(dialog).getByRole('button', { name: 'Reindex' })).toBeDisabled();
@@ -110,4 +112,21 @@ describe('simple Product Knowledge inventory', () => {
     expect(api.setProductContextConfiguration).toHaveBeenCalledWith('coach', 4, expect.objectContaining({ profile_sources: { enabled: true, excluded_binding_ids: ['binding'] } }));
     expect(vi.mocked(api.setProductContextConfiguration).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(api.deleteAsset).mock.invocationCallOrder[0]);
   });
+});
+
+it('queues configured guides through versioned indexing and displays the native operation state', async () => {
+  vi.mocked(api.listAssets).mockResolvedValue(listing);
+  vi.mocked(api.getProductContextConfiguration).mockResolvedValue(config);
+  vi.mocked(api.listProductKnowledgeSources).mockResolvedValue({ product_id: 'coach', items: [], after: null });
+  const receipt = { operation_id: 'index-operation', configuration_revision: 4, state: 'queued' };
+  vi.mocked(api.indexProductSource).mockResolvedValue(receipt);
+  vi.mocked(api.getProductIndexRequest).mockResolvedValue(receipt);
+  render(<Knowledge productId="coach" />);
+  await userEvent.click(await within(screen.getByRole('table')).findByRole('button', { name: 'coach' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Reindex' }));
+  await waitFor(() => expect(api.indexProductSource).toHaveBeenCalledWith('coach', 'repo', 4, expect.any(String)));
+  expect(api.reindexAsset).not.toHaveBeenCalled();
+  expect(await within(screen.getByRole('table')).findByText('Queued')).toBeVisible();
+  expect(screen.getByRole('table').querySelector('time')).toHaveAttribute('datetime', asset.lastIndexedAt);
+  expect(screen.getByRole('button', { name: 'Reindex' })).toBeDisabled();
 });

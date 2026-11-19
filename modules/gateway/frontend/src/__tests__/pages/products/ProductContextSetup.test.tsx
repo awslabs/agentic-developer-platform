@@ -78,7 +78,7 @@ describe('Product Context Setup (AC-04 / SCN-04)', () => {
     const user = userEvent.setup();
     renderKnowledge('product-one');
     const setup = await screen.findByRole('region', { name: 'Product Context Setup' });
-    const repository = await within(setup).findByRole('checkbox', { name: /Delivery repository \(repository binding\)/ });
+    const repository = await within(setup).findByRole('checkbox', { name: /Delivery repository \(repository\)/ });
     repository.focus();
     await user.keyboard(' ');
     expect(repository).toBeChecked();
@@ -93,8 +93,8 @@ describe('Product Context Setup (AC-04 / SCN-04)', () => {
     const impact = within(setup).getByRole('checkbox', { name: 'Impact analysis' });
     impact.focus();
     await user.keyboard(' ');
-    expect(within(setup).getByText('(includes Structure automatically)')).toBeInTheDocument();
-    expect(within(setup).getByRole('checkbox', { name: 'Structure' })).not.toBeChecked();
+    expect(within(setup).getByText('(includes Architecture maps automatically)')).toBeInTheDocument();
+    expect(within(setup).getByRole('checkbox', { name: 'Architecture maps' })).not.toBeChecked();
     await user.tab();
     expect(document).toBeChecked();
     expect(url).toBeChecked();
@@ -109,7 +109,7 @@ describe('Product Context Setup (AC-04 / SCN-04)', () => {
       ], capabilities: expect.objectContaining({ impact: true }),
     }), expect.any(AbortSignal)));
     expect(await within(setup).findByText(/Settings saved at revision 1/)).toBeInTheDocument();
-    expect(within(setup).getByRole('checkbox', { name: /Structure\s*\(included for Impact analysis\)/ })).not.toBeChecked();
+    expect(within(setup).getByRole('checkbox', { name: /Architecture maps\s*\(included for Impact analysis\)/ })).not.toBeChecked();
     expect(within(setup).queryByText(/Some requested capabilities cannot run yet/)).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Product repositories' })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh sources' })).toBeEnabled());
@@ -147,10 +147,10 @@ describe('Product Context Setup (AC-04 / SCN-04)', () => {
     renderKnowledge('product-one');
     const setup = await screen.findByRole('region', { name: 'Product Context Setup' });
     expect(await within(setup).findByRole('checkbox', { name: /Impact analysis/ })).toBeChecked();
-    expect(within(setup).getByRole('checkbox', { name: /^Structure/ })).not.toBeChecked();
-    expect(within(setup).getByText('(requires Structure; engine unavailable)')).toBeInTheDocument();
+    expect(within(setup).getByRole('checkbox', { name: /^Architecture maps/ })).not.toBeChecked();
+    expect(within(setup).getByText('(requires Architecture maps; engine unavailable)')).toBeInTheDocument();
     expect(within(setup).getByText(/Some requested capabilities cannot run yet/)).toBeInTheDocument();
-    expect(within(setup).queryByText('(includes Structure automatically)')).not.toBeInTheDocument();
+    expect(within(setup).queryByText('(includes Architecture maps automatically)')).not.toBeInTheDocument();
   });
 
   it('cancels a stale Product request and never carries the previous Product draft into the next view', async () => {

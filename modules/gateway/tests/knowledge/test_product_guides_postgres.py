@@ -32,7 +32,8 @@ async def guide_database(pg_url, monkeypatch):
             text("""CREATE TABLE knowledge_assets (
             id uuid PRIMARY KEY, tenant_id text NOT NULL, product_id text NOT NULL,
             ingestion_attempt_id uuid NOT NULL, product_source jsonb,
-            status text NOT NULL, metadata jsonb NOT NULL)""")
+            status text NOT NULL, metadata jsonb NOT NULL,
+            display_name text, source_ref text NOT NULL)""")
         )
         await connection.execute(text("CREATE TABLE l5_contribution_records (record_key varchar(256) PRIMARY KEY)"))
         await connection.run_sync(lambda sync: migrate(sync, "019_product_understanding.py"))
@@ -51,7 +52,8 @@ async def add_guide(database, number, count=1, *, binding=None, role="developer"
     await database.execute(
         text("""INSERT INTO knowledge_assets VALUES (
             CAST(:asset AS uuid), :tenant, :product, CAST(:attempt AS uuid),
-            CAST(:binding AS jsonb), 'complete', '{"context_plan":{"source_revision":"revision-a"}}')"""),
+            CAST(:binding AS jsonb), 'complete', '{"context_plan":{"source_revision":"revision-a"}}',
+            'Example repository', 'https://github.com/fixture/service')"""),
         {"asset": asset_id, "tenant": tenant, "product": product, "attempt": attempt_id, "binding": json.dumps(binding) if binding else None},
     )
     await database.execute(
@@ -102,6 +104,8 @@ async def test_postgres_http_list_and_detail_with_optional_uuid(guide_database):
         assert listing.status_code == detail.status_code == 200
         assert listing.json()["guides"] == [detail.json()]
         assert detail.json()["source_id"] == asset_id
+        assert detail.json()["source_name"] == "Example repository"
+        assert detail.json()["indexed_at"]
 
 
 @pytest.mark.parametrize("filter_name", ["source", "role", "objective"])
