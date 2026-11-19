@@ -61,6 +61,7 @@ describe('Shared Product Profile', () => {
     mount(); await screen.findByText('4 of 5 sections complete');
     expect(screen.getByRole('button', { name: 'Add repository' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add AWS account' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add backlog link' })).toBeDisabled();
   });
 
   it('reveals a newly added repository beyond the initial eight and clears a previous search', async () => {
@@ -113,5 +114,85 @@ describe('Shared Product Profile', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Check save status' }));
     await waitFor(() => expect(updateSharedProductProfile).toHaveBeenCalledTimes(2));
     expect(vi.mocked(updateSharedProductProfile).mock.calls[1]).toEqual(vi.mocked(updateSharedProductProfile).mock.calls[0]);
+  });
+
+  it('adds labelled Jira, GitHub and GitLab links without requiring a connection', async () => {
+    const state: SharedProductProfile = structuredClone({ ...fixture, backlog_links: [] });
+    vi.mocked(updateSharedProductProfile).mockImplementation(async (_product, _revision, patch) => {
+      state.backlog_links!.push(...Object.entries(patch.backlog_links!).map(([id, link]) => ({ id, ...link! })));
+      state.revision++;
+      vi.mocked(getSharedProductProfile).mockResolvedValue(structuredClone(state));
+      return { revision: state.revision } as never;
+    });
+    mount(); await screen.findByText('4 of 5 sections complete');
+    for (const [provider, label, url] of [
+      ['jira', 'Support', 'https://jira.example.test/projects/SUP'],
+      ['github', 'Engineering', 'https://github.example.test/orgs/example/projects/1'],
+      ['gitlab', 'Platform', 'https://gitlab.example.test/example/platform/-/boards'],
+    ]) {
+      await userEvent.click(screen.getByRole('button', { name: 'Add backlog link' }));
+      const dialog = within(screen.getByRole('dialog', { name: 'Backlog link' }));
+      await userEvent.type(dialog.getByRole('textbox', { name: 'Name' }), label);
+      await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Source' }), provider);
+      await userEvent.type(dialog.getByRole('textbox', { name: 'Link' }), url);
+      await userEvent.click(dialog.getByRole('button', { name: 'Save backlog link' }));
+      const link = await screen.findByRole('link', { name: label });
+      expect(link).toHaveAttribute('href', url);
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      const call = vi.mocked(updateSharedProductProfile).mock.lastCall!;
+      expect(call[0]).toBe('product');
+      expect(Object.values(call[2].backlog_links!)).toEqual([{ label, provider, url }]);
+      expect(Object.keys(call[2])).toEqual(['backlog_links']);
+    }
+    for (const name of ['Support', 'Engineering', 'Platform']) expect(screen.getByRole('link', { name })).toBeVisible();
+  });
+
+  it('shows several labelled links beside connected backlogs and removes only the selected link', async () => {
+    const backlog_links = [
+      { id: 'engineering', label: 'Engineering', provider: 'github' as const, url: 'https://github.example.test/orgs/example/projects/1' },
+      { id: 'support', label: 'Support', provider: 'jira' as const, url: 'https://jira.example.test/projects/SUP' },
+    ];
+    const tracker = { ...fixture.resources[0], id: 'tracker', kind: 'tracker', provider: 'atlassian-mcp', label: 'Connected Jira board' };
+    vi.mocked(getSharedProductProfile).mockResolvedValue({ ...fixture, backlog_links, resources: [...fixture.resources, tracker] });
+    mount(); await screen.findByRole('link', { name: 'Engineering' });
+    const backlog = within(screen.getByRole('region', { name: 'Backlog' }));
+    expect(backlog.getByRole('link', { name: 'Support' })).toBeVisible();
+    expect(backlog.getByText('GitHub Projects')).toBeVisible();
+    expect(backlog.getByText('Connected Jira board')).toBeVisible();
+    await userEvent.click(backlog.getByRole('button', { name: 'Edit Support' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Backlog link' }));
+    expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Support');
+    await userEvent.click(dialog.getByRole('button', { name: 'Remove link' }));
+    expect(updateSharedProductProfile).toHaveBeenCalledTimes(1);
+    expect(updateSharedProductProfile).toHaveBeenCalledWith('product', 7, { backlog_links: { support: null } }, expect.any(String));
+  });
+
+  it('keeps backlog edits and retries the original write when its result is uncertain', async () => {
+    vi.mocked(updateSharedProductProfile).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce({ revision: 8 } as never);
+    mount(); await screen.findByText('4 of 5 sections complete');
+    await userEvent.click(screen.getByRole('button', { name: 'Add backlog link' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Backlog link' }));
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Name' }), 'Platform');
+    await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Source' }), 'gitlab');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Link' }), 'https://gitlab.example.test/example/platform/-/issues');
+    await userEvent.click(dialog.getByRole('button', { name: 'Save backlog link' }));
+    expect(await dialog.findByRole('button', { name: 'Check save status' })).toBeEnabled();
+    expect(dialog.getByRole('textbox', { name: 'Name' })).toBeDisabled();
+    expect(dialog.getByRole('combobox', { name: 'Source' })).toHaveValue('gitlab');
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    await userEvent.click(dialog.getByRole('button', { name: 'Check save status' }));
+    await waitFor(() => expect(updateSharedProductProfile).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(updateSharedProductProfile).mock.calls[1]).toEqual(vi.mocked(updateSharedProductProfile).mock.calls[0]);
+  });
+
+  it('rejects a credential-bearing URL before saving', async () => {
+    mount(); await screen.findByText('4 of 5 sections complete');
+    await userEvent.click(screen.getByRole('button', { name: 'Add backlog link' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Backlog link' }));
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Name' }), 'Support');
+    await userEvent.type(dialog.getByRole('textbox', { name: 'Link' }), 'https://user:secret@jira.example.test/board');
+    await userEvent.click(dialog.getByRole('button', { name: 'Save backlog link' }));
+    expect(dialog.getByRole('alert')).toHaveTextContent('Enter an HTTPS link without embedded credentials.');
+    expect(updateSharedProductProfile).not.toHaveBeenCalled();
   });
 });

@@ -9,7 +9,7 @@ import json
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 from sqlalchemy import select
 
 from src.gitlab.ci_schema import CiSettings
@@ -17,6 +17,7 @@ from src.products.models import ProductProjectBinding, ProductSourceBinding, Pro
 
 ResourceID = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 EnvironmentID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
+BacklogLinkID = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
 Section = Literal["repositories", "environments", "backlog", "knowledge"]
 
 
@@ -34,11 +35,27 @@ class NamedEnvironment(BaseModel):
     deployment_target: str = Field(default="", max_length=512)
 
 
+class BacklogLink(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    label: str = Field(min_length=1, max_length=200)
+    provider: Literal["jira", "github", "gitlab"]
+    url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("url")
+    @classmethod
+    def safe_link(cls, value):
+        parsed = HttpUrl(value)
+        if parsed.scheme != "https" or parsed.username or parsed.password or "\\" in value or any(c.isspace() or ord(c) < 32 for c in value):
+            raise ValueError("Use an HTTPS backlog link without embedded credentials")
+        return str(parsed)
+
+
 class SharedProfilePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     repositories: dict[ResourceID, RepositorySettings] = Field(default_factory=dict, max_length=200)
     default_repository: ResourceID | None = None
     environments: dict[EnvironmentID, NamedEnvironment | None] = Field(default_factory=dict, max_length=200)
+    backlog_links: dict[BacklogLinkID, BacklogLink | None] = Field(default_factory=dict, max_length=200)
     not_applicable: list[Section] | None = Field(default=None, max_length=4)
     gitlab_ci: CiSettings | None = None
 
@@ -203,6 +220,15 @@ async def apply_patch(db, actor, product, patch):
     named = environments(settings, resources)
     if patch.get("environments") and (len(named) > 200 or len({v["name"].casefold() for v in named.values()}) != len(named)):
         raise HTTPException(422, detail={"code": "profile_environment_names_must_be_unique"})
+    if "backlog_links" in patch:
+        links = settings.setdefault("backlog_links", {})
+        for lid, value in patch["backlog_links"].items():
+            if value is None:
+                links.pop(lid, None)
+            else:
+                links[lid] = value
+        if len(links) > 200 or len({v["label"].casefold() for v in links.values()}) != len(links):
+            raise HTTPException(422, detail={"code": "profile_backlog_labels_must_be_unique"})
     if patch.get("not_applicable") is not None:
         settings["not_applicable"] = patch["not_applicable"]
     if patch.get("gitlab_ci") is not None:
@@ -220,7 +246,7 @@ def completion(product, resources, settings, named, knowledge_count=None):
             for r in resources
         ),
         "environments": bool(named),
-        "backlog": any(r["kind"] in ("tracker", "tracker_team") for r in resources),
+        "backlog": bool(settings.get("backlog_links")) or any(r["kind"] in ("tracker", "tracker_team") for r in resources),
         "knowledge": any(r["kind"] == "document" for r in resources) or bool(knowledge_count),
     }
     sections = [
@@ -273,6 +299,8 @@ async def shared_profile(db, actor, product, *, service_grant=None, settings=Non
             {key: value for key, value in resource.items() if key not in {"environment", "environment_selections"}} for resource in resources
         ],
         "environments": [{"id": eid, **value} for eid, value in named.items()],
+        # These are Product metadata, not verified sources or credential grants.
+        "backlog_links": [{"id": lid, **value} for lid, value in settings.get("backlog_links", {}).items()],
         "not_applicable": settings.get("not_applicable", []),
         "gitlab_ci": await ci_view(db, actor, product, resources, settings),
         "completion": completion(product, configured_resources, settings, configured_environments, knowledge_count),
