@@ -128,6 +128,31 @@ describe('My conversations (#9027)', () => {
     expect(await screen.findByRole('region', { name: 'Conversation detail' })).toBeInTheDocument();
   });
 
+  it('puts the conversation beside the list, not below it, and brings it into view (#10221)', async () => {
+    // The owner's report: "the click on hyperlink opens the detail view at the bottom which
+    // the user cannot see". The panel was rendered after the list in a single narrow column,
+    // so selecting a title scrolled nothing and appeared to do nothing at all.
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    renderPage();
+    fireEvent.click(await screen.findByRole('link', { name: 'rank repos by commits' }));
+    const panel = await screen.findByRole('region', { name: 'Conversation panel' });
+    // Beside the list on a wide screen, and sticky so it stays visible while the list scrolls.
+    expect(panel.className).toContain('xl:sticky');
+    // Stacked on a narrow screen, so it is scrolled to instead.
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it('uses the platform page shell rather than its own narrow column (#10221)', async () => {
+    // It imposed `mx-auto max-w-3xl`, so it read as narrower than every other page. The
+    // master-detail grid matches Context (pages/Knowledge.tsx).
+    const { container } = renderPage();
+    await screen.findByRole('link', { name: 'rank repos by commits' });
+    expect(container.querySelector('main')).toBeNull();
+    expect(container.innerHTML).not.toContain('max-w-3xl');
+    expect(container.querySelector('[class*="xl:grid-cols-"]')).not.toBeNull();
+  });
+
   it('shows an alert with retry when the list fails, and an empty state when there is nothing', async () => {
     vi.mocked(apiClient.get).mockRejectedValueOnce(new Error('boom'));
     renderPage();

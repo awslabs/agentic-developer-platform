@@ -7,7 +7,7 @@
  * Dev Box backup-conversations page. Read-only: content comes from the gateway's scrubbed chat logs, or
  * from the Dev Box's 15-minute backup for conversations held on the box (#9069).
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Alert, Badge, Button, Spinner } from '@/components/ui';
 import Panel from '@/components/devbox/Panel';
@@ -76,6 +76,7 @@ export default function MyConversations() {
   const [loadingTurns, setLoadingTurns] = useState(false);
   const [reload, setReload] = useState(0);
   const [searchParams] = useSearchParams();
+  const detailRef = useRef<HTMLElement | null>(null);
   const requested = searchParams.get('conversation');
 
   useEffect(() => {
@@ -87,6 +88,14 @@ export default function MyConversations() {
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [harness, origin, source, reload]);
+
+  // On a narrow screen the panel sits BELOW the list, which is what made clicking a title
+  // look like it did nothing. Bring it into view on selection. Harmless on a wide screen,
+  // where the panel is already beside the list. Guarded because jsdom has no scrollIntoView.
+  useEffect(() => {
+    if (!selected) return;
+    detailRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [selected]);
 
   // Open the conversation named in the URL, so a shared link lands on the chat itself and
   // not merely on the list. Runs once per id: after that the drawer is the user's to close.
@@ -126,16 +135,24 @@ export default function MyConversations() {
     } catch { setListError(true); } finally { setLoadingMore(false); }
   }, [nextBefore, harness, origin, source]);
 
-  return <main className="mx-auto max-w-3xl px-4 py-8">
-    <div className="mb-8">
-      <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">My conversations</h1>
-      <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+  // Page shell and master-detail grid copied from Context (`pages/Knowledge.tsx`), which is
+  // the platform's existing pattern for a list beside a detail (#10221). This page used to
+  // impose its own `mx-auto max-w-3xl` column, so it looked narrower than every other page,
+  // and it rendered the conversation BELOW the list -- off-screen, so clicking a title
+  // appeared to do nothing. The owner reported both.
+  return <div className="space-y-6">
+    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">My conversations</h1>
+        <p className="text-gray-600 dark:text-gray-400">
         Everything you said to a model through ADP, newest first — Claude Code, Codex, Kiro Crew or the web chat, from your Dev Box or directly.
         Read-only; conversations held on your Dev Box come from its backup, the rest from the gateway&apos;s redacted request logs.
-      </p>
+        </p>
+      </div>
     </div>
 
-    <div className="space-y-6">
+    <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <section aria-label="Conversation list" className="min-w-0">
       <Panel label="Conversations" title="Conversations"
         actions={<div className="flex gap-2 text-sm">
           <label className="text-gray-700 dark:text-gray-300">Records{' '}
@@ -206,8 +223,13 @@ export default function MyConversations() {
         {nextBefore && !loading && <Button type="button" variant="outline" className="mt-4" disabled={loadingMore} onClick={() => void loadMore()}>
           {loadingMore ? 'Loading…' : 'Load older conversations'}</Button>}
       </Panel>
+      </section>
 
-      {selected && <Panel label="Conversation detail" title={selected.title}
+      {/* Beside the list on a wide screen and sticky, so the conversation is visible the
+          moment a title is clicked. Below it when stacked, where `scrollIntoView` brings it
+          into view instead. */}
+      {selected && <section aria-label="Conversation panel" ref={detailRef} className="min-w-0 xl:sticky xl:top-6">
+      <Panel label="Conversation detail" title={selected.title}
         description={`${harnessLabel(selected.harness)} · ${originLabel(selected.origin)} · started ${when(selected.started_at)} · ${countLabel(selected)} · ${money(selected.cost_usd)}`}
         actions={<Button type="button" size="sm" variant="outline" onClick={() => setSelected(null)}>Close</Button>}>
         {turnsError && <p role="alert" className="mt-4 text-sm text-red-700 dark:text-red-300">Could not load this conversation.</p>}
@@ -225,7 +247,8 @@ export default function MyConversations() {
         </ol>}
         {turns?.has_more && <Button type="button" variant="outline" className="mt-4" disabled={loadingTurns} onClick={() => void loadMoreTurns()}>
           {loadingTurns ? 'Loading…' : 'Load more turns'}</Button>}
-      </Panel>}
+      </Panel>
+      </section>}
     </div>
-  </main>;
+  </div>;
 }
