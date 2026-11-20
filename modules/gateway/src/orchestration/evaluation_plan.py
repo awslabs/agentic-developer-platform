@@ -130,12 +130,25 @@ async def human_gate_evidence(session, node, plan, spec, *, now, lock=False):
     require(len(parents) <= 128 and bool(parents), "evaluation_predecessors_missing")
     require(all(parent.state == "passed" for parent in parents), "evaluation_predecessors_not_passed")
     deployment = None
+    code_only = False
     policy = (plan.plan_document or {}).get("execution_policy") or {}
     deployment_required = spec is not None and spec.target is not None
     if spec is None:
         deployment_required = bool(policy.get("environment_connection_ids")) or "deploy" in set(policy.get("allowed_actions", [])).union(
             policy.get("human_gates", [])
         )
+        if deployment_required:
+            # A flow may authorize later live phases while this wave ends at a
+            # verified merge. Use the accepted predecessor contracts, never its
+            # title or a caller's assertion, to distinguish that boundary.
+            flow = await session.get(OrchestrationFlow, node.flow_id)
+            rows = (plan.plan_document or {}).get("nodes", [])
+            contracts = [[row for row in rows if row.get("address") == graph_address(parent, flow_slug=flow.slug)] for parent in parents]
+            code_only = all(
+                parent.kind == "story" and len(matches) == 1 and matches[0].get("kind") == "story" and matches[0].get("delivery_mode") == "code_only"
+                for parent, matches in zip(parents, contracts, strict=True)
+            )
+            deployment_required = not code_only
     if deployment_required:
         deployment = await predecessor_deployments(session, node, plan.version, now=now)
         require(deployment is not None, "verified_deployment_required")
@@ -156,6 +169,7 @@ async def human_gate_evidence(session, node, plan, spec, *, now, lock=False):
         source = dict(node_id=parent.id, attempt=parent.attempts, decision_id=decision.id)
         if parent.kind == "story":
             binding = await active_binding_for_node(session, org_id=node.org_id, node_id=parent.id, attempt=parent.attempts)
+            require(not code_only or binding is not None, "evaluation_predecessor_evidence_missing")
             if binding is not None:
                 if lock:
                     await session.refresh(binding, with_for_update=True)

@@ -1000,6 +1000,7 @@ async def test_human_approval_refuses_stale_declared_runtime_evidence(evaluation
 @pytest.mark.parametrize("fault", ["stale_deployment", "paused"])
 @pytest.mark.parametrize("explicit_target", [False, True])
 async def test_human_evaluation_waits_for_declared_deployment_evidence(evaluation, fault, explicit_target):
+    from src.orchestration.dispatch import graph_address
     from src.orchestration.tick import run_tick
 
     ctx = evaluation
@@ -1035,6 +1036,9 @@ async def test_human_evaluation_waits_for_declared_deployment_evidence(evaluatio
             else None
         )
         document["execution_policy"]["evaluation_acceptance"] = {}
+        if explicit_target:
+            flow = await db.get(OrchestrationFlow, parent.flow_id)
+            document["nodes"].append(dict(address=graph_address(parent, flow_slug=flow.slug), kind="story", delivery_mode="code_only"))
         if not explicit_target and "deploy" not in document["execution_policy"]["allowed_actions"]:
             document["execution_policy"]["allowed_actions"].append("deploy")
         plan.plan_document = document
@@ -1118,7 +1122,13 @@ async def test_human_evaluation_waits_for_declared_deployment_evidence(evaluatio
         )
 
 
-async def test_code_only_human_gate_needs_merge_checks_but_not_deployment(evaluation, monkeypatch):
+@pytest.mark.parametrize("later_deployment,missing_evidence", [(False, None), (True, None), (True, "binding"), (True, "merge")])
+async def test_code_only_human_gate_needs_merge_checks_but_not_deployment(evaluation, monkeypatch, later_deployment, missing_evidence):
+    from sqlalchemy import delete
+
+    from src.orchestration.dispatch import graph_address
+    from src.orchestration.merge_controller import MERGE_KIND
+    from src.orchestration.models import OrchestrationPullRequestBinding
     from src.orchestration.tick import run_tick
 
     ctx = evaluation
@@ -1142,16 +1152,44 @@ async def test_code_only_human_gate_needs_merge_checks_but_not_deployment(evalua
         )
         plan = await db.get(OrchestrationAcceptedPlan, ctx.plan.id)
         document = json.loads(json.dumps(plan.plan_document))
-        document["nodes"][0]["evaluation"] = {"acceptance_mode": "human"}
+        document["nodes"][0]["evaluation"] = None if later_deployment else {"acceptance_mode": "human"}
         policy = document["execution_policy"]
         policy["evaluation_acceptance"] = {}
-        policy["allowed_actions"] = [action for action in policy["allowed_actions"] if action != "deploy"]
-        policy["user_credentials"]["actions"] = [action for action in policy["user_credentials"]["actions"] if action != "deploy"]
-        policy["human_gates"] = [action for action in policy["human_gates"] if action != "deploy"]
-        policy["environment_connection_ids"] = []
+        if later_deployment:
+            flow = await db.get(OrchestrationFlow, parent.flow_id)
+            document["nodes"].append(dict(address=graph_address(parent, flow_slug=flow.slug), kind="story", delivery_mode="code_only"))
+            # Completed developer authority is released before the evaluation.
+            from src.orchestration.models import OrchestrationWorkClaim
+
+            claim = await db.get(OrchestrationWorkClaim, ctx.identity.claim_id)
+            claim.state = "released"
+        else:
+            policy["allowed_actions"] = [action for action in policy["allowed_actions"] if action != "deploy"]
+            policy["user_credentials"]["actions"] = [action for action in policy["user_credentials"]["actions"] if action != "deploy"]
+            policy["human_gates"] = [action for action in policy["human_gates"] if action != "deploy"]
+            policy["environment_connection_ids"] = []
         plan.plan_document = document
+        if missing_evidence == "binding":
+            binding = await db.get(OrchestrationPullRequestBinding, ctx.binding.id)
+            binding.state = "superseded"
+        elif missing_evidence == "merge":
+            await db.execute(delete(OrchestrationAction).where(OrchestrationAction.kind == MERGE_KIND))
         await db.commit()
         report = await run_tick(db)
+        if missing_evidence:
+            expected = (
+                "evaluation_predecessor_evidence_missing" if missing_evidence == "binding" else "evaluation_merge_evidence_missing_or_ambiguous"
+            )
+            assert report.success and report.blocked[ctx.eval_id] == [expected]
+            assert (await db.get(OrchestrationNode, ctx.eval_id)).state == "ready"
+            assert not await db.scalar(
+                select(OrchestrationDecision.id).where(
+                    OrchestrationDecision.node_id == ctx.eval_id,
+                    OrchestrationDecision.kind == "human_evaluation_evidence",
+                )
+            )
+            deployment_read.assert_not_awaited()
+            return
         assert report.success and (await db.get(OrchestrationNode, ctx.eval_id)).state == "awaiting_gate"
         bound = await db.scalar(
             select(OrchestrationDecision).where(
