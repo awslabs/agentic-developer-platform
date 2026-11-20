@@ -25,7 +25,7 @@ export async function createCodexPersonaReporter(context: { provider?: "github" 
   timer.unref();
   const [owner, repo] = context.repository.split('/');
   const live = new LiveStatusComment(createWorkerStages(context.persona.replace(/^agent-codex-/, '')), {
-    owner, repo, issueNumber: context.issue, token: token(), log,
+    owner, repo, issueNumber: context.issue, token: token(), log, bestEffort: true,
     ...(context.provider === "gitlab" ? { transport: gitlabCommentTransport(context.repository, context.issue) } : {}),
   });
   const check = new CheckRunStreamer({ checkRunId: context.provider === "gitlab" ? 0 : Number(process.env.CHECK_RUN_ID || 0), repo: context.repository,

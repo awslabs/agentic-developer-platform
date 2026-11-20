@@ -44,6 +44,12 @@ def failure_details(result, *, aborted=False) -> dict:
     elif result.returncode < 0:
         category = "signal"
     else:
+        code = model_failure_code(result)
+        if code:
+            from adp_platform_common.worker_failure import MODEL_FAILURE_CATEGORIES
+
+            return {"version": 2, "code": code, "stage": "model_request",
+                    "category": MODEL_FAILURE_CATEGORIES[code], "exit_code": int(result.returncode)}
         for name, pattern in (
             ("policy", r"policy_expired|execution_policy_refused|budget_exceeded|budget_unavailable|wall_clock"),
             ("provider_refusal", r"high-risk cyber|cybersecurity safety|safety refusal"),
@@ -59,6 +65,56 @@ def failure_details(result, *, aborted=False) -> dict:
                 break
     # Do not duplicate arbitrary model/tool text (or credentials) in SQL receipts.
     return {"category": category, "exit_code": int(result.returncode)}
+
+
+def model_failure_code(result) -> str | None:
+    """Classify the bounded native terminal error, before display truncation.
+
+    Earlier stdout/tool text and stderr cannot turn a policy refusal into a
+    transient fault. Only allowlisted codes, never messages, enter receipts.
+    """
+    if result.returncode <= 0 or not isinstance(result.stdout, str):
+        return None
+    line = result.stdout[-16385:].rstrip().rsplit("\n", 1)[-1]
+    if not line or len(line) > 16384:
+        return None
+    try:
+        document = json.loads(line, object_pairs_hook=_unique_object)
+        if not isinstance(document, dict) or document.get("status") not in {"agent_failed", "review_failed"}:
+            return None
+        error = document.get("error")
+        message = error.get("message") if isinstance(error, dict) else None
+        if not isinstance(message, str) or len(message) > 8192:
+            return None
+        prefix = re.match(r"^(?:unexpected status )?(402|403|429|500|502|503|504) [A-Za-z ]+:\s*", message)
+        if prefix:
+            status = int(prefix[1])
+            body, _ = json.JSONDecoder(object_pairs_hook=_unique_object).raw_decode(message, prefix.end())
+            if not isinstance(body, dict):
+                return None
+            code, reason = body.get("error"), body.get("reason")
+            if code == "worker_identity_refused":
+                return "worker_identity_refused"
+            if code == "native_test_registry_unavailable":
+                return "native_registry_unavailable"
+            if code == "budget_exceeded":
+                return "budget_exceeded"
+            if status == 503 and (code in ("budget_check_unavailable", "budget_unavailable")
+                    or (code == "execution_policy_refused" and reason in ("spend_unknown", "budget_unavailable"))):
+                return "accounting_unavailable"
+            if code == "execution_policy_refused":
+                return "policy_refused"
+            if status == 429:
+                return "provider_throttled"
+            if status >= 500:
+                return "provider_unavailable"
+        if re.match(r"^(?:AbortError\b|idle timeout waiting for SSE\b|connection reset\b)", message, re.I):
+            return "model_stream_interrupted"
+        if re.match(r"^We[’']re currently experiencing high demand\b", message):
+            return "provider_unavailable"
+    except (ValueError, TypeError, RecursionError):
+        return None
+    return None
 
 
 def _unique_object(pairs):

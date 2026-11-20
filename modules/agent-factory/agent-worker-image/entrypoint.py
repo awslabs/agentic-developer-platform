@@ -129,9 +129,8 @@ def record_failed_operations_report(run_report, raw: str | None, *, persona: str
 def operations_failure_details(result, *, aborted: bool) -> dict:
     """Terminal failure body for an operations story, in the gateway's accepted shape.
 
-    The gateway's terminal report validates ``failure`` as ``{category, exit_code}``;
-    any other shape is a 422, the attempt is never recorded as failed, and the
-    engine only learns of it when the stall watchdog fires.
+    Use the shared bounded failure contract, including versioned native model
+    diagnostics. Arbitrary runtime report fields are not terminal failure fields.
     """
     from lib.codex_failure import failure_details
 
@@ -3398,7 +3397,7 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
         summary = output_lines[-1][:1024] if output_lines else "Codex review completed"
         if result.returncode == 0:
             if cycle_input is not None:
-                from lib.codex_review_delivery import ReviewDeliveryBlocked, finish_engine_review, require_delivery_success
+                from lib.codex_review_delivery import ReviewDeliveryBlocked, finish_engine_review, pending_review_delivery, require_delivery_success
                 try:
                     summary = finish_engine_review(
                         result.stdout or "", envelope=envelope, delivery=review_delivery,
@@ -3406,6 +3405,9 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
                     )
                     require_delivery_success(result.stdout or "", envelope)
                 except Exception as exc:
+                    if pending_review_delivery(exc):
+                        logger.warning("Reviewer report delivery deferred; retained evidence will be replayed without running the reviewer again")
+                        return AGENT_EXIT_RETRYABLE
                     # A finished process with undelivered evidence is not live or
                     # successful. Preserve the concrete delivery outcome instead
                     # of leaving a phantom worker for the engine to wait on.

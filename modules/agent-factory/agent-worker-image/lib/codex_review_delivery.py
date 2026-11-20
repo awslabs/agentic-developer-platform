@@ -116,6 +116,30 @@ def finish_engine_review(output: str, *, envelope: dict, delivery, run, cwd) -> 
     return delivery.finish(reviewed_head_sha=head, repaired_from_sha=base, required=True) + blocked_note
 
 
+def pending_review_delivery(error: Exception) -> bool:
+    """A transient upload failure must not retire an already-spooled review.
+
+    Queue redelivery enters resume_handoff before starting a model. The saved
+    bytes are untrusted evidence; replay still verifies ownership, the review
+    contract and the exact merged head before recording terminal completion.
+    """
+    if not run_report.enabled() or not isinstance(error, (run_report.RunReportError, status_gateway_client.StatusGatewayError)):
+        return False
+    if not error.retryable:
+        return False
+    try:
+        spool = run_report.read_spool()
+    except run_report.RunReportError as spool_error:
+        # An unavailable read cannot establish that previously saved work is
+        # absent. Retain the message; replay refuses to execute without evidence.
+        return spool_error.retryable
+    return bool(
+        spool and spool.get("phase") == "review"
+        and (run_report._assignment or {}).get("reviewer_owned_delivery")
+        and spool.get("ownership_nonce") == (run_report._assignment or {}).get("ownership_nonce")
+    )
+
+
 def main():
     """Host-only evidence bridge; merge decisions and GitHub merge stay in TS."""
     value = json.load(sys.stdin)

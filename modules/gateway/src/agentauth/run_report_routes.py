@@ -6,7 +6,7 @@ import hashlib
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.agentauth.pr_binding_routes import BindPullRequestRequest
 from src.agentauth.routes import require_agent_transport
@@ -247,6 +247,18 @@ class FailureDetails(BaseModel):
         "contract",
     ]
     exit_code: int = Field(strict=True, ge=-255, le=255)
+    version: Literal[2] | None = None
+    code: str | None = None
+    stage: Literal["model_request"] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def bounded_failure(cls, value):
+        from adp_platform_common.worker_failure import valid_failure
+
+        if not valid_failure(value):
+            raise ValueError("invalid failure diagnostic")
+        return value
 
 
 class TerminalReport(BaseModel):
@@ -331,7 +343,7 @@ async def terminal_report(body: TerminalReport, request: Request):
                 from src.orchestration.review_assignment import require_reviewer_merge
 
                 await require_reviewer_merge(session, org_id=row.org_id, node_id=row.node_id, run_id=row.run_id)
-            record_terminal(row, body.outcome, failure=body.failure.model_dump() if body.failure else None)
+            record_terminal(row, body.outcome, failure=body.failure.model_dump(exclude_none=True) if body.failure else None)
         except RunReportError as exc:
             raise HTTPException(503 if exc.code == "reviewer_merge_unverifiable" else 409, exc.code) from None
         await session.commit()

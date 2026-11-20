@@ -159,14 +159,9 @@ def validate_spool_document(row: OrchestrationRunReport, document: object) -> di
     elif extra:
         raise RunReportError("report_spool_scope_mismatch")
     if "failure" in document:
-        failure = document["failure"]
-        if (
-            not isinstance(failure, dict)
-            or set(failure) != {"category", "exit_code"}
-            or failure.get("category") not in FAILURE_CATEGORIES
-            or type(failure.get("exit_code")) is not int
-            or not -255 <= failure["exit_code"] <= 255
-        ):
+        from adp_platform_common.worker_failure import valid_failure
+
+        if not valid_failure(document["failure"]):
             raise RunReportError("report_spool_scope_mismatch")
     return document
 

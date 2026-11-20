@@ -35,6 +35,8 @@ export interface CommentTransport {
 }
 
 export interface LiveStatusCommentOptions {
+  /** Optional progress sink: retain updates for later retry without failing the run. */
+  bestEffort?: boolean;
   transport?: CommentTransport;
   publicationLabel?: string;
   /** GitHub API base URL (default: https://api.github.com) */
@@ -127,6 +129,9 @@ export class LiveStatusComment {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private finished = false;
   private inFlightUpdates = new Set<Promise<void>>();
+  private postRequested = false;
+  private retryAt = 0;
+  private publicationFailures = 0;
 
   constructor(stages: StageDefinition[], options: LiveStatusCommentOptions) {
     this.stages = stages.map(s => ({ ...s }));
@@ -150,7 +155,7 @@ export class LiveStatusComment {
     }
     this.runStartTime = Date.now();
     this.heartbeat = setInterval(() => {
-      if (this.commentId) this.scheduleUpdate();
+      if (this.postRequested) this.scheduleUpdate();
     }, 30_000);
     this.heartbeat.unref?.();
   }
@@ -180,23 +185,28 @@ export class LiveStatusComment {
    * Post the initial live status comment. Must be called once before
    * any stage transitions.
    */
-  async post(): Promise<number> {
-    const body = this.renderBody();
+  async post(): Promise<number | null> {
+    this.postRequested = true;
+    if (this.options.bestEffort) await this.updateComment(this.renderBody());
+    else await this.createComment(this.renderBody());
+    return this.commentId;
+  }
+
+  private async createComment(body: string): Promise<void> {
     if (this.options.transport) {
       this.commentId = await this.options.transport.post(body);
       this.lastUpdateTime = Date.now();
-      return this.commentId;
+      return;
     }
     const resp = await this.apiRequest('POST', this.commentsUrl(), { body });
     if (!resp.ok) {
-      const text = await resp.text();
-      throw new Error(`Failed to post status comment: ${resp.status} ${text}`);
+      this.deferUntil(resp);
+      throw new Error(`Failed to post status comment: ${resp.status}`);
     }
     const data = await resp.json() as { id: number };
     this.commentId = data.id;
     this.lastUpdateTime = Date.now();
     this.log('INFO', `Live status comment posted: id=${this.commentId}`);
-    return this.commentId;
   }
 
   /**
@@ -388,7 +398,7 @@ export class LiveStatusComment {
   async flush(): Promise<void> {
     if (this.finished) return;
     this.cancelPendingUpdate();
-    if (this.commentId) {
+    if (this.postRequested) {
       await this.updateComment(this.renderBody());
     }
   }
@@ -440,11 +450,12 @@ export class LiveStatusComment {
   }
 
   private scheduleUpdate(): void {
-    if (!this.commentId || this.finished) return;
+    if (!this.postRequested || this.finished) return;
+    if (!this.commentId && !this.options.bestEffort) return;
 
     const now = Date.now();
     const elapsed = now - this.lastUpdateTime;
-    const minInterval = this.options.minUpdateIntervalMs;
+    const minInterval = Math.max(this.options.minUpdateIntervalMs, this.retryAt - this.lastUpdateTime);
 
     if (elapsed >= minInterval) {
       // Can update immediately
@@ -456,11 +467,13 @@ export class LiveStatusComment {
         this.pendingUpdate = null;
         this.doUpdate();
       }, delay);
+      this.pendingUpdate.unref?.();
     }
     // If there's already a pending update, it will pick up the latest state
   }
 
   private doUpdate(): void {
+    if (this.inFlightUpdates.size || Date.now() < Math.max(this.retryAt, this.lastUpdateTime + this.options.minUpdateIntervalMs)) return;
     this.lastUpdateTime = Date.now();
     const body = this.renderBody();
     // Fire and forget — don't block stage transitions on network
@@ -479,13 +492,44 @@ export class LiveStatusComment {
   }
 
   private async updateComment(body: string): Promise<void> {
+    if (!this.postRequested || (this.options.bestEffort && Date.now() < this.retryAt)) return;
+    if (!this.commentId && !this.options.bestEffort) return;
+    try {
+      if (!this.commentId) await this.createComment(body);
+      else await this.patchComment(body);
+      this.publicationFailures = 0;
+      this.retryAt = 0;
+    } catch (error) {
+      if (!this.options.bestEffort) throw error;
+      this.publicationFailures += 1;
+      this.lastUpdateTime = Date.now();
+      this.retryAt = Math.max(this.retryAt, Date.now() + Math.min(300_000, 30_000 * 2 ** Math.min(this.publicationFailures - 1, 4)));
+      // Keep the latest rendered state for the next progress/heartbeat update.
+      // Never copy provider bodies or transport exception text into diagnostics.
+      this.log('WARN', 'Optional status comment unavailable; run outcome is unchanged.');
+      if (!this.finished) this.scheduleUpdate();
+    }
+  }
+
+  private deferUntil(response: Response): void {
+    if (!this.options.bestEffort) return;
+    const retryAfter = response.headers?.get('retry-after');
+    const reset = response.headers?.get('x-ratelimit-reset');
+    const delay = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000
+      : retryAfter ? Date.parse(retryAfter) - Date.now() : 0;
+    const resetAt = reset && /^\d+$/.test(reset) ? Number(reset) * 1000 : 0;
+    const next = Math.max(Date.now() + (Number.isFinite(delay) ? delay : 0), Number.isFinite(resetAt) ? resetAt : 0);
+    this.retryAt = Math.max(this.retryAt, Math.min(next, Date.now() + 86_400_000));
+  }
+
+  private async patchComment(body: string): Promise<void> {
     if (!this.commentId) return;
     if (this.options.transport) return this.options.transport.update(this.commentId, body);
     const url = `${this.options.apiBaseUrl}/repos/${this.options.owner}/${this.options.repo}/issues/comments/${this.commentId}`;
     const resp = await this.apiRequest('PATCH', url, { body });
     if (!resp.ok) {
-      const text = await resp.text();
-      throw new Error(`Comment update failed: ${resp.status} ${text.substring(0, 200)}`);
+      this.deferUntil(resp);
+      throw new Error(`Comment update failed: ${resp.status}`);
     }
   }
 
@@ -499,6 +543,7 @@ export class LiveStatusComment {
     return fetch(url, {
       // Keep credentials and request bodies on the configured destination (S21).
       redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
       method,
       headers: {
         'Authorization': `token ${token}`,

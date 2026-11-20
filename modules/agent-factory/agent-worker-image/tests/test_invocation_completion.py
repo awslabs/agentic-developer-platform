@@ -780,3 +780,62 @@ def test_native_reviewer_budget_stop_is_recorded_before_queue_ack(worker, monkey
         assert row(client, envelope)["status"] == {"S": "budget_stopped"}
     else:
         ack.assert_not_called()
+
+
+@pytest.mark.parametrize('observed_head', ['a' * 40, 'b' * 40])
+def test_spooled_review_upload_outage_replays_without_another_model(worker, monkeypatch, observed_head):
+    from lib import codex_review_delivery, pr_binding, review_cycle_input, run_report, status_gateway_client
+
+    client, envelope, executions, _, ack, _ = worker
+    envelope['persona'] = 'agent-codex-reviewer'
+    envelope['intent']['trigger'] = 'engine_review_cycle'
+    envelope['review_cycle_input'] = {
+        'action': 'review', 'repo': envelope['source_ref']['repo'], 'pr_number': 42,
+        'head_sha': 'a' * 40, 'accepted_scope': 'story-revision', 'operation_key': 'review:1',
+        'findings': [], 'reviewer_owned_delivery': True,
+    }
+    seed(client, envelope)
+    assignment = {'ownership_nonce': 'a' * 32, 'reviewer_owned_delivery': True}
+    snapshot = {'worker_receipt': None, 'terminal_receipt': None}
+    saved = {}
+    content = json.dumps({'verdict': 'approve', 'repository': {'repo': envelope['source_ref']['repo']},
+                         'subject': {'pr_number': 42, 'reviewed_head_sha': 'a' * 40}})
+    monkeypatch.setattr(run_report, 'configure', lambda _: None)
+    monkeypatch.setattr(run_report, '_assignment', assignment)
+    monkeypatch.setattr(run_report, 'request', lambda *args: snapshot)
+    monkeypatch.setattr(run_report, 'read_spool', lambda: saved or None)
+    monkeypatch.setattr(run_report, 'begin_delivery', lambda: snapshot.update(worker_receipt={'ownership_nonce': 'a' * 32}))
+    monkeypatch.setattr(run_report, 'report_block', lambda _: None)
+    terminal = MagicMock(side_effect=lambda outcome: snapshot.update(terminal_receipt={'outcome': outcome}))
+    monkeypatch.setattr(run_report, 'terminal', terminal)
+    monkeypatch.setattr(entrypoint, 'resume_pr_handoff', pr_binding.resume_handoff)
+    monkeypatch.setattr(review_cycle_input, 'checkout_cycle_input', lambda *args, **kwargs: ('story', 'a' * 40))
+
+    def finish(*args, **kwargs):
+        saved.update(phase='review', ownership_nonce='a' * 32, review_content=content)
+        raise status_gateway_client.StatusGatewayError('service unavailable', retryable=True)
+
+    monkeypatch.setattr(codex_review_delivery, 'finish_engine_review', finish)
+    upload = MagicMock()
+    monkeypatch.setattr(status_gateway_client, 'upload_review_result', upload)
+    original_run = entrypoint.subprocess.run
+    def run(command, **kwargs):
+        if command[:3] == ['gh', 'pr', 'view']:
+            return MagicMock(stdout=json.dumps({'mergedAt': '2026-01-01T00:00:00Z', 'headRefOid': observed_head}))
+        return original_run(command, **kwargs)
+    monkeypatch.setattr(entrypoint.subprocess, 'run', run)
+
+    assert entrypoint.main() == entrypoint.AGENT_EXIT_RETRYABLE
+    assert len(executions) == 1
+    terminal.assert_not_called()
+    ack.assert_not_called()
+    assert row(client, envelope)['status'] != {'S': 'failed'}
+    assert entrypoint.main() == (0 if observed_head == 'a' * 40 else entrypoint.AGENT_EXIT_RETRYABLE)
+    assert len(executions) == 1
+    upload.assert_called_once_with(content.encode())
+    if observed_head == 'a' * 40:
+        terminal.assert_called_once_with('complete')
+        ack.assert_called_once()
+    else:
+        terminal.assert_not_called()
+        ack.assert_not_called()

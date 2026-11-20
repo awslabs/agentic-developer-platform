@@ -260,6 +260,7 @@ async def recover_developer(session, node, *, now):
         details = (assignment.terminal_receipt or {}).get("failure") or {}
         if (
             details.get("category") in {"policy", "provider_refusal", "contract", "cancelled"}
+            or details.get("code") == "worker_identity_refused"
             or details.get("retryable") is False
             or (assignment.block_code and not assignment.retryable)
         ):
@@ -408,6 +409,7 @@ async def recover_developer(session, node, *, now):
             else "developer_failed"
         ),
         "failure_category": details.get("category", "unknown"),
+        **({"failure_code": details["code"], "failure_stage": details["stage"]} if details.get("version") == 2 else {}),
         **({"fence_receipt": {"claim_id": claim.id, "claim_generation": claim.generation, "run_id": run_id}} if stall else {}),
         "previous_exit_code": details.get("exit_code"),
         "preserve_existing_work": True,

@@ -62,7 +62,7 @@ export async function createCodexDeveloperReporter(context: DeveloperReportingCo
   logTimer.unref?.();
   const [owner, repo] = context.repository.split('/');
   const live = new LiveStatusComment(createWorkerStages(reviewer ? 'reviewer' : architect ? 'architect' : 'developer'), {
-    owner, repo, issueNumber: context.issue, token: token(), log,
+    owner, repo, issueNumber: context.issue, token: token(), log, bestEffort: true,
     ...(context.provider === "gitlab" ? { transport: gitlabCommentTransport(context.repository, context.issue), publicationLabel: "Merge Request" } : {}),
   });
   const check = new CheckRunStreamer({

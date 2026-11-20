@@ -15,6 +15,7 @@ on:
   pull_request:
     paths:
       - 'libs/python/adp-common/src/adp_platform_common/task_validation.py'
+      - 'libs/python/adp-common/src/adp_platform_common/worker_failure.py'
       - 'libs/python/adp-common/src/adp_platform_common/__init__.py'
       - 'contracts/**'
       - 'modules/agent-factory/agent/**'
@@ -44,6 +45,7 @@ on:
   push:
     paths:
       - 'libs/python/adp-common/src/adp_platform_common/task_validation.py'
+      - 'libs/python/adp-common/src/adp_platform_common/worker_failure.py'
       - 'libs/python/adp-common/src/adp_platform_common/__init__.py'
       - 'contracts/**'
       - 'modules/agent-factory/agent/**'

@@ -135,3 +135,45 @@ def test_only_the_bounded_native_terminal_envelope_can_stop_budget(process):
     from lib.codex_failure import budget_stop_reason
 
     assert budget_stop_reason(process) is None
+
+
+@pytest.mark.parametrize('status,body,code,category', [
+    (503, {'error': 'budget_check_unavailable'}, 'accounting_unavailable', 'transport'),
+    (503, {'error': 'execution_policy_refused', 'reason': 'spend_unknown'}, 'accounting_unavailable', 'transport'),
+    (503, {'error': 'execution_policy_refused', 'reason': 'policy_expired'}, 'policy_refused', 'policy'),
+    (429, {'error': 'rate_limit'}, 'provider_throttled', 'transport'),
+    (503, {'error': 'overloaded'}, 'provider_unavailable', 'transport'),
+    (403, {'error': 'worker_identity_refused'}, 'worker_identity_refused', 'authentication'),
+    (403, {'error': 'native_test_registry_unavailable'}, 'native_registry_unavailable', 'contract'),
+    (402, {'error': 'budget_exceeded'}, 'budget_exceeded', 'policy'),
+])
+def test_native_model_failure_keeps_code_and_stage_without_payload(status, body, code, category):
+    from lib.codex_failure import failure_details
+    from adp_platform_common.worker_failure import valid_failure
+
+    body['message'] = 'private diagnostic ' + 'x' * 1200
+    process = result(stdout=failed_envelope(f'unexpected status {status} Service Response: ' + json.dumps(body)))
+    failure = failure_details(process)
+    assert failure == {'version': 2, 'category': category, 'exit_code': 1, 'code': code, 'stage': 'model_request'}
+    assert valid_failure(failure)
+    assert 'private' not in json.dumps(failure)
+
+
+@pytest.mark.parametrize('message,code', [
+    ('We’re currently experiencing high demand, please retry.', 'provider_unavailable'),
+    ('idle timeout waiting for SSE', 'model_stream_interrupted'),
+])
+def test_native_stream_and_capacity_failure(message, code):
+    from lib.codex_failure import failure_details
+    assert failure_details(result(stdout=failed_envelope(message)))['code'] == code
+
+
+@pytest.mark.parametrize('output', [
+    failed_envelope('unexpected status 503 Service Unavailable: {"error":"budget_check_unavailable"}') + '\nother failure',
+    failed_envelope('tool output: unexpected status 503 Service Unavailable: {"error":"budget_check_unavailable"}'),
+    failed_envelope('unexpected status 503 Service Unavailable: {"error":"budget_check_unavailable","error":"execution_policy_refused"}'),
+    failed_envelope('unexpected status 503 Service Unavailable: {"error":"budget_check_unavailable"}', 'tool_result'),
+])
+def test_untrusted_text_cannot_create_a_versioned_transient_failure(output):
+    from lib.codex_failure import failure_details
+    assert 'version' not in failure_details(result(stdout=output))

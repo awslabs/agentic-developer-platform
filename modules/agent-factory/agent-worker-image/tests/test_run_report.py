@@ -533,3 +533,33 @@ def test_configure_selects_spool_transport_from_dispatch_contract(monkeypatch, t
     assert run_report._assignment["spool"] == expected
     with pytest.raises(run_report.RunReportError, match="unsupported_run_report"):
         run_report.configure(envelope | {"run_report": envelope["run_report"] | {"spool": "sftp"}})
+
+
+def test_versioned_failure_survives_spool_and_redelivery(spool, monkeypatch):
+    failure = {'version': 2, 'category': 'transport', 'code': 'accounting_unavailable', 'stage': 'model_request', 'exit_code': 1}
+    run_report.begin_delivery()
+    run_report.spool_undelivered_failure(failure=failure)
+    terminal = MagicMock()
+    monkeypatch.setattr(run_report, 'terminal', terminal)
+    assert resume_handoff() is True
+    terminal.assert_called_once_with('failed', failure=failure)
+    assert run_report.read_spool()['failure'] == failure
+
+
+@pytest.mark.parametrize('change', [
+    {'retryable': True}, {'version': True}, {'version': 3}, {'exit_code': True},
+    {'code': 'arbitrary-private-text'}, {'stage': 'merge'}, {'category': 'policy'},
+])
+def test_spool_rejects_unbounded_or_inconsistent_failure_extensions(spool, change):
+    failure = {'version': 2, 'category': 'transport', 'code': 'provider_throttled', 'stage': 'model_request', 'exit_code': 1, **change}
+    run_report.begin_delivery()
+    with pytest.raises(run_report.RunReportError, match='report_spool_scope_mismatch'):
+        run_report.spool_undelivered_failure(failure=failure)
+
+
+def test_terminal_acknowledgement_cannot_silently_drop_failure_code(monkeypatch):
+    failure = {'version': 2, 'category': 'transport', 'code': 'accounting_unavailable', 'stage': 'model_request', 'exit_code': 1}
+    monkeypatch.setattr(run_report, 'request', lambda *args: {'run_id': 'r', 'attempt': 1,
+        'terminal_receipt': {'run_id': 'r', 'attempt': 1, 'outcome': 'failed', 'failure': {'category': 'unknown', 'exit_code': 1}}})
+    with pytest.raises(run_report.RunReportError, match='terminal_report_unacknowledged'):
+        run_report.terminal('failed', failure=failure)

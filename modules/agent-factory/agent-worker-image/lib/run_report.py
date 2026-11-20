@@ -173,6 +173,7 @@ def terminal(outcome: str, *, failure: dict | None = None) -> dict:
         receipt.get("outcome") != outcome
         or receipt.get("run_id") != result["run_id"]
         or receipt.get("attempt") != result["attempt"]
+        or (failure is not None and receipt.get("failure") != failure)
     ):
         raise RunReportError("terminal_report_unacknowledged")
     return result
@@ -263,10 +264,9 @@ def read_spool() -> dict | None:
     ):
         raise RunReportError("report_spool_scope_mismatch", retryable=False)
     if "failure" in body:
-        failure = body["failure"]
-        if (not isinstance(failure, dict) or set(failure) != {"category", "exit_code"}
-                or failure.get("category") not in {"unknown", "cancelled", "deadline", "signal", "policy", "provider_refusal", "authentication", "transport", "stale_head", "git_validation", "inspection", "contract"}
-                or type(failure.get("exit_code")) is not int or not -255 <= failure["exit_code"] <= 255):
+        from adp_platform_common.worker_failure import valid_failure
+
+        if not valid_failure(body["failure"]):
             raise RunReportError("report_spool_scope_mismatch", retryable=False)
     return body
 

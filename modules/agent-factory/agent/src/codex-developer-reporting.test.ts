@@ -60,12 +60,22 @@ test('requires a genuine invocation and redacts credentials from public updates'
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-test('a failed final publication can still be reported as failure', async () => {
+test('an optional final comment outage does not turn completed work into failure', async () => {
   const reporter = await createCodexDeveloperReporter(context);
   fetchMock.mockResolvedValueOnce({ ok: false, status: 503, text: async () => 'unavailable' });
-  await expect(reporter.finish({ summary: 'Implementation finished', prUrl: 'https://github.com/acme/repository/pull/9' })).rejects.toThrow('Comment update failed');
+  await expect(reporter.finish({ summary: 'Implementation finished', prUrl: 'https://github.com/acme/repository/pull/9' })).resolves.toBeUndefined();
   await reporter.fail(new Error('Could not publish the final outcome'));
-  expect(fetchMock.mock.calls.some(([, init]) => JSON.parse(init.body).body?.includes('Could not publish the final outcome'))).toBe(true);
+  expect(fetchMock.mock.calls.some(([, init]) => JSON.parse(init.body).body?.includes('Could not publish the final outcome'))).toBe(false);
+  expect(stop).toHaveBeenCalledTimes(1);
+});
+
+test('an unavailable initial comment does not prevent the worker from starting', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: false, status: 403, text: async () => 'rate limited' });
+  const reporter = await createCodexDeveloperReporter(context);
+  reporter.explanation('Implementation continues while GitHub is unavailable.');
+  await reporter.finish({ summary: 'Implementation finished' });
+  expect(events.publish).toHaveBeenCalledWith('Implementation continues while GitHub is unavailable.');
+  expect(fs.writeFileSync).toHaveBeenCalledWith('/tmp/adp-result-metadata.json', expect.stringContaining('"session_completed":true'), { mode: 0o600 });
 });
 
 test('reviewer uses its own persona and publishes tool activity to the live UI stream', async () => {

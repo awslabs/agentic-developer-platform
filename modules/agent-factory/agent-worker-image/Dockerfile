@@ -407,8 +407,8 @@ COPY --chown=agent:agent modules/agent-factory/agent-worker-image/entrypoint.py 
 COPY --chown=agent:agent modules/agent-factory/agent-worker-image/lib/ /app/lib/
 
 # Dependency-free shared validation contract; Gateway uses the same package.
-COPY --chown=agent:agent libs/python/adp-common/src/adp_platform_common/__init__.py libs/python/adp-common/src/adp_platform_common/task_validation.py /app/adp_platform_common/
-RUN cd /app && python3 -c 'from adp_platform_common.task_validation import check_names; assert check_names(["unit"]) == ["unit"]'
+COPY --chown=agent:agent libs/python/adp-common/src/adp_platform_common/__init__.py libs/python/adp-common/src/adp_platform_common/task_validation.py libs/python/adp-common/src/adp_platform_common/worker_failure.py /app/adp_platform_common/
+RUN cd /app && python3 -c 'from adp_platform_common.task_validation import check_names; from adp_platform_common.worker_failure import valid_failure; assert check_names(["unit"]) == ["unit"]; assert valid_failure({"category": "transport", "exit_code": 1})'
 
 # Commit-scoped validation runner (implementation is included in lib/ above).
 RUN printf '#!/bin/sh\nexec python3 -m lib.validation "$@"\n' > /usr/local/bin/adp-validate && \
