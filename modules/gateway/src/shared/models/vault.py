@@ -425,13 +425,20 @@ class CredentialServiceDelegation(Base):
     __tablename__ = "credential_service_delegations"
     __table_args__ = (
         Index("ix_service_delegations_principal", "service_id", "tenant_id", "product_id", "project_id"),
-        CheckConstraint("(credential_id IS NOT NULL) != (installation_id IS NOT NULL)", name="ck_service_delegation_source"),
+        ForeignKeyConstraint(["tenant_id", "managed_gitlab_product_id"], ["product_gitlab_homes.tenant_id", "product_gitlab_homes.product_id"]),
+        CheckConstraint(
+            "(CASE WHEN credential_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN installation_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN managed_gitlab_product_id IS NOT NULL THEN 1 ELSE 0 END) = 1",
+            name="ck_service_delegation_source",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     tenant_id: Mapped[str] = mapped_column(String(255), nullable=False)
     credential_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("user_credentials.id", ondelete="CASCADE"))
     installation_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("channel_tenant_map.id", ondelete="CASCADE"))
+    managed_gitlab_product_id: Mapped[str | None] = mapped_column(String(36))
     service_id: Mapped[str] = mapped_column(String(255), nullable=False)
     product_id: Mapped[str] = mapped_column(String(36), nullable=False)
     project_id: Mapped[str] = mapped_column(String(255), nullable=False)

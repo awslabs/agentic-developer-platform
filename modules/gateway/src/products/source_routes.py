@@ -218,8 +218,13 @@ async def connection_access(db: AsyncSession, actor: TokenContext, binding: Prod
 
 
 async def collection_connection_access(db: AsyncSession, actor: TokenContext, binding: ProductSourceBinding, product_id: str, *, lock=False):
-    if getattr(binding, "managed_gitlab_product_id", None) and binding.managed_gitlab_product_id != product_id:
-        return None
+    if getattr(binding, "managed_gitlab_product_id", None):
+        if binding.managed_gitlab_product_id != product_id:
+            return None
+        connection = await connection_access(db, actor, binding, lock=lock)
+        if connection is None or (binding.observed or {}).get("managed_home_revision") != connection.revision:
+            return None
+        return connection
     if binding.provider != "atlassian-mcp":
         return await connection_access(db, actor, binding, lock=lock)
     if (
@@ -281,6 +286,10 @@ def binding_view(binding: ProductSourceBinding, accessible: bool, now: datetime 
             }
         )
     return view
+
+
+def native_gitlab_repository_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,19}", value) is not None
 
 
 _SOURCE_CHECKS = {
@@ -680,6 +689,56 @@ def source_ref_authorized(grant, binding, reference):
     )
 
 
+async def collection_native_connection(db: AsyncSession, grant: CredentialServiceDelegation, binding: ProductSourceBinding):
+    from src.shared.identity.product_scope import current_l5_parent, product_member
+
+    if (
+        grant.managed_gitlab_product_id != grant.product_id
+        or grant.credential_id is not None
+        or grant.installation_id is not None
+        or binding.managed_gitlab_product_id != grant.product_id
+        or binding.provider != "gitlab"
+        or binding.kind != "repository"
+        or binding.tenant_id != grant.tenant_id
+        or binding.project_id != grant.project_id
+        or binding.generation != grant.binding_generation
+        or binding.unlinked_at is not None
+        or binding_view(binding, True)["status"] != "healthy"
+        or allowed_source_ref(grant, binding) is None
+        or not await current_l5_parent(db, grant)
+    ):
+        return None
+    operation = await db.get(ProductOperation, (grant.tenant_id, grant.operation_id), populate_existing=True) if grant.operation_id else None
+    if (
+        operation is None
+        or operation.operation != "collectConnectorSource"
+        or operation.product_id != grant.product_id
+        or operation.project_id != grant.project_id
+        or operation.actor_id != grant.created_by
+        or operation.binding_id != binding.id
+        or operation.binding_generation != binding.generation
+        or not isinstance(operation.request, dict)
+        or operation.request.get("delegation_id") != grant.id
+        or operation.request.get("source_ref") != allowed_source_ref(grant, binding)
+        or operation.request.get("consumer") != grant.service_id
+        or operation.request.get("managed_home_revision") != (binding.observed or {}).get("managed_home_revision")
+    ):
+        return None
+    member = await product_member(db, user_id=grant.created_by, org_id=grant.tenant_id)
+    if member is None:
+        return None
+    actor = TokenContext(
+        user_id=member.id,
+        org_id=grant.tenant_id,
+        team_id=member.team_id or "",
+        department_id="",
+        account_type="human",
+        expires_at=grant.expires_at,
+        auth_source="l5-source-delegation",
+    )
+    return await collection_connection_access(db, actor, binding, grant.product_id)
+
+
 async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDelegation) -> list[ProductSourceBinding]:
     from src.auth import l5_continuum_branch_scope as branch
     from src.auth import l5_continuum_scope as continuum
@@ -729,9 +788,13 @@ async def service_visible_bindings(db: AsyncSession, grant: CredentialServiceDel
         if binding is None or allowed_source_ref(grant, binding) is None:
             continue
         if getattr(binding, "managed_gitlab_product_id", None):
-            from src.products.gitlab_snapshots import capture_connection
+            if grant.managed_gitlab_product_id:
+                connection = await collection_native_connection(db, grant, binding)
+            else:
+                from src.products.gitlab_snapshots import capture_connection
 
-            if await capture_connection(db, binding, grant=grant) is None:
+                connection = await capture_connection(db, binding, grant=grant)
+            if connection is None:
                 continue
         elif binding.credential_id is not None:
             if binding.credential_id != grant.credential_id and not knowledge:
@@ -860,7 +923,16 @@ async def list_bindings(
     headers(response, product.revision)
     return {
         "items": [
-            binding_view(row, actor.account_type == "service" or await collection_connection_access(db, actor, row, product_id) is not None)
+            binding_view(
+                row,
+                actor.account_type == "service"
+                or (
+                    await connection_access(db, actor, row)
+                    if row.managed_gitlab_product_id == product_id
+                    else await collection_connection_access(db, actor, row, product_id)
+                )
+                is not None,
+            )
             for row in page
         ],
         "next_cursor": page[-1].id if len(rows) > limit else None,

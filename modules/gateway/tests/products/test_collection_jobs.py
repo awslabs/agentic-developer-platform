@@ -1,6 +1,7 @@
 """Collection admission uses real Product work leases, never caller-made authority."""
 
 import asyncio
+import base64
 import json
 import os
 from datetime import UTC, datetime, timedelta
@@ -8,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from threading import Thread
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fastapi import Request
 from sqlalchemy import select
@@ -15,9 +17,10 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.connector_context_routes import _aware
-from src.products.models import ConnectorCollectionGrant, ConnectorModuleAdmission, ProductOperation, ProductSourceBinding
+from src.products.models import ConnectorCollectionGrant, ConnectorModuleAdmission, ConnectorPolicyRealm, ProductOperation, ProductSourceBinding
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
-from tests.products.test_connector_grants import make_registered_selection
+from tests.products.test_connector_grants import make_native_collection_selection, make_registered_selection
+from tests.products.test_managed_gitlab_source import managed_gitlab_source, managed_source_setup  # noqa: F401
 
 
 @pytest.fixture
@@ -93,6 +96,286 @@ async def admit(test_client, selected):
     return created.json(), path, claim.json()
 
 
+async def managed_native_collection_job(test_client, db_session, source_member, native_source, monkeypatch):
+    monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+    binding, product, grant_path, selection, headers = await make_native_collection_selection(db_session, source_member, native_source)
+    jenkins_credential = UserCredential(
+        org_id=source_member.org_id,
+        user_id=source_member.user_id,
+        provider="jenkins",
+        service="jenkins",
+        credential_type="basic_auth",
+        label="synthetic-jenkins-collection",
+        secret_arn="synthetic-test-ref",
+    )
+    db_session.add(jenkins_credential)
+    await db_session.flush()
+    jenkins = ProductSourceBinding(
+        tenant_id=source_member.org_id,
+        project_id=binding.project_id,
+        credential_id=jenkins_credential.id,
+        provider="jenkins",
+        kind="ci_job",
+        namespace="folder",
+        native_id="folder/job",
+        desired={},
+        observed=binding.observed.copy(),
+        status="healthy",
+    )
+    db_session.add(jenkins)
+    await db_session.commit()
+    native_grant = await test_client.post(grant_path, json=selection, headers=headers)
+    assert native_grant.status_code == 201, native_grant.text
+    legacy_grant = await test_client.post(
+        grant_path,
+        json={**selection, "binding_id": jenkins.id, "binding_revision": jenkins.revision},
+        headers={**headers, "Idempotency-Key": "jenkins_collection_grant_123456"},
+    )
+    assert legacy_grant.status_code == 201, legacy_grant.text
+    job_path = grant_path.replace("collection-grants", "collection-jobs")
+    body = {
+        "grant_ids": [native_grant.json()["id"], legacy_grant.json()["id"]],
+        "cutoff": (datetime.now(UTC) - timedelta(days=1)).isoformat(),
+        "page_limit": 5,
+    }
+    result = await test_client.post(job_path, json=body, headers=headers)
+    assert result.status_code == 201, result.text
+    job = await db_session.get(ProductOperation, (source_member.org_id, result.json()["job_id"]))
+    assert job.product_id == product.id and len(job.request["children"]) == 2
+    children = [await db_session.get(ProductOperation, (source_member.org_id, child_id)) for child_id in job.request["children"]]
+    delegations = [await db_session.get(CredentialServiceDelegation, child.request["delegation_id"]) for child in children]
+    native_child = next(child for child in children if child.binding_id == binding.id)
+    native_delegation = next(delegation for delegation in delegations if delegation.id == native_child.request["delegation_id"])
+    assert native_delegation.managed_gitlab_product_id == product.id
+    assert native_delegation.credential_id is None and native_delegation.installation_id is None
+    assert native_delegation.sources == [native_child.request["source_ref"]]
+    assert native_child.binding_generation == binding.generation
+    assert native_child.request["source_ref"]["source_connection_id"] == product.id
+    assert next(delegation for delegation in delegations if delegation.credential_id == jenkins_credential.id).managed_gitlab_product_id is None
+    assert len((await db_session.scalars(select(UserCredential))).all()) == 1
+    return {"job_id": result.json()["job_id"], "product": product, "binding": binding, "native_grant": native_grant.json()["id"]}
+
+
+@pytest.mark.asyncio
+async def test_managed_native_collection_job_preserves_paired_sources(test_client, db_session, source_member, managed_gitlab_source, monkeypatch):  # noqa: F811
+    await managed_native_collection_job(test_client, db_session, source_member, managed_gitlab_source, monkeypatch)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reverified", [False, True])
+async def test_native_job_admission_requires_verified_home_revision(
+    test_client,
+    db_session,
+    source_member,
+    managed_gitlab_source,  # noqa: F811
+    monkeypatch,
+    reverified,
+):
+    selected = await managed_native_collection_job(test_client, db_session, source_member, managed_gitlab_source, monkeypatch)
+    binding = selected["binding"]
+    binding.observed = {**binding.observed, "managed_home_revision": "retired-home-revision"}
+    job = await db_session.get(ProductOperation, (source_member.org_id, selected["job_id"]))
+    job.state = "cancelled"
+    await db_session.commit()
+    if reverified:
+        from src.gitlab.managed_source import binding_connection
+
+        replacement = "https://replacement-gitlab.example.test"
+        managed_gitlab_source["home"].instance_url = replacement
+        await db_session.commit()
+        monkeypatch.setattr("src.auth.gitlab_sso._discover_gitlab_url", lambda: replacement)
+        current = await binding_connection(db_session, source_member, binding)
+        binding.observed = {**binding.observed, "managed_home_revision": current.revision}
+        await db_session.commit()
+    body = {key: job.request[key] for key in ("grant_ids", "cutoff", "page_limit")}
+    denied = await test_client.post(
+        f"/v1/products/{selected['product'].id}/projects/{binding.project_id}/collection-jobs",
+        json=body,
+        headers={"Idempotency-Key": "native_stale_home_job_123456", "If-Profile-Revision": str(selected["product"].revision)},
+    )
+    assert denied.status_code == 409, denied.text
+    assert denied.json()["detail"]["code"] == "stale_source"
+
+
+@pytest.mark.asyncio
+async def test_native_job_persisted_replay_and_stale_lease(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app):  # noqa: F811
+    from src.products.connector_policy import descriptor_digest
+
+    selected = await managed_native_collection_job(test_client, db_session, source_member, managed_gitlab_source, monkeypatch)
+    tenant = source_member.org_id
+    job = await db_session.get(ProductOperation, (tenant, selected["job_id"]))
+    body = {key: job.request[key] for key in ("grant_ids", "cutoff", "page_size", "page_limit")}
+    path = f"/v1/products/{selected['product'].id}/projects/{selected['binding'].project_id}/collection-jobs"
+    grant_path = path.replace("collection-jobs", "collection-grants")
+    headers = {"Idempotency-Key": "native_collection_grant_123456", "If-Profile-Revision": str(selected["product"].revision)}
+    replay = await test_client.post(path, json=body, headers=headers)
+    assert replay.status_code == 200 and replay.json()["job_id"] == job.id
+    changed_window = await test_client.post(
+        path, json={**body, "cutoff": (datetime.fromisoformat(body["cutoff"]) + timedelta(hours=1)).isoformat()}, headers=headers
+    )
+    assert changed_window.status_code == 409 and changed_window.json()["detail"]["code"] == "idempotency_conflict"
+
+    other_grant_id = next(grant_id for grant_id in body["grant_ids"] if grant_id != selected["native_grant"])
+    other_grant = await db_session.get(ConnectorCollectionGrant, (tenant, other_grant_id))
+    other_binding = await db_session.get(ProductSourceBinding, (tenant, other_grant.binding_id))
+    alternate = await test_client.post(
+        grant_path,
+        json={
+            "binding_id": other_binding.id,
+            "binding_generation": other_binding.generation,
+            "binding_revision": other_binding.revision,
+            "cell_id": other_grant.cell_id,
+            "consumer": other_grant.consumer,
+            "purpose": "collection",
+        },
+        headers={**headers, "Idempotency-Key": "native_replay_alternate_123456"},
+    )
+    assert alternate.status_code == 201, alternate.text
+    changed_source = await test_client.post(
+        path,
+        json={**body, "grant_ids": [selected["native_grant"], alternate.json()["id"]]},
+        headers=headers,
+    )
+    assert changed_source.status_code == 409 and changed_source.json()["detail"]["code"] == "idempotency_conflict"
+
+    native_grant = await db_session.get(ConnectorCollectionGrant, (tenant, selected["native_grant"]))
+    selected["binding"].generation += 1
+    native_grant.binding_generation += 1
+    await db_session.commit()
+    changed_generation = await test_client.post(path, json=body, headers=headers)
+    assert changed_generation.status_code == 409 and changed_generation.json()["detail"]["code"] == "idempotency_conflict"
+    selected["binding"].generation -= 1
+    native_grant.binding_generation -= 1
+    await db_session.commit()
+
+    realm = await db_session.get(ConnectorPolicyRealm, (tenant, selected["binding"].project_id, "native-collection-realm", 1))
+    descriptor = {
+        "version": 1,
+        "audience_expression": "current:owner",
+        "policies": [
+            {"ref": "source-private", "revision": 1, "visibility": "private", "audience_expression": "current:owner"},
+            {"ref": "evidence-private", "revision": 1, "visibility": "private", "audience_expression": "current:owner"},
+            {"ref": "ci-private", "revision": 1, "visibility": "private", "audience_expression": "current:ci-owner"},
+            {"ref": "cost-private", "revision": 1, "visibility": "private", "audience_expression": "current:billing-owner"},
+        ],
+    }
+    realm.descriptor, realm.descriptor_digest = descriptor, descriptor_digest(descriptor)
+    await db_session.commit()
+    service = source_member.model_copy(
+        update={
+            "user_id": "iam-agent:native-collector",
+            "agent_registry_id": "native-collector",
+            "org_id": "platform-service",
+            "account_type": "service",
+            "auth_source": "iam",
+            "scope": "internal",
+        }
+    )
+
+    async def verified(request: Request):
+        request.state.token_context = service
+
+    app.dependency_overrides[verify_internal_or_irsa] = verified
+    worker_path = f"/internal/v1/collection-jobs/{tenant}/{job.id}"
+    claim = await test_client.post(worker_path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
+    assert claim.status_code == 200, claim.text
+    lease = {key: claim.json()[key] for key in ("attempt_id", "lease_fence")}
+    selected["binding"].generation += 1
+    await db_session.commit()
+    stale = await test_client.post(worker_path + "/renew", json=lease)
+    assert stale.status_code in (404, 409) and "contexts" not in stale.text
+    assert (await test_client.post(worker_path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})).status_code in (404, 409)
+    assert len((await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSources"))).all()) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,limit", [("pipeline", 100), ("pipeline_detail", 10)])
+async def test_managed_native_collection(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app, kind, limit):  # noqa: F811
+    from src.products.connector_policy import descriptor_digest
+    from src.products.models import ConnectorOperationContext
+
+    selected = await managed_native_collection_job(test_client, db_session, source_member, managed_gitlab_source, monkeypatch)
+    realm = await db_session.get(ConnectorPolicyRealm, (source_member.org_id, selected["binding"].project_id, "native-collection-realm", 1))
+    descriptor = {
+        "version": 1,
+        "audience_expression": "current:owner",
+        "policies": [
+            {"ref": "source-private", "revision": 1, "visibility": "private", "audience_expression": "current:owner"},
+            {"ref": "evidence-private", "revision": 1, "visibility": "private", "audience_expression": "current:owner"},
+            {"ref": "ci-private", "revision": 1, "visibility": "private", "audience_expression": "current:ci-owner"},
+            {"ref": "cost-private", "revision": 1, "visibility": "private", "audience_expression": "current:billing-owner"},
+        ],
+    }
+    realm.descriptor, realm.descriptor_digest = descriptor, descriptor_digest(descriptor)
+    await db_session.commit()
+    source = managed_gitlab_source
+    provider_reads = []
+    pipeline = {"id": 71, "project_id": 5, "sha": "a" * 40, "status": "success"}
+
+    async def provider(request):
+        provider_reads.append(request.url.path)
+        if request.url.path == "/gitlab/api/v4/projects/5":
+            return httpx.Response(200, json=source["repository"])
+        if request.url.path == "/gitlab/api/v4/projects/5/pipelines/71":
+            assert kind == "pipeline_detail"
+            assert dict(request.url.params) == {"with_stats": "true"}
+            return httpx.Response(200, json=pipeline)
+        assert request.url.path == "/gitlab/api/v4/projects/5/pipelines"
+        assert dict(request.url.params) == {"page": "1", "per_page": str(limit)}
+        return httpx.Response(
+            200,
+            json=[pipeline],
+            headers={"X-Page": "1", "X-Per-Page": str(limit), "X-Next-Page": ""},
+        )
+
+    source["state"]["provider_request"] = provider
+    service = source_member.model_copy(
+        update={
+            "user_id": "iam-agent:native-collector",
+            "agent_registry_id": "native-collector",
+            "org_id": "platform-service",
+            "account_type": "service",
+            "auth_source": "iam",
+            "scope": "internal",
+        }
+    )
+
+    async def verified(request: Request):
+        request.state.token_context = service
+
+    app.dependency_overrides[verify_internal_or_irsa] = verified
+    worker_path = f"/internal/v1/collection-jobs/{source_member.org_id}/{selected['job_id']}"
+    claimed = await test_client.post(worker_path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
+    assert claimed.status_code == 200, claimed.text
+    claim = claimed.json()
+    request = next(item for item in claim["contexts"] if item["grant_id"] == selected["native_grant"])
+    context = await test_client.post("/internal/v1/connector-contexts/resolve", json=request)
+    assert context.status_code == 201, context.text
+    handle = context.json()["handle"]
+    read = await test_client.get("/internal/v1/connector-contexts/" + handle)
+    assert read.status_code == 200, read.text
+    assert read.json()["source_selections"] == [
+        {
+            "tenant_id": source_member.org_id,
+            "project_id": selected["binding"].project_id,
+            "source_connection_id": selected["product"].id,
+            "record_type": "repository",
+            "record_id": "5",
+            "record_revision": selected["binding"].observed["source_revision"],
+        }
+    ]
+    result = await test_client.get(f"/internal/v1/connector-contexts/{handle}/page?kind={kind}&page=1&limit={limit}")
+    assert result.status_code == 200, result.text
+    assert json.loads(base64.b64decode(result.json()["payload"])) == [pipeline]
+    assert result.json()["complete"] is True and result.json()["private"] is True
+    expected_reads = ["/gitlab/api/v4/projects/5", "/gitlab/api/v4/projects/5/pipelines"]
+    if kind == "pipeline_detail":
+        expected_reads.append("/gitlab/api/v4/projects/5/pipelines/71")
+    assert provider_reads == [*expected_reads, "/gitlab/api/v4/projects/5"]
+    assert source["state"]["exchanges"] == source["state"]["revocations"]
+    assert await db_session.get(ConnectorOperationContext, (source_member.org_id, handle)) is not None
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "provider,kind,credential_type,native_id",
@@ -158,6 +441,12 @@ async def test_native_grant_denies_unsupported_scope_and_credential(test_client,
     await db_session.commit()
     response = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
     assert response.status_code == 422
+    assert not (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSources"))).all()
+    binding.native_id = "9" * 200
+    grant.source_selections = [{**grant.source_selections[0], "record_id": binding.native_id}]
+    await db_session.commit()
+    oversized = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
+    assert oversized.status_code == 422
     assert not (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSources"))).all()
     binding.native_id = "91"
     grant.source_selections = [{**grant.source_selections[0], "record_id": "91"}]

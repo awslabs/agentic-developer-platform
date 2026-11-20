@@ -641,6 +641,86 @@ async def gitlab_collection_page(binding, credential, secrets, kind, page, limit
             await client.aclose()
 
 
+async def native_gitlab_collection_page(binding, connection, kind, page, limit):
+    from src.gitlab.managed_source import ManagedGitlabConnection, native_oauth, response_json, validate_repository
+
+    if (
+        not isinstance(connection, ManagedGitlabConnection)
+        or binding.provider != "gitlab"
+        or binding.kind != "repository"
+        or binding.managed_gitlab_product_id != connection.id
+        or binding.tenant_id != connection.org_id
+        or binding.namespace != str(connection.group_id)
+        or not isinstance(binding.native_id, str)
+        or not NATIVE_ID.fullmatch(binding.native_id)
+        or kind not in ("repository", "pipeline", "pipeline_detail")
+        or kind == "repository"
+        and page != 1
+        or kind == "pipeline_detail"
+        and limit > 10
+        or not 1 <= page <= 5
+        or not 1 <= limit <= 100
+    ):
+        raise HTTPException(409, detail={"code": "source_read_unavailable"})
+    base = connection.instance_url + "/api/v4/projects/" + binding.native_id
+
+    async def repository(client, headers):
+        row, _ = await response_json(client, "GET", base, headers=headers)
+        validate_repository(connection, row)
+        if str(row["id"]) != binding.native_id or row.get("visibility") not in ("public", "internal", "private"):
+            raise HTTPException(409, detail={"code": "source_read_unavailable"})
+        return row
+
+    async with native_oauth(connection) as (client, headers):
+        selected = await repository(client, headers)
+        complete = True
+        data = selected
+        if kind != "repository":
+            rows, paging = await response_json(client, "GET", base + "/pipelines", headers=headers, params={"page": page, "per_page": limit})
+            next_page = paging.get("X-Next-Page", [None])[0]
+            if (
+                not isinstance(rows, list)
+                or len(rows) > limit
+                or paging.get("X-Page") != [str(page)]
+                or paging.get("X-Per-Page") != [str(limit)]
+                or next_page not in ("", str(page + 1))
+                or next_page
+                and (page == 5 or len(rows) != limit)
+                or any(
+                    not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] < 1 or row.get("project_id") != int(binding.native_id)
+                    for row in rows
+                )
+                or len({row["id"] for row in rows}) != len(rows)
+            ):
+                raise HTTPException(409, detail={"code": "source_read_unavailable"})
+            complete = not next_page
+            data = rows
+            if kind == "pipeline_detail":
+                data = []
+                for row in rows:
+                    if len(str(row["id"])) > 19 or not isinstance(row.get("sha"), str) or not isinstance(row.get("status"), str):
+                        raise HTTPException(409, detail={"code": "source_read_unavailable"})
+                    detail, _ = await response_json(
+                        client, "GET", base + "/pipelines/" + str(row["id"]), headers=headers, params={"with_stats": "true"}
+                    )
+                    if (
+                        not isinstance(detail, dict)
+                        or detail.get("id") != row["id"]
+                        or detail.get("project_id") != int(binding.native_id)
+                        or detail.get("sha") != row["sha"]
+                        or detail.get("status") != row["status"]
+                    ):
+                        raise HTTPException(409, detail={"code": "source_read_unavailable"})
+                    data.append(detail)
+        current = await repository(client, headers)
+        if current != selected:
+            raise HTTPException(409, detail={"code": "source_read_unavailable"})
+    payload = json.dumps(data, separators=(",", ":")).encode()
+    if len(payload) > MAX_RESPONSE:
+        raise HTTPException(409, detail={"code": "source_read_unavailable"})
+    return {"payload": base64.b64encode(payload).decode(), "complete": complete, "private": selected["visibility"] != "public"}
+
+
 async def linear_collection_page(binding, credential, secrets, kind, page, limit, *, client=None):
     from src.product_onboarding.expanded_provider import material
 
@@ -756,6 +836,8 @@ async def provider_page(
             return await jenkins_collection_page(binding, connection, secrets, kind, page, limit, client=client)
         if binding.provider == "gitlab" and isinstance(connection, UserCredential):
             return await gitlab_collection_page(binding, connection, secrets, kind, page, limit, client=client)
+        if binding.provider == "gitlab" and binding.managed_gitlab_product_id:
+            return await native_gitlab_collection_page(binding, connection, kind, page, limit)
         if binding.provider == "linear" and isinstance(connection, UserCredential):
             return await linear_collection_page(binding, connection, secrets, kind, page, limit, client=client)
         if not NATIVE_ID.fullmatch(binding.native_id):
@@ -869,6 +951,7 @@ async def read_page(
     ):
         raise HTTPException(409, detail={"code": "collection_page_bound"})
     shared_issues = binding.provider == "atlassian-mcp" and kind == "issue"
+    native_collection = binding.managed_gitlab_product_id is not None
     stored_request = dict(operation.request)
     product_id = operation.product_id
     page_token = None
@@ -876,12 +959,22 @@ async def read_page(
         if page != operation.request.get("jira_issue_page", 1) or page > 1 and not operation.request.get("jira_next_token"):
             raise HTTPException(409, detail={"code": "collection_page_bound"})
         page_token = operation.request.get("jira_next_token")
-    else:
+    elif not native_collection:
         operation.request = {**operation.request, "read_count": operation.request.get("read_count", 0) + 1}
         await db.commit()
-    connection = await db.get(
-        ChannelTenantMap if binding.installation_id else UserCredential, binding.installation_id or binding.credential_id, populate_existing=True
-    )
+    if native_collection:
+        from src.products.source_routes import collection_native_connection
+        from src.shared.models.vault import CredentialServiceDelegation
+
+        delegation = await db.get(CredentialServiceDelegation, operation.request["delegation_id"], populate_existing=True)
+        connection = await collection_native_connection(db, delegation, binding) if delegation is not None else None
+        if connection is None:
+            raise HTTPException(409, detail={"code": "source_read_unavailable"})
+        await db.commit()
+    else:
+        connection = await db.get(
+            ChannelTenantMap if binding.installation_id else UserCredential, binding.installation_id or binding.credential_id, populate_existing=True
+        )
     personal_instance = None
     personal_scope = binding.namespace
     operation_id = operation.id
@@ -904,6 +997,21 @@ async def read_page(
         and not await gitlab_personal_identity(db, before["tenant_id"], operation_id, personal_scope, personal_instance)
     ):
         raise HTTPException(409, detail={"code": "stale_connector_context"})
+    if native_collection:
+        operation = await db.scalar(
+            select(ProductOperation)
+            .where(ProductOperation.tenant_id == before["tenant_id"], ProductOperation.id == operation_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        job = await db.get(ProductOperation, (before["tenant_id"], stored_request["job_id"]), populate_existing=True)
+        current_binding = await db.get(ProductSourceBinding, (before["tenant_id"], before["binding_id"]), populate_existing=True)
+        delegation = await db.get(CredentialServiceDelegation, stored_request["delegation_id"], populate_existing=True)
+        current_connection = await collection_native_connection(db, delegation, current_binding) if delegation and current_binding else None
+        if operation is None or operation.request != stored_request or job is None or job.state != "running" or current_connection != connection:
+            raise HTTPException(409, detail={"code": "stale_connector_context"})
+        operation.request = {**stored_request, "read_count": stored_request.get("read_count", 0) + 1}
+        await db.commit()
     response.headers["Cache-Control"] = "no-store"
     if shared_issues:
         if page > 1 and (

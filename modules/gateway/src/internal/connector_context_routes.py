@@ -231,7 +231,7 @@ async def _authorize(db: AsyncSession, actor, body: ResolveContextInput, work_au
     if envelope["audience"] != cell.audience:
         raise HTTPException(409, detail={"code": "policy_denied"})
     source_policy = next(policy for policy in envelope["required_policies"] if policy["ref"] == realm.source_policy_ref)
-    if source_policy["visibility"] == "shared":
+    if source_policy["visibility"] == "shared" and not (binding.managed_gitlab_product_id and delegation.managed_gitlab_product_id):
         if binding.credential_id:
             credential = await db.get(UserCredential, binding.credential_id)
             if credential is None or credential.user_id is not None:

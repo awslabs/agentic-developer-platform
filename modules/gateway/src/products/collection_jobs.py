@@ -18,7 +18,7 @@ from src.product_onboarding.routes import fingerprint, preconditions
 from src.product_onboarding.source_discovery import connector_credential
 from src.products.models import ConnectorCell, ConnectorCollectionGrant, ConnectorOperationContext, ProductOperation, ProductSourceBinding
 from src.products.routes import scoped_product
-from src.products.source_routes import binding_view, collection_connection_access
+from src.products.source_routes import binding_view, collection_connection_access, native_gitlab_repository_id
 from src.shared.database import get_db
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.vault import CredentialServiceDelegation
@@ -132,29 +132,51 @@ async def create_job(
         connection = await collection_connection_access(db, actor, binding, product_id, lock=True)
         if connection is None:
             raise HTTPException(409, detail={"code": "stale_source"})
+        native_gitlab = binding.managed_gitlab_product_id is not None
         if binding.kind != COLLECTION_KINDS.get(binding.provider) or not (
             (binding.provider == "github" and binding.installation_id and not binding.credential_id)
             or (binding.provider == "jira" and binding.credential_id and not binding.installation_id)
-            or (binding.provider not in ("github", "jira") and binding.credential_id and not binding.installation_id)
+            or (binding.provider not in ("github", "jira") and binding.credential_id and not binding.installation_id and not native_gitlab)
+            or (
+                binding.provider == "gitlab"
+                and native_gitlab
+                and binding.managed_gitlab_product_id == product_id
+                and not binding.credential_id
+                and not binding.installation_id
+            )
         ):
             raise HTTPException(422, detail={"code": "unsupported_collection_source"})
         if binding.provider not in ("github", "jira"):
-            if not connector_credential(binding.provider, connection) or (
-                binding.provider == "gitlab"
-                and (not binding.native_id.isdecimal() or int(binding.native_id) < 1 or str(int(binding.native_id)) != binding.native_id)
+            if (not native_gitlab and not connector_credential(binding.provider, connection)) or (
+                binding.provider == "gitlab" and not native_gitlab_repository_id(binding.native_id)
             ):
                 raise HTTPException(422, detail={"code": "unsupported_collection_source"})
         reference = {
             "tenant_id": actor.org_id,
             "project_id": project_id,
-            "source_connection_id": binding.installation_id or binding.credential_id,
+            "source_connection_id": binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id,
             "record_type": binding.kind,
             "record_id": binding.native_id,
             "record_revision": (binding.observed or {}).get("source_revision"),
         }
         if grant.source_selections != [reference]:
             raise HTTPException(409, detail={"code": "stale_source"})
-        selected.append((grant, binding, reference))
+        native_scope = {}
+        if native_gitlab:
+            consent = await db.scalar(
+                select(ProductOperation).where(
+                    ProductOperation.tenant_id == actor.org_id,
+                    ProductOperation.product_id == product_id,
+                    ProductOperation.project_id == project_id,
+                    ProductOperation.binding_id == binding.id,
+                    ProductOperation.operation == "createCollectionGrant",
+                    ProductOperation.receipt["grant_id"].as_string() == grant.id,
+                )
+            )
+            if consent is None or consent.request.get("managed_home_revision") != connection.revision:
+                raise HTTPException(409, detail={"code": "stale_source"})
+            native_scope = {"managed_home_revision": connection.revision}
+        selected.append((grant, binding, reference, native_scope))
     first = selected[0][0]
     if selected[1][0].cell_id != first.cell_id or selected[1][0].consumer != first.consumer or len({row[1].provider for row in selected}) != 2:
         raise HTTPException(422, detail={"code": "invalid_collection_selection"})
@@ -172,7 +194,31 @@ async def create_job(
         )
     )
     if prior is not None:
-        if prior.request_hash != request_hash:
+        if prior.request_hash != request_hash or prior.request.get("expected_revision", expected_revision) != expected_revision:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        prior_children = (
+            await db.scalars(
+                select(ProductOperation).where(
+                    ProductOperation.tenant_id == actor.org_id,
+                    ProductOperation.id.in_(prior.request.get("children", [])),
+                    ProductOperation.operation == "collectConnectorSource",
+                )
+            )
+        ).all()
+        saved_pins = {
+            child.request.get("grant_id"): (
+                child.binding_id,
+                child.binding_generation,
+                child.request.get("source_ref"),
+                child.request.get("managed_home_revision"),
+            )
+            for child in prior_children
+        }
+        current_pins = {
+            grant.id: (binding.id, binding.generation, reference, native_scope.get("managed_home_revision"))
+            for grant, binding, reference, native_scope in selected
+        }
+        if len(prior_children) != len(selected) or saved_pins != current_pins:
             raise HTTPException(409, detail={"code": "idempotency_conflict"})
         response.status_code = 200
         return {"job_id": prior.id, "tenant_id": actor.org_id, "state": prior.state}
@@ -203,13 +249,14 @@ async def create_job(
         request={},
     )
     children = []
-    for grant, binding, reference in selected:
+    for grant, binding, reference, native_scope in selected:
         child_id = new_uuid()
         delegation = CredentialServiceDelegation(
             id=new_uuid(),
             tenant_id=actor.org_id,
             credential_id=binding.credential_id,
             installation_id=binding.installation_id,
+            managed_gitlab_product_id=binding.managed_gitlab_product_id,
             service_id=first.consumer,
             product_id=product_id,
             project_id=project_id,
@@ -244,11 +291,19 @@ async def create_job(
                 "delegation_revision": 1,
                 "binding_revision": binding.revision,
                 "source_ref": reference,
+                **native_scope,
             },
         )
         db.add_all([delegation, child])
         children.append(child_id)
-    job.request = {**body.model_dump(mode="json"), "cell_id": cell.id, "consumer": first.consumer, "children": children, "source_pins_version": 1}
+    job.request = {
+        **body.model_dump(mode="json"),
+        "cell_id": cell.id,
+        "consumer": first.consumer,
+        "children": children,
+        "source_pins_version": 1,
+        "expected_revision": expected_revision,
+    }
     db.add(job)
     try:
         await db.commit()
@@ -348,7 +403,7 @@ async def observe_job(
                 or binding.provider not in COLLECTION_KINDS
                 or binding.kind != COLLECTION_KINDS[binding.provider]
                 or selection.get("record_type") != binding.kind
-                or selection["source_connection_id"] != (binding.installation_id or binding.credential_id)
+                or selection["source_connection_id"] != (binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id)
                 or selection["record_id"] != binding.native_id
             ):
                 raise HTTPException(404, detail={"code": "not_found"})

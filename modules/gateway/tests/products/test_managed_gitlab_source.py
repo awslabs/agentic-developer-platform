@@ -184,6 +184,44 @@ async def test_managed_home_is_available_without_vault_setup(managed_source_setu
     assert "ephemeral-fixture-token" not in listed.text and "fixture-refresh" not in listed.text
 
 
+async def test_fresh_native_binding_can_be_listed_and_verified(managed_source_setup, test_client, db_session, source_member):
+    source = managed_source_setup
+    created = await test_client.post(source["root"] + "/bindings", json=source["selection"], headers=mutation(1, "fresh_native_bind_1234"))
+    assert created.status_code == 201, created.text
+    binding_id = created.json()["id"]
+    assert created.json()["status"] == "unverified"
+    binding = await db_session.get(ProductSourceBinding, (source_member.org_id, binding_id))
+    assert not (binding.observed or {}).get("managed_home_revision")
+
+    listed = await test_client.get(source["root"] + "/bindings")
+    assert listed.status_code == 200, listed.text
+    assert len(listed.json()["items"]) == 1
+    item = listed.json()["items"][0]
+    assert item["id"] == binding_id
+    assert item["status"] == "unverified"
+    assert item["selection"] == source["selection"]
+    assert source["state"]["exchanges"] == 0
+
+    verified = await test_client.post(source["root"] + f"/bindings/{binding_id}/verify", headers=mutation(2, "fresh_native_verify_1234"))
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    listed = await test_client.get(source["root"] + "/bindings")
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"][0]["status"] == "healthy"
+    assert listed.json()["items"][0]["selection"] == source["selection"]
+    await db_session.refresh(binding)
+    connection = await managed_source.binding_connection(db_session, source_member, binding)
+    assert binding.observed["managed_home_revision"] == connection.revision
+    assert source["state"]["exchanges"] == source["state"]["revocations"] == 1
+
+    source["home"].checked_at = utcnow() - timedelta(minutes=4)
+    await db_session.commit()
+    restricted = await test_client.get(source["root"] + "/bindings")
+    assert restricted.status_code == 200, restricted.text
+    assert restricted.json()["items"][0]["status"] == "restricted"
+    assert "selection" not in restricted.json()["items"][0]
+    assert source["state"]["exchanges"] == source["state"]["revocations"] == 1
+
+
 @pytest.mark.parametrize("connector_mode", ["absent", "disabled", "tenant_disabled"])
 async def test_native_profile_works_without_devlake_admission(
     managed_source_setup, test_client, db_session, source_member, monkeypatch, connector_mode
