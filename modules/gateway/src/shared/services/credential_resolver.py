@@ -205,6 +205,7 @@ class CredentialResolver:
         stmt = select(UserCredential).where(
             UserCredential.org_id == org_id,
             UserCredential.service == service,
+            UserCredential.deletion_completed_at.is_(None),
             ~func.lower(UserCredential.id).like("spda1:%"),
         )
 

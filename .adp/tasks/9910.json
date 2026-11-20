@@ -1,0 +1,396 @@
+{
+  "version": 2,
+  "issue": 9910,
+  "updated_at": "2026-11-20T06:30:57.487Z",
+  "node_address": "adp-insights-unified-7295/epic-7295/w2/credential",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "ea8dc1c7145106df6194003108f4c90c2dc1058a002a281decd72503202e829a",
+  "plan": [
+    {
+      "id": "history",
+      "title": "Revoke access without erasing Profile history",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-9910-AC-01-c1",
+        "aws-e-adp-9910-AC-01-c-wire",
+        "aws-e-adp-9910-AC-01-t1",
+        "aws-e-adp-9910-AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recovery",
+      "title": "Make partial deletion safe to retry",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-9910-AC-02-c1",
+        "aws-e-adp-9910-AC-02-t1",
+        "aws-e-adp-9910-AC-02-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "ownership",
+      "title": "Keep foreign credentials and history untouched",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-9910-AC-03-c1",
+        "aws-e-adp-9910-AC-03-t1",
+        "aws-e-adp-9910-AC-03-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "repair-r1",
+      "title": "Allow shared credential replacement without erasing history",
+      "status": "done",
+      "taskIds": [
+        "9910-R1-code",
+        "9910-R1-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "repair-r2",
+      "title": "Resolve usable replacements instead of historical receipts",
+      "status": "done",
+      "taskIds": [
+        "9910-R2-code",
+        "9910-R2-tests"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "aws-e-adp-9910-AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#9910:AC-01:implementation",
+      "title": "Retain historical credential identity while revoking active access",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/vault_service.py",
+        "modules/gateway/src/shared/models/vault.py",
+        "modules/gateway/alembic/versions/201_credential_deletion_receipt.py"
+      ],
+      "note": "Prior completion preserved; PostgreSQL deletion/history regressions pass in the affected suite.",
+      "planStep": {
+        "id": "history",
+        "title": "Revoke access without erasing Profile history"
+      },
+      "commits": [
+        "36b65b7"
+      ],
+      "started_at": "2026-11-19T23:02:36.363Z",
+      "finished_at": "2026-11-19T23:02:36.363Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; PostgreSQL deletion/history regressions pass in the affected suite."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-01-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#9910:AC-01:implementation",
+      "title": "Connect native credential DELETE to retained-revocation behavior",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/vault_routes.py"
+      ],
+      "note": "Prior completion preserved; endpoint regressions revalidate 204 without a body.",
+      "planStep": {
+        "id": "history",
+        "title": "Revoke access without erasing Profile history"
+      },
+      "started_at": "2026-11-19T23:02:36.363Z",
+      "finished_at": "2026-11-19T23:02:36.363Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; endpoint regressions revalidate 204 without a body."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#9910:AC-01:implementation",
+      "title": "Run PostgreSQL endpoint test for active and tombstoned Profile bindings",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-9910-AC-01-c1",
+        "aws-e-adp-9910-AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py"
+      ],
+      "note": "Active and unlinked history cases pass in the final affected suite.",
+      "planStep": {
+        "id": "history",
+        "title": "Revoke access without erasing Profile history"
+      },
+      "started_at": "2026-11-19T23:02:36.363Z",
+      "finished_at": "2026-11-19T23:02:36.363Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Active and unlinked history cases pass in the final affected suite."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-01-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#9910:AC-01:implementation",
+      "title": "Prove historical foreign keys do not cause a deletion 500",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-9910-AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py"
+      ],
+      "note": "Migrated PostgreSQL endpoint tests preserve binding references and return 204.",
+      "planStep": {
+        "id": "history",
+        "title": "Revoke access without erasing Profile history"
+      },
+      "started_at": "2026-11-19T23:02:36.363Z",
+      "finished_at": "2026-11-19T23:02:36.363Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Migrated PostgreSQL endpoint tests preserve binding references and return 204."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#9910:AC-02:implementation",
+      "title": "Recover deletion after a remote success and failed metadata write",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/vault_service.py",
+        "modules/gateway/src/shared/models/vault.py"
+      ],
+      "note": "Prior completion preserved; partial-success retry regression passes.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Make partial deletion safe to retry"
+      },
+      "started_at": "2026-11-19T23:02:36.363Z",
+      "finished_at": "2026-11-19T23:06:18.437Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion preserved; partial-success retry regression passes."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#9910:AC-02:implementation",
+      "title": "Run injected-failure PostgreSQL endpoint retry test",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-9910-AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py"
+      ],
+      "note": "Injected post-secret persistence failure and successful retry pass.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Make partial deletion safe to retry"
+      },
+      "commits": [
+        "6729066"
+      ],
+      "started_at": "2026-11-19T23:06:18.437Z",
+      "finished_at": "2026-11-19T23:06:18.437Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Injected post-secret persistence failure and successful retry pass."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-02-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#9910:AC-02:implementation",
+      "title": "Prove retry survives the secret-success metadata-failure boundary",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-9910-AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py"
+      ],
+      "note": "Passing retry test verifies retained revocation and no forced secret deletion.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Make partial deletion safe to retry"
+      },
+      "started_at": "2026-11-19T23:06:18.437Z",
+      "finished_at": "2026-11-19T23:06:18.437Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Passing retry test verifies retained revocation and no forced secret deletion."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#9910:AC-03:implementation",
+      "title": "Enforce owner and tenant checks before credential deletion side effects",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/auth/vault_service.py"
+      ],
+      "note": "Existing ownership checks remain unchanged; foreign-caller regressions pass.",
+      "planStep": {
+        "id": "ownership",
+        "title": "Keep foreign credentials and history untouched"
+      },
+      "started_at": "2026-11-19T23:06:18.437Z",
+      "finished_at": "2026-11-20T00:38:35.321Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Existing ownership checks remain unchanged; foreign-caller regressions pass."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#9910:AC-03:implementation",
+      "title": "Run endpoint authorization regression with separate owners and tenants",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-9910-AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py"
+      ],
+      "note": "Foreign owner/tenant cases against active and pending credentials pass with 404 and no secret calls.",
+      "planStep": {
+        "id": "ownership",
+        "title": "Keep foreign credentials and history untouched"
+      },
+      "commits": [
+        "f07f6a7"
+      ],
+      "started_at": "2026-11-20T00:38:35.321Z",
+      "finished_at": "2026-11-20T00:38:35.321Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Foreign owner/tenant cases against active and pending credentials pass with 404 and no secret calls."
+    },
+    {
+      "id": "aws-e-adp-9910-AC-03-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#9910:AC-03:implementation",
+      "title": "Prove foreign-owner cleanup cannot damage another Profile history",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-9910-AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py"
+      ],
+      "note": "Passing PostgreSQL tests confirm unchanged credential and binding snapshots.",
+      "planStep": {
+        "id": "ownership",
+        "title": "Keep foreign credentials and history untouched"
+      },
+      "started_at": "2026-11-20T00:38:35.321Z",
+      "finished_at": "2026-11-20T00:38:35.321Z",
+      "run_id": "orch:be8700df-2d4d-5aa0-8761-9299e4b646aa",
+      "attempt": 1,
+      "checkpoint_note": "Passing PostgreSQL tests confirm unchanged credential and binding snapshots."
+    },
+    {
+      "id": "9910-R1-code",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Release completed shared credential labels without erasing receipts",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/models/vault.py",
+        "modules/gateway/alembic/versions/202_credential_receipt_labels.py"
+      ],
+      "note": "Prior repair preserved unchanged; replacement and migration regressions pass.",
+      "planStep": {
+        "id": "repair-r1",
+        "title": "Allow shared credential replacement without erasing history"
+      },
+      "started_at": "2026-11-20T06:14:41.795Z",
+      "finished_at": "2026-11-20T06:14:41.795Z",
+      "run_id": "cf59bad2-d9b4-5993-b38d-61a564bd227b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair preserved unchanged; replacement and migration regressions pass."
+    },
+    {
+      "id": "9910-R1-tests",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify shared-label replacement, retained history and migration compatibility",
+      "status": "done",
+      "covers": [
+        "9910-R1-code"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py",
+        "modules/gateway/tests/migrations/test_credential_receipt_labels.py"
+      ],
+      "note": "Eight PostgreSQL endpoint cases and both migration regressions pass in the final affected suite.",
+      "planStep": {
+        "id": "repair-r1",
+        "title": "Allow shared credential replacement without erasing history"
+      },
+      "started_at": "2026-11-20T06:14:41.795Z",
+      "finished_at": "2026-11-20T06:14:41.795Z",
+      "run_id": "cf59bad2-d9b4-5993-b38d-61a564bd227b",
+      "attempt": 1,
+      "checkpoint_note": "Eight PostgreSQL endpoint cases and both migration regressions pass in the final affected suite."
+    },
+    {
+      "id": "9910-R2-code",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Exclude completed receipts from current credential resolution",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/shared/services/credential_resolver.py"
+      ],
+      "note": "Mechanical repair adds one shared query predicate before label selection and ranking; existing authorization and expiry behavior is preserved.",
+      "planStep": {
+        "id": "repair-r2",
+        "title": "Resolve usable replacements instead of historical receipts"
+      },
+      "started_at": "2026-11-20T06:30:57.487Z",
+      "finished_at": "2026-11-20T06:30:57.487Z",
+      "run_id": "cf59bad2-d9b4-5993-b38d-61a564bd227b",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair adds one shared query predicate before label selection and ranking; existing authorization and expiry behavior is preserved."
+    },
+    {
+      "id": "9910-R2-tests",
+      "kind": "test",
+      "criterion": "R2",
+      "title": "Verify replacement resolution and retained revocation safeguards",
+      "status": "done",
+      "covers": [
+        "9910-R2-code"
+      ],
+      "files": [
+        "modules/gateway/tests/auth/test_vault_routes.py"
+      ],
+      "note": "All eight strengthened PostgreSQL cases pass for team/domain-app, active/pending deletion and active/unlinked history. Both labeled and unlabeled lookups select the replacement; team orchestration and explicit-ID checks confirm usability and rejection of the old receipt.",
+      "planStep": {
+        "id": "repair-r2",
+        "title": "Resolve usable replacements instead of historical receipts"
+      },
+      "started_at": "2026-11-20T06:30:57.487Z",
+      "finished_at": "2026-11-20T06:30:57.487Z",
+      "run_id": "cf59bad2-d9b4-5993-b38d-61a564bd227b",
+      "attempt": 1,
+      "checkpoint_note": "All eight strengthened PostgreSQL cases pass for team/domain-app, active/pending deletion and active/unlinked history. Both labeled and unlabeled lookups select the replacement; team orchestration and explicit-ID checks confirm usability and rejection of the old receipt."
+    }
+  ]
+}

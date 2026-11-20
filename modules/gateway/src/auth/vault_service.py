@@ -31,6 +31,8 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.products.models import ProductSourceBinding
+from src.shared.models.base import utcnow
 from src.shared.models.organization import Team
 from src.shared.models.vault import CredentialValidationEvidence, UserCredential, UserIdentity
 from src.shared.schemas.auth import TokenContext
@@ -451,6 +453,9 @@ async def update_credential(
     """
     cred = await _get_owned_credential(cred_id, db, caller, lock=True)
 
+    if cred.deletion_requested_at is not None:
+        raise CredentialNotFoundError(cred_id)
+
     if data.expected_revision is not None:
         current = cred.updated_at or cred.created_at
         expected = data.expected_revision
@@ -488,11 +493,18 @@ async def delete_credential(
     caller: TokenContext,
     sm: SecretsManagerHelper,
 ) -> None:
-    """Delete the DB row AND the Secrets Manager secret synchronously."""
+    """Revoke access before removing the secret; retain referenced history."""
     cred = await _get_owned_credential(cred_id, db, caller, lock=True)
     if cred.provider == "agentcore-identity":
         raise IdentityManagedCredentialError()
+    if cred.deletion_completed_at is not None:
+        return
     secret_arn = cred.secret_arn
+
+    if cred.deletion_requested_at is None:
+        cred.deletion_requested_at = utcnow()
+        cred.expires_at = cred.deletion_requested_at
+        await db.commit()
 
     # Ask Secrets Manager to delete first. If it refuses or is unavailable, the
     # metadata row must remain so the operation is attributable and retryable;
@@ -504,7 +516,11 @@ async def delete_credential(
     # a new operation UUID.
     await asyncio.to_thread(sm.delete_secret, secret_arn, force=False)
 
-    await db.delete(cred)
+    referenced = await db.scalar(select(ProductSourceBinding.id).where(ProductSourceBinding.credential_id == cred_id).limit(1))
+    if referenced is None:
+        await db.delete(cred)
+    else:
+        cred.deletion_completed_at = utcnow()
     await db.commit()
 
     logger.info("Deleted credential id=%s secret_arn=%s org=%s", cred_id, secret_arn, caller.org_id)

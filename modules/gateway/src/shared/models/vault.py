@@ -126,8 +126,24 @@ class UserCredential(Base, TenantMixin):
         # Each scope has its own uniqueness domain: two credentials with the
         # same (scope_id, service, label) cannot coexist within the same scope.
         Index("uq_user_credentials_user_service_label", "user_id", "service", "label", unique=True),
-        Index("uq_user_credentials_team_service_label", "team_id", "service", "label", unique=True),
-        Index("uq_user_credentials_domain_app_service_label", "domain_app_id", "service", "label", unique=True),
+        Index(
+            "uq_user_credentials_team_service_label",
+            "team_id",
+            "service",
+            "label",
+            unique=True,
+            postgresql_where=text("team_id IS NOT NULL AND deletion_completed_at IS NULL"),
+            sqlite_where=text("team_id IS NOT NULL AND deletion_completed_at IS NULL"),
+        ),
+        Index(
+            "uq_user_credentials_domain_app_service_label",
+            "domain_app_id",
+            "service",
+            "label",
+            unique=True,
+            postgresql_where=text("domain_app_id IS NOT NULL AND deletion_completed_at IS NULL"),
+            sqlite_where=text("domain_app_id IS NOT NULL AND deletion_completed_at IS NULL"),
+        ),
         Index(
             "uq_user_credentials_product_service_label",
             "org_id",
@@ -182,6 +198,8 @@ class UserCredential(Base, TenantMixin):
     aws_verified_binding: Mapped[str | None] = mapped_column(String(64))
     scopes: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deletion_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deletion_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # When strict=True the resolver does NOT fall back to wider scopes.
     # Use this for high-sensitivity credentials where an agent should only
