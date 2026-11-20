@@ -16,12 +16,32 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[3]
-CONTEXT_PATHS = (
+EMITTER_CONTEXT_PATHS = (
     "modules/insights/emitter/Dockerfile",
     "modules/insights/emitter/requirements.txt",
     "modules/insights/emitter/server.py",
+    "modules/insights/emitter/usage_adapter.py",
+    "modules/insights/emitter/registry_adapter.py",
+    "modules/insights/emitter/registry_runtime.py",
+    "modules/insights/emitter/s3_admission.py",
+    "modules/insights/emitter/upload_sessions.py",
+    "modules/insights/schemas/registry/v1/admission.schema.json",
+    "modules/insights/schemas/admission-v2.json",
+    "modules/insights/schemas/usage-evidence-v1.json",
     "libs/python/adp-common",
 )
+WORKER_CONTEXT_PATHS = (
+    "modules/insights/worker/Dockerfile",
+    "modules/insights/worker/server.py",
+    "modules/insights/emitter/requirements.txt",
+    "modules/insights/emitter/registry_adapter.py",
+    "modules/insights/emitter/registry_runtime.py",
+    "modules/insights/emitter/s3_admission.py",
+    "modules/insights/schemas/registry/v1/admission.schema.json",
+    "modules/insights/projection.py",
+    "modules/insights/results.py",
+)
+CONTEXT_PATHS = EMITTER_CONTEXT_PATHS
 DIGEST = r"sha256:[a-f0-9]{64}"
 MANIFEST_TYPES = (
     "application/vnd.docker.distribution.manifest.v2+json",
@@ -94,7 +114,9 @@ class Publisher:
         self.environ = dict(os.environ if environ is None else environ)
         self.transport = getattr(args, "push_transport", "docker")
         self.plugins_dir = getattr(args, "docker_cli_plugins_dir", None)
-        self.repository = f"adp-{args.environment}-insights-emitter"
+        self.service = getattr(args, "service", "emitter")
+        self.context_paths = EMITTER_CONTEXT_PATHS if self.service == "emitter" else WORKER_CONTEXT_PATHS
+        self.repository = f"adp-{args.environment}-insights-{self.service}"
         self.registry = f"{args.account}.dkr.ecr.{args.region}.amazonaws.com"
         self.uri = f"{self.registry}/{self.repository}"
         self.tag = "source-" + args.source_revision
@@ -394,6 +416,10 @@ class Publisher:
                 "Docker CLI plugin directory must be an existing absolute directory.",
             )
         require(
+            self.service in {"emitter", "worker"},
+            "Only emitter or worker images may be published.",
+        )
+        require(
             args.environment in {"dev", "prod"}
             and re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]+", args.region)
             and re.fullmatch(r"[0-9]{12}", args.account)
@@ -465,7 +491,7 @@ class Publisher:
             and repositories[0].get("registryId") == args.account
             and repositories[0].get("repositoryName") == self.repository
             and repositories[0].get("imageTagMutability") == "IMMUTABLE",
-            "Existing emitter repository must match the target and use immutable tags; run the reviewed infra stage first.",
+            "Existing service repository must match the target and use immutable tags; run the reviewed infra stage first.",
         )
 
     def image(self, config_digest=None):
@@ -532,7 +558,7 @@ class Publisher:
                     "--output=" + str(archive),
                     self.args.source_revision,
                     "--",
-                    *CONTEXT_PATHS,
+                    *self.context_paths,
                 ],
                 "Cannot archive the reviewed source build context.",
                 cwd=self.root,
@@ -548,12 +574,14 @@ class Publisher:
                 "role_arn": self.args.role_arn,
                 "source_revision": self.args.source_revision,
                 "context_digest": context_digest,
-                "context_paths": list(CONTEXT_PATHS),
+                "context_paths": list(self.context_paths),
                 "repository": self.uri,
                 "source_tag": self.tag,
                 "platform": "linux/amd64",
                 "qualified": False,
             }
+            if self.service == "worker":
+                binding["service"] = "worker"
             if self.output.exists() or self.output.is_symlink():
                 receipt = read_private(self.output)
                 require(
@@ -608,7 +636,7 @@ class Publisher:
                             "--load",
                             "--provenance=false",
                             "--file",
-                            CONTEXT_PATHS[0],
+                            self.context_paths[0],
                             "--tag",
                             self.uri + ":" + self.tag,
                             "--label",
@@ -718,6 +746,7 @@ def main(argv=None):
         "output",
     ):
         parser.add_argument("--" + name, required=True)
+    parser.add_argument("--service", choices=("emitter", "worker"), default="emitter")
     parser.add_argument(
         "--push-transport",
         choices=("docker", "archive"),
@@ -738,10 +767,10 @@ def main(argv=None):
         )
         return 0
     except PublishError as error:
-        print("Emitter publication stopped: " + str(error), file=sys.stderr)
+        print("Insights image publication stopped: " + str(error), file=sys.stderr)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         print(
-            "Emitter publication stopped: malformed response or unreadable private receipt. Preserve local records and inspect the selected target; no default was applied.",
+            "Insights image publication stopped: malformed response or unreadable private receipt. Preserve local records and inspect the selected target; no default was applied.",
             file=sys.stderr,
         )
     return 1

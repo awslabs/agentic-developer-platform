@@ -82,23 +82,67 @@ this contract change. Existing v1 delivery records remain supported.
 The bootstrap policy grants no IAM writes or `PassRole`. Before enabling the
 pipeline, the operator must bootstrap and admit the exact emitter and distiller
 roles with reviewed permission boundaries through `platform/automation-infra`.
-Supply those two role-to-boundary inventory entries as a JSON object in the
+Supply those role-to-boundary inventory entries as a JSON object in the
 protected environment variable `ADP_INSIGHTS_ROLE_BOUNDARIES`; local operator
-runs use `TF_VAR_deployment_role_boundaries`. Terraform retains each boundary
-and rejects absent or incorrectly targeted entries. This configuration does not
-grant admission: the platform's operator-owned policies remain authoritative.
+runs use `TF_VAR_deployment_role_boundaries`. Before the first worker image build,
+the operator must approve `ADP_INSIGHTS_ENABLE_WORKER_REPOSITORY=true` for the
+owning infra stage. Before installing that image, admit its separate
+`insights-worker-reader` role/boundary in the same protected inventory. Without
+an approved worker image, the repository and role remain absent. Set the protected
+`ADP_INSIGHTS_GATEWAY_URL`, `ADP_INSIGHTS_PROFILE_URL`, and
+`ADP_INSIGHTS_CATALOG_URL` to reviewed HTTPS sources before either registry
+image is installed. Terraform rejects missing or incorrectly targeted entries;
+configuration alone does not grant admission. The operator-owned policies remain
+authoritative. Bucket-key encryption uses the evidence bucket ARN as KMS context;
+the IAM object grants additionally restrict exact evidence namespaces. The worker
+identity can read registry objects but cannot write lake objects.
 
 The deployment entrypoint is `deploy.sh`. It supports `--infra`, `--emitter`,
-`--distiller`, `--verify`, `--plan` and policy-only `--bootstrap-ci`. Use a
+`--worker`, `--distiller`, `--verify`, `--plan` and policy-only `--bootstrap-ci`. Use a
 confirmed account, region and protected deployment identity; application
-image stages require immutable digests. CI only validates offline and never
-provisions AWS resources. See the [architecture and operator handoff](../../docs/engineering-insights/architecture.md)
+image stages require immutable digests; the worker must come from the selected
+account's worker repository. PR CI runs a local QEMU software VM on ARC, using a
+checksum-pinned Alpine image and Docker 28.3.3. It requires no host Docker daemon,
+KVM device, privileged container, remote executor, or AWS operations. Only tracked
+image contexts and the smoke script enter the VM through a read-only seed disk;
+host credentials, environment, and checkout are not mounted or forwarded. Docker
+builds run inside the disposable VM; cold-start containers use synthetic credentials
+and no network. Only completion of both smoke checks signals the dedicated QEMU
+test-exit device; ordinary shutdown is not success. A build, cold-start, boot,
+or timeout failure fails the job. Host
+QEMU packages come from the runner's signed distribution repositories. To reproduce,
+install `qemu-system-x86`, `qemu-utils` and `genisoimage`, run
+`python3 modules/insights/scripts/prepare-smoke-source.py /tmp/insights-smoke.zip`
+from the reviewed commit, then
+`python3 modules/insights/ci/smoke-vm.py /tmp/insights-smoke.zip`.
+This path never assumes a deployment identity or publishes images. See the [architecture and operator handoff](../../docs/engineering-insights/architecture.md)
 for permission setup, machine identity registration, live checks and recovery.
+
+Registry HTTPS egress requires a separate operator admission. Set protected
+`ADP_INSIGHTS_REGISTRY_HTTPS_ADDRESSES` (local: `TF_VAR_registry_https_addresses`)
+to a JSON map from each configured HTTPS origin to its exact stable destination
+addresses, for example `{"https://gateway.example":["192.0.2.10/32"]}`. Supply
+every Gateway, Profile and catalog origin, including the port when specified;
+an HTTPS L5 authority override also requires an entry. IPv4 `/32` and IPv6 `/128`
+destinations are supported; broader networks and empty lists are rejected.
+The operator must verify these addresses against the actual TLS endpoints and
+maintain the mapping if DNS changes. TLS hostname verification stays enabled.
+Only configured origins open rules, on their configured TCP port (443 by default),
+and only emitter/worker pods can use them. Unrelated destinations remain denied.
+The deployed health verifier's destination inventory must recognize this admitted
+path before live qualification; offline policy assertions are not connectivity evidence.
+
+Emitter and worker installations start with one replica; distiller starts with
+zero until its owning rollout enables it. Replica counts remain rollout-owned
+after creation for all three services. Terraform ignores subsequent scaling
+changes, so an unrelated stage apply cannot stop an enabled distiller. Release
+evidence still requires a nonzero ready emitter/worker and the selected image.
 
 The engine's health adapter verifies the complete namespace network-policy set,
 including exact DNS and gateway selectors and ports. HTTPS egress must include
 the regional S3 prefix list and the target VPC's private STS interface addresses;
-additional destinations must fit GitHub's published API ranges. The registered
+GitHub destinations must fit GitHub's published API ranges. Registry HTTPS uses
+the separate exact-address admission described above. The registered
 verification identity needs read access to namespace network policies and EC2
 `DescribePrefixLists`, `DescribeVpcEndpoints` and `DescribeNetworkInterfaces`.
 When additional destinations are configured, verification reads the public

@@ -123,10 +123,10 @@ class FakeRuntime:
                 value = {
                     "repositories": [
                         {
-                            "repositoryName": "adp-dev-insights-emitter",
+                            "repositoryName": f"adp-dev-insights-{getattr(self.args, 'service', 'emitter')}",
                             "registryId": ACCOUNT,
-                            "repositoryUri": f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-dev-insights-emitter",
-                            "repositoryArn": f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/adp-dev-insights-emitter",
+                            "repositoryUri": f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-dev-insights-{getattr(self.args, 'service', 'emitter')}",
+                            "repositoryArn": f"arn:aws:ecr:{REGION}:{ACCOUNT}:repository/adp-dev-insights-{getattr(self.args, 'service', 'emitter')}",
                             "imageTagMutability": "IMMUTABLE",
                         }
                     ]
@@ -135,7 +135,7 @@ class FakeRuntime:
                 assert argv[argv.index("--registry-id") + 1] == ACCOUNT
                 assert (
                     argv[argv.index("--repository-name") + 1]
-                    == "adp-dev-insights-emitter"
+                    == f"adp-dev-insights-{getattr(self.args, 'service', 'emitter')}"
                 )
                 tag = "source-" + self.args.source_revision
                 assert argv[argv.index("--image-ids") + 1] == "imageTag=" + tag
@@ -164,7 +164,7 @@ class FakeRuntime:
                         "images": [
                             {
                                 "registryId": ACCOUNT,
-                                "repositoryName": "adp-dev-insights-emitter",
+                                "repositoryName": f"adp-dev-insights-{getattr(self.args, 'service', 'emitter')}",
                                 "imageId": {
                                     "imageTag": tag,
                                     "imageDigest": self.manifest_digest_override
@@ -194,7 +194,7 @@ class FakeRuntime:
                 assert argv[argv.index("--platform") + 1] == "linux/amd64"
                 assert (
                     argv[argv.index("--file") + 1]
-                    == "modules/insights/emitter/Dockerfile"
+                    == f"modules/insights/{getattr(self.args, 'service', 'emitter')}/Dockerfile"
                 )
                 assert argv[-1] == "-"
                 assert "--load" in argv and "--provenance=false" in argv
@@ -319,7 +319,7 @@ class FakeRuntime:
                 self.temporary_paths.append(archive)
                 assert (
                     argv[-1]
-                    == f"docker://{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-dev-insights-emitter:source-{self.args.source_revision}"
+                    == f"docker://{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-dev-insights-{getattr(self.args, 'service', 'emitter')}:source-{self.args.source_revision}"
                 )
                 assert argv[argv.index("--format") + 1] == "v2s2"
                 assert "--dest-tls-verify=true" in argv
@@ -339,7 +339,7 @@ def fixture(test):
     tmp_path = Path(directory.name)
     root = tmp_path / "checkout"
     root.mkdir()
-    for path in publisher.CONTEXT_PATHS:
+    for path in dict.fromkeys(publisher.EMITTER_CONTEXT_PATHS + publisher.WORKER_CONTEXT_PATHS):
         target = root / path
         if path == "libs/python/adp-common":
             target = target / "pyproject.toml"
@@ -395,6 +395,19 @@ def cases(names, values):
 
 
 class ReceiverInstallationTest(unittest.TestCase):
+    def test_worker_build_uses_exact_readonly_source_and_distinct_image(self):
+        root, args, runtime = fixture(self)
+        args.service = "worker"
+        receipt = publisher.Publisher(args, root=root, run=runtime).publish()
+        assert receipt["service"] == "worker"
+        assert receipt["context_paths"] == list(publisher.WORKER_CONTEXT_PATHS)
+        assert receipt["image"].startswith(
+            f"{ACCOUNT}.dkr.ecr.{REGION}.amazonaws.com/adp-dev-insights-worker@sha256:"
+        )
+        with tarfile.open(fileobj=io.BytesIO(runtime.context)) as archive:
+            assert "modules/insights/worker/server.py" in archive.getnames()
+            assert "modules/insights/emitter/server.py" not in archive.getnames()
+
     def test_publish_uses_only_exact_root_layout_archive_and_private_verified_receipt(
         self,
     ):

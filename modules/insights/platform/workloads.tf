@@ -44,7 +44,7 @@ resource "kubernetes_deployment_v1" "service" {
     namespace = kubernetes_namespace_v1.insights.metadata[0].name
   }
   spec {
-    replicas = 0
+    replicas = each.key == "distiller" ? 0 : 1
     selector {
       match_labels = { app = "insights-${each.key}" }
     }
@@ -53,7 +53,7 @@ resource "kubernetes_deployment_v1" "service" {
         labels = { app = "insights-${each.key}" }
       }
       spec {
-        service_account_name = kubernetes_service_account_v1.service[each.key].metadata[0].name
+        service_account_name = kubernetes_service_account_v1.service[each.key == "worker" ? "worker-reader" : each.key].metadata[0].name
         security_context {
           run_as_non_root = true
           seccomp_profile { type = "RuntimeDefault" }
@@ -63,14 +63,29 @@ resource "kubernetes_deployment_v1" "service" {
           image             = each.value
           image_pull_policy = "Always"
           port { container_port = 8080 }
+          dynamic "readiness_probe" {
+            for_each = each.key == "distiller" ? [] : [1]
+            content {
+              http_get {
+                path = "/health"
+                port = 8080
+              }
+              initial_delay_seconds = 5
+              period_seconds        = 10
+            }
+          }
           dynamic "env" {
-            for_each = each.key == "emitter" ? {
-              AWS_REGION                    = var.aws_region
-              L5_INSIGHTS_EVIDENCE_BUCKET   = aws_s3_bucket.evidence.id
-              L5_INSIGHTS_EVIDENCE_KMS_KEY  = aws_kms_key.evidence.arn
+            for_each = each.key == "emitter" || each.key == "worker" ? merge({
+              AWS_REGION                   = var.aws_region
+              L5_INSIGHTS_EVIDENCE_BUCKET  = aws_s3_bucket.evidence.id
+              L5_INSIGHTS_EVIDENCE_KMS_KEY = aws_kms_key.evidence.arn
+              INSIGHTS_GATEWAY_URL         = var.insights_gateway_url
+              INSIGHTS_PROFILE_URL         = var.insights_profile_url
+              INSIGHTS_CATALOG_URL         = var.insights_catalog_url
+              }, each.key == "emitter" ? {
               L5_CONSUMER_VERIFICATION_KEYS = jsonencode(var.l5_consumer_verification_keys)
               L5_AUTHORITY_GATEWAY_URL      = var.l5_authority_gateway_url
-            } : {}
+            } : {}) : {}
             content {
               name  = env.key
               value = env.value
@@ -92,8 +107,50 @@ resource "kubernetes_deployment_v1" "service" {
   }
   lifecycle {
     ignore_changes = [spec[0].replicas]
+    precondition {
+      condition = each.key == "distiller" || alltrue([
+        var.insights_gateway_url != "", var.insights_profile_url != "", var.insights_catalog_url != ""
+      ])
+      error_message = "Installing an Insights registry image requires all three operator-approved HTTPS source URLs."
+    }
+    precondition {
+      condition     = each.key == "distiller" || alltrue([for origin in local.registry_https_origins : contains(keys(var.registry_https_addresses), origin)])
+      error_message = "Admit exact destination addresses for every configured registry HTTPS origin before installing an image."
+    }
   }
-  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed]
+  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https]
+}
+
+resource "kubernetes_network_policy_v1" "registry_https" {
+  metadata {
+    name      = "registry-https-egress"
+    namespace = kubernetes_namespace_v1.insights.metadata[0].name
+  }
+  spec {
+    pod_selector {
+      match_expressions {
+        key      = "app"
+        operator = "In"
+        values   = ["insights-emitter", "insights-worker"]
+      }
+    }
+    policy_types = ["Egress"]
+    dynamic "egress" {
+      for_each = { for origin in local.registry_https_origins : origin => var.registry_https_addresses[origin] if contains(keys(var.registry_https_addresses), origin) }
+      content {
+        ports {
+          port     = try(regex(":([0-9]+)$", egress.key)[0], "443")
+          protocol = "TCP"
+        }
+        dynamic "to" {
+          for_each = egress.value
+          content {
+            ip_block { cidr = to.value }
+          }
+        }
+      }
+    }
+  }
 }
 
 resource "kubernetes_service_v1" "l5_emitter" {
@@ -108,6 +165,44 @@ resource "kubernetes_service_v1" "l5_emitter" {
     port {
       port        = 8080
       target_port = 8080
+    }
+  }
+}
+
+resource "kubernetes_service_v1" "worker" {
+  count = contains(keys(local.images), "worker") ? 1 : 0
+  metadata {
+    name      = "insights-worker"
+    namespace = kubernetes_namespace_v1.insights.metadata[0].name
+  }
+  spec {
+    type     = "ClusterIP"
+    selector = { app = "insights-worker" }
+    port {
+      port        = 8080
+      target_port = 8080
+    }
+  }
+}
+
+resource "kubernetes_network_policy_v1" "worker_ingress" {
+  count = contains(keys(local.images), "worker") ? 1 : 0
+  metadata {
+    name      = "worker-gateway-only"
+    namespace = kubernetes_namespace_v1.insights.metadata[0].name
+  }
+  spec {
+    pod_selector { match_labels = { app = "insights-worker" } }
+    policy_types = ["Ingress"]
+    ingress {
+      ports {
+        port     = "8080"
+        protocol = "TCP"
+      }
+      from {
+        namespace_selector { match_labels = { "kubernetes.io/metadata.name" = "adp-gateway" } }
+        pod_selector { match_labels = { app = "bedrockgateway" } }
+      }
     }
   }
 }

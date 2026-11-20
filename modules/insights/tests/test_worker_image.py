@@ -1,0 +1,83 @@
+"""Ensure both actual runtime images carry the code they execute."""
+
+import importlib.util
+import asyncio
+import os
+from pathlib import Path
+import shlex
+import sys
+import unittest
+from unittest.mock import patch
+
+from httpx import ASGITransport, AsyncClient
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ImageRuntimeTest(unittest.TestCase):
+    def test_restricted_contexts_include_every_docker_copy_source(self):
+        spec = importlib.util.spec_from_file_location("publisher", ROOT / "scripts/publish-emitter-image.py")
+        publisher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(publisher)
+        for service, paths in (("emitter", publisher.EMITTER_CONTEXT_PATHS),
+                               ("worker", publisher.WORKER_CONTEXT_PATHS)):
+            for line in (ROOT / service / "Dockerfile").read_text().splitlines():
+                fields = shlex.split(line)
+                if fields and fields[0] == "COPY":
+                    for source in fields[1:-1]:
+                        with self.subTest(service=service, source=source):
+                            self.assertTrue(any(source == entry or source.startswith(entry + "/")
+                                                for entry in paths), f"Missing build context source: {source}")
+
+    def test_dockerfiles_copy_every_insights_runtime_import(self):
+        expected = {
+            "emitter": ["server.py", "usage_adapter.py", "registry_adapter.py",
+                        "registry_runtime.py", "s3_admission.py"],
+            "worker": ["server.py", "registry_adapter.py", "registry_runtime.py",
+                       "s3_admission.py"],
+        }
+        for service, modules in expected.items():
+            with self.subTest(service=service):
+                dockerfile = (ROOT / service / "Dockerfile").read_text()
+                for name in modules:
+                    self.assertIn(name, dockerfile)
+                self.assertIn("/app/registry-admission.schema.json", dockerfile)
+                self.assertIn('USER appuser', dockerfile)
+                self.assertIn('CMD ["uvicorn", "server:app"', dockerfile)
+                if service == "worker":
+                    self.assertIn("projection.py modules/insights/results.py", dockerfile)
+
+    def test_worker_exposes_only_authorized_read_and_health(self):
+        settings = {
+            "AWS_REGION": "us-east-1",
+            "AWS_ACCESS_KEY_ID": "testing",
+            "AWS_SECRET_ACCESS_KEY": "testing",
+            "AWS_EC2_METADATA_DISABLED": "true",
+            "L5_INSIGHTS_EVIDENCE_BUCKET": "example-bucket",
+            "L5_INSIGHTS_EVIDENCE_KMS_KEY": "example-key",
+            "INSIGHTS_GATEWAY_URL": "https://gateway.example",
+            "INSIGHTS_PROFILE_URL": "https://gateway.example/v1/products",
+            "INSIGHTS_CATALOG_URL": "https://gateway.example/v1/catalog",
+        }
+        spec = importlib.util.spec_from_file_location("worker_server", ROOT / "worker" / "server.py")
+        module = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, settings), patch.object(sys, "path", [str(ROOT.parent), str(ROOT / "emitter"), *sys.path]):
+            spec.loader.exec_module(module)
+        routes = {(route.path, tuple(sorted(route.methods))) for route in module.app.routes
+                  if hasattr(route, "methods")}
+        self.assertIn(("/engineering-insights/v1/projects/{project_id}/registry/products/{product_id}/facts/{source}/{mapping}/{revision}", ("GET",)), routes)
+        self.assertIn(("/health", ("GET",)), routes)
+        self.assertNotIn("POST", {method for _, methods in routes for method in methods})
+        self.assertEqual(module.health(), {"status": "ok"})
+        self.assertTrue(hasattr(module.results, "ResultsReader"))
+
+        async def exercise():
+            async with AsyncClient(transport=ASGITransport(app=module.app), base_url="http://test") as client:
+                return await client.get("/engineering-insights/v1/projects/project/registry/products/product/facts/adp.profile/map/rev")
+
+        self.assertEqual(asyncio.run(exercise()).status_code, 401)
+
+
+if __name__ == "__main__":
+    unittest.main()

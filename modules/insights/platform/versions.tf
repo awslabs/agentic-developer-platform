@@ -45,14 +45,27 @@ variable "emitter_image" {
     error_message = "Emitter image must use an immutable SHA-256 digest."
   }
 }
+variable "worker_image" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.worker_image == "" || can(regex("^${var.aws_account_id}\\.dkr\\.ecr\\.${var.aws_region}\\.amazonaws\\.com/adp-${var.environment}-insights-worker@sha256:[a-f0-9]{64}$", var.worker_image))
+    error_message = "Worker image must use the selected account's immutable worker repository and SHA-256 digest."
+  }
+}
+variable "enable_worker_repository" {
+  type        = bool
+  default     = false
+  description = "Operator-approved first-time worker repository creation; default infrastructure stages do not create it."
+}
 variable "deployment_role_boundaries" {
   type        = map(string)
   default     = {}
   nullable    = false
-  description = "The two exact Insights role-to-boundary entries approved in the operator-owned automation workload inventory."
+  description = "Exact Insights role-to-boundary entries approved in the operator-owned automation workload inventory."
   validation {
     condition = alltrue([for role, boundary in var.deployment_role_boundaries :
-      can(regex("^arn:aws:iam::[0-9]{12}:role/adp-(dev|prod)-insights-(emitter|distiller)$", role)) &&
+      can(regex("^arn:aws:iam::[0-9]{12}:role/adp-(dev|prod)-insights-(emitter|distiller|worker-reader)$", role)) &&
       can(regex("^arn:aws:iam::[0-9]{12}:policy/[A-Za-z0-9_/-]+$", boundary))
     ])
     error_message = "Supply exact Insights role ARNs and non-null operator-approved boundary policy ARNs, without wildcards."
@@ -97,6 +110,54 @@ variable "l5_authority_gateway_url" {
   }
 }
 
+variable "insights_gateway_url" {
+  type        = string
+  default     = ""
+  description = "Operator-approved HTTPS Gateway origin for registry authorization."
+  validation {
+    condition     = var.insights_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.insights_gateway_url))
+    error_message = "Registry authority requires a protected HTTPS origin without path or credentials."
+  }
+}
+
+variable "insights_profile_url" {
+  type        = string
+  default     = ""
+  description = "Operator-approved HTTPS Profile source origin."
+  validation {
+    condition     = var.insights_profile_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_/-]+)?$", var.insights_profile_url))
+    error_message = "Registry Profile source requires a protected HTTPS URL."
+  }
+}
+
+variable "insights_catalog_url" {
+  type        = string
+  default     = ""
+  description = "Operator-approved HTTPS catalog source origin."
+  validation {
+    condition     = var.insights_catalog_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_/-]+)?$", var.insights_catalog_url))
+    error_message = "Registry catalog source requires a protected HTTPS URL."
+  }
+}
+
+variable "registry_https_addresses" {
+  type        = map(set(string))
+  default     = {}
+  nullable    = false
+  description = "Operator-admitted HTTPS origins mapped to stable destination /32 or /128 addresses. Only configured origins are allowed."
+  validation {
+    condition = alltrue([for origin, addresses in var.registry_https_addresses :
+      can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", origin)) &&
+      try(tonumber(regex(":([0-9]+)$", origin)[0]) >= 1 && tonumber(regex(":([0-9]+)$", origin)[0]) <= 65535, true) &&
+      length(addresses) > 0 && alltrue([for address in addresses :
+        can(cidrhost(address, 0)) && can(regex(strcontains(address, ":") ? "/128$" : "/32$", address)) &&
+        !contains(["0.0.0.0/32", "::/128"], address)
+      ])
+    ])
+    error_message = "Admit only HTTPS origins with valid ports and nonempty sets of exact IPv4 /32 or IPv6 /128 destinations, never network ranges."
+  }
+}
+
 data "terraform_remote_state" "platform" {
   backend = "s3"
   config = {
@@ -131,5 +192,9 @@ locals {
   prefix      = "adp-${var.environment}-insights"
   oidc_issuer = data.terraform_remote_state.platform.outputs.eks_oidc_issuer
   oidc_arn    = data.terraform_remote_state.platform.outputs.eks_oidc_provider_arn
-  images      = { for name, image in { emitter = var.emitter_image, distiller = var.distiller_image } : name => image if image != "" }
+  images      = { for name, image in { emitter = var.emitter_image, distiller = var.distiller_image, worker = var.worker_image } : name => image if image != "" }
+  registry_https_origins = toset([for url in compact([
+    var.insights_gateway_url, var.insights_profile_url, var.insights_catalog_url,
+    var.emitter_image != "" && startswith(var.l5_authority_gateway_url, "https://") ? var.l5_authority_gateway_url : ""
+  ]) : regex("^https://[^/]+", url)])
 }

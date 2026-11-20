@@ -60,11 +60,38 @@ def evidence(env, read):
     image = inputs["image"]
     if image and not re.fullmatch(r"[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}", image):
         raise ValueError("Release image is not immutable")
+    stage = inputs["stage"]
+    if stage not in ("infra", "emitter", "worker", "distiller", "verify") or (
+        stage in ("infra", "verify") and image
+    ):
+        raise ValueError("Release stage and image do not match")
+    workload = None
+    if image:
+        expected = (f"{account}.dkr.ecr.{region}.amazonaws.com/"
+                    f"adp-{environment}-insights-{stage}")
+        if not image.startswith(expected + "@sha256:"):
+            raise ValueError("Release image does not belong to the selected service")
+        if stage in ("emitter", "worker"):
+            workload = read(["kubectl", "--kubeconfig", env["KUBECONFIG"], "-n", "adp-insights",
+                             "get", "deployment", f"insights-{stage}", "-o", "json"])
+            status = workload.get("status", {})
+            spec = workload.get("spec", {})
+            containers = spec.get("template", {}).get("spec", {}).get("containers", [])
+            if (workload.get("metadata", {}).get("name") != f"insights-{stage}"
+                    or spec.get("replicas", 0) < 1
+                    or status.get("readyReplicas", 0) != spec["replicas"]
+                    or status.get("observedGeneration", 0) != workload["metadata"].get("generation")
+                    or len(containers) != 1 or containers[0].get("image") != image):
+                raise ValueError("Selected workload is not ready on the reviewed image")
     release = {
         "schema_version": 1,
         **identity,
         "component": "insights",
         "image_digest": image.rsplit("@", 1)[-1] if image else None,
+        "stage": stage,
+        "workload": {"name": workload["metadata"]["name"],
+                     "ready_replicas": workload["status"]["readyReplicas"],
+                     "image": image} if workload else None,
         "assets": assets,
         "produced_at": datetime.now(UTC).isoformat(),
     }
@@ -73,6 +100,8 @@ def evidence(env, read):
 
 def main():
     def read(parts):
+        if parts[0] == "kubectl":
+            return json.loads(subprocess.check_output(parts, timeout=20))
         return json.loads(subprocess.check_output(["aws", *parts, "--output", "json"], timeout=20))
 
     context, release = evidence(os.environ, read)

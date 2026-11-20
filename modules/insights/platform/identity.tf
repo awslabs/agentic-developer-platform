@@ -1,15 +1,15 @@
 resource "aws_iam_role" "service" {
-  for_each             = toset(["emitter", "distiller"])
+  for_each             = toset(concat(["emitter", "distiller"], var.worker_image != "" ? ["worker-reader"] : []))
   name                 = "${local.prefix}-${each.key}"
   permissions_boundary = lookup(var.deployment_role_boundaries, "arn:aws:iam::${var.aws_account_id}:role/${local.prefix}-${each.key}", null)
   lifecycle {
     precondition {
       condition = toset(keys(var.deployment_role_boundaries)) == toset([
-        for service in ["emitter", "distiller"] : "arn:aws:iam::${var.aws_account_id}:role/${local.prefix}-${service}"
+        for service in concat(["emitter", "distiller"], var.worker_image != "" ? ["worker-reader"] : []) : "arn:aws:iam::${var.aws_account_id}:role/${local.prefix}-${service}"
         ]) && can(regex("^arn:aws:iam::${var.aws_account_id}:policy/", lookup(
           var.deployment_role_boundaries, "arn:aws:iam::${var.aws_account_id}:role/${local.prefix}-${each.key}", ""
-      )))
-      error_message = "Admit both exact Insights roles with same-account boundaries through platform/automation-infra before deployment."
+      ))) && (var.worker_image == "" || var.enable_worker_repository)
+      error_message = "Admit exact same-account Insights role boundaries and explicitly enable the worker repository before deployment."
     }
   }
   assume_role_policy = jsonencode({
@@ -37,27 +37,40 @@ resource "aws_iam_role_policy" "service" {
         Effect    = "Allow"
         Action    = ["s3:ListBucket"]
         Resource  = aws_s3_bucket.evidence.arn
-        Condition = { StringLike = { "s3:prefix" = each.key == "emitter" ? ["assurance/v1/*/insights/*"] : ["assurance/v1/*"] } }
+        Condition = { StringLike = { "s3:prefix" = each.key == "worker-reader" ? ["registry/v1/tenant=*/project=*/*"] : each.key == "emitter" ? ["assurance/v1/l5/insights/contributions/*", "registry/v1/tenant=*/project=*/*"] : ["assurance/v1/*"] } }
       },
       {
         Effect   = "Allow"
-        Action   = ["s3:PutObject"]
-        Resource = "${aws_s3_bucket.evidence.arn}/assurance/v1/*/insights/*"
+        Action   = ["kms:Decrypt"]
+        Resource = aws_kms_key.evidence.arn
+        Condition = { StringEquals = {
+          "kms:ViaService"                   = "s3.${var.aws_region}.amazonaws.com"
+          "kms:EncryptionContext:aws:s3:arn" = aws_s3_bucket.evidence.arn
+        } }
       },
       {
-        Effect    = "Allow"
-        Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
-        Resource  = aws_kms_key.evidence.arn
-        Condition = { StringEquals = { "kms:ViaService" = "s3.${var.aws_region}.amazonaws.com" } }
+        Effect = "Allow"
+        Action = ["s3:GetObject"]
+        Resource = each.key == "worker-reader" ? ["${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*"] : each.key == "emitter" ? [
+          "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*",
+          "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*"
+        ] : ["${aws_s3_bucket.evidence.arn}/assurance/v1/*"]
       }
-      ], each.key == "distiller" ? [{
+      ], [for statement in [{
+        Effect = "Allow"
+        Action = ["s3:PutObject"]
+        Resource = each.key == "emitter" ? [
+          "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*",
+          "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*"
+        ] : ["${aws_s3_bucket.evidence.arn}/assurance/v1/*/insights/*"]
+        }, {
         Effect   = "Allow"
-        Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.evidence.arn}/assurance/v1/*"
-        }] : [{
-        Effect   = "Allow"
-        Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*"
-    }])
+        Action   = ["kms:GenerateDataKey"]
+        Resource = aws_kms_key.evidence.arn
+        Condition = { StringEquals = {
+          "kms:ViaService"                   = "s3.${var.aws_region}.amazonaws.com"
+          "kms:EncryptionContext:aws:s3:arn" = aws_s3_bucket.evidence.arn
+        } }
+    }] : statement if each.key != "worker-reader"])
   })
 }

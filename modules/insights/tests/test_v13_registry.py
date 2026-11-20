@@ -312,15 +312,25 @@ def offline_lineage_denial_and_receipt(testcase):
         "error": {"code": "not_found", "message": "Result unavailable"}}
     assert read_snapshot.call_count == 1
     release = load_fixture("test_release_contract")
-    image = "registry.example/insights@sha256:" + "a" * 64
-    env = release.ENV | {"ADP_INPUT_STAGE": "emitter", "ADP_INPUT_IMAGE": image}
-    context, receipt = release.evidence_module.evidence(env, release.read)
+    image = release.EMITTER_IMAGE
+    env = release.ENV | {"ADP_INPUT_STAGE": "emitter", "ADP_INPUT_IMAGE": image,
+                         "KUBECONFIG": "/tmp/reviewed-kubeconfig"}
+
+    def observe(parts):
+        if parts[0] == "kubectl":
+            return {"metadata": {"name": "insights-emitter", "generation": 2},
+                    "spec": {"replicas": 1, "template": {"spec": {"containers": [{"image": image}]}}},
+                    "status": {"readyReplicas": 1, "observedGeneration": 2}}
+        return release.read(parts)
+
+    context, receipt = release.evidence_module.evidence(env, observe)
     assert context["inputs"]["stage"] == "emitter"
     assert receipt["image_digest"] == "sha256:" + "a" * 64
+    assert receipt["workload"]["ready_replicas"] == 1
     assert receipt["run_attempt"] == context["run_attempt"]
     with testcase.assertRaisesRegex(ValueError, "immutable"):
         release.evidence_module.evidence(env | {"ADP_INPUT_IMAGE": "registry.example/insights:latest"},
-                                         release.read)
+                                         observe)
 
 
 def offline_lineage_revoked_export_attempts(testcase):

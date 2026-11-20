@@ -15,6 +15,7 @@ import unittest
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "deploy.sh"
 IMAGE = "registry.example/insights@sha256:" + "a" * 64
 DISTILLER_IMAGE = "registry.example/distiller@sha256:" + "b" * 64
+WORKER_IMAGE = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:" + "d" * 64
 PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(
     bytes.fromhex("302a300506032b6570032100") + b"x" * 32).decode() + "\n-----END PUBLIC KEY-----\n"
 AUTHORITY = "http://bedrockgateway.adp-gateway.svc.cluster.local:80"
@@ -64,7 +65,8 @@ if command == "terraform":
             print("State read failed", file=sys.stderr)
             sys.exit(42)
         outputs = {name: {"value": os.environ[variable]} for name, variable in (
-            ("emitter_image", "TEST_EXISTING_IMAGE"), ("distiller_image", "TEST_EXISTING_DISTILLER_IMAGE")
+            ("emitter_image", "TEST_EXISTING_IMAGE"), ("distiller_image", "TEST_EXISTING_DISTILLER_IMAGE"),
+            ("worker_image", "TEST_EXISTING_WORKER_IMAGE")
         ) if variable in os.environ}
         if "-json" in args:
             print(os.environ.get("TEST_OUTPUT_JSON", json.dumps(outputs)))
@@ -108,6 +110,21 @@ class DeployScriptTest(unittest.TestCase):
     def invoke(self, *args, env=None):
         return subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env or self.env)
 
+    def test_unrelated_stages_preserve_rollout_owned_distiller(self):
+        workloads = (SCRIPT.parent / "platform/workloads.tf").read_text()
+        deployment = workloads.split('resource "kubernetes_deployment_v1" "service" {', 1)[1].split('\nresource ', 1)[0]
+        self.assertIn('ignore_changes = [spec[0].replicas]', deployment)
+        for stage in (("--infra",), ("--emitter", "--image", IMAGE), ("--worker", "--image", WORKER_IMAGE)):
+            with self.subTest(stage=stage):
+                result = self.invoke(*stage, "--env", "dev", "--region", "us-east-1", env=self.env | {
+                    "TEST_EXISTING_DISTILLER_IMAGE": DISTILLER_IMAGE,
+                })
+                self.assertEqual(result.returncode, 0, result.stderr)
+                calls = self.log.read_text()
+                self.assertIn(f"-var=distiller_image={DISTILLER_IMAGE}", calls)
+                self.assertNotIn("kubectl", calls)
+                self.log.unlink()
+
     def test_plan_shows_changes_without_applying(self):
         result = self.invoke("--infra", "--plan", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -120,6 +137,7 @@ class DeployScriptTest(unittest.TestCase):
         plan = next(shlex.split(call) for call in calls.splitlines() if " plan " in call)
         self.assertIn("-var=emitter_image=", plan)
         self.assertIn("-var=distiller_image=", plan)
+        self.assertIn("-var=worker_image=", plan)
         self.assertFalse(pathlib.Path(self.env["TEST_RECEIVER_READS"]).exists())
         self.assertIn("output -json", calls)
         self.assertNotIn("output -raw", calls)
@@ -138,6 +156,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(set(identity_read["Resource"]), {
             "arn:aws:iam::000000000000:role/adp-dev-insights-emitter",
             "arn:aws:iam::000000000000:role/adp-dev-insights-distiller",
+            "arn:aws:iam::000000000000:role/adp-dev-insights-worker-reader",
         })
         self.assertTrue(all(action.startswith(("iam:Get", "iam:List"))
                             for action in identity_read["Action"]))
@@ -241,6 +260,25 @@ class DeployScriptTest(unittest.TestCase):
                 plan = shlex.split(next(call for call in reversed(self.log.read_text().splitlines()) if " plan " in call))
                 self.assertIn("-var=emitter_image=" + expected_emitter, plan)
                 self.assertIn("-var=distiller_image=" + expected_distiller, plan)
+
+    def test_worker_update_preserves_installed_emitter_and_distiller(self):
+        result = self.invoke("--worker", "--image", WORKER_IMAGE, "--plan", "--env", "dev", "--region", "us-east-1",
+                             env=self.env | {"TEST_EXISTING_IMAGE": IMAGE, "TEST_EXISTING_DISTILLER_IMAGE": DISTILLER_IMAGE})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan = self.log.read_text()
+        for name, image in (("worker", WORKER_IMAGE), ("emitter", IMAGE), ("distiller", DISTILLER_IMAGE)):
+            self.assertIn(f"-var={name}_image={image}", plan)
+        self.assertEqual(self.backend.read_text(), "dev/modules/insights/terraform.tfstate")
+
+    def test_worker_rejects_foreign_account_and_preserved_foreign_repository(self):
+        foreign = "111111111111.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:" + "d" * 64
+        result = self.invoke("--worker", "--image", foreign, "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.log.exists())
+        result = self.invoke("--infra", "--plan", "--env", "dev", "--region", "us-east-1",
+                             env=self.env | {"TEST_EXISTING_WORKER_IMAGE": foreign})
+        self.assertEqual(result.returncode, 2)
+        self.assertNotIn(" plan ", self.log.read_text())
 
     def test_selected_or_preserved_emitter_reads_exact_private_configuration(self):
         for stage, extra in (("emitter", ("--image", IMAGE)), ("infra", ()),

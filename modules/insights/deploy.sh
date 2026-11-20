@@ -3,7 +3,7 @@ set -euo pipefail
 
 module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
-  echo 'Usage: deploy.sh [--infra|--emitter|--distiller|--verify|--bootstrap-ci] [--plan] --env ENV --region REGION [--image ECR_IMAGE@sha256:DIGEST] [--account ACCOUNT_ID for --bootstrap-ci]' >&2
+  echo 'Usage: deploy.sh [--infra|--emitter|--worker|--distiller|--verify|--bootstrap-ci] [--plan] --env ENV --region REGION [--image ECR_IMAGE@sha256:DIGEST] [--account ACCOUNT_ID for --bootstrap-ci]' >&2
   exit 2
 }
 
@@ -15,7 +15,7 @@ image=
 bootstrap_account=
 while (($#)); do
   case "$1" in
-    --infra|--emitter|--distiller|--verify|--bootstrap-ci) stage="${1#--}" ;;
+    --infra|--emitter|--worker|--distiller|--verify|--bootstrap-ci) stage="${1#--}" ;;
     --plan) plan=true ;;
     --env|--region|--image|--account)
       (($# >= 2)) || usage
@@ -43,7 +43,7 @@ if [[ "$stage" == bootstrap-ci ]]; then
     {"Effect":"Allow","Action":"s3:ListBucket","Resource":"arn:aws:s3:::adp-terraform-state-${bootstrap_account}"},
     {"Effect":"Allow","Action":["s3:GetObject","s3:PutObject","s3:DeleteObject"],"Resource":"arn:aws:s3:::adp-terraform-state-${bootstrap_account}/${environment}/modules/insights/terraform.tfstate"},
     {"Effect":"Allow","Action":"s3:GetObject","Resource":"arn:aws:s3:::adp-terraform-state-${bootstrap_account}/${environment}/platform/terraform.tfstate"},
-    {"Effect":"Allow","Action":["iam:GetRole","iam:GetRolePolicy","iam:ListRolePolicies","iam:ListAttachedRolePolicies","iam:ListRoleTags","iam:ListInstanceProfilesForRole"],"Resource":["arn:aws:iam::${bootstrap_account}:role/adp-${environment}-insights-emitter","arn:aws:iam::${bootstrap_account}:role/adp-${environment}-insights-distiller"]},
+    {"Effect":"Allow","Action":["iam:GetRole","iam:GetRolePolicy","iam:ListRolePolicies","iam:ListAttachedRolePolicies","iam:ListRoleTags","iam:ListInstanceProfilesForRole"],"Resource":["arn:aws:iam::${bootstrap_account}:role/adp-${environment}-insights-emitter","arn:aws:iam::${bootstrap_account}:role/adp-${environment}-insights-distiller","arn:aws:iam::${bootstrap_account}:role/adp-${environment}-insights-worker-reader"]},
     {"Effect":"Allow","Action":["ecr:CreateRepository","ecr:DeleteRepository","ecr:DescribeRepositories","ecr:DescribeImages","ecr:PutImageTagMutability","ecr:PutLifecyclePolicy","ecr:GetLifecyclePolicy","ecr:TagResource","ecr:ListTagsForResource"],"Resource":"arn:aws:ecr:${region}:${bootstrap_account}:repository/adp-${environment}-insights-*"},
     {"Effect":"Allow","Action":["kms:CreateKey","kms:ListAliases"],"Resource":"*","Condition":{"StringEquals":{"aws:RequestedRegion":"${region}"}}},
     {"Effect":"Allow","Action":["kms:DescribeKey","kms:EnableKeyRotation","kms:GetKeyRotationStatus","kms:PutKeyPolicy","kms:GetKeyPolicy","kms:TagResource","kms:ListResourceTags"],"Resource":"arn:aws:kms:${region}:${bootstrap_account}:key/*"},
@@ -59,9 +59,9 @@ POLICY
 fi
 
 [[ -z "$bootstrap_account" ]] || usage
-[[ -z "$image" || "$stage" == emitter || "$stage" == distiller ]] || usage
+[[ -z "$image" || "$stage" == emitter || "$stage" == distiller || "$stage" == worker ]] || usage
 [[ "$stage" != verify || "$plan" == false ]] || usage
-if [[ "$stage" == emitter || "$stage" == distiller ]]; then
+if [[ "$stage" == emitter || "$stage" == distiller || "$stage" == worker ]]; then
   [[ "$image" =~ ^[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}$ ]] || usage
 fi
 
@@ -70,6 +70,9 @@ account=$(aws ssm get-parameter --name "$account_parameter" --region "$region" -
 [[ "$account" =~ ^[0-9]{12}$ ]] || { echo 'Account parameter must contain a 12-digit account ID' >&2; exit 2; }
 active_account=$(aws sts get-caller-identity --query Account --output text)
 [[ "$account" == "$active_account" ]] || { echo 'Active identity differs from the SSM target account' >&2; exit 2; }
+if [[ "$stage" == worker ]]; then
+  [[ "$image" =~ ^${account}\.dkr\.ecr\.${region}\.amazonaws\.com/adp-${environment}-insights-worker@sha256:[a-f0-9]{64}$ ]] || usage
+fi
 
 backend=("-backend-config=bucket=adp-terraform-state-${account}" "-backend-config=key=${environment}/modules/insights/terraform.tfstate" "-backend-config=region=${region}" "-backend-config=encrypt=true" "-backend-config=dynamodb_table=adp-terraform-locks")
 terraform -chdir="$module_dir/platform" init -input=false -reconfigure "${backend[@]}"
@@ -97,18 +100,22 @@ outputs = json.load(sys.stdin)
 if not isinstance(outputs, dict):
     raise ValueError("Terraform outputs must be an object")
 images = []
-for name in ("emitter_image", "distiller_image"):
+for name in ("emitter_image", "distiller_image", "worker_image"):
     value = outputs[name]["value"] if name in outputs else ""
     if not isinstance(value, str) or (value and not re.fullmatch(r"[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}", value)):
         raise ValueError(f"Invalid saved {name}")
     images.append(value)
 print("|".join(images))
 ' <<< "$outputs")
-IFS='|' read -r emitter_image distiller_image <<< "$saved_images"
+IFS='|' read -r emitter_image distiller_image worker_image <<< "$saved_images"
+if [[ -n "$worker_image" ]]; then
+  [[ "$worker_image" =~ ^${account}\.dkr\.ecr\.${region}\.amazonaws\.com/adp-${environment}-insights-worker@sha256:[a-f0-9]{64}$ ]] || usage
+fi
 if [[ "$stage" == emitter ]]; then emitter_image="$image"; fi
 if [[ "$stage" == distiller ]]; then distiller_image="$image"; fi
+if [[ "$stage" == worker ]]; then worker_image="$image"; fi
 vars=("-var=environment=${environment}" "-var=aws_region=${region}" "-var=aws_account_id=${account}"
-      "-var=emitter_image=${emitter_image}" "-var=distiller_image=${distiller_image}")
+      "-var=emitter_image=${emitter_image}" "-var=distiller_image=${distiller_image}" "-var=worker_image=${worker_image}")
 plan_directory=$(mktemp -d)
 trap 'rm -rf "$plan_directory"' EXIT
 # An installed emitter must retain operator-owned receiver configuration on

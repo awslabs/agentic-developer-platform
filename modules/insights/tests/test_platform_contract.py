@@ -17,7 +17,10 @@ class PlatformContractTest(unittest.TestCase):
 
     def test_services_default_off_and_network_egress_has_no_open_cidr(self):
         source = (PLATFORM / "workloads.tf").read_text()
-        self.assertIn('replicas = 0', source)
+        versions = (PLATFORM / "versions.tf").read_text()
+        self.assertIn('images      = { for name, image in', versions)
+        self.assertIn(': name => image if image != "" }', versions)
+        self.assertIn('replicas = each.key == "distiller" ? 0 : 1', source)
         self.assertIn('policy_types = ["Ingress", "Egress"]', source)
         self.assertIn('data.aws_prefix_list.s3.cidr_blocks', source)
         self.assertIn('var.github_api_cidrs', source)
