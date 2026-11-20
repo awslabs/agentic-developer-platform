@@ -9,6 +9,45 @@ this module initially establishes their deployment boundary. No Insights resourc
 are provisioned by an agent or by pull-request CI. Platform administrators apply
 the one-time runner permissions before the first deployment.
 
+## Requirements and CI evidence capture
+
+The `source-evidence-v1` requirement input is the labelled **frozen #7299 fixture
+contract**, not an installed native exporter. Its adapter preserves the source
+revision and labels admitted lineage records `frozen-7299-fixture`. It never
+creates an acceptance decision. The CI adapter preserves the tested commit,
+selected cases, individual result attempts and the digest of the actual report;
+unreported cases remain unrun. Missing coverage, deployment, incident restoration
+or native requirements export remain explicit gaps rather than inferred successes.
+
+Each workflow attempt has its own logical execution identity; test references
+include the tenant, Project and source connection. Subtest outcomes aggregate
+under the selected parent test (error before failure before skip before pass).
+Class/module fixture errors and skips are retained separately as `fixture_results`
+in the report and admitted source evidence, without inventing executed tests.
+
+CI input requires `test_source_time`, the immutable tested commit's timestamp.
+The runner reads this timestamp and the subject SHA from the Git checkout, and
+publication rejects a report whose SHA differs from the workflow subject. Test
+definition envelopes use the source timestamp so the same test at the same SHA
+has identical bytes across runs. Execution records retain the report time;
+definition timestamps describe the source revision, not each subsequent
+publication. Local report generation therefore requires a Git checkout, not
+just a copied tests directory.
+
+Insights CI writes an actual unittest report and retains it as a workflow artifact.
+Publication to the existing controlled admission route is **off by default**.
+An authorized owner may configure the private workflow variables
+`INSIGHTS_CI_PUBLISH_ENABLED`, `INSIGHTS_CI_ADMISSION_URL`,
+`INSIGHTS_CI_TENANT_ID`, `INSIGHTS_CI_PROJECT_ID`, `INSIGHTS_CI_PRODUCT_ID`,
+`INSIGHTS_CI_SOURCE_CONNECTION_ID` and `INSIGHTS_CI_POLICY_REVISION`, plus the
+`INSIGHTS_CI_TOKEN` secret, then explicitly dispatch `insights-ci.yml`. Pull
+requests do not receive this publisher token. Publication still requires the
+receiver's current Product/Project/source grant and durable admission; it does
+not establish live source-to-Product acceptance. For local verification, run
+`python3 modules/insights/scripts/publish_ci_evidence.py run-tests /tmp/insights-tests.json`
+with the workflow's Python dependencies installed; it writes a measured report
+without sending evidence or provisioning a service.
+
 ## Offline business-context projection
 
 `projection.py` provides a read-only query over native work/cost facts and the

@@ -67,7 +67,8 @@ class InsightsCiContractTest(unittest.TestCase):
         source = (ROOT / ".github/workflows/insights-ci.yml").read_text()
         self.assertNotIn("<<<<<<<", source)
         for job, commands in {
-            "verify": ("unittest discover -s modules/insights/tests", "bash -n modules/insights/deploy.sh",
+            "verify": ("publish_ci_evidence.py run-tests", "publish_ci_evidence.py publish",
+                       "bash -n modules/insights/deploy.sh",
                        "terraform validate", "terraform test"),
             "validate-lineage": ("pip install -r modules/insights/schemas/requirements.txt",
                                  "unittest discover -s modules/insights/schemas",

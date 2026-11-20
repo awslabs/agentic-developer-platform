@@ -1,0 +1,198 @@
+"""Run Insights CI with a report, then optionally publish its actual results."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+
+
+INSIGHTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(INSIGHTS.parent))
+from insights.adapters import ci_evidence, requirements
+
+
+def encoded(records):
+    return b"".join(json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+                    for record in records)
+
+
+def publish(document, *, base_url, token, product_id, client=None):
+    endpoint = urlsplit(base_url)
+    if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password
+            or endpoint.path not in ("", "/") or endpoint.query or endpoint.fragment
+            or not token or not product_id):
+        raise ValueError("controlled admission requires HTTPS, an authorized token and a Product")
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", document["project_id"]) is None or ".." in document["project_id"]:
+        raise ValueError("invalid Project path")
+    kind = document["kind"]
+    if kind not in ("requirements", "ci"):
+        raise ValueError("unsupported evidence producer")
+    normalize = requirements.normalize if kind == "requirements" else ci_evidence.normalize
+    records = normalize(document, **{field: document[field] for field in (
+        "tenant_id", "project_id", "source_connection_id")})
+    content = encoded(records)
+    if len(content) > 64 * 1024 * 1024 or len(records) > 10_000:
+        raise ValueError("admission object too large")
+    source_identity = [kind, document["source_connection_id"], document["source_revision"]]
+    if kind == "ci":
+        source_identity.extend([document["subject_sha"], document["run_id"], document["run_attempt"]])
+    key = hashlib.sha256(json.dumps(source_identity, separators=(",", ":")).encode()).hexdigest()
+    sha256 = hashlib.sha256(content).hexdigest()
+    declaration = {
+        "product_id": product_id, "source_connection_id": document["source_connection_id"],
+        "source_revision": document["source_revision"], "policy_revision": document["policy_revision"],
+        "idempotency_key": key,
+        "objects": [{"name": "source.jsonl", "sha256": sha256, "size": len(content),
+                     "record_count": len(records), "media_type": "application/x-ndjson",
+                     "schema_version": "admission-v2"}],
+    }
+    path = f'/engineering-insights/v2/projects/{document["project_id"]}'
+    owner = client is None
+    if owner:
+        client = httpx.Client(base_url=base_url, headers={"Authorization": f"Bearer {token}"},
+                              follow_redirects=False, timeout=20)
+    try:
+        response = client.post(path + "/upload-sessions", json=declaration)
+        response.raise_for_status()
+        session = response.json()
+        response = client.put(session["destinations"][0], content=content)
+        if response.status_code != 409:
+            response.raise_for_status()
+        response = client.post(path + f'/upload-sessions/{session["session_id"]}/finalize')
+        response.raise_for_status()
+        receipt = response.json()
+        manifest = client.get(path + f'/admissions/{receipt["admission_id"]}')
+        manifest.raise_for_status()
+        if manifest.json() != receipt:
+            raise ValueError("admission receipt readback does not match source records")
+        return receipt
+    finally:
+        if owner:
+            client.close()
+
+
+class RecordedResult(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.observations = {}
+        self.fixture_results = []
+
+    def startTest(self, test):
+        super().startTest(test)
+        self.observations[test.id()] = None
+
+    def stopTest(self, test):
+        self.observations[test.id()] = self.observations[test.id()] or "error"
+        super().stopTest(test)
+
+    def record(self, test, outcome):
+        if test.id() not in self.observations:
+            self.fixture_results.append({"fixture_id": test.id(), "outcome": outcome})
+            return
+        priority = (None, "passed", "skipped", "failed", "error")
+        if priority.index(outcome) > priority.index(self.observations[test.id()]):
+            self.observations[test.id()] = outcome
+
+    def addSuccess(self, test):
+        super().addSuccess(test)
+        self.record(test, "passed")
+
+    def addFailure(self, test, error):
+        super().addFailure(test, error)
+        self.record(test, "failed")
+
+    def addError(self, test, error):
+        super().addError(test, error)
+        self.record(test, "error")
+
+    def addExpectedFailure(self, test, error):
+        super().addExpectedFailure(test, error)
+        outcome = "failed" if issubclass(error[0], test.failureException) else "error"
+        self.record(test, outcome)
+
+    def addSkip(self, test, reason):
+        super().addSkip(test, reason)
+        self.record(getattr(test, "test_case", test), "skipped")
+
+    def addSubTest(self, test, subtest, error):
+        super().addSubTest(test, subtest, error)
+        outcome = "passed" if error is None else (
+            "failed" if issubclass(error[0], test.failureException) else "error")
+        self.record(test, outcome)
+
+
+def run_tests(destination):
+    subject, source_timestamp = subprocess.check_output(
+        ["git", "show", "-s", "--format=%H%n%ct", "HEAD"], cwd=INSIGHTS, text=True).splitlines()
+    test_source_time = datetime.fromtimestamp(int(source_timestamp), UTC).isoformat().replace("+00:00", "Z")
+    suite = unittest.defaultTestLoader.discover(str(INSIGHTS / "tests"), pattern="test_*.py")
+
+    def cases(group):
+        for item in group:
+            if isinstance(item, unittest.TestSuite):
+                yield from cases(item)
+            else:
+                yield item.id()
+
+    selection = list(cases(suite))
+    if not selection:
+        raise ValueError("no tests discovered")
+
+    result = unittest.TextTestRunner(verbosity=1, resultclass=RecordedResult).run(suite)
+    report = {"produced_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+              "subject_sha": subject, "test_source_time": test_source_time,
+              "selection": selection,
+              "fixture_results": result.fixture_results,
+              "results": [{"test_id": test_id, "attempt": 1, "outcome": outcome}
+                          for test_id, outcome in sorted(result.observations.items())]}
+    destination.write_text(json.dumps(report, sort_keys=True))
+    return result.wasSuccessful()
+
+
+def publish_ci(report_path, *, environment=os.environ):
+    report_bytes = report_path.read_bytes()
+    report = json.loads(report_bytes)
+    run_id = environment["GITHUB_RUN_ID"]
+    attempt = int(environment["GITHUB_RUN_ATTEMPT"])
+    subject = environment["GITHUB_SHA"]
+    if report["subject_sha"] != subject:
+        raise ValueError("CI report subject does not match the workflow subject")
+    document = {"schema_version": "source-evidence-v1", "kind": "ci",
+                "tenant_id": environment["INSIGHTS_CI_TENANT_ID"],
+                "project_id": environment["INSIGHTS_CI_PROJECT_ID"],
+                "source_connection_id": environment["INSIGHTS_CI_SOURCE_CONNECTION_ID"],
+                "source_revision": subject, "policy_revision": environment["INSIGHTS_CI_POLICY_REVISION"],
+                "produced_at": report["produced_at"], "subject_sha": subject,
+                "test_source_time": report["test_source_time"],
+                "run_id": run_id, "run_attempt": attempt,
+                "report": {"artifact_id": f"insights-ci/{run_id}", "version_id": str(attempt),
+                           "sha256": hashlib.sha256(report_bytes).hexdigest()},
+                "selection": report["selection"], "results": report["results"],
+                "fixture_results": report.get("fixture_results", [])}
+    return publish(document, base_url=environment["INSIGHTS_CI_ADMISSION_URL"],
+                   token=environment["INSIGHTS_CI_TOKEN"], product_id=environment["INSIGHTS_CI_PRODUCT_ID"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=("run-tests", "publish"))
+    parser.add_argument("report", type=Path)
+    args = parser.parse_args()
+    if args.command == "run-tests":
+        return 0 if run_tests(args.report) else 1
+    receipt = publish_ci(args.report)
+    print(json.dumps({"admission_id": receipt["admission_id"], "state": receipt["state"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

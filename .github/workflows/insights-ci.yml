@@ -62,7 +62,25 @@ jobs:
       - name: Install native registry test dependencies
         run: python3 -m pip install -r modules/insights/emitter/requirements.txt -r modules/insights/schemas/requirements.txt
       - name: Run isolated Insights contract tests
-        run: python3 -m unittest discover -s modules/insights/tests -p 'test_*.py'
+        run: python3 modules/insights/scripts/publish_ci_evidence.py run-tests "$RUNNER_TEMP/insights-tests.json"
+      - name: Retain actual Insights CI test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: insights-tests-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-tests.json
+          if-no-files-found: warn
+      - name: Admit actual Insights CI results when authorized
+        if: always() && github.event_name == 'workflow_dispatch' && vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'
+        env:
+          INSIGHTS_CI_ADMISSION_URL: ${{ vars.INSIGHTS_CI_ADMISSION_URL }}
+          INSIGHTS_CI_TENANT_ID: ${{ vars.INSIGHTS_CI_TENANT_ID }}
+          INSIGHTS_CI_PROJECT_ID: ${{ vars.INSIGHTS_CI_PROJECT_ID }}
+          INSIGHTS_CI_PRODUCT_ID: ${{ vars.INSIGHTS_CI_PRODUCT_ID }}
+          INSIGHTS_CI_SOURCE_CONNECTION_ID: ${{ vars.INSIGHTS_CI_SOURCE_CONNECTION_ID }}
+          INSIGHTS_CI_POLICY_REVISION: ${{ vars.INSIGHTS_CI_POLICY_REVISION }}
+          INSIGHTS_CI_TOKEN: ${{ secrets.INSIGHTS_CI_TOKEN }}
+        run: python3 modules/insights/scripts/publish_ci_evidence.py publish "$RUNNER_TEMP/insights-tests.json"
       - name: Check deploy entrypoint when present
         run: |
           if [ -f modules/insights/deploy.sh ]; then bash -n modules/insights/deploy.sh; fi
