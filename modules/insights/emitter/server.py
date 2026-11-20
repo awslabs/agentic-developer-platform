@@ -11,6 +11,7 @@ from fastapi import FastAPI
 
 from registry_runtime import GatewayAuthority, registry_router
 from s3_admission import S3Admission
+from upload_sessions import UploadSessions, upload_router
 
 app = FastAPI(title="Engineering Insights contributions")
 
@@ -39,6 +40,9 @@ def registry_authority():
 
 app.include_router(registry_router(registry_authority(), registry_sink(),
     profile_url=os.environ["INSIGHTS_PROFILE_URL"], catalog_url=os.environ["INSIGHTS_CATALOG_URL"]))
+
+app.include_router(upload_router(UploadSessions(
+    registry_authority(), registry_sink(), enabled=lambda: os.environ.get("INSIGHTS_ADMISSION_ENABLED") == "true")))
 
 
 @app.get("/health")

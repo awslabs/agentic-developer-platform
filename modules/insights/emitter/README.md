@@ -80,10 +80,37 @@ existing L5 evidence bucket, KMS key and AWS region settings are reused.
 `S3Admission` uses S3 conditional create/compare and checkpoint ETags so a restart
 can replay facts committed before its cursor without overwriting history.
 
+The v2 publisher routes under `/engineering-insights/v2/projects/{project_id}`
+create bounded upload sessions, accept JSONL bytes only at the returned
+`PUT` destinations, finalize to a single immutable manifest, and expose scoped
+admission receipts and reason-only quarantine. Each session declares object
+sizes, record counts, SHA-256 digests, schema `admission-v2`, source and policy
+revisions, and an idempotency key; the server chooses all object keys. Create
+and finalize require current Project/source authorization and reject nested
+foreign references. Native `adp.profile` and `adp.catalog` records and references
+are not accepted through external uploads; use the source-verified registry
+routes instead. First finalize returns 201; an authorized committed replay
+returns 200 and the same receipt, even after a lost response or expiry. The
+15-minute, 100-object, 64-MiB, 10,000-record maxima can only be lowered in the
+`UploadSessions` constructor. New sessions default off; set
+`INSIGHTS_ADMISSION_ENABLED=true` only in an approved runtime configuration.
+Disabling admissions leaves committed receipts readable. `S3UsageSink` binds the
+existing `UsageAdapter` to the same conditional evidence bucket for scoped
+immutable usage records and a cursor that advances only after verified readback;
+the tenant-reconciliation stream has its own separate prefix.
+
+Finalization conditionally stores the complete verified manifest in the session's
+admitted state before publishing its immutable manifest object. This same state
+record arbitrates revocation, expiry and quarantine: a terminal rejection cannot
+become admitted, and a committed admission cannot become rejected. A restart or
+overlapping finalizer recovers the committed manifest and receipt from durable
+state, repairs a missing manifest object and removes staging only after commit.
+
 This is a code/controlled-integration handoff, not a deployed service: the
-subsequent runtime-image/IAM node must copy the new modules and schema into its
-image and grant the emitter scoped S3 read/KMS decrypt before deploying. No
-fixture grants, local S3 simulation or green unit test establish live access.
+runtime Dockerfile now copies the mounted modules and schemas; the owning
+runtime/IAM/deployment node must still qualify scoped S3 and KMS permissions
+before enabling it. No fixture grants, local S3 simulation or green unit test
+establish live access.
 
 The registry/Gateway integration checks mount the real Profile and catalog
 routes with SQLite source storage, fixture authentication, a mocked provider,

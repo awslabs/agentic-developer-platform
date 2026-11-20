@@ -77,8 +77,17 @@ class UsageAdapter:
                     cursor=None, source_stream="project"):
         if self.sink is None or not all(callable(getattr(self.sink, method, None)) for method in ("admit", "readback")):
             raise UsageAdmissionError("durable admission unavailable")
+        checkpointed = callable(getattr(type(self.sink), "checkpoint", None))
+        if checkpointed != callable(getattr(type(self.sink), "advance", None)):
+            raise UsageAdmissionError("durable cursor unavailable")
         if not self.authorize(tenant_id, project_id, publisher_id, source_stream):
             raise UsageAdmissionError("source grant unavailable")
+        previous = None
+        if checkpointed:
+            stored_cursor, previous = self.sink.checkpoint()
+            if cursor is not None and cursor != stored_cursor:
+                raise UsageAdmissionError("source cursor outside committed checkpoint")
+            cursor = stored_cursor
         page = self.source.page(product_id, project_id, limit=limit, cursor=cursor, source_stream=source_stream)
         if not VALIDATOR.is_valid(page) or (page["tenant_id"], page["project_id"], page["source_stream"]) != (
             tenant_id, project_id, source_stream
@@ -109,6 +118,9 @@ class UsageAdapter:
             admitted.append(line)
         if not self.authorize(tenant_id, project_id, publisher_id, source_stream):
             raise UsageAdmissionError("source grant unavailable")
+        if checkpointed and not self.sink.advance(page["next_cursor"], previous):
+            if self.sink.checkpoint()[0] != page["next_cursor"]:
+                raise UsageAdmissionError("source cursor raced; retry")
         return {
             "items": admitted,
             "basis_totals": basis_totals(admitted, complete=page["complete"]),

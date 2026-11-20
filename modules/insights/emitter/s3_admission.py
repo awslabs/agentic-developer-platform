@@ -15,6 +15,12 @@ def _raced(error):
     return error.response["Error"]["Code"] in ("PreconditionFailed", "412", "ConditionalRequestConflict", "409")
 
 
+class UploadTerminalError(RuntimeError):
+    def __init__(self, state):
+        super().__init__(state)
+        self.state = state
+
+
 class S3Admission:
     def __init__(self, client, bucket, kms_key_id):
         self.client = client
@@ -150,6 +156,208 @@ class S3Admission:
             self._part(source), self._part(product_id))
         try:
             self._put(key, {"cursor": cursor}, **({"IfMatch": previous} if previous else {"IfNoneMatch": "*"}))
+            return True
+        except ClientError as error:
+            if not _raced(error):
+                raise
+            return False
+
+    def _upload_prefix(self, tenant_id, project_id):
+        return self._prefix(tenant_id, project_id) + "uploads/"
+
+    def upload_session(self, tenant_id, project_id, session_id):
+        return self._read(self._upload_prefix(tenant_id, project_id) +
+                          "sessions/{}.json".format(self._part(session_id)))
+
+    def create_upload_session(self, session):
+        key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+            "sessions/{}.json".format(self._part(session["session_id"]))
+        try:
+            self._put(key, session, IfNoneMatch="*")
+            return session
+        except ClientError as error:
+            if not _raced(error):
+                raise
+        existing = self._read(key)
+        if existing is None or existing[0]["declaration_digest"] != session["declaration_digest"]:
+            raise ValueError("conflicting session idempotency key")
+        return existing[0]
+
+    def upload_object(self, session, index, data):
+        key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+            "staging/{}/{}".format(self._part(session["session_id"]), index)
+        try:
+            self.client.put_object(Bucket=self.bucket, Key=key, Body=data,
+                                   ServerSideEncryption="aws:kms", SSEKMSKeyId=self.kms_key_id,
+                                   IfNoneMatch="*")
+        except ClientError as error:
+            if not _raced(error):
+                raise
+            if self.read_upload_object(session, index) != data:
+                raise ValueError("conflicting upload bytes") from error
+
+    def read_upload_object(self, session, index, max_bytes=None):
+        key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+            "staging/{}/{}".format(self._part(session["session_id"]), index)
+        try:
+            return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read(
+                max_bytes + 1 if max_bytes is not None else -1)
+        except ClientError as error:
+            if _missing(error):
+                return None
+            raise
+
+    def upload_manifest(self, tenant_id, project_id, session_id):
+        prefix = self._upload_prefix(tenant_id, project_id)
+        manifest = self._read(prefix + "manifests/{}.json".format(self._part(session_id)))
+        if manifest:
+            return manifest
+        state = self._read(prefix + "states/{}.json".format(self._part(session_id)))
+        if state and state[0]["state"] == "admitted" and "manifest" in state[0]:
+            return state[0]["manifest"], state[1]
+        return None
+
+    def commit_upload(self, session, manifest):
+        prefix = self._upload_prefix(session["tenant_id"], session["project_id"])
+        key = prefix + "manifests/{}.json".format(self._part(session["session_id"]))
+        published = self._read(key)
+        if published:
+            if published[0] != manifest:
+                raise ValueError("conflicting upload manifest")
+            return False
+        state_key = prefix + "states/{}.json".format(self._part(session["session_id"]))
+        first = False
+        for _ in range(3):
+            existing = self._read(state_key)
+            if existing and existing[0]["state"] in ("revoked", "expired", "quarantined"):
+                raise UploadTerminalError(existing[0]["state"])
+            if existing and existing[0]["state"] == "admitted":
+                if existing[0].get("manifest") != manifest:
+                    raise ValueError("conflicting upload manifest")
+                break
+            try:
+                self._put(state_key, {"state": "admitted", "manifest": manifest},
+                          **({"IfMatch": existing[1]} if existing else {"IfNoneMatch": "*"}))
+                first = True
+                break
+            except ClientError as error:
+                if not _raced(error):
+                    raise
+        else:
+            raise RuntimeError("upload commit raced; retry")
+        try:
+            self._put(key, manifest, IfNoneMatch="*")
+        except ClientError as error:
+            if not _raced(error):
+                raise
+            existing = self._read(key)
+            if existing is None or existing[0] != manifest:
+                raise ValueError("conflicting upload manifest")
+        return first
+
+    def seal_upload_object(self, session, index, data):
+        key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+            "objects/{}/{}".format(self._part(session["session_id"]), index)
+        try:
+            self.client.put_object(Bucket=self.bucket, Key=key, Body=data,
+                                   ServerSideEncryption="aws:kms", SSEKMSKeyId=self.kms_key_id,
+                                   IfNoneMatch="*")
+        except ClientError as error:
+            if not _raced(error):
+                raise
+            stored = self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read(len(data) + 1)
+            if stored != data:
+                raise ValueError("conflicting sealed object") from error
+        return key
+
+    def discard_staging(self, session):
+        for index in range(len(session["objects"])):
+            key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+                "staging/{}/{}".format(self._part(session["session_id"]), index)
+            self.client.delete_object(Bucket=self.bucket, Key=key)
+
+    def upload_state(self, session):
+        key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+            "states/{}.json".format(self._part(session["session_id"]))
+        result = self._read(key)
+        return result[0]["state"] if result else "created"
+
+    def set_upload_state(self, session, state):
+        key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+            "states/{}.json".format(self._part(session["session_id"]))
+        for _ in range(3):
+            existing = self._read(key)
+            if existing and existing[0]["state"] in ("admitted", "revoked", "expired", "quarantined"):
+                return
+            try:
+                self._put(key, {"state": state}, **({"IfMatch": existing[1]} if existing else {"IfNoneMatch": "*"}))
+                return
+            except ClientError as error:
+                if not _raced(error):
+                    raise
+        raise RuntimeError("upload state raced; retry")
+
+
+class S3UsageSink:
+    """Project/stream-scoped usage records and cursor in the shared admission bucket."""
+
+    def __init__(self, admission, tenant_id, project_id, product_id, *, source_stream="project"):
+        if source_stream == "project" and project_id and product_id:
+            prefix = admission._prefix(tenant_id, project_id)
+        elif source_stream == "tenant-reconciliation" and project_id is None and product_id is None:
+            prefix = "registry/v1/tenant={}/tenant-reconciliation/".format(admission._part(tenant_id))
+        else:
+            raise ValueError("invalid usage sink scope")
+        self.admission = admission
+        self.tenant_id = tenant_id
+        self.project_id = project_id
+        self.source_stream = source_stream
+        self.prefix = prefix + "usage/{}/".format(source_stream) + (
+            "product={}/".format(admission._part(product_id)) if product_id else "")
+
+    def _key(self, revision):
+        if not isinstance(revision, str) or len(revision) != 64 or any(
+                character not in "0123456789abcdef" for character in revision):
+            raise ValueError("invalid usage revision")
+        return self.prefix + "facts/{}.json".format(revision)
+
+    def admit(self, revision, record):
+        line = record["line"]
+        if (line["tenant_id"], line["project_id"]) != (self.tenant_id, self.project_id):
+            raise ValueError("usage record outside sink scope")
+        key = self._key(revision)
+        digest = hashlib.sha256(json.dumps(record, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        try:
+            self.admission._put(key, record, IfNoneMatch="*")
+        except ClientError as error:
+            if not _raced(error):
+                raise
+            existing = self.admission._read(key)
+            if existing is None:
+                raise RuntimeError("usage write not visible; retry") from error
+            if existing[0] != record:
+                self.admission.quarantine({"tenant_id": self.tenant_id,
+                                            "project_id": self.project_id or "tenant-reconciliation",
+                                            "source_event_id": line["source_event_id"],
+                                            "reason": "conflicting_usage_revision"})
+                raise ValueError("conflicting immutable usage revision") from error
+        return digest
+
+    def readback(self, revision, receipt):
+        existing = self.admission._read(self._key(revision))
+        if existing is None:
+            return None
+        digest = hashlib.sha256(json.dumps(existing[0], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        return existing[0] if digest == receipt else None
+
+    def checkpoint(self):
+        result = self.admission._read(self.prefix + "cursor.json")
+        return (result[0]["cursor"], result[1]) if result else (None, None)
+
+    def advance(self, cursor, previous):
+        try:
+            self.admission._put(self.prefix + "cursor.json", {"cursor": cursor},
+                                **({"IfMatch": previous} if previous else {"IfNoneMatch": "*"}))
             return True
         except ClientError as error:
             if not _raced(error):
