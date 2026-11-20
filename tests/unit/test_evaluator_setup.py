@@ -816,6 +816,80 @@ def test_delete_plan_only_removes_owned_credentials(inputs, mutation):
         setup.check_delete_plan({"resource_changes": []}, account, name, selected)
 
 
+def current_evaluator_delete_plan(inputs):
+    evaluator, account, name, selected = deletion_resource(inputs)
+    worker = name + "-instance"
+    worker_arn = f"arn:aws:iam::{account}:role/{worker}"
+    item = {
+        "agent_id": {"S": "00000000-0000-0000-0000-000000008243"},
+        "role_arn": {"S": worker_arn}, "iam_role_id": {"S": "original-role-id"},
+        "agent_name": {"S": "product-evaluator-instance"},
+        "org_id": {"S": "__product_evaluation__"}, "team_id": {"S": "__platform__"},
+        "scope": {"S": "internal"}, "owner": {"S": "product-evaluator-terraform-v1"},
+        "status": {"S": "active"}, "credential_scopes": {"SS": ["internal:product-fixture:retire"]},
+    }
+    before = {
+        "aws_iam_role.instance[0]": {
+            "name": worker, "arn": worker_arn, "unique_id": "original-role-id",
+            "tags_all": evaluator["change"]["before"]["tags_all"],
+        },
+        "aws_iam_role_policy.product_retire[0]": {
+            "role": worker, "name": "protected-product-fixture-retire",
+        },
+        "aws_eks_access_policy_association.gateway_view[0]": {
+            "cluster_name": selected["cluster"],
+            "principal_arn": f"arn:aws:iam::{account}:role/{name}-oidc",
+            "policy_arn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy",
+            "access_scope": [{"type": "namespace", "namespaces": [selected["namespace"]]}],
+        },
+        "aws_dynamodb_table_item.product_evaluator[0]": {
+            "table_name": "discovered-registry", "hash_key": "agent_id",
+            "id": "discovered-registry,00000000-0000-0000-0000-000000008243", "item": json.dumps(item),
+        },
+    }
+    plan = {"resource_changes": [evaluator] + [
+        {"address": address, "type": address.split(".")[0],
+         "change": {"actions": ["delete"], "before": attrs}}
+        for address, attrs in before.items()
+    ]}
+    return plan, account, name, selected
+
+
+@pytest.mark.parametrize("mutation", [None, "foreign_policy_role", "cluster_scope", "foreign_namespace",
+                                      "foreign_table", "missing_discovery", "foreign_item_role",
+                                      "recreated_role", "foreign_item_owner", "extra_item_scope"])
+def test_delete_current_product_and_view_credentials_stays_within_owner(inputs, mutation):
+    plan, account, name, selected = current_evaluator_delete_plan(inputs)
+    rows = {r["address"]: r["change"]["before"] for r in plan["resource_changes"]}
+    table = "discovered-registry"
+    if mutation == "foreign_policy_role":
+        rows["aws_iam_role_policy.product_retire[0]"]["role"] = "operator"
+    elif mutation == "cluster_scope":
+        rows["aws_eks_access_policy_association.gateway_view[0]"]["access_scope"] = [{"type": "cluster"}]
+    elif mutation == "foreign_namespace":
+        rows["aws_eks_access_policy_association.gateway_view[0]"]["access_scope"][0]["namespaces"] = ["kube-system"]
+    elif mutation == "foreign_table":
+        rows["aws_dynamodb_table_item.product_evaluator[0]"]["table_name"] = "another-registry"
+    elif mutation == "missing_discovery":
+        table = None
+    elif mutation:
+        row = rows["aws_dynamodb_table_item.product_evaluator[0]"]
+        item = json.loads(row["item"])
+        field, value = {
+            "foreign_item_role": ("role_arn", {"S": f"arn:aws:iam::{account}:role/operator"}),
+            "recreated_role": ("iam_role_id", {"S": "another-incarnation"}),
+            "foreign_item_owner": ("owner", {"S": "another-owner"}),
+            "extra_item_scope": ("credential_scopes", {"SS": ["internal:product-fixture:retire", "admin"]}),
+        }[mutation]
+        item[field] = value
+        row["item"] = json.dumps(item)
+    if mutation:
+        with pytest.raises(setup.SetupError):
+            setup.check_delete_plan(plan, account, name, selected, table)
+    else:
+        setup.check_delete_plan(plan, account, name, selected, table)
+
+
 @pytest.mark.parametrize("mutation", [None, "label", "rules", "subject", "endpoint"])
 def test_delete_observer_requires_matching_endpoint_ownership_and_access(
     inputs, monkeypatch, mutation
