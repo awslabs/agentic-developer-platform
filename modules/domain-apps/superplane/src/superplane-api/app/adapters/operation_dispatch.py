@@ -62,6 +62,42 @@ class ProducerRefusedError(Exception):
     """The registered producer explicitly denied this request."""
 
 
+def _dispatch_receipt_problems(data, request, policy):
+    """Names of every check a `/dispatch` receipt fails; empty when it is valid.
+
+    Same acceptance rule as before -- a receipt is accepted only when this is
+    empty -- but each failed check is named so a rejection is diagnosable.
+    """
+    if not isinstance(data, dict):
+        return ["receipt_not_object"]
+    problems = [
+        f"{key}_mismatch" for key, value in request.items() if data.get(key) != value
+    ]
+    if data.get("version") != 1:
+        problems.append("version")
+    if data.get("domain_org_id") != request["org_id"]:
+        problems.append("domain_org_id")
+    if data.get("adp_org_id") != policy.adp_org_id:
+        problems.append("adp_org_id")
+    if data.get("status") != "pending":
+        problems.append(f"status={data.get('status')!r}")
+    invocation_id = data.get("invocation_id")
+    if not isinstance(invocation_id, str) or not invocation_id:
+        problems.append("invocation_id")
+    elif data.get("principal") != invocation_id + "#1":
+        problems.append("principal")
+    try:
+        deadline = datetime.fromisoformat(data["not_after"])
+    except (KeyError, ValueError, TypeError):
+        problems.append("not_after_unparseable")
+    else:
+        if deadline.tzinfo is None:
+            problems.append("not_after_naive")
+        elif deadline <= datetime.now(UTC):
+            problems.append("not_after_expired")
+    return problems
+
+
 class ProducerTransport:
     """API workload IAM identity only; execution tokens are never producer inputs."""
 
@@ -200,8 +236,20 @@ class OperationDispatcher:
         return SimpleNamespace(adp_org_id=adp_org_id)
 
     async def _domain_registration(self, row):
+        workspace, _reason = await self._domain_registration_with_reason(row)
+        return workspace
+
+    async def _domain_registration_with_reason(self, row):
+        """`(workspace, None)` when registered, else `(None, reason)`.
+
+        The reason exists only for logging. Every caller that gates dispatch on
+        registration used to see a bare ``None`` -- indistinguishable between "no
+        domain database configured", "the workspace row is missing" and "the
+        workspace exists but does not name this operation" -- so an operation held
+        back here forever left nothing in the logs saying which.
+        """
         if self.domain_connect is None:
-            return None
+            return None, "no domain database configured"
         async with self.domain_connect() as connection:
             workspace = await connection.fetchrow(
                 "SELECT w.*, d.adp_org_id FROM workspaces w "
@@ -211,7 +259,7 @@ class OperationDispatcher:
                 row["org_id"],
             )
             if workspace is None:
-                return None
+                return None, "workspace not found for organization"
             if (
                 row["action"] == "provision"
                 and workspace["provisioning_operation_id"] == row["operation_id"]
@@ -219,7 +267,7 @@ class OperationDispatcher:
                 row["action"] == "teardown"
                 and workspace["teardown_operation_id"] == row["operation_id"]
             ):
-                return workspace
+                return workspace, None
             if (
                 row["action"] == "provision"
                 and decode_payload(row["request_payload"]).parameters.get(
@@ -239,7 +287,7 @@ class OperationDispatcher:
                     workspace["provisioning_operation_id"],
                 )
             ):
-                return workspace
+                return workspace, None
             if await connection.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM controller_deployment_operations cd "
                 "JOIN deployments d ON d.id::text=cd.deployment_id "
@@ -250,7 +298,7 @@ class OperationDispatcher:
                 row["workspace_id"],
                 row["action"],
             ):
-                return workspace
+                return workspace, None
             if (
                 workspace["status"] in ("Active", "active")
                 and not workspace["is_default"]
@@ -265,8 +313,15 @@ class OperationDispatcher:
                     workspace["provisioning_operation_id"],
                 )
             ):
-                return workspace
-        return None
+                return workspace, None
+        # `.get` because this string is diagnostic only: a reason must never be
+        # the thing that raises.
+        return None, (
+            f"workspace does not name this {row['action']} operation "
+            f"(status={workspace.get('status')}, "
+            f"provisioning_operation_id={workspace.get('provisioning_operation_id')}, "
+            f"teardown_operation_id={workspace.get('teardown_operation_id')})"
+        )
 
     async def _budget_current(self, row):
         async with self.domain_connect() as connection:
@@ -451,31 +506,70 @@ class OperationDispatcher:
                 envelope.operation_id,
             )
         if row is None or row["state"] not in {"pending", "running"}:
-            return False
-        binding = await self._domain_registration(row)
-        if binding is None:
-            return False
-        if (
-            any(
-                row[name] != getattr(envelope, name)
-                for name in (
-                    "operation_id",
-                    "job_id",
-                    "attempt_id",
-                    "org_id",
-                    "workspace_id",
-                    "action",
-                    "request_payload",
-                )
+            logger.warning(
+                "Operation delivery refused (operation not pending/running): "
+                "operation_id=%s state=%s",
+                envelope.operation_id,
+                None if row is None else row["state"],
             )
-            or payload_digest(decode_payload(row["request_payload"]))
-            != row["plan_digest"]
-        ):
             return False
-        if not await self._registration(row) or not await self._lifecycle_ready(row):
+        binding, reason = await self._domain_registration_with_reason(row)
+        if binding is None:
+            logger.warning(
+                "Operation delivery refused (no domain registration): "
+                "operation_id=%s reason=%s",
+                envelope.operation_id,
+                reason,
+            )
+            return False
+        mismatched = [
+            name
+            for name in (
+                "operation_id",
+                "job_id",
+                "attempt_id",
+                "org_id",
+                "workspace_id",
+                "action",
+                "request_payload",
+            )
+            if row[name] != getattr(envelope, name)
+        ]
+        if mismatched:
+            logger.warning(
+                "Operation delivery refused (outbox envelope differs from operation "
+                "record): operation_id=%s fields=%s",
+                envelope.operation_id,
+                ",".join(mismatched),
+            )
+            return False
+        if payload_digest(decode_payload(row["request_payload"])) != row["plan_digest"]:
+            logger.warning(
+                "Operation delivery refused (payload digest mismatch): operation_id=%s",
+                envelope.operation_id,
+            )
+            return False
+        if not await self._registration(row):
+            logger.warning(
+                "Operation delivery refused (registration check failed): operation_id=%s",
+                envelope.operation_id,
+            )
+            return False
+        if not await self._lifecycle_ready(row):
+            logger.warning(
+                "Operation delivery refused (lifecycle not ready): operation_id=%s",
+                envelope.operation_id,
+            )
             return False
         policy = await self._policy(envelope.org_id)
         if policy.adp_org_id != binding["adp_org_id"]:
+            logger.warning(
+                "Operation delivery refused (policy/binding org mismatch): "
+                "operation_id=%s policy_adp_org_id=%s binding_adp_org_id=%s",
+                envelope.operation_id,
+                policy.adp_org_id,
+                binding["adp_org_id"],
+            )
             return False
         request = {
             "domain": "superplane",
@@ -497,22 +591,30 @@ class OperationDispatcher:
         if not self.enabled or not dispatch_enabled():
             return False
         data = await self.transport.post("/dispatch", request)
-        try:
-            deadline = datetime.fromisoformat(data["not_after"])
-            return (
-                all(data.get(key) == value for key, value in request.items())
-                and data.get("version") == 1
-                and data.get("domain_org_id") == request["org_id"]
-                and data.get("adp_org_id") == policy.adp_org_id
-                and data.get("status") == "pending"
-                and isinstance(data.get("invocation_id"), str)
-                and bool(data["invocation_id"])
-                and data.get("principal") == data["invocation_id"] + "#1"
-                and deadline.tzinfo is not None
-                and deadline > datetime.now(UTC)
+        rejected = _dispatch_receipt_problems(data, request, policy)
+        if rejected:
+            logger.warning(
+                "Operation dispatch receipt rejected: operation_id=%s mode=%s "
+                "invocation_id=%s problems=%s",
+                request["operation_id"],
+                request["mode"],
+                data.get("invocation_id") if isinstance(data, dict) else None,
+                ",".join(rejected),
             )
-        except (KeyError, ValueError, TypeError):
             return False
+        # The gateway's invocation id is the worker's identity: its bootstrap and
+        # lease acquisition are logged gateway-side as principal `<invocation_id>#1`.
+        # Logging the pairing here is what lets an operation that was dispatched but
+        # never acquired a lease be traced to the worker refusal that stopped it.
+        logger.info(
+            "Operation dispatched: operation_id=%s mode=%s invocation_id=%s "
+            "not_after=%s",
+            request["operation_id"],
+            request["mode"],
+            data["invocation_id"],
+            data["not_after"],
+        )
+        return True
 
     async def recover_once(self, *, limit=10):
         """Resume paid tasks from durable leases without changing admission IDs.
@@ -654,13 +756,93 @@ class OperationDispatcher:
             self._dispatch_cursor = rows[-1]["operation_id"] if len(rows) == 100 else ""
             eligible = []
             for row in rows:
-                if await self._domain_registration(row) is not None:
-                    eligible.append(row["operation_id"])
-            return await self.outbox.drain_once(
+                workspace, reason = await self._domain_registration_with_reason(row)
+                if workspace is None:
+                    # A row filtered out here is never claimed, so it never gets an
+                    # attempt, a `last_error` or a lease: without this line it is
+                    # invisible except by querying the outbox directly. It repeats
+                    # every pass while the row stays ineligible, by design -- the
+                    # repetition is what says "still stuck" rather than "stuck once".
+                    logger.warning(
+                        "Operation dispatch outbox row not eligible (no domain "
+                        "registration): operation_id=%s action=%s workspace_id=%s "
+                        "reason=%s",
+                        row["operation_id"],
+                        row["action"],
+                        row["workspace_id"],
+                        reason,
+                    )
+                    continue
+                eligible.append(row["operation_id"])
+            report = await self.outbox.drain_once(
                 connection,
                 self,
                 limit=10,
                 operation_ids=tuple(eligible),
+            )
+            handled = getattr(report, "handled", 0)
+            if eligible or handled:
+                logger.info(
+                    "Operation dispatch outbox pass: candidates=%s eligible=%s "
+                    "delivered=%s failed=%s exhausted=%s",
+                    len(rows),
+                    len(eligible),
+                    getattr(report, "delivered", None),
+                    getattr(report, "failed", None),
+                    getattr(report, "exhausted", None),
+                )
+            if eligible and not handled:
+                await self._log_unclaimable(connection, eligible)
+            return report
+
+    async def _log_unclaimable(self, connection, operation_ids):
+        """Name why registered outbox rows were not claimed by `DispatchOutbox.claim`.
+
+        Reached only when rows passed domain registration and the claim still took
+        none of them. With the claim's batch limit above zero that cannot be
+        batching, so each row was refused by one of the claim's own predicates --
+        an exhausted attempt budget or no confirmed approval reservation -- or is
+        claimed by another replica right now. None of those leaves a trace on the
+        row, so they are read back and named here. Diagnostic only: a failure to
+        read is logged and swallowed, never allowed to fail the pass.
+        """
+        try:
+            details = await connection.fetch(
+                "SELECT b.operation_id, b.attempts, b.claimed_until, b.last_error, "
+                "c.reservation_state FROM harness_dispatch_outbox b "
+                "LEFT JOIN harness_approval_consumption c "
+                "ON c.operation_id=b.operation_id "
+                "WHERE b.operation_id = ANY($1::text[]) ORDER BY b.operation_id",
+                list(operation_ids[:20]),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning(
+                "Operation dispatch outbox diagnostics unavailable for %s eligible "
+                "row(s)",
+                len(operation_ids),
+                exc_info=True,
+            )
+            return
+        max_attempts = getattr(self.outbox, "_max_attempts", None)
+        for detail in details:
+            if detail["reservation_state"] is None:
+                reason = "no approval-consumption row"
+            elif detail["reservation_state"] != "confirmed":
+                reason = f"reservation_state={detail['reservation_state']}"
+            elif max_attempts is not None and detail["attempts"] >= max_attempts:
+                reason = f"attempts exhausted ({detail['attempts']}/{max_attempts})"
+            else:
+                reason = "claimed concurrently (claimed_until in the future)"
+            logger.warning(
+                "Operation dispatch outbox row not claimable: operation_id=%s "
+                "reason=%s attempts=%s claimed_until=%s last_error=%r",
+                detail["operation_id"],
+                reason,
+                detail["attempts"],
+                detail["claimed_until"],
+                (detail["last_error"] or "")[:500],
             )
 
     def start(self):
