@@ -9,7 +9,8 @@ from pathlib import Path
 
 import teardown as shared
 
-OWNED = {"aws_security_group.evaluator", "aws_iam_role.browser", "aws_iam_role_policy.browser"}
+OWNED = {"aws_security_group.evaluator", "aws_iam_role.browser", "aws_iam_role_policy.browser",
+         "aws_iam_role.api_fixture", "aws_iam_role_policy.api_fixture"}
 
 
 def require(condition, message):
@@ -17,9 +18,60 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def validate(state, plan, account, target):
+def fixture_owners(state, account, target):
+    """Accept the setup-owned layout or the recorded, imported regression layout.
+
+    Imported fixtures predate the setup provider's default tags. Their exact
+    target names, outputs and shared operator ownership bind them to this state;
+    an arbitrary group supplied to evaluator setup is not a deletion candidate.
+    """
     original = {a: (k, v) for a, k, v in shared.instances(state)}
     require(set(original) <= OWNED and original, "Fixture state is empty or contains unknown resources")
+    outputs = {name: value.get("value") for name, value in state.get("outputs", {}).items()}
+    imported = {address: attrs for address, (_, attrs) in original.items()
+                if address == "aws_iam_role.api_fixture"
+                or address == "aws_security_group.evaluator"
+                and attrs.get("name") == f"adp-{target}-regression-evaluator"}
+    owners = set()
+    for address, (kind, attrs) in original.items():
+        require(address.split(".")[0] == kind, "Fixture address/type differs")
+        if kind == "aws_iam_role_policy":
+            api = address == "aws_iam_role_policy.api_fixture"
+            role = f"eval-regression-{target}-iam" if api else f"adp-{target}-browser-trusted-checks"
+            name = "invoke-reviewed-gateway" if api else "browser-acceptance-fixtures"
+            require(attrs.get("role") == role and attrs.get("name") == name
+                    and attrs.get("id") == f"{role}:{name}", "Fixture policy owner differs")
+            require(("aws_iam_role.api_fixture" if api else "aws_iam_role.browser") in original,
+                    "Fixture policy has no recorded role owner")
+            continue
+        tags = attrs.get("tags_all", {})
+        require(tags.get("Purpose") == "e2e-testing", "Fixture ownership tags differ")
+        if address in imported:
+            require(tags.get("Environment") == target and isinstance(tags.get("Owner"), str)
+                    and tags["Owner"].strip(), "Imported fixture ownership tags differ")
+            owners.add(tags["Owner"])
+        else:
+            require(tags.get("ManagedBy") == "evaluator-setup", "Fixture ownership tags differ")
+        if kind == "aws_security_group":
+            suffix = "regression-evaluator" if address in imported else "evaluator"
+            name = f"adp-{target}-{suffix}"
+            output, identifier = "evaluator_security_group", attrs.get("id")
+        else:
+            api = address == "aws_iam_role.api_fixture"
+            name = f"eval-regression-{target}-iam" if api else f"adp-{target}-browser-trusted-checks"
+            output, identifier = ("api_fixture_role" if api else "browser_role"), attrs.get("arn")
+        require(attrs.get("name") == name, "Fixture name differs")
+        require(isinstance(attrs.get("arn"), str) and len(attrs["arn"].split(":")) >= 6
+                and attrs["arn"].split(":")[4] == account,
+                "Fixture account differs")
+        if address in imported or output in outputs:
+            require(identifier and outputs.get(output) == identifier, "Fixture output identity differs")
+    require(len(owners) <= 1, "Imported fixture owners differ")
+    return original
+
+
+def validate(state, plan, account, target):
+    original = fixture_owners(state, account, target)
     rows = shared.deletions(plan)
     for row in rows:
         address, actual = row["address"], row["change"]["before"]
@@ -27,16 +79,8 @@ def validate(state, plan, account, target):
         kind, attrs = original[address]
         require(row["type"] == kind, "Fixture type changed")
         # tags_all binds effective ownership regardless of provider-default attribution.
-        for field in ("id", "arn", "unique_id", "tags_all", "vpc_id"):
+        for field in ("id", "arn", "unique_id", "name", "role", "tags_all", "vpc_id"):
             require(actual.get(field) == attrs.get(field), "Fixture identity changed: " + field)
-        if kind in ("aws_iam_role", "aws_security_group"):
-            require(attrs.get("tags_all", {}).get("ManagedBy") == "evaluator-setup"
-                    and attrs.get("tags_all", {}).get("Purpose") == "e2e-testing", "Fixture ownership tags differ")
-            suffix = "evaluator" if kind == "aws_security_group" else "browser-trusted-checks"
-            require(attrs["name"] == f"adp-{target}-{suffix}", "Fixture name differs")
-            require(attrs["arn"].split(":")[4] == account, "Fixture account differs")
-        elif kind == "aws_iam_role_policy":
-            require(attrs["role"] == f"adp-{target}-browser-trusted-checks" and attrs["name"] == "browser-acceptance-fixtures", "Fixture policy owner differs")
     return rows
 
 
@@ -56,7 +100,9 @@ def verify_live(rows, account):
         elif row["type"] == "aws_iam_role":
             role = shared.aws("iam", "get-role", "--role-name", before["name"], absent=("NoSuchEntity",))
             if role:
+                tags = {t["Key"]: t["Value"] for t in role["Role"].get("Tags", [])}
                 require(role["Role"]["RoleId"] == before["unique_id"] and role["Role"]["Arn"] == before["arn"], "Fixture role was replaced")
+                require(tags == before["tags_all"], "Live fixture role ownership differs")
 
 
 def main():
@@ -93,7 +139,7 @@ def main():
         tf("init", "init", "-input=false", "-backend-config=backend.json")
         state = json.loads(tf("before", "state", "pull"))
         shared.write_json(directory / "before.tfstate", state)
-        require({a for a, _, _ in shared.instances(state)} <= OWNED, "Fixture state contains other owners")
+        fixture_owners(state, args.account, args.target)
         tf("plan", "plan", "-destroy", "-input=false", "-lock-timeout=60s", "-out=delete.tfplan")
         plan = json.loads(tf("show", "show", "-json", "delete.tfplan"))
         rows = validate(state, plan, args.account, args.target)
