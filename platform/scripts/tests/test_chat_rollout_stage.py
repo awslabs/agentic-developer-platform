@@ -275,7 +275,7 @@ class ScaledJobGuardTests(unittest.TestCase):
             "ADP_CHAT_MODEL_POLICY_ENABLED": "false",
         })
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("model policy must be enabled", result.stderr)
+        self.assertIn("ADP_CHAT_MODEL_POLICY_ENABLED=true", result.stderr)
 
 
 

@@ -65,7 +65,7 @@ jobs:
         run: python3 modules/insights/scripts/publish_ci_evidence.py run-tests "$RUNNER_TEMP/insights-tests.json"
       - name: Retain actual Insights CI test report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: insights-tests-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/insights-tests.json

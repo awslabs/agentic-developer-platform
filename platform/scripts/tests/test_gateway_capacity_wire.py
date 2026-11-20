@@ -45,7 +45,7 @@ else:
             bundle.mkdir()
             manifest = root / "deployment.json"
             env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", TEST_CAPACITY_PROFILE=profile,
-                       ENVIRONMENT="test", GITHUB_OUTPUT=os.devnull, NAMESPACE="adp-gateway",
+                       ENVIRONMENT="test", GITHUB_OUTPUT=os.devnull, NAMESPACE="adp-gateway", ROOT_DIR=str(ROOT),
                        TEST_INSIGHTS_BUCKET=bucket,
                        PERSONA_MODEL_MAPPING_ENABLED="false", CAPACITY_BUNDLE=str(bundle),
                        RENDERED_DEPLOYMENT=str(manifest), RUNNER_TEMP=str(root),
@@ -64,6 +64,8 @@ else:
                 control.mkdir()
                 (control / "batch-ssm.py").write_bytes((ROOT / "modules/gateway/scripts/batch-ssm.py").read_bytes())
                 (control / "render-capacity.py").write_bytes((ROOT / "platform/scripts/render-gateway-capacity.py").read_bytes())
+                for name in ("l5-transform-config.py", "l5-archive-config.py"):
+                    (control / name).write_bytes((ROOT / "modules/gateway/scripts" / name).read_bytes())
                 cwd = ROOT
                 prefix = 'set -euo pipefail\n'
             else:
