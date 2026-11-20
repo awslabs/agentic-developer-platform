@@ -719,7 +719,8 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
         Bucket=args.state_bucket, Key=backend["key"], ExpectedBucketOwner=args.account
     )
     check_idle(session, args.account, name)
-    secrets = owned_secrets(args.repository, args.environment, out)
+    retain_published = getattr(args, "retain_published_secrets", False)
+    secrets = [] if retain_published else owned_secrets(args.repository, args.environment, out)
     cluster = session.client("eks").describe_cluster(name=selected["cluster"])[
         "cluster"
     ]
@@ -747,12 +748,22 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
         name,
         selected,
     )
-    print(
-        "Delete plan: remove evaluator roles/profile, EKS access, observer RBAC and setup-owned GitHub secrets."
-    )
+    print("Delete plan: remove evaluator roles/profile, EKS access and observer RBAC.")
+    print("Retain published GitHub secrets unchanged." if retain_published
+          else "Delete setup-owned GitHub secrets after verifying publication ownership.")
     print(
         "Retain evidence bucket, KMS key/alias, shared OIDC, backend state, fixture credentials and GitHub environment."
     )
+    receipt = dict(target, evaluator=name, status="prepared" if args.apply else "preview",
+                   published_secrets={"action": "retain" if retain_published else "delete",
+                                      "names": list(SECRET_NAMES) if retain_published else secrets})
+    def record_deletion(status):
+        receipt["status"] = status
+        temporary = out / "delete-receipt.json.tmp"
+        temporary.write_text(json.dumps(receipt, indent=2) + "\n")
+        temporary.chmod(0o600)
+        temporary.replace(out / "delete-receipt.json")
+    record_deletion(receipt["status"])
     if not args.apply:
         print(
             f"Preview only. Review {out / 'delete-plan.txt'}; repeat with --delete --apply to remove access."
@@ -760,10 +771,12 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
         return 0
     # Recheck immediately before mutation. Role secret is removed first to stop new consumers.
     check_idle(session, args.account, name)
-    require(
-        owned_secrets(args.repository, args.environment, out) == secrets,
-        "Secrets changed during planning; retry",
-    )
+    if not retain_published:
+        require(
+            owned_secrets(args.repository, args.environment, out) == secrets,
+            "Secrets changed during planning; retry",
+        )
+    record_deletion("applying")
     if SECRET_NAMES[0] in secrets:
         gh_api(
             f"repos/{args.repository}/environments/{args.environment}/secrets/{SECRET_NAMES[0]}",
@@ -779,10 +792,12 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
                 f"repos/{args.repository}/environments/{args.environment}/secrets/{key}",
                 method="DELETE",
             )
-    require(
-        not owned_secrets(args.repository, args.environment, out),
-        "Evaluator secrets remain after deletion",
-    )
+    if not retain_published:
+        require(
+            not owned_secrets(args.repository, args.environment, out),
+            "Evaluator secrets remain after deletion",
+        )
+    record_deletion("complete")
     print(
         "Evaluator credentials and observer access removed. Evidence and shared resources retained; storage charges may continue."
     )
@@ -819,7 +834,13 @@ def main(argv=None):
         action="store_true",
         help="Remove evaluator credentials/access; retain evidence and shared resources",
     )
+    parser.add_argument(
+        "--retain-published-secrets", action="store_true",
+        help="With --delete, retain GitHub target secrets unchanged while removing AWS evaluator access",
+    )
     args = parser.parse_args(argv)
+    require(not args.retain_published_secrets or args.delete,
+            "--retain-published-secrets requires --delete")
     os.umask(0o077)
     bindings, catalog = read_json(args.bindings), read_json(args.catalog)
     cfg, selected, name, roles = validate_inputs(args, bindings, catalog)

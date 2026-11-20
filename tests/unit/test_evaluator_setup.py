@@ -874,12 +874,14 @@ def test_delete_observer_requires_matching_endpoint_ownership_and_access(
 @pytest.mark.parametrize(
     "apply,fail_apply", [(False, False), (True, False), (True, True)]
 )
+@pytest.mark.parametrize("retain_published", [False, True])
 def test_delete_preview_apply_and_interrupted_retry(
-    inputs, tmp_path, monkeypatch, apply, fail_apply
+    inputs, tmp_path, monkeypatch, apply, fail_apply, retain_published
 ):
     args, bindings, catalog = inputs
     cfg, selected, name, _ = setup.validate_inputs(args, bindings, catalog)
     args.apply, args.kubeconfig, args.profile = apply, "private-kubeconfig", None
+    args.retain_published_secrets = retain_published
     target = {"state_bucket": args.state_bucket}
     (tmp_path / "setup-target.json").write_text(json.dumps(target))
     original = {
@@ -898,6 +900,8 @@ def test_delete_preview_apply_and_interrupted_retry(
     )
     remaining = {k: secret_metadata(k) for k in setup.SECRET_NAMES}
     (tmp_path / "published-secrets.json").write_text(json.dumps(remaining))
+    if retain_published:
+        remaining[setup.SECRET_NAMES[1]]["updated_at"] = "republished-after-setup"
     session = Mock()
     session.client.return_value.get_caller_identity.return_value = {
         "Account": args.account
@@ -915,6 +919,7 @@ def test_delete_preview_apply_and_interrupted_retry(
     operations = []
 
     def api(path, *, method="GET"):
+        assert not retain_published, "Retained GitHub configuration must not be read or deleted"
         if method == "DELETE":
             key = path.rsplit("/", 1)[-1]
             operations.append(["secret-delete", key])
@@ -938,8 +943,8 @@ def test_delete_preview_apply_and_interrupted_retry(
             setup.delete_credentials(
                 args, session, cfg, selected, name, tmp_path, target
             )
-        assert setup.SECRET_NAMES[0] not in remaining
-        assert len(remaining) == 2
+        assert (setup.SECRET_NAMES[0] in remaining) == retain_published
+        assert len(remaining) == (3 if retain_published else 2)
         assert not any(c[0] == "kubectl" for c in operations)
         fail_apply = False
         operations.clear()
@@ -955,11 +960,14 @@ def test_delete_preview_apply_and_interrupted_retry(
         )
         assert any("-lock=false" in c for c in operations)
     else:
-        assert remaining == {}
+        assert len(remaining) == (3 if retain_published else 0)
         tf_apply = next(i for i, c in enumerate(operations) if "apply" in c)
         assert "delete.tfplan" in operations[tf_apply]
         assert all(i > tf_apply for i, c in enumerate(operations) if c[0] == "kubectl")
-        assert operations[-1] == ["secret-delete", setup.SECRET_NAMES[-1]]
+        if not retain_published:
+            assert operations[-1] == ["secret-delete", setup.SECRET_NAMES[-1]]
+        else:
+            assert not any(c[0] == "secret-delete" for c in operations)
         operations.clear()
         assert (
             setup.delete_credentials(
@@ -968,6 +976,12 @@ def test_delete_preview_apply_and_interrupted_retry(
             == 0
         )
         assert not any(c[0] == "secret-delete" for c in operations)
+    receipt = setup.read_json(tmp_path / "delete-receipt.json")
+    assert receipt["status"] == ("complete" if apply else "preview")
+    assert receipt["published_secrets"]["action"] == ("retain" if retain_published else "delete")
+    if retain_published:
+        assert receipt["published_secrets"]["names"] == list(setup.SECRET_NAMES)
+        assert setup.read_json(tmp_path / "published-secrets.json")[setup.SECRET_NAMES[1]]["updated_at"] != "republished-after-setup"
 
 
 @pytest.mark.parametrize(
@@ -978,6 +992,7 @@ def test_delete_preview_apply_and_interrupted_retry(
         "wrong_saved_target",
         "missing_state",
         "unsafe_plan",
+        "replaced_secret",
     ],
 )
 def test_delete_failures_precede_every_remote_mutation(
@@ -1018,6 +1033,10 @@ def test_delete_failures_precede_every_remote_mutation(
         )
     monkeypatch.setattr(setup, "check_idle", Mock())
     api = Mock(return_value={"secrets": []})
+    if reason == "replaced_secret":
+        original_secret = secret_metadata(setup.SECRET_NAMES[1])
+        (tmp_path / "published-secrets.json").write_text(json.dumps({setup.SECRET_NAMES[1]: original_secret}))
+        api.return_value = {"secrets": [dict(original_secret, updated_at="changed") ]}
     monkeypatch.setattr(setup, "gh_api", api)
     monkeypatch.setattr(
         setup, "delete_observer_command", Mock(return_value=["kubectl"])
