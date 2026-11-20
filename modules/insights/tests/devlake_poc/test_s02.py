@@ -305,6 +305,8 @@ class OptionalInstallerTest(unittest.TestCase):
             "migration_username": "migration_owner", "ca_path": str(self.directory / "ca.pem"),
             "ca_configmap_name": "rds-ca", "worker_role_boundary_arn": "arn:aws:iam::000000000000:policy/approved-worker",
             "writer_db_username": "fixture_writer", "reader_db_username": "fixture_reader",
+            "worker_config_secret_name": "approved-cell-config", "allowed_egress_cidrs": ["10.0.0.0/24"],
+            "gateway_api_id": "abc123def4", "gateway_stage": "prod",
             "api_receipt": str(self.directory / "api.json"), "worker_receipt": str(self.directory / "worker.json"),
         }
 
@@ -332,6 +334,69 @@ class OptionalInstallerTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "selected deployment role"):
                 self.deploy.checked_install(self.config)
             receipt.assert_not_called()
+
+        with mock.patch.object(self.deploy.publish, "broker", return_value=expected_role), \
+                mock.patch.object(self.deploy.admission, "load_receipt", return_value={}), \
+                mock.patch.object(self.deploy.admission, "installation_preflight", return_value={"worker": "pinned"}):
+            variables = self.deploy.checked_install(self.config)
+            self.assertEqual(variables["reader_db_username"], "fixture_reader")
+            self.assertEqual(variables["writer_db_username"], "fixture_writer")
+            for field in ("worker_config_secret_name", "allowed_egress_cidrs", "gateway_api_id", "gateway_stage"):
+                self.assertEqual(variables[field], self.config[field])
+
+    def test_protected_runtime_inputs_are_validated(self):
+        path = self.directory / "config.json"
+        path.touch(mode=0o600)
+        path.write_text(json.dumps(self.config))
+        self.assertEqual(self.deploy.selected_config(path), self.config)
+        for field, values in {
+            "worker_config_secret_name": ["", "../config", "Invalid_Name", None],
+            "allowed_egress_cidrs": [[], "10.0.0.0/24", ["not-a-cidr"], ["0.0.0.0/0"], ["::/0"], [None]],
+            "gateway_api_id": ["", "*", "abc123def4/*", None],
+            "gateway_stage": ["", "*", "prod/POST", None],
+        }.items():
+            for value in values:
+                with self.subTest(field=field, value=value):
+                    path.write_text(json.dumps({**self.config, field: value}))
+                    with self.assertRaises(ValueError):
+                        self.deploy.selected_config(path)
+
+    @unittest.skipUnless(shutil.which("terraform"), "Terraform is required for the installer-to-plan regression")
+    def test_installer_inputs_plan_enabled_runtime(self):
+        path = self.directory / "config.json"
+        path.touch(mode=0o600)
+        path.write_text(json.dumps(self.config))
+        selected = self.deploy.selected_config(path)
+        identity = '{"Account":"000000000000","Arn":"arn:aws:sts::000000000000:assumed-role/approved-deployer/fixture"}'
+        with mock.patch.object(self.deploy.publish, "broker", return_value=identity), \
+                mock.patch.object(self.deploy.admission, "load_receipt", return_value={}), \
+                mock.patch.object(self.deploy.admission, "installation_preflight", return_value={
+                    "worker": "registry.example.invalid/worker@sha256:" + "a" * 64}):
+            variables = self.deploy.checked_install(selected)
+        infra = self.directory / "infra"
+        shutil.copytree(self.deploy.INFRA, infra, ignore=shutil.ignore_patterns(".terraform", "*.tfstate*"))
+        shutil.copy(self.deploy.admission.SCHEMA, self.directory / "schema-manifest.json")
+        fixture = infra / "tests/collection-root.tftest.hcl"
+        mocks = fixture.read_text().split('run "', 1)[0]
+        fixture.write_text(mocks + '''run "installer_inputs" {
+  command = plan
+  assert {
+    condition = (length(kubernetes_deployment_v1.worker) == 1 &&
+      length(kubernetes_network_policy_v1.worker_egress[0].spec[0].egress) == 1 &&
+      kubernetes_deployment_v1.worker[0].spec[0].template[0].spec[0].volume[1].secret[0].secret_name == "approved-cell-config" &&
+      length(jsondecode(aws_iam_role_policy.worker_database[0].policy).Statement) == 2)
+    error_message = "Installer inputs must produce the enabled, configured collector."
+  }
+}
+''')
+        var_file = self.directory / "installer.tfvars.json"
+        var_file.write_text(json.dumps(variables))
+        environment = {**os.environ, "AWS_EC2_METADATA_DISABLED": "true"}
+        for arguments in (("init", "-backend=false", "-input=false"),
+                          ("test", "-filter=tests/collection-root.tftest.hcl", "-var-file=" + str(var_file))):
+            result = subprocess.run(["terraform", "-chdir=" + str(infra), *arguments],
+                                    env=environment, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_reviewed_plan_is_bound_to_exact_variables_and_state(self):
         import json
@@ -385,7 +450,8 @@ class InstallerEntrypointTest(unittest.TestCase):
                           existing_db_endpoint="fixture.cluster-abc.us-east-1.rds.amazonaws.com",
                           existing_db_resource_id="cluster-FIXTURE123", cell_id="fixture-cell",
                           migration_username="fixture_migrator", writer_db_username="fixture_writer",
-                          reader_db_username="fixture_reader")
+                          reader_db_username="fixture_reader", worker_config_secret_name="approved-cell-config",
+                          allowed_egress_cidrs=["10.0.0.0/24"], gateway_api_id="abc123def4", gateway_stage="prod")
             config_path.write_text(json.dumps(config))
             config_path.chmod(0o600)
             identity = '{"Account":"000000000000","Arn":"arn:aws:sts::000000000000:assumed-role/approved-deployer/fixture"}'

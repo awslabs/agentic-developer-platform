@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -21,6 +22,7 @@ REQUIRED = {
     "cell_id", "existing_db_endpoint", "existing_db_resource_id", "database_name",
     "migration_username", "writer_db_username", "reader_db_username", "ca_path", "ca_configmap_name", "worker_role_boundary_arn",
     "api_receipt", "worker_receipt",
+    "worker_config_secret_name", "allowed_egress_cidrs", "gateway_api_id", "gateway_stage",
 }
 
 
@@ -49,6 +51,18 @@ def selected_config(path):
             len({config["migration_username"], config["writer_db_username"], config["reader_db_username"]}) != 3 or
             not config["deployment_label"]):
         raise ValueError("collection selection or approved deployment target is invalid")
+    if (not isinstance(config["worker_config_secret_name"], str) or
+            not re.fullmatch(r"[a-z][a-z0-9-]{0,61}[a-z0-9]", config["worker_config_secret_name"]) or
+            not isinstance(config["gateway_api_id"], str) or
+            not re.fullmatch(r"[a-z0-9]{10}", config["gateway_api_id"]) or
+            not isinstance(config["gateway_stage"], str) or
+            not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", config["gateway_stage"]) or
+            not isinstance(config["allowed_egress_cidrs"], list) or not config["allowed_egress_cidrs"]):
+        raise ValueError("protected runtime configuration is invalid")
+    for cidr in config["allowed_egress_cidrs"]:
+        if (not isinstance(cidr, str) or "/" not in cidr or
+                ipaddress.ip_network(cidr).prefixlen == 0):
+            raise ValueError("runtime egress must use bounded CIDRs")
     return config
 
 
@@ -75,12 +89,17 @@ def checked_install(config):
         "aws_region": config["aws_region"],
         "worker_image": images["worker"],
         "writer_db_username": config["writer_db_username"],
+        "reader_db_username": config["reader_db_username"],
         "schema_manifest_sha256": hashlib.sha256(admission.SCHEMA.read_bytes()).hexdigest(),
         "cell_id": config["cell_id"],
         "existing_db_endpoint": config["existing_db_endpoint"],
         "existing_db_resource_id": config["existing_db_resource_id"],
         "ca_configmap_name": config["ca_configmap_name"],
         "worker_role_boundary_arn": config["worker_role_boundary_arn"],
+        "worker_config_secret_name": config["worker_config_secret_name"],
+        "allowed_egress_cidrs": config["allowed_egress_cidrs"],
+        "gateway_api_id": config["gateway_api_id"],
+        "gateway_stage": config["gateway_stage"],
     }
 
 

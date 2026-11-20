@@ -16,6 +16,7 @@ import (
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/sourceapi"
 	"github.com/aws/aws-sdk-go/aws"
+	"github.com/aws/aws-sdk-go/aws/credentials"
 	"github.com/aws/aws-sdk-go/aws/credentials/endpointcreds"
 	"github.com/aws/aws-sdk-go/aws/credentials/stscreds"
 	"github.com/aws/aws-sdk-go/aws/session"
@@ -43,6 +44,27 @@ type Claim struct {
 	PageSize  int               `json:"page_size"`
 	PageLimit int               `json:"page_limit"`
 	Contexts  []json.RawMessage `json:"contexts"`
+}
+
+type PickupJob struct {
+	JobID    string `json:"job_id"`
+	TenantID string `json:"tenant_id"`
+}
+
+func (gateway *Gateway) Pickup(ctx context.Context, cellID string) (*PickupJob, error) {
+	if cellID == "" {
+		return nil, ErrWork
+	}
+	var result struct {
+		Job *PickupJob `json:"job"`
+	}
+	if err := gateway.call(ctx, http.MethodPost, "/internal/v1/collection-jobs/pickup", map[string]string{"cell_id": cellID}, &result); err != nil {
+		return nil, err
+	}
+	if result.Job != nil && (result.Job.JobID == "" || result.Job.TenantID == "") {
+		return nil, ErrWork
+	}
+	return result.Job, nil
 }
 
 type SourceContext struct {
@@ -94,15 +116,19 @@ func NewGateway(address, region string) (*Gateway, error) {
 	}
 	gateway := &Gateway{URL: strings.TrimRight(address, "/"), Client: &http.Client{Timeout: 40 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return ErrWork }}}
-	gateway.Sign = func(request *http.Request, body []byte) error {
-		identity, err := sdk.Config.Credentials.GetWithContext(request.Context())
+	gateway.Sign = workloadSigner(sdk.Config.Credentials, region)
+	return gateway, nil
+}
+
+func workloadSigner(credential *credentials.Credentials, region string) func(*http.Request, []byte) error {
+	return func(request *http.Request, body []byte) error {
+		identity, err := credential.GetWithContext(request.Context())
 		if err != nil || identity.ProviderName != stscreds.WebIdentityProviderName && identity.ProviderName != endpointcreds.ProviderName {
 			return ErrWork
 		}
-		_, err = v4.NewSigner(sdk.Config.Credentials).Sign(request, bytes.NewReader(body), "execute-api", region, time.Now())
+		_, err = v4.NewSigner(credential).Sign(request, bytes.NewReader(body), "execute-api", region, time.Now())
 		return err
 	}
-	return gateway, nil
 }
 
 func (gateway *Gateway) call(ctx context.Context, method, path string, input, output any) error {
@@ -131,6 +157,16 @@ func (gateway *Gateway) call(ctx context.Context, method, path string, input, ou
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		if response.StatusCode == http.StatusServiceUnavailable {
+			var failure struct {
+				Detail struct {
+					Code string `json:"code"`
+				} `json:"detail"`
+			}
+			if json.NewDecoder(io.LimitReader(response.Body, 2048)).Decode(&failure) == nil && failure.Detail.Code == "feature_disabled" {
+				return collection.ErrDisabled
+			}
+		}
 		return ErrWork
 	}
 	content, err := io.ReadAll(io.LimitReader(response.Body, 12*1024*1024+1))
@@ -155,9 +191,10 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 		AttemptID string `json:"attempt_id"`
 		Fence     int    `json:"lease_fence"`
 		Receipt   *struct {
-			BatchID       string `json:"batch_id"`
-			ContentDigest string `json:"content_digest"`
-			Items         *int   `json:"items"`
+			BatchID        string `json:"batch_id"`
+			ContentDigest  string `json:"content_digest"`
+			Items          *int   `json:"items"`
+			BatchAttemptID string `json:"batch_attempt_id"`
 		} `json:"receipt"`
 	}
 	path := "/internal/v1/collection-jobs/" + url.PathEscape(tenant) + "/" + url.PathEscape(jobID) + "/receipt"
@@ -174,12 +211,16 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 		return nil, ErrWork
 	}
 	receipt := stored.Receipt
+	batchAttempt := stored.AttemptID
+	if receipt.BatchAttemptID != "" {
+		batchAttempt = receipt.BatchAttemptID
+	}
 	digest, err := hex.DecodeString(receipt.ContentDigest)
 	if err != nil || len(digest) != 32 || receipt.ContentDigest != hex.EncodeToString(digest) ||
-		receipt.BatchID != batchIdentity(jobID, stored.AttemptID) || receipt.Items == nil || *receipt.Items < 0 || *receipt.Items > 100000 {
+		receipt.BatchID != batchIdentity(jobID, batchAttempt) || receipt.Items == nil || *receipt.Items < 0 || *receipt.Items > 100000 {
 		return nil, ErrWork
 	}
-	return &Result{BatchID: receipt.BatchID, ContentDigest: receipt.ContentDigest, Items: *receipt.Items}, nil
+	return &Result{BatchID: receipt.BatchID, ContentDigest: receipt.ContentDigest, Items: *receipt.Items, BatchAttemptID: receipt.BatchAttemptID}, nil
 }
 
 func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey string) (collection.Job, error) {
@@ -317,6 +358,9 @@ func (gateway *Gateway) Finish(ctx context.Context, state string, receipt Result
 		body["content_digest"] = receipt.ContentDigest
 		body["batch_id"] = receipt.BatchID
 		body["items"] = receipt.Items
+		if receipt.BatchAttemptID != "" {
+			body["batch_attempt_id"] = receipt.BatchAttemptID
+		}
 	}
 	var result map[string]any
 	return gateway.call(ctx, "POST", gateway.JobPath+"/finish", body, &result)

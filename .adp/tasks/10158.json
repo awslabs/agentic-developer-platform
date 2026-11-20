@@ -1,0 +1,501 @@
+{
+  "version": 2,
+  "issue": 10158,
+  "updated_at": "2026-11-20T15:40:57.578Z",
+  "node_address": "adp-insights-unified-7295/epic-7295/w2/collector-code",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "e2cb188f5d851e7f90c8b2655ae27e20fb4ace79d0084dfd816dbf7e9ef350b8",
+  "plan": [
+    {
+      "id": "pickup",
+      "title": "Start admitted collection automatically without collecting while idle",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10158-AC-01-implementation-c1",
+        "aws-e-adp-10158-AC-01-implementation-c-wire",
+        "aws-e-adp-10158-AC-01-implementation-t1",
+        "aws-e-adp-10158-AC-01-implementation-t2",
+        "review-10158-F1",
+        "review-10158-F3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "recovery",
+      "title": "Recover completed collection safely after interruption",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10158-AC-02-implementation-c1",
+        "aws-e-adp-10158-AC-02-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "authority",
+      "title": "Stop collection promptly when access or feature permission disappears",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10158-AC-03-implementation-c1",
+        "aws-e-adp-10158-AC-03-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "identity",
+      "title": "Keep collector connections secure across worker replacement",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10158-AC-04-implementation-c1",
+        "aws-e-adp-10158-AC-04-implementation-t1",
+        "review-10158-F2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "bounds",
+      "title": "Avoid reporting incomplete source traversal as success",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10158-AC-05-implementation-c1",
+        "aws-e-adp-10158-AC-05-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-validation",
+      "title": "Validate the repaired revision before merge",
+      "status": "in_progress",
+      "taskIds": [
+        "review-10158-regressions",
+        "review-10158-ci"
+      ],
+      "completed": 1,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "aws-e-adp-10158-AC-01-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10158:AC-01:implementation",
+      "title": "Add bounded cell-bound pickup for admitted jobs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Existing completed implementation retained.",
+      "planStep": {
+        "id": "pickup",
+        "title": "Start admitted collection automatically without collecting while idle"
+      },
+      "commits": [
+        "caa039f"
+      ],
+      "started_at": "2026-11-20T14:03:08.491Z",
+      "finished_at": "2026-11-20T14:03:08.491Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Existing completed implementation retained."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-01-implementation-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10158:AC-01:implementation",
+      "title": "Wire the pickup route and optional runtime into the collector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+      ],
+      "note": "Existing implementation retained; deployment forwarding and claimant isolation repaired below.",
+      "planStep": {
+        "id": "pickup",
+        "title": "Start admitted collection automatically without collecting while idle"
+      },
+      "commits": [
+        "978d579"
+      ],
+      "started_at": "2026-11-20T14:03:08.491Z",
+      "finished_at": "2026-11-20T14:07:22.471Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation retained; deployment forwarding and claimant isolation repaired below."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-01-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10158:AC-01:implementation",
+      "title": "Run fixture-based pickup and idle-worker integration tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10158-AC-01-implementation-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_jobs.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/pickup_test.go"
+      ],
+      "note": "Gateway collection-job and Go collector suites rerun successfully; one optional Gateway recovery test skipped.",
+      "planStep": {
+        "id": "pickup",
+        "title": "Start admitted collection automatically without collecting while idle"
+      },
+      "started_at": "2026-11-20T14:03:08.491Z",
+      "finished_at": "2026-11-20T14:03:08.491Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Gateway collection-job and Go collector suites rerun successfully; one optional Gateway recovery test skipped."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-02-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10158:AC-02:implementation",
+      "title": "Resume sealed collection after lost completion acknowledgment",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+      ],
+      "note": "Existing sealed-batch recovery retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover completed collection safely after interruption"
+      },
+      "commits": [
+        "3ba4c00"
+      ],
+      "started_at": "2026-11-20T14:07:22.471Z",
+      "finished_at": "2026-11-20T14:12:53.001Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Existing sealed-batch recovery retained."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-02-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10158:AC-02:implementation",
+      "title": "Run deterministic acknowledgment-loss and restart tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10158-AC-02-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/recovery_test.go",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Recovery fixtures pass, including a replacement claim key finishing the original sealed batch. Live restart acceptance remains deferred.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover completed collection safely after interruption"
+      },
+      "started_at": "2026-11-20T14:12:53.001Z",
+      "finished_at": "2026-11-20T14:12:53.001Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Recovery fixtures pass, including a replacement claim key finishing the original sealed batch. Live restart acceptance remains deferred."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-03-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10158:AC-03:implementation",
+      "title": "Fence pickup and execution against disabled flags and revoked grants",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+      ],
+      "note": "Existing authority checks retained.",
+      "planStep": {
+        "id": "authority",
+        "title": "Stop collection promptly when access or feature permission disappears"
+      },
+      "commits": [
+        "11912bd"
+      ],
+      "started_at": "2026-11-20T14:12:53.001Z",
+      "finished_at": "2026-11-20T14:20:26.528Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Existing authority checks retained."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-03-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10158:AC-03:implementation",
+      "title": "Run disabled and revoked-grant negative-path fixture tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10158-AC-03-implementation-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_jobs.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_page_test.go"
+      ],
+      "note": "Gateway and Go negative-path fixtures rerun successfully.",
+      "planStep": {
+        "id": "authority",
+        "title": "Stop collection promptly when access or feature permission disappears"
+      },
+      "started_at": "2026-11-20T14:20:26.528Z",
+      "finished_at": "2026-11-20T14:20:26.528Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Gateway and Go negative-path fixtures rerun successfully."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-04-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10158:AC-04:implementation",
+      "title": "Keep runtime database and callback access renewable and cell-scoped",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/infra/main.tf",
+        "modules/insights/poc/devlake/deploy.py"
+      ],
+      "note": "Database identity behavior retained; missing scoped Gateway invocation permission repaired below.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep collector connections secure across worker replacement"
+      },
+      "commits": [
+        "573580b"
+      ],
+      "started_at": "2026-11-20T14:20:26.528Z",
+      "finished_at": "2026-11-20T14:23:29.759Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Database identity behavior retained; missing scoped Gateway invocation permission repaired below."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-04-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10158:AC-04:implementation",
+      "title": "Run IAM/TLS renewal and foreign-cell rejection unit tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10158-AC-04-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/gateway_identity_test.go",
+        "modules/insights/poc/devlake/infra/tests/collection-root.tftest.hcl"
+      ],
+      "note": "Go identity and Terraform fixtures pass. Live pod replacement and AWS database-identity checks remain deferred.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep collector connections secure across worker replacement"
+      },
+      "commits": [
+        "573580b"
+      ],
+      "started_at": "2026-11-20T14:23:29.759Z",
+      "finished_at": "2026-11-20T14:23:29.759Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Go identity and Terraform fixtures pass. Live pod replacement and AWS database-identity checks remain deferred."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-05-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10158:AC-05:implementation",
+      "title": "Reject incomplete capped traversal without advancing checkpoints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+      ],
+      "note": "Existing traversal bounds retained.",
+      "planStep": {
+        "id": "bounds",
+        "title": "Avoid reporting incomplete source traversal as success"
+      },
+      "commits": [
+        "b3d84d8",
+        "8f5f3a9",
+        "1def0c1"
+      ],
+      "started_at": "2026-11-20T14:23:29.759Z",
+      "finished_at": "2026-11-20T14:41:40.571Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Existing traversal bounds retained."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-05-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10158:AC-05:implementation",
+      "title": "Run capped and genuinely empty provider-fixture tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10158-AC-05-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_page_test.go"
+      ],
+      "note": "Go collection fixtures and isolated PostgreSQL checks pass.",
+      "planStep": {
+        "id": "bounds",
+        "title": "Avoid reporting incomplete source traversal as success"
+      },
+      "commits": [
+        "b3d84d8",
+        "8f5f3a9",
+        "1def0c1"
+      ],
+      "started_at": "2026-11-20T14:41:40.571Z",
+      "finished_at": "2026-11-20T14:41:40.571Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Go collection fixtures and isolated PostgreSQL checks pass."
+    },
+    {
+      "id": "aws-e-adp-10158-AC-01-implementation-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10158:AC-01:implementation",
+      "title": "Run continuous-runtime and optional-wiring fixture tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10158-AC-01-implementation-c-wire"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/poll_test.go",
+        "modules/insights/poc/devlake/infra/tests/collection-root.tftest.hcl"
+      ],
+      "note": "Go suites, repeated poll regressions and six optional-root Terraform fixtures pass.",
+      "planStep": {
+        "id": "pickup",
+        "title": "Start admitted collection automatically without collecting while idle"
+      },
+      "started_at": "2026-11-20T14:07:22.471Z",
+      "finished_at": "2026-11-20T14:07:22.471Z",
+      "run_id": "orch:3cc60659-27e0-5cfc-9647-d5f1e9e2870f",
+      "attempt": 1,
+      "checkpoint_note": "Go suites, repeated poll regressions and six optional-root Terraform fixtures pass."
+    },
+    {
+      "id": "review-10158-F1",
+      "kind": "code",
+      "criterion": "F1",
+      "title": "Forward validated protected runtime settings through the installer",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/deploy.py",
+        "modules/insights/tests/devlake_poc/test_s02.py",
+        "modules/insights/tests/devlake_poc/test_s02_modes.py"
+      ],
+      "note": "Reproduced the rejected configuration before repair. Installer-generated variables now pass a mocked Terraform plan; invalid settings are rejected.",
+      "planStep": {
+        "id": "pickup",
+        "title": "Start admitted collection automatically without collecting while idle"
+      },
+      "started_at": "2026-11-20T15:40:57.578Z",
+      "finished_at": "2026-11-20T15:40:57.578Z",
+      "run_id": "f35eee69-b66f-5b17-a785-41dadf97817a",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced the rejected configuration before repair. Installer-generated variables now pass a mocked Terraform plan; invalid settings are rejected."
+    },
+    {
+      "id": "review-10158-F2",
+      "kind": "code",
+      "criterion": "F2",
+      "title": "Authorize the selected Gateway's required collector callbacks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/infra/main.tf",
+        "modules/insights/poc/devlake/infra/tests/collection-root.tftest.hcl"
+      ],
+      "note": "Added execute-api:Invoke statements to the existing inventoried policy. Positive callback and foreign-API/stage denial assertions pass.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep collector connections secure across worker replacement"
+      },
+      "started_at": "2026-11-20T15:40:57.578Z",
+      "finished_at": "2026-11-20T15:40:57.578Z",
+      "run_id": "f35eee69-b66f-5b17-a785-41dadf97817a",
+      "attempt": 1,
+      "checkpoint_note": "Added execute-api:Invoke statements to the existing inventoried policy. Positive callback and foreign-API/stage denial assertions pass."
+    },
+    {
+      "id": "review-10158-F3",
+      "kind": "code",
+      "criterion": "F3",
+      "title": "Separate independent poller claims while preserving retries and recovery",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/poll_test.go",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Reproduced two admitted pollers before repair. Independent claimants now differ, same-process retries remain stable, and replacement-key sealed-batch recovery passes.",
+      "planStep": {
+        "id": "pickup",
+        "title": "Start admitted collection automatically without collecting while idle"
+      },
+      "started_at": "2026-11-20T15:40:57.578Z",
+      "finished_at": "2026-11-20T15:40:57.578Z",
+      "run_id": "f35eee69-b66f-5b17-a785-41dadf97817a",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced two admitted pollers before repair. Independent claimants now differ, same-process retries remain stable, and replacement-key sealed-batch recovery passes."
+    },
+    {
+      "id": "review-10158-regressions",
+      "kind": "test",
+      "criterion": "F1, F2, F3",
+      "title": "Verify the repaired installer, permissions and claimant isolation",
+      "status": "done",
+      "covers": [
+        "review-10158-F1",
+        "review-10158-F2",
+        "review-10158-F3"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_s02.py",
+        "modules/insights/poc/devlake/infra/tests/collection-root.tftest.hcl",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/poll_test.go",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Focused final-tree checks pass. The idle regression now stops on observed requests rather than a fragile 30-millisecond timing window.",
+      "planStep": {
+        "id": "review-validation",
+        "title": "Validate the repaired revision before merge"
+      },
+      "started_at": "2026-11-20T15:40:57.578Z",
+      "finished_at": "2026-11-20T15:40:57.578Z",
+      "run_id": "f35eee69-b66f-5b17-a785-41dadf97817a",
+      "attempt": 1,
+      "checkpoint_note": "Focused final-tree checks pass. The idle regression now stops on observed requests rather than a fragile 30-millisecond timing window."
+    },
+    {
+      "id": "review-10158-ci",
+      "kind": "test",
+      "criterion": "Required current-head CI",
+      "title": "Complete required checks and independent review on the published revision",
+      "status": "open",
+      "covers": [
+        "review-10158-F1",
+        "review-10158-F2",
+        "review-10158-F3"
+      ],
+      "files": [],
+      "note": "Controller-owned. Publication, complete CI and merge are pending; interrupted or clean-checkout-only checks are not reported as passing.",
+      "planStep": {
+        "id": "review-validation",
+        "title": "Validate the repaired revision before merge"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Controller-owned. Publication, complete CI and merge are pending; interrupted or clean-checkout-only checks are not reported as passing."
+    }
+  ]
+}

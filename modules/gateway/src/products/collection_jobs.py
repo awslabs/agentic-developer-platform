@@ -1,11 +1,12 @@
 """Admit and lease bounded collection work from explicit Product source grants."""
 
+import hashlib
 from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, update
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,6 +53,11 @@ class ClaimInput(BaseModel):
     claim_key: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class PickupInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    cell_id: str = Field(min_length=1, max_length=36)
+
+
 class LeaseInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     attempt_id: str = Field(min_length=1, max_length=64)
@@ -63,6 +69,7 @@ class FinishInput(LeaseInput):
     content_digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     batch_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     items: int | None = Field(default=None, ge=0, le=100000)
+    batch_attempt_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 def source_request(job, child, delegation):
@@ -81,6 +88,74 @@ async def enabled(db, tenant):
     admission = await _lock_module(db, tenant)
     if not _flags_enabled() or admission is not None and not admission.enabled:
         raise HTTPException(503, detail={"code": "feature_disabled"})
+
+
+@router.post("/internal/v1/collection-jobs/pickup", dependencies=[Depends(verify_internal_or_irsa)])
+async def pickup_job(body: PickupInput, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    actor = service_actor(request)
+    cells = (
+        await db.scalars(
+            select(ConnectorCell)
+            .where(ConnectorCell.id == body.cell_id, ConnectorCell.workload_id == actor.agent_registry_id, ConnectorCell.state == "active")
+            .limit(2)
+        )
+    ).all()
+    if len(cells) != 1:
+        raise HTTPException(404, detail={"code": "not_found"})
+    cell = cells[0]
+    await enabled(db, cell.tenant_id)
+    now = utcnow()
+    job = await db.scalar(
+        select(ProductOperation)
+        .where(
+            ProductOperation.tenant_id == cell.tenant_id,
+            ProductOperation.project_id == cell.project_id,
+            ProductOperation.operation == "collectConnectorSources",
+            ProductOperation.request["cell_id"].as_string() == cell.id,
+            ProductOperation.request["consumer"].as_string() == actor.agent_registry_id,
+            or_(
+                ProductOperation.state == "pending",
+                and_(ProductOperation.state == "running", ProductOperation.lease_until <= now),
+            ),
+        )
+        .order_by(ProductOperation.created_at, ProductOperation.id)
+        .limit(1)
+    )
+    response.headers["Cache-Control"] = "no-store"
+    if job is None:
+        return {"job": None}
+    try:
+        _, job, children = await owned_job(db, request, cell.tenant_id, job.id)
+    except HTTPException as error:
+        if error.status_code == 409 and error.detail == {"code": "collection_retired"}:
+            return {"job": None}
+        raise
+    if job.state not in ("pending", "running") or (job.state == "running" and (job.lease_until is None or _aware(job.lease_until) > now)):
+        return {"job": None}
+    grant_ids = job.request.get("grant_ids")
+    if (
+        not isinstance(grant_ids, list)
+        or len(grant_ids) != 2
+        or any(not isinstance(grant_id, str) for grant_id in grant_ids)
+        or len(set(grant_ids)) != 2
+    ):
+        await retire_job(db, job, children, "failed", None)
+        await db.commit()
+        return {"job": None}
+    for grant_id in grant_ids:
+        grant = await db.get(ConnectorCollectionGrant, (cell.tenant_id, grant_id), populate_existing=True)
+        if (
+            grant is None
+            or grant.state != "active"
+            or _aware(grant.expires_at) <= now
+            or grant.project_id != cell.project_id
+            or grant.cell_id != cell.id
+            or grant.consumer != actor.agent_registry_id
+        ):
+            await retire_job(db, job, children, "failed", None)
+            await db.commit()
+            return {"job": None}
+    return {"job": {"job_id": job.id, "tenant_id": job.tenant_id}}
 
 
 @router.post("/v1/products/{product_id}/projects/{project_id}/collection-jobs", status_code=201)
@@ -590,11 +665,21 @@ async def renew_job(tenant: str, job_id: str, body: LeaseInput, request: Request
 @router.post("/internal/v1/collection-jobs/{tenant}/{job_id}/finish", dependencies=[Depends(verify_internal_or_irsa)])
 async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Request, db: AsyncSession = Depends(get_db)):
     actor, job, children = await owned_job(db, request, tenant, job_id)
-    if (body.batch_id is None) != (body.items is None) or body.batch_id is not None and body.state != "succeeded":
+    if (
+        (body.batch_id is None) != (body.items is None)
+        or (body.batch_id is not None and body.state != "succeeded")
+        or (body.batch_attempt_id is not None and body.batch_id is None)
+    ):
         raise HTTPException(422, detail={"code": "invalid_collection_receipt"})
     receipt = {"content_digest": body.content_digest}
     if body.batch_id is not None:
         receipt.update(batch_id=body.batch_id, items=body.items)
+    if body.batch_attempt_id is not None:
+        digest = hashlib.sha256((job.id + "\x00" + body.batch_attempt_id).encode()).hexdigest()[:32]
+        identity = f"{digest[:8]}-{digest[8:12]}-{digest[12:16]}-{digest[16:20]}-{digest[20:]}"
+        if body.batch_attempt_id == body.attempt_id or body.batch_id != identity:
+            raise HTTPException(422, detail={"code": "invalid_collection_receipt"})
+        receipt["batch_attempt_id"] = body.batch_attempt_id
     if job.lease_owner != body.attempt_id or job.attempt_count != body.lease_fence:
         raise HTTPException(409, detail={"code": "stale_collection_work"})
     if job.state == body.state and job.receipt == receipt:

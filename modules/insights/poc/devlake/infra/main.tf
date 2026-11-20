@@ -40,6 +40,38 @@ variable "worker_image" {
     error_message = "Supply a pinned worker image digest."
   }
 }
+variable "worker_config_secret_name" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.worker_config_secret_name == "" || can(regex("^[a-z][a-z0-9-]{0,61}[a-z0-9]$", var.worker_config_secret_name))
+    error_message = "Supply the protected, pre-existing cell configuration Secret name."
+  }
+}
+variable "allowed_egress_cidrs" {
+  type    = list(string)
+  default = []
+  validation {
+    condition     = alltrue([for cidr in var.allowed_egress_cidrs : can(cidrhost(cidr, 0)) && cidr != "0.0.0.0/0" && cidr != "::/0"])
+    error_message = "Specify bounded CIDRs for the selected Gateway, database, DNS and IAM endpoints."
+  }
+}
+variable "gateway_api_id" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.gateway_api_id == "" || can(regex("^[a-z0-9]{10}$", var.gateway_api_id))
+    error_message = "Supply the selected Gateway REST API ID, not a wildcard or URL."
+  }
+}
+variable "gateway_stage" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.gateway_stage == "" || can(regex("^[A-Za-z0-9_-]{1,128}$", var.gateway_stage))
+    error_message = "Supply the selected Gateway stage, not a wildcard or route."
+  }
+}
 variable "schema_manifest_sha256" {
   type    = string
   default = ""
@@ -92,6 +124,14 @@ variable "writer_db_username" {
     error_message = "Supply the registered cell writer database username."
   }
 }
+variable "reader_db_username" {
+  type    = string
+  default = ""
+  validation {
+    condition     = var.reader_db_username == "" || can(regex("^[A-Za-z0-9+=,.@_-]{1,64}$", var.reader_db_username))
+    error_message = "Supply the registered cell reader database username."
+  }
+}
 
 provider "aws" {
   region              = var.aws_region
@@ -126,9 +166,10 @@ resource "aws_iam_role" "worker" {
   permissions_boundary = var.worker_role_boundary_arn
   lifecycle {
     precondition {
-      condition = (var.connectors_enabled && var.cell_id != "" && var.worker_image != "" &&
+      condition = (var.connectors_enabled && var.cell_id != "" && var.worker_image != "" && var.worker_config_secret_name != "" && length(var.allowed_egress_cidrs) > 0 &&
+        var.gateway_api_id != "" && var.gateway_stage != "" &&
         var.existing_db_endpoint != "" && var.existing_db_resource_id != "" &&
-        var.ca_configmap_name != "" && var.writer_db_username != "" && var.schema_manifest_sha256 == filesha256("${path.module}/../schema-manifest.json") &&
+        var.ca_configmap_name != "" && var.writer_db_username != "" && var.reader_db_username != "" && var.writer_db_username != var.reader_db_username && var.schema_manifest_sha256 == filesha256("${path.module}/../schema-manifest.json") &&
       can(regex("^arn:aws:iam::${var.aws_account_id}:policy/[A-Za-z0-9_/-]+$", var.worker_role_boundary_arn)))
       error_message = "Collection requires connectors, a registered cell, an existing DB/CA, approved boundary and the pinned S09 schema."
     }
@@ -153,9 +194,25 @@ resource "aws_iam_role_policy" "worker_database" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect   = "Allow"
-      Action   = ["rds-db:connect"]
-      Resource = "arn:aws:rds-db:${var.aws_region}:${var.aws_account_id}:dbuser:${var.existing_db_resource_id}/${var.writer_db_username}"
+      Effect = "Allow"
+      Action = ["rds-db:connect"]
+      Resource = [
+        "arn:aws:rds-db:${var.aws_region}:${var.aws_account_id}:dbuser:${var.existing_db_resource_id}/${var.writer_db_username}",
+        "arn:aws:rds-db:${var.aws_region}:${var.aws_account_id}:dbuser:${var.existing_db_resource_id}/${var.reader_db_username}"
+      ]
+      }, {
+      Effect = "Allow"
+      Action = ["execute-api:Invoke"]
+      Resource = [for route in [
+        "POST/internal/v1/collection-jobs/pickup",
+        "POST/internal/v1/collection-jobs/*/*/receipt",
+        "POST/internal/v1/collection-jobs/*/*/claim",
+        "POST/internal/v1/collection-jobs/*/*/renew",
+        "POST/internal/v1/collection-jobs/*/*/finish",
+        "POST/internal/v1/connector-contexts/resolve",
+        "GET/internal/v1/connector-contexts/*",
+        "POST/internal/v1/connector-contexts/*/derive"
+      ] : "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:${var.gateway_api_id}/${var.gateway_stage}/${route}"]
     }]
   })
 }
@@ -189,6 +246,43 @@ resource "kubernetes_network_policy_v1" "deny" {
     policy_types = ["Ingress", "Egress"]
   }
 }
+resource "kubernetes_network_policy_v1" "worker_egress" {
+  count = var.enabled ? 1 : 0
+  metadata {
+    name      = "cell-worker-egress"
+    namespace = kubernetes_namespace_v1.collection[0].metadata[0].name
+  }
+  spec {
+    pod_selector {
+      match_labels = { app = "devlake-${var.cell_id}-worker" }
+    }
+    policy_types = ["Egress"]
+    dynamic "egress" {
+      for_each = var.allowed_egress_cidrs
+      content {
+        ports {
+          port     = "443"
+          protocol = "TCP"
+        }
+        ports {
+          port     = "5432"
+          protocol = "TCP"
+        }
+        ports {
+          port     = "53"
+          protocol = "TCP"
+        }
+        ports {
+          port     = "53"
+          protocol = "UDP"
+        }
+        to {
+          ip_block { cidr = egress.value }
+        }
+      }
+    }
+  }
+}
 resource "kubernetes_deployment_v1" "worker" {
   count = var.enabled ? 1 : 0
   metadata {
@@ -196,7 +290,7 @@ resource "kubernetes_deployment_v1" "worker" {
     namespace = kubernetes_namespace_v1.collection[0].metadata[0].name
   }
   spec {
-    replicas = 0
+    replicas = 1
     selector { match_labels = { app = "devlake-${var.cell_id}-worker" } }
     template {
       metadata { labels = { app = "devlake-${var.cell_id}-worker" } }
@@ -210,7 +304,7 @@ resource "kubernetes_deployment_v1" "worker" {
           name              = "worker"
           image             = var.worker_image
           image_pull_policy = "Always"
-          args              = ["--verify-package"]
+          args              = ["--config", "/etc/devlake-worker/config.json", "--pickup"]
           env {
             name  = "DEVLAKE_CELL_ID"
             value = var.cell_id
@@ -256,6 +350,11 @@ resource "kubernetes_deployment_v1" "worker" {
             mount_path = "/etc/devlake-ca"
             read_only  = true
           }
+          volume_mount {
+            name       = "worker-config"
+            mount_path = "/etc/devlake-worker"
+            read_only  = true
+          }
           resources {
             requests = { cpu = "100m", memory = "128Mi" }
             limits   = { cpu = "500m", memory = "512Mi" }
@@ -277,10 +376,20 @@ resource "kubernetes_deployment_v1" "worker" {
             }
           }
         }
+        volume {
+          name = "worker-config"
+          secret {
+            secret_name = var.worker_config_secret_name
+            items {
+              key  = "config.json"
+              path = "config.json"
+            }
+          }
+        }
       }
     }
   }
-  depends_on = [kubernetes_network_policy_v1.deny]
+  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.worker_egress]
 }
 output "cell_worker_role_arn" {
   value = var.enabled ? aws_iam_role.worker[0].arn : null

@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import hashlib
 import json
 import os
 from datetime import UTC, datetime, timedelta
@@ -17,7 +18,14 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.connector_context_routes import _aware
-from src.products.models import ConnectorCollectionGrant, ConnectorModuleAdmission, ConnectorPolicyRealm, ProductOperation, ProductSourceBinding
+from src.products.models import (
+    ConnectorCollectionGrant,
+    ConnectorModuleAdmission,
+    ConnectorOperationContext,
+    ConnectorPolicyRealm,
+    ProductOperation,
+    ProductSourceBinding,
+)
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
 from tests.products.test_connector_grants import make_native_collection_selection, make_registered_selection
 from tests.products.test_managed_gitlab_source import managed_gitlab_source, managed_source_setup  # noqa: F401
@@ -94,6 +102,89 @@ async def admit(test_client, selected):
     claim = await test_client.post(path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
     assert claim.status_code == 200, claim.text
     return created.json(), path, claim.json()
+
+
+async def test_pickup_returns_only_owned_admitted_job_ids(test_client, db_session, two_sources, app, monkeypatch):
+    path = "/internal/v1/collection-jobs/pickup"
+    cell = {"cell_id": "cell-one"}
+    idle = await test_client.post(path, json=cell)
+    assert idle.status_code == 200 and idle.json() == {"job": None}
+    assert idle.headers["cache-control"] == "no-store"
+
+    created = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
+    assert created.status_code == 201, created.text
+    job_id = created.json()["job_id"]
+    picked = await test_client.post(path, json=cell)
+    assert picked.status_code == 200 and picked.json() == {"job": {"job_id": job_id, "tenant_id": two_sources["tenant"]}}
+    assert "claim_key" not in picked.text and "contexts" not in picked.text
+
+    wrong_cell = await test_client.post(path, json={"cell_id": "other-cell"})
+    assert wrong_cell.status_code == 404
+    service = two_sources["service"].model_copy(update={"agent_registry_id": "other-worker"})
+    original_identity = app.dependency_overrides[verify_internal_or_irsa]
+
+    async def foreign_identity(request: Request):
+        request.state.token_context = service
+
+    app.dependency_overrides[verify_internal_or_irsa] = foreign_identity
+    assert (await test_client.post(path, json=cell)).status_code == 404
+    app.dependency_overrides[verify_internal_or_irsa] = original_identity
+
+    monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "false")
+    assert (await test_client.post(path, json=cell)).status_code == 503
+    monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+    created_job = await db_session.get(ProductOperation, (two_sources["tenant"], job_id))
+    created_job.state = "running"
+    created_job.lease_owner = "worker-one"
+    created_job.lease_until = datetime.now(UTC) + timedelta(minutes=1)
+    await db_session.commit()
+    assert (await test_client.post(path, json=cell)).json() == {"job": None}
+    created_job.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+    await db_session.commit()
+    assert (await test_client.post(path, json=cell)).json() == picked.json()
+
+
+@pytest.mark.asyncio
+async def test_revoked_grant_is_retired_without_pickup_or_provider_read(test_client, db_session, two_sources, monkeypatch):
+    path = "/internal/v1/collection-jobs/pickup"
+    created = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
+    assert created.status_code == 201, created.text
+    job_id = created.json()["job_id"]
+    worker_path = f"/internal/v1/collection-jobs/{two_sources['tenant']}/{job_id}"
+    monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "false")
+    denied = await test_client.post(path, json={"cell_id": "cell-one"})
+    assert denied.status_code == 503 and denied.json()["detail"]["code"] == "feature_disabled"
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], job_id), populate_existing=True)
+    assert job.state == "pending" and job.attempt_count == 0
+    monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+    picked = await test_client.post(path, json={"cell_id": "cell-one"})
+    assert picked.status_code == 200 and picked.json()["job"]["job_id"] == job_id
+    grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][0]))
+    grant.state = "revoked"
+    await db_session.commit()
+    assert (await test_client.post(worker_path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})).status_code == 409
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], job_id), populate_existing=True)
+    assert job.state == "pending" and job.attempt_count == 0
+    denied = await test_client.post(path, json={"cell_id": "cell-one"})
+    assert denied.status_code == 200 and denied.json() == {"job": None}
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], job_id), populate_existing=True)
+    assert job.state == "failed" and job.attempt_count == 0
+    assert not (await db_session.scalars(select(ConnectorOperationContext))).all()
+    assert (await test_client.post(worker_path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})).status_code == 409
+    assert (await test_client.post(path, json={"cell_id": "cell-one"})).json() == {"job": None}
+
+
+@pytest.mark.asyncio
+async def test_expired_unclaimed_job_is_retired_at_pickup(test_client, db_session, two_sources):
+    created = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
+    assert created.status_code == 201, created.text
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created.json()["job_id"]))
+    job.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await db_session.commit()
+    pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": "cell-one"})
+    assert pickup.status_code == 200 and pickup.json() == {"job": None}
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created.json()["job_id"]), populate_existing=True)
+    assert job.state == "expired" and job.attempt_count == 0
 
 
 async def managed_native_collection_job(test_client, db_session, source_member, native_source, monkeypatch):
@@ -552,12 +643,41 @@ async def test_off_creates_no_job_and_revocation_denies_renew(test_client, db_se
     assert not (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "collectConnectorSources"))).all()
     monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "true")
     _, path, claim = await admit(test_client, two_sources)
+    revoked_context = next(context for context in claim["contexts"] if context["grant_id"] == two_sources["body"]["grant_ids"][0])
+    resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=revoked_context)
+    assert resolved.status_code == 201, resolved.text
+    child = await db_session.get(ProductOperation, (two_sources["tenant"], revoked_context["operation_id"]), populate_existing=True)
+    assert child.request["read_count"] == 0
+    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
     grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][0]))
     grant.state = "revoked"
     await db_session.commit()
-    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
     assert (await test_client.post(path + "/renew", json=lease)).status_code == 409
+    await db_session.refresh(child)
+    assert child.request["read_count"] == 0
+    page = await test_client.get(
+        f"/internal/v1/connector-contexts/{resolved.json()['handle']}/page", params={"kind": "issue", "page": 1, "limit": claim["page_size"]}
+    )
+    assert page.status_code == 409 and "payload" not in page.json()
+    await db_session.refresh(child)
+    assert child.request["read_count"] == 0
     assert (await test_client.post(path + "/finish", json={**lease, "state": "failed"})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_disabled_after_claim_denies_renew_and_provider_read(test_client, db_session, two_sources, monkeypatch):
+    _, path, claim = await admit(test_client, two_sources)
+    resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=claim["contexts"][0])
+    assert resolved.status_code == 201, resolved.text
+    monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "false")
+    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
+    assert (await test_client.post(path + "/renew", json=lease)).status_code == 503
+    disabled_page = await test_client.get(
+        f"/internal/v1/connector-contexts/{resolved.json()['handle']}/page", params={"kind": "issue", "page": 1, "limit": claim["page_size"]}
+    )
+    assert disabled_page.status_code == 503 and "payload" not in disabled_page.json()
+    child = await db_session.get(ProductOperation, (two_sources["tenant"], claim["contexts"][0]["operation_id"]), populate_existing=True)
+    assert child.request["read_count"] == 0
 
 
 @pytest.mark.asyncio
@@ -573,6 +693,32 @@ async def test_expired_lease_reclaims_with_new_fence(test_client, db_session, tw
     assert datetime.fromisoformat(second.json()["attempt_started_at"]) > datetime.fromisoformat(first["attempt_started_at"])
     stale = await test_client.post(path + "/finish", json={"attempt_id": first["attempt_id"], "lease_fence": first["lease_fence"], "state": "failed"})
     assert stale.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_reclaimed_lease_finishes_original_sealed_batch_once(test_client, db_session, two_sources):
+    created, path, original = await admit(test_client, two_sources)
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    job.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+    await db_session.commit()
+    reclaimed = await test_client.post(path + "/claim", json={"claim_key": "replacement_worker_claim_1234"})
+    assert reclaimed.status_code == 200, reclaimed.text
+    successor = reclaimed.json()
+    assert successor["attempt_id"] != original["attempt_id"]
+    identity = hashlib.sha256((created["job_id"] + "\x00" + original["attempt_id"]).encode()).hexdigest()[:32]
+    batch_id = f"{identity[:8]}-{identity[8:12]}-{identity[12:16]}-{identity[16:20]}-{identity[20:]}"
+    receipt = {"batch_id": batch_id, "batch_attempt_id": original["attempt_id"], "items": 2, "content_digest": "a" * 64}
+    lease = {key: successor[key] for key in ("attempt_id", "lease_fence")}
+    finish = {**lease, "state": "succeeded", **receipt}
+    assert (await test_client.post(path + "/finish", json={**finish, "batch_id": successor["attempt_id"]})).status_code == 422
+    assert (await test_client.post(path + "/finish", json={**lease, "attempt_id": original["attempt_id"], "state": "failed"})).status_code == 409
+    assert (await test_client.post(path + "/finish", json=finish)).status_code == 200
+    assert (await test_client.post(path + "/finish", json=finish)).status_code == 200
+    readback = await test_client.post(path + "/receipt", json={"claim_key": "replacement_worker_claim_1234"})
+    assert readback.status_code == 200 and readback.json()["receipt"] == receipt
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]), populate_existing=True)
+    assert job.attempt_count == 2 and job.state == "succeeded" and job.receipt == receipt
+    assert (await test_client.post(path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})).status_code == 409
 
 
 @pytest.mark.asyncio

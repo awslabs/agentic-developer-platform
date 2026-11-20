@@ -28,6 +28,24 @@ func TestEntryPointDisabledBeforeDependencies(test *testing.T) {
 	}
 }
 
+func TestPickupEntryPointRejectsUnboundCell(test *testing.T) {
+	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	test.Setenv("DEVLAKE_CELL_ID", "cell")
+	path := filepath.Join(test.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"GatewayURL":"https://gateway.example.test","Region":"us-east-1","CellID":"other","Cells":[{"ID":"other"}]}`), 0600); err != nil {
+		test.Fatal(err)
+	}
+	factory := func(address, region string) (*worker.Gateway, error) {
+		return &worker.Gateway{}, nil
+	}
+	var output, errors bytes.Buffer
+	if code := run([]string{"--pickup", "--config", path}, &output, &errors, factory, celldb.Open); code != 2 ||
+		!strings.Contains(errors.String(), "collection_configuration_invalid") || output.Len() != 0 {
+		test.Fatalf("unbound cell entered pickup runtime: %d %q", code, errors.String())
+	}
+}
+
 func TestSealedWorkerConfigEntryPoint(test *testing.T) {
 	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")

@@ -34,7 +34,9 @@ class OptionalModeTest(unittest.TestCase):
         self.collection_config.update(enabled=True, connectors_enabled=True, environment="dev",
                                       aws_account_id="000000000000", aws_region="us-east-1",
                                       deployment_role="fixture-role", migration_username="migrator",
-                                      writer_db_username="writer", reader_db_username="reader")
+                                      writer_db_username="writer", reader_db_username="reader",
+                                      worker_config_secret_name="approved-cell-config", allowed_egress_cidrs=["10.0.0.0/24"],
+                                      gateway_api_id="abc123def4", gateway_stage="prod")
         self.connector_config = {
             "enabled": True, "environment": "dev", "aws_account_id": "000000000000",
             "aws_region": "us-east-1", "deployment_label": "fixture", "deployment_role": "fixture-role",

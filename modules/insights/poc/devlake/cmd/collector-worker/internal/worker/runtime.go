@@ -2,11 +2,14 @@ package worker
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math/rand"
 	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/celldb"
@@ -15,22 +18,69 @@ import (
 )
 
 type Cell struct {
-	DatabaseRef, RoleRef, ResourceID, Host, Database, Writer, Reader, Region, CAPath string
+	ID, DatabaseRef, RoleRef, ResourceID, Host, Database, Writer, Reader, Region, CAPath string
 }
 
 type Config struct {
-	GatewayURL, Region, TenantID, JobID, ClaimKey string
-	SchemaPath, BuildManifestPath                 string
-	Cells                                         []Cell
+	GatewayURL, Region, CellID, TenantID, JobID, ClaimKey string
+	SchemaPath, BuildManifestPath                         string
+	Cells                                                 []Cell
 }
 
 type Result struct {
-	BatchID       string `json:"batch_id"`
-	ContentDigest string `json:"content_digest"`
-	Items         int    `json:"items"`
+	BatchID        string `json:"batch_id"`
+	ContentDigest  string `json:"content_digest"`
+	Items          int    `json:"items"`
+	BatchAttemptID string `json:"batch_attempt_id,omitempty"`
 }
 
 type OpenPool func(celldb.Config) (*sql.DB, error)
+
+func Poll(ctx context.Context, config Config, gateway *Gateway, open OpenPool, interval time.Duration) error {
+	if config.CellID == "" || config.TenantID != "" || config.JobID != "" || config.ClaimKey != "" ||
+		len(config.Cells) != 1 || config.Cells[0].ID != config.CellID || open == nil || interval < time.Millisecond {
+		return ErrWork
+	}
+	claimant := make([]byte, 32)
+	if _, err := cryptorand.Read(claimant); err != nil {
+		return ErrWork
+	}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil
+		}
+		job, err := gateway.Pickup(ctx, config.CellID)
+		if err != nil && !errors.Is(err, collection.ErrDisabled) {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		if err == nil && job != nil {
+			assigned := config
+			assigned.TenantID, assigned.JobID = job.TenantID, job.JobID
+			digest := sha256.Sum256([]byte("devlake-cell-claim\x00" + config.CellID + "\x00" + job.JobID + "\x00" + hex.EncodeToString(claimant)))
+			assigned.ClaimKey = hex.EncodeToString(digest[:])
+			jobContext, cancel := context.WithTimeout(ctx, 30*time.Minute)
+			_, err = Run(jobContext, assigned, gateway, open)
+			cancel()
+			if err != nil && !errors.Is(err, collection.ErrDisabled) {
+				if ctx.Err() != nil {
+					return nil
+				}
+				return err
+			}
+		}
+		jitter := time.Duration(rand.Intn(int(interval / 3)))
+		timer := time.NewTimer(interval + jitter)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+	}
+}
 
 func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (result Result, returned error) {
 	if err := collection.CheckFlags(); err != nil {
@@ -63,6 +113,9 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		return result, err
 	}
 	first := gateway.Contexts[job.Sources[0]]
+	if config.CellID != "" && first.CellID != config.CellID {
+		return result, ErrWork
+	}
 	poolConfig := celldb.Config{Host: target.Host, Database: target.Database, Username: target.Writer, Region: target.Region, CAPath: target.CAPath, MaxOpen: 2}
 	writer, err := open(poolConfig)
 	if err != nil {
@@ -90,19 +143,23 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		return result, ErrWork
 	}
 	batchID := batchIdentity(config.JobID, gateway.Claim.AttemptID)
-	if operation == config.JobID && attempt == gateway.Claim.AttemptID {
-		if state == "sealed" {
-			sealedDurably = true
-			batch, err := collection.LoadSealedBatch(ctx, reader, first.CellID, batchID)
-			if err != nil {
-				return result, err
-			}
-			result = Result{BatchID: batchID, ContentDigest: batch.ContentSHA256, Items: len(batch.Items)}
-			if err := gateway.Finish(ctx, "succeeded", result); err != nil {
-				return result, err
-			}
-			return result, nil
+	if origin := sealedBatchAttempt(config.JobID, operation, attempt, state); origin != "" {
+		sealedDurably = true
+		batchID = batchIdentity(config.JobID, origin)
+		batch, err := collection.LoadSealedBatch(ctx, reader, first.CellID, batchID)
+		if err != nil {
+			return result, err
 		}
+		result = Result{BatchID: batchID, ContentDigest: batch.ContentSHA256, Items: len(batch.Items)}
+		if origin != gateway.Claim.AttemptID {
+			result.BatchAttemptID = origin
+		}
+		if err := gateway.Finish(ctx, "succeeded", result); err != nil {
+			return result, err
+		}
+		return result, nil
+	}
+	if operation == config.JobID && attempt == gateway.Claim.AttemptID {
 		previous--
 	}
 	generation, err := collection.StartGeneration(ctx, writer, job, gateway, migration, digest, now, previous, config.JobID, gateway.Claim.AttemptID)
@@ -206,6 +263,9 @@ func selectCell(job collection.Job, contexts map[collection.Source]SourceContext
 	for index := range cells {
 		candidate := &cells[index]
 		if candidate.DatabaseRef == first.Destination.DatabaseRef && candidate.RoleRef == first.Destination.RoleRef {
+			if candidate.ID != "" && candidate.ID != first.CellID {
+				return nil, ErrWork
+			}
 			if target != nil {
 				return nil, ErrWork
 			}
@@ -223,6 +283,13 @@ func batchIdentity(job, attempt string) string {
 	digest := sha256.Sum256([]byte(job + "\x00" + attempt))
 	encoded := hex.EncodeToString(digest[:16])
 	return encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
+}
+
+func sealedBatchAttempt(job, operation, attempt, state string) string {
+	if operation == job && state == "sealed" {
+		return attempt
+	}
+	return ""
 }
 
 type collectionPageKind struct {
@@ -300,6 +367,9 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 				})
 			if err != nil {
 				return result, nil, err
+			}
+			if !response.Complete && (len(records) == 0 || used == job.PageLimit) {
+				return result, nil, collection.ErrIncomplete
 			}
 			for _, record := range records {
 				key := collection.NativeKey{CellID: source.CellID, TenantID: source.TenantID, ProjectID: source.ProjectID,

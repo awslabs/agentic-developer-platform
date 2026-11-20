@@ -15,13 +15,18 @@ import (
 func TestReceiptRecoveryValidation(test *testing.T) {
 	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
-	for _, scenario := range []string{"success", "empty", "pending", "running", "failed", "cancelled", "expired", "wrong-job", "wrong-tenant", "wrong-batch", "missing-items", "negative-items", "too-many-items", "missing-attempt", "missing-fence", "bad-digest", "missing-receipt"} {
+	for _, scenario := range []string{"success", "empty", "reclaimed", "wrong-origin", "pending", "running", "failed", "cancelled", "expired", "wrong-job", "wrong-tenant", "wrong-batch", "missing-items", "negative-items", "too-many-items", "missing-attempt", "missing-fence", "bad-digest", "missing-receipt"} {
 		test.Run(scenario, func(test *testing.T) {
 			receipt := map[string]any{"batch_id": batchIdentity("job", "attempt"), "content_digest": strings.Repeat("a", 64), "items": 5}
 			stored := map[string]any{"job_id": "job", "tenant_id": "tenant", "state": "succeeded", "attempt_id": "attempt", "lease_fence": 1, "receipt": receipt}
 			switch scenario {
 			case "empty":
 				receipt["items"] = 0
+			case "reclaimed":
+				receipt["batch_attempt_id"] = "original"
+				receipt["batch_id"] = batchIdentity("job", "original")
+			case "wrong-origin":
+				receipt["batch_attempt_id"] = "original"
 			case "pending", "running", "failed", "cancelled", "expired":
 				stored["state"], stored["receipt"] = scenario, nil
 			case "wrong-job":
@@ -55,7 +60,7 @@ func TestReceiptRecoveryValidation(test *testing.T) {
 			gateway := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil }}
 			result, err := gateway.Recover(test.Context(), "tenant", "job", "original_claim_key")
 			switch scenario {
-			case "success", "empty":
+			case "success", "empty", "reclaimed":
 				if err != nil || result == nil || result.BatchID != receipt["batch_id"] || result.Items != receipt["items"] || result.ContentDigest != receipt["content_digest"] {
 					test.Fatalf("receipt changed: %+v %v", result, err)
 				}
@@ -128,6 +133,60 @@ func TestCommittedReceiptAfterLostAcknowledgementDoesNotReopenCell(test *testing
 	}
 	if finishes != 1 || recoveries != 2 {
 		test.Fatalf("replayed sealed result was finished again: finishes=%d recoveries=%d", finishes, recoveries)
+	}
+}
+
+func TestPickupRecoversAcknowledgmentLoss(test *testing.T) {
+	if sealedBatchAttempt("job", "job", "original", "sealed") != "original" ||
+		sealedBatchAttempt("job", "foreign", "original", "sealed") != "" ||
+		sealedBatchAttempt("job", "job", "original", "collecting") != "" ||
+		sealedBatchAttempt("job", "job", "", "sealed") != "" {
+		test.Fatal("sealed generation was not limited to the original logical operation")
+	}
+	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	want := Result{BatchID: batchIdentity("job", "original"), ContentDigest: strings.Repeat("a", 64), Items: 2, BatchAttemptID: "original"}
+	var finishes, receipts int
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		switch request.URL.Path {
+		case "/internal/v1/collection-jobs/tenant/job/finish":
+			finishes++
+			var body struct {
+				AttemptID      string `json:"attempt_id"`
+				Fence          int    `json:"lease_fence"`
+				BatchID        string `json:"batch_id"`
+				BatchAttemptID string `json:"batch_attempt_id"`
+			}
+			if json.NewDecoder(request.Body).Decode(&body) != nil || body.AttemptID != "successor" ||
+				body.Fence != 2 || body.BatchID != want.BatchID || body.BatchAttemptID != "original" {
+				test.Error("recovered batch was not finished under the new lease")
+			}
+			response.WriteHeader(http.StatusServiceUnavailable)
+		case "/internal/v1/collection-jobs/tenant/job/receipt":
+			receipts++
+			_ = json.NewEncoder(response).Encode(map[string]any{
+				"job_id": "job", "tenant_id": "tenant", "state": "succeeded", "attempt_id": "successor", "lease_fence": 2, "receipt": want,
+			})
+		default:
+			test.Errorf("recovery started another generation: %s", request.URL.Path)
+			response.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	gateway := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil },
+		Claim: Claim{AttemptID: "successor", Fence: 2}, JobPath: "/internal/v1/collection-jobs/tenant/job"}
+	if err := gateway.Finish(test.Context(), "succeeded", want); err == nil {
+		test.Fatal("completion acknowledgement was not lost")
+	}
+	restarted := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil }}
+	for range 2 {
+		got, err := Run(test.Context(), Config{TenantID: "tenant", JobID: "job", ClaimKey: "successor-claim-key"}, restarted, nil)
+		if err != nil || got != want {
+			test.Fatalf("restart did not recover sealed origin: %+v %v", got, err)
+		}
+	}
+	if finishes != 1 || receipts != 2 {
+		test.Fatalf("completion replayed: %d finishes and %d receipts", finishes, receipts)
 	}
 }
 
