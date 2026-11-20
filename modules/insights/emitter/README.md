@@ -47,18 +47,59 @@ change ID it quarantines an unresolved revision; it never substitutes a head.
 Wiring a real producer of trusted change IDs into the emitter remains separate.
 Until then, passing a bare record to admission quarantines it as unresolved.
 
-The shared emitter service (#7299) still has no implementation or runtime binding
-here. It must supply authenticated publisher identity, current tenant/Project
-and nested-source grant checks, and a durable sink implementing the atomic
-`admit`/`quarantine` operations described above, with authorized independent
-readback. A catalog editor's successful GET does not establish Project access.
-The existing deployment boundary is present, but its emitter role has S3 writes
-without `GetObject` or KMS decrypt, and the workload has no persistent volume or
-service configuration. It cannot serve as a restart-safe read/compare sink as-is.
-Do not replace that prerequisite with process-local storage or new infrastructure.
-These missing service capabilities affect AC-01 actual admission, AC-02 durable
-replay/quarantine and AC-03 authenticated ingest/read denial. Keep admission
-disabled until they are bound and verified; no deployment is performed here.
+The native registry mounts next to the unchanged L5 receiver under
+`/engineering-insights/v1/projects/{project_id}/registry`. Authenticate with a
+Gateway bearer token: `POST /products/{product_id}/ingest` accepts only an optional
+`cursor`; `POST /products/{product_id}/catalog` selects an exact `reference` and
+original `change_id`. Gateway `/auth/me` supplies the publisher and tenant, and
+current Project/source checks precede source reads, writes and fact responses.
+Repository references must match a current source binding. Native epic, story
+and release references instead use the exact catalog change readback: Gateway
+resolves the work item's provider ID and verifies its repository and owner
+against current source authority. A work-item ID is not a repository ID.
+`GET /products/{product_id}/facts/{source}/{mapping}/{revision}` returns a fact
+only after its batch manifest commits. `GET /products/{product_id}/quarantine`
+returns reason-only records to an authorized Project administrator.
+
+If a source revision expires or cannot be resolved, ingest returns `409` with
+`source_quarantined`; inspect the durable reason through the authorized quarantine
+route, restore the immutable source revision, and replay from the unchanged
+checkpoint. No partial page is published or acknowledged as a new cursor.
+
+Profile page tokens are temporary scan state, not durable source revisions.
+After a complete scan the checkpoint clears its token, so the next ingest starts
+a fresh scan and discovers later changes while replaying existing facts safely.
+An expired or invalid page token produces a reason-only durable quarantine and
+`409 source_quarantined`, then conditionally clears the token. Retry from the
+beginning; admitted facts and manifests remain intact, and no unread page is skipped.
+
+Configure `INSIGHTS_GATEWAY_URL` (Gateway HTTPS API root), `INSIGHTS_PROFILE_URL` (HTTPS
+Gateway API root, for example `https://gateway.example`, without `/v1/products`)
+and `INSIGHTS_CATALOG_URL` (HTTPS catalog root);
+existing L5 evidence bucket, KMS key and AWS region settings are reused.
+`S3Admission` uses S3 conditional create/compare and checkpoint ETags so a restart
+can replay facts committed before its cursor without overwriting history.
+
+This is a code/controlled-integration handoff, not a deployed service: the
+subsequent runtime-image/IAM node must copy the new modules and schema into its
+image and grant the emitter scoped S3 read/KMS decrypt before deploying. No
+fixture grants, local S3 simulation or green unit test establish live access.
+
+The registry/Gateway integration checks mount the real Profile and catalog
+routes with SQLite source storage, fixture authentication, a mocked provider,
+and the process-shared conditional object store. They cover the default
+50-item Profile page size, terminal-page crash/restart, new revisions after scan
+completion, actual expired/invalid cursor responses, and native-work ownership
+and revocation. Install the Gateway's development dependencies and the Insights
+requirements, then run from the repository root (the keys below are test-only):
+
+```bash
+AWS_EC2_METADATA_DISABLED=true \
+BG_TOKEN_SECRET_KEY=test-secret-key-do-not-use-in-production \
+JWT_SECRET_KEY=test-secret-key-do-not-use-in-production \
+PYTHONPATH="$PWD/modules/gateway:$PWD" \
+python -m pytest -q -c modules/gateway/pyproject.toml modules/insights/tests/gateway_registry_contracts.py
+```
 
 Run the client unit checks from the repository root:
 

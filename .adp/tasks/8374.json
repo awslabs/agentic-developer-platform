@@ -1,0 +1,646 @@
+{
+  "version": 2,
+  "issue": 8374,
+  "updated_at": "2026-11-20T09:04:04.187Z",
+  "node_address": "adp-insights-unified-7295/epic-8239/w1/registry",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "93bc03dd6a848d7fe73209de9bf2665037245abe6e7afed1c48a6c17b3e6df0d",
+  "plan": [
+    {
+      "id": "p1",
+      "title": "Accept authentic source records without changing the existing receiver",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-i1",
+        "R3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "p2",
+      "title": "Keep replay and recovery consistent across processes",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "R1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "p3",
+      "title": "Prevent cross-Project writes and payload disclosure",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "R2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "p4",
+      "title": "Make expired source history recoverable and inspectable",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "R4",
+        "R4-tests"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "p5",
+      "title": "Verify the three repairs against mounted Gateway contracts",
+      "status": "done",
+      "taskIds": [
+        "R-tests"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "p6",
+      "title": "Run mounted registry regressions automatically",
+      "status": "done",
+      "taskIds": [
+        "R4-ci"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "p7",
+      "title": "Diagnose the required CI failure without weakening checks",
+      "status": "done",
+      "taskIds": [
+        "CI-shard12-triage"
+      ],
+      "completed": 1,
+      "total": 1
+    },
+    {
+      "id": "p8",
+      "title": "Keep registry checks working with the updated base",
+      "status": "done",
+      "taskIds": [
+        "CI-base-merge",
+        "CI-base-integration"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8374",
+      "title": "Mount authenticated registry ingestion and persisted reads beside L5",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/server.py",
+        "modules/insights/emitter/registry_runtime.py"
+      ],
+      "note": "Prior completed implementation and inspection retained; merged-tree Insights tests pass.",
+      "planStep": {
+        "id": "p1",
+        "title": "Accept authentic source records without changing the existing receiver"
+      },
+      "commits": [
+        "2e62d52"
+      ],
+      "started_at": "2026-11-20T06:44:21.056Z",
+      "finished_at": "2026-11-20T06:51:12.828Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation and inspection retained; merged-tree Insights tests pass."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#8374",
+      "title": "Connect adapter provenance and schema validation to the durable service",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py",
+        "modules/insights/emitter/registry_runtime.py"
+      ],
+      "note": "Prior completed implementation retained unchanged.",
+      "planStep": {
+        "id": "p1",
+        "title": "Accept authentic source records without changing the existing receiver"
+      },
+      "started_at": "2026-11-20T06:51:12.828Z",
+      "finished_at": "2026-11-20T06:51:12.828Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation retained unchanged."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#8374",
+      "title": "Test authenticated ASGI ingest, schema, L5 and independent durable readback",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Merged-tree command: /tmp/registry-insights-venv/bin/python -m unittest discover -s modules/insights/tests -p 'test_*.py' — 156 passed.",
+      "planStep": {
+        "id": "p1",
+        "title": "Accept authentic source records without changing the existing receiver"
+      },
+      "commits": [
+        "1cd9d1f"
+      ],
+      "started_at": "2026-11-20T06:51:12.828Z",
+      "finished_at": "2026-11-20T06:51:12.828Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Merged-tree command: /tmp/registry-insights-venv/bin/python -m unittest discover -s modules/insights/tests -p 'test_*.py' — 156 passed."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8374",
+      "title": "Persist conditional fact, conflict and checkpoint operations in a shared store",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/s3_admission.py"
+      ],
+      "note": "Prior completed implementation and inspection retained unchanged.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep replay and recovery consistent across processes"
+      },
+      "commits": [
+        "aaa7a31"
+      ],
+      "started_at": "2026-11-20T06:51:12.828Z",
+      "finished_at": "2026-11-20T06:52:49.510Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed implementation and inspection retained unchanged."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#8374",
+      "title": "Test shared-store concurrent identical replay and restart after fact commit",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Concurrent replay and crash/restart regressions pass in the merged-tree 156-test Insights suite.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep replay and recovery consistent across processes"
+      },
+      "started_at": "2026-11-20T06:52:49.510Z",
+      "finished_at": "2026-11-20T06:52:49.510Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Concurrent replay and crash/restart regressions pass in the merged-tree 156-test Insights suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#8374",
+      "title": "Test conflicting and out-of-order revisions preserve durable reasons and cursor safety",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Conflict, ordering, manifest and checkpoint regressions pass in the merged-tree Insights suite.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep replay and recovery consistent across processes"
+      },
+      "started_at": "2026-11-20T06:52:49.510Z",
+      "finished_at": "2026-11-20T06:52:49.510Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Conflict, ordering, manifest and checkpoint regressions pass in the merged-tree Insights suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8374",
+      "title": "Recheck publisher, Project and nested source grants for ingest and readback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py",
+        "modules/insights/emitter/registry_runtime.py",
+        "modules/insights/emitter/s3_admission.py"
+      ],
+      "note": "Completed authorization inspection retained; no authorization code changed in this repair.",
+      "planStep": {
+        "id": "p3",
+        "title": "Prevent cross-Project writes and payload disclosure"
+      },
+      "commits": [
+        "a58ff20"
+      ],
+      "started_at": "2026-11-20T06:52:49.510Z",
+      "finished_at": "2026-11-20T06:56:49.396Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Completed authorization inspection retained; no authorization code changed in this repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#8374",
+      "title": "Test authenticated grants at the ASGI ingest and persisted read boundary",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Authenticated-grant cases pass in the merged-tree Insights and mounted Gateway suites.",
+      "planStep": {
+        "id": "p3",
+        "title": "Prevent cross-Project writes and payload disclosure"
+      },
+      "started_at": "2026-11-20T06:56:49.396Z",
+      "finished_at": "2026-11-20T06:56:49.396Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Authenticated-grant cases pass in the merged-tree Insights and mounted Gateway suites."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#8374",
+      "title": "Test forged publisher, tenant, Project, nested references and revocation denial",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Denial, revocation and payload-protection regressions pass in the merged-tree suites.",
+      "planStep": {
+        "id": "p3",
+        "title": "Prevent cross-Project writes and payload disclosure"
+      },
+      "started_at": "2026-11-20T06:56:49.396Z",
+      "finished_at": "2026-11-20T06:56:49.396Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Denial, revocation and payload-protection regressions pass in the merged-tree suites."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8374",
+      "title": "Persist expired-snapshot quarantine without advancing over unhandled work",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py",
+        "modules/insights/emitter/registry_runtime.py",
+        "modules/insights/emitter/README.md"
+      ],
+      "note": "Completed expiry/quarantine implementation and inspection retained unchanged.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make expired source history recoverable and inspectable"
+      },
+      "commits": [
+        "020e15b",
+        "f3f0dd2"
+      ],
+      "started_at": "2026-11-20T06:56:49.396Z",
+      "finished_at": "2026-11-20T07:21:04.785Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Completed expiry/quarantine implementation and inspection retained unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#8374",
+      "title": "Test expired snapshot replay after process restart and authorized quarantine read",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Restart, authorized quarantine inspection and restored-source replay pass in the merged-tree Insights suite.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make expired source history recoverable and inspectable"
+      },
+      "started_at": "2026-11-20T07:21:04.785Z",
+      "finished_at": "2026-11-20T07:21:04.785Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Restart, authorized quarantine inspection and restored-source replay pass in the merged-tree Insights suite."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#8374",
+      "title": "Test unresolved snapshot has no fabricated success or masked checkpoint",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Unresolved-history and quarantine-storage failure regressions pass in the merged-tree Insights suite.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make expired source history recoverable and inspectable"
+      },
+      "started_at": "2026-11-20T07:21:04.785Z",
+      "finished_at": "2026-11-20T07:21:04.785Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Unresolved-history and quarantine-storage failure regressions pass in the merged-tree Insights suite."
+    },
+    {
+      "id": "AC-01-i1",
+      "kind": "infra",
+      "criterion": "aws-e/adp#8374",
+      "title": "Prepare managed Python for the hosted registry contract suite",
+      "status": "done",
+      "covers": [
+        "AC-01-t1"
+      ],
+      "files": [
+        ".github/workflows/insights-ci.yml"
+      ],
+      "note": "Python 3.12 setup and both dependency sets preserved through conflict resolution. Clean isolated installation and 156 tests pass; integrated-head hosted CI remains controller-owned.",
+      "planStep": {
+        "id": "p1",
+        "title": "Accept authentic source records without changing the existing receiver"
+      },
+      "commits": [
+        "ddcccc9"
+      ],
+      "started_at": "2026-11-20T07:21:04.785Z",
+      "finished_at": "2026-11-20T07:21:04.785Z",
+      "run_id": "orch:e25aa29b-8660-53cc-b19d-9fcdbcaa0340",
+      "attempt": 1,
+      "checkpoint_note": "Python 3.12 setup and both dependency sets preserved through conflict resolution. Clean isolated installation and 156 tests pass; integrated-head hosted CI remains controller-owned."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-02, AC-04",
+      "title": "Recover temporary Profile pagination without losing durable progress",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py",
+        "modules/insights/emitter/registry_runtime.py",
+        "modules/insights/emitter/README.md"
+      ],
+      "note": "Prior repair retained; mounted pagination, recovery and later-revision regressions pass.",
+      "planStep": {
+        "id": "p2",
+        "title": "Keep replay and recovery consistent across processes"
+      },
+      "started_at": "2026-11-20T07:56:43.265Z",
+      "finished_at": "2026-11-20T07:56:43.265Z",
+      "run_id": "acf19356-0f1c-514e-a353-72aaf22b4ccb",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; mounted pagination, recovery and later-revision regressions pass."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01, AC-03",
+      "title": "Authorize native work-item IDs through their owning catalog source",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_runtime.py",
+        "modules/insights/emitter/README.md"
+      ],
+      "note": "Prior ownership repair retained; mounted native-reference regressions pass.",
+      "planStep": {
+        "id": "p3",
+        "title": "Prevent cross-Project writes and payload disclosure"
+      },
+      "started_at": "2026-11-20T07:56:43.265Z",
+      "finished_at": "2026-11-20T07:56:43.265Z",
+      "run_id": "acf19356-0f1c-514e-a353-72aaf22b4ccb",
+      "attempt": 1,
+      "checkpoint_note": "Prior ownership repair retained; mounted native-reference regressions pass."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Document and enforce the correct Profile client API-root contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/README.md",
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Prior repair and documentation evidence retained; exact-path regression passes in mounted integration.",
+      "planStep": {
+        "id": "p1",
+        "title": "Accept authentic source records without changing the existing receiver"
+      },
+      "started_at": "2026-11-20T07:56:43.265Z",
+      "finished_at": "2026-11-20T07:56:43.265Z",
+      "run_id": "acf19356-0f1c-514e-a353-72aaf22b4ccb",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and documentation evidence retained; exact-path regression passes in mounted integration."
+    },
+    {
+      "id": "R-tests",
+      "kind": "test",
+      "criterion": "AC-01, AC-02, AC-03, AC-04",
+      "title": "Verify the three repairs against mounted Gateway contracts",
+      "status": "done",
+      "covers": [
+        "R1",
+        "R2",
+        "R3"
+      ],
+      "files": [
+        "modules/insights/tests/gateway_registry_contracts.py",
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Gateway CI's exact catalog test selection passed 20 tests on the merged tree using Python 3.12, offline AWS configuration and test-only secrets. Includes all 10 mounted registry cases; not live qualification.",
+      "planStep": {
+        "id": "p5",
+        "title": "Verify the three repairs against mounted Gateway contracts"
+      },
+      "started_at": "2026-11-20T07:56:43.265Z",
+      "finished_at": "2026-11-20T07:56:43.265Z",
+      "run_id": "acf19356-0f1c-514e-a353-72aaf22b4ccb",
+      "attempt": 1,
+      "checkpoint_note": "Gateway CI's exact catalog test selection passed 20 tests on the merged tree using Python 3.12, offline AWS configuration and test-only secrets. Includes all 10 mounted registry cases; not live qualification."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Preserve catalog expiry through native-reference authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_runtime.py"
+      ],
+      "note": "Published repair at 6f8ee7b retained unchanged; completed inspection was not reopened.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make expired source history recoverable and inspectable"
+      },
+      "started_at": "2026-11-20T08:11:20.219Z",
+      "finished_at": "2026-11-20T08:11:20.219Z",
+      "run_id": "acf19356-0f1c-514e-a353-72aaf22b4ccb",
+      "attempt": 1,
+      "checkpoint_note": "Published repair at 6f8ee7b retained unchanged; completed inspection was not reopened."
+    },
+    {
+      "id": "R4-tests",
+      "kind": "test",
+      "criterion": "AC-03, AC-04",
+      "title": "Verify native-reference expiry recovery and denial behavior",
+      "status": "done",
+      "covers": [
+        "R4"
+      ],
+      "files": [
+        "modules/insights/tests/test_registry_runtime.py"
+      ],
+      "note": "Prior regression evidence retained; expiry, storage-failure and denial cases also pass in the merged-tree 156-test suite.",
+      "planStep": {
+        "id": "p4",
+        "title": "Make expired source history recoverable and inspectable"
+      },
+      "started_at": "2026-11-20T08:11:20.219Z",
+      "finished_at": "2026-11-20T08:11:20.219Z",
+      "run_id": "acf19356-0f1c-514e-a353-72aaf22b4ccb",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression evidence retained; expiry, storage-failure and denial cases also pass in the merged-tree 156-test suite."
+    },
+    {
+      "id": "R4-ci",
+      "kind": "infra",
+      "criterion": "Authorized automatic integration-test delivery",
+      "title": "Run mounted registry regressions in the existing Gateway CI job",
+      "status": "done",
+      "covers": [
+        "R-tests"
+      ],
+      "files": [
+        ".github/workflows/gateway-ci.yml"
+      ],
+      "note": "Explicit mounted-suite selection retained unchanged; its exact local command passed all 20 tests.",
+      "planStep": {
+        "id": "p6",
+        "title": "Run mounted registry regressions automatically"
+      },
+      "started_at": "2026-11-20T08:11:20.219Z",
+      "finished_at": "2026-11-20T08:11:20.219Z",
+      "run_id": "acf19356-0f1c-514e-a353-72aaf22b4ccb",
+      "attempt": 1,
+      "checkpoint_note": "Explicit mounted-suite selection retained unchanged; its exact local command passed all 20 tests."
+    },
+    {
+      "id": "CI-shard12-triage",
+      "kind": "test",
+      "criterion": "required-checks-failed",
+      "title": "Distinguish PostgreSQL setup failures from a reproducible PR defect",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior supplied evidence records 159 affected tests passing under the unchanged 60-second timeout. The authorized operator now confirms the hosted shard-12 retry and dependent checks succeeded on 6f8ee7b. No shard rerun or unrelated repair was performed in this batch.",
+      "planStep": {
+        "id": "p7",
+        "title": "Diagnose the required CI failure without weakening checks"
+      },
+      "started_at": "2026-11-20T09:04:04.187Z",
+      "finished_at": "2026-11-20T09:04:04.187Z",
+      "run_id": "bd817bf8-3718-5eef-978c-21c500900f14",
+      "attempt": 1,
+      "checkpoint_note": "Prior supplied evidence records 159 affected tests passing under the unchanged 60-second timeout. The authorized operator now confirms the hosted shard-12 retry and dependent checks succeeded on 6f8ee7b. No shard rerun or unrelated repair was performed in this batch."
+    },
+    {
+      "id": "CI-base-merge",
+      "kind": "infra",
+      "criterion": "Prepared-base conflict resolution",
+      "title": "Preserve registry and usage validation through the workflow conflict",
+      "status": "done",
+      "covers": [
+        "AC-01-i1",
+        "R4-ci"
+      ],
+      "files": [
+        ".github/workflows/insights-ci.yml"
+      ],
+      "note": "Resolved and staged the sole conflict. Managed Python, both dependency sets and complete discovery remain. Seventeen incoming base files match the base byte-for-byte; shared requirements retain both branches' dependencies. No unresolved index entries remain.",
+      "planStep": {
+        "id": "p8",
+        "title": "Keep registry checks working with the updated base"
+      },
+      "started_at": "2026-11-20T09:04:04.187Z",
+      "finished_at": "2026-11-20T09:04:04.187Z",
+      "run_id": "bd817bf8-3718-5eef-978c-21c500900f14",
+      "attempt": 1,
+      "checkpoint_note": "Resolved and staged the sole conflict. Managed Python, both dependency sets and complete discovery remain. Seventeen incoming base files match the base byte-for-byte; shared requirements retain both branches' dependencies. No unresolved index entries remain."
+    },
+    {
+      "id": "CI-base-integration",
+      "kind": "test",
+      "criterion": "Prepared-base compatibility",
+      "title": "Verify the integrated registry, schemas and workflow contracts",
+      "status": "done",
+      "covers": [
+        "CI-base-merge"
+      ],
+      "files": [],
+      "note": "Passed: Insights unittest discovery 156; authoring discovery 25; schema discovery 39; schema validation and traceability for v1/v2; mounted Gateway selection 20; workflow portability/self-hosted-runner selection 20. Gateway Ruff 0.9.6 check and format --check passed for src/, tests/, pricing_policy/ and deployment_evidence/. bash -n modules/insights/deploy.sh and staged/unstaged git diff --check p",
+      "planStep": {
+        "id": "p8",
+        "title": "Keep registry checks working with the updated base"
+      },
+      "started_at": "2026-11-20T09:04:04.187Z",
+      "finished_at": "2026-11-20T09:04:04.187Z",
+      "run_id": "bd817bf8-3718-5eef-978c-21c500900f14",
+      "attempt": 1,
+      "checkpoint_note": "Passed: Insights unittest discovery 156; authoring discovery 25; schema discovery 39; schema validation and traceability for v1/v2; mounted Gateway selection 20; workflow portability/self-hosted-runner selection 20. Gateway Ruff 0.9.6 check and format --check passed for src/, tests/, pricing_policy/ and deployment_evidence/. bash -n modules/insights/deploy.sh and staged/unstaged git diff --check p"
+    }
+  ]
+}

@@ -311,7 +311,8 @@ jobs:
             -p tests.e2e.product_onboarding.catalog_gateway_fixtures \
             tests/e2e/product_onboarding/test_i18.py \
             tests/e2e/product_onboarding/test_i19.py \
-            tests/e2e/product_onboarding/test_i20.py
+            tests/e2e/product_onboarding/test_i20.py \
+            modules/insights/tests/gateway_registry_contracts.py
 
       - name: Check Product browser fixture integration offline
         env:

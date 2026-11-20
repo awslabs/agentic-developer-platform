@@ -34,7 +34,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install -r modules/insights/schemas/requirements.txt
+      - name: Install native registry test dependencies
+        run: python3 -m pip install -r modules/insights/emitter/requirements.txt -r modules/insights/schemas/requirements.txt
       - name: Run isolated Insights contract tests
         run: python3 -m unittest discover -s modules/insights/tests -p 'test_*.py'
       - name: Check deploy entrypoint when present

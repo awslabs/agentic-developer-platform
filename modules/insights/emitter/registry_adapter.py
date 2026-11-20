@@ -5,14 +5,24 @@ import json
 from datetime import UTC, datetime
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class AdmissionError(ValueError):
     pass
 
 
+class AuthorizationDenied(AdmissionError):
+    pass
+
+
 class CatalogRevisionUnavailable(AdmissionError):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class ProfileCursorUnavailable(AdmissionError):
     def __init__(self, reason):
         super().__init__(reason)
         self.reason = reason
@@ -109,12 +119,12 @@ class CatalogAPI:
 
 
 class ProfileAPI:
-    def __init__(self, base_url, headers, opener=urlopen):
+    def __init__(self, base_url, headers, opener=None):
         if not base_url.startswith("https://"):
             raise ValueError("Profile readback requires HTTPS")
         self.base_url = base_url.rstrip("/")
         self.headers = headers
-        self.opener = opener
+        self.opener = opener or build_opener(NoCatalogRedirect()).open
 
     def _get(self, product_id, project_id, suffix):
         path = "/v1/products/{}/projects/{}/{}".format(
@@ -126,31 +136,39 @@ class ProfileAPI:
 
     def list_changes(self, product_id, project_id, cursor=None):
         suffix = "changes" + ("?" + urlencode({"cursor": cursor}) if cursor else "")
-        return self._get(product_id, project_id, suffix)
+        try:
+            return self._get(product_id, project_id, suffix)
+        except HTTPError as error:
+            if cursor is not None and error.code in (400, 410):
+                raise ProfileCursorUnavailable(
+                    "page_cursor_expired" if error.code == 410 else "page_cursor_invalid"
+                ) from None
+            raise
 
     def get_revision(self, product_id, project_id, revision):
         return self._get(product_id, project_id, "revisions/" + quote(str(revision), safe=""))
 
 
 class RegistryAdapter:
-    def __init__(self, profile, catalog, authorize, sink, mapping_version, clock=None):
+    def __init__(self, profile, catalog, authorize, sink, mapping_version, clock=None, authorize_ref=None):
         self.profile = profile
         self.catalog = catalog
         self.authorize = authorize
+        self.authorize_ref = authorize_ref
         self.sink = sink
         self.mapping_version = mapping_version
         self.clock = clock or (lambda: datetime.now(UTC).isoformat().replace("+00:00", "Z"))
 
     def _authorized(self, tenant_id, project_id, publisher_id, source_connection_id):
         if not self.authorize(tenant_id, project_id, publisher_id, source_connection_id):
-            raise AdmissionError("source grant unavailable")
+            raise AuthorizationDenied("source grant unavailable")
 
     @staticmethod
     def _scope(value, tenant_id, project_id):
         if isinstance(value, dict):
-            fields = {"tenant_id", "project_id", "source_connection_id", "record_type", "record_id", "record_revision"}
-            if fields <= value.keys() and (value["tenant_id"], value["project_id"]) != (tenant_id, project_id):
-                raise AdmissionError("reference outside authorized scope")
+            if {"tenant_id", "project_id", "source_connection_id"} <= value.keys() and (
+                    value["tenant_id"], value["project_id"]) != (tenant_id, project_id):
+                raise AuthorizationDenied("reference outside authorized scope")
             for child in value.values():
                 RegistryAdapter._scope(child, tenant_id, project_id)
         elif isinstance(value, list):
@@ -172,6 +190,8 @@ class RegistryAdapter:
             if fields <= value.keys():
                 self._authorized(tenant_id, project_id, publisher_id,
                                  value["source_connection_id"])
+                if self.authorize_ref is not None and not self.authorize_ref(value):
+                    raise AuthorizationDenied("source grant unavailable")
             for child in value.values():
                 self._authorize_refs(child, tenant_id, project_id, publisher_id)
         elif isinstance(value, list):
@@ -296,12 +316,12 @@ class RegistryAdapter:
             else:
                 readback = self.catalog.readback(reference)
         except CatalogRevisionUnavailable as error:
-            self._quarantine(tenant_id, project_id, reference["record_id"], error.reason)
+            self._quarantine(tenant_id, project_id, change_id or reference["record_id"], error.reason)
             return None
         except HTTPError as error:
             if error.code not in (404, 410):
                 raise
-            self._quarantine(tenant_id, project_id, reference["record_id"],
+            self._quarantine(tenant_id, project_id, change_id or reference["record_id"],
                              "snapshot_expired" if error.code == 410 else "revision_unresolvable")
             return None
         required = {"subject_ref", "source_ref", "source_revisions", "source_event_id",
