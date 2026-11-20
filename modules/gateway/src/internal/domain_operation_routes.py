@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from asyncio import sleep
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from typing import Literal
 
@@ -489,8 +489,29 @@ async def acquire_lease(body: OperationRequest, request: Request):
                     raise HTTPException(403, "expired domain lease requires recovery")
                 fence_token = row["fence_token"]
             else:
+                # Issue #10224 follow-up (2026-11-19): this call used to omit
+                # `duration`, which defaults the lease to harness_jobs' generic
+                # 60-second window. That is a renewal interval, not a startup
+                # budget: a freshly scheduled pod still has to clear image pull,
+                # process init, the TokenReview round trip to /bootstrap and this
+                # very /lease call before its own in-pod heartbeat (which renews
+                # every ~5s once running) ever gets to tick once. Under any
+                # contention that whole chain can exceed 60s, and when it does
+                # the recovery sweep reaps and revokes a worker that was never
+                # unhealthy -- confirmed live on operation d0eb88b9-7361-5231-
+                # 828f-265943123cf4, which burned all 5 attempts in ~12 minutes
+                # this way, every attempt dying within ~60-90s of its own grant
+                # being minted. 15 minutes matches the ceiling this codebase
+                # already treats as a sane lease-duration bound elsewhere (see
+                # app/services/leases' own 15-minute contract ceiling), gives a
+                # slow-starting pod real headroom, and still leaves a genuinely
+                # dead worker reaped long before the 1-hour runtime ceiling.
                 lease = await harness("leases").acquire(
-                    connection, operation_id=body.operation_id, holder=caller.principal, attempt_id=caller.principal
+                    connection,
+                    operation_id=body.operation_id,
+                    holder=caller.principal,
+                    attempt_id=caller.principal,
+                    duration=timedelta(seconds=900),
                 )
                 fence_token = lease.fence_token
             # A lost response reuses the exact fence; it never renews or reacquires.

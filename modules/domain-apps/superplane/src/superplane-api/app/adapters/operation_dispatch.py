@@ -110,6 +110,17 @@ class ProducerTransport:
         if distinguish_denial and response.status_code == 403:
             raise ProducerRefusedError("operation producer refused")
         if response.status_code != 200 or len(response.content) > 65536:
+            # TEMPORARY diagnostic (2026-11-19): this collapsed every non-200
+            # status (401/403/409/429/500/503/...) and an oversized body into
+            # one RuntimeError with no status code or body, which is why
+            # recover_once's "operation producer refused or unavailable" gave
+            # no signal at all about what the gateway's /dispatch actually
+            # said. Log the real status and a bounded body excerpt; the raised
+            # exception is unchanged. Remove once root-caused.
+            logger.warning(
+                "operation producer post refused: route=%s status_code=%s body_len=%s body_excerpt=%r",
+                route, response.status_code, len(response.content), response.content[:2000],
+            )
             raise RuntimeError("operation producer refused or unavailable")
         value = response.json()
         if not isinstance(value, dict):
@@ -525,7 +536,20 @@ class OperationDispatcher:
         self._recovery_cursor = rows[-1]["operation_id"] if len(rows) == limit else ""
         delivered = []
         for candidate in rows:
+            # TEMPORARY diagnostic (2026-11-19): every `continue` below used to
+            # be completely silent -- no log line, no reason -- so a candidate
+            # that fails the SAME check on every single pass (confirmed live:
+            # operation ef35aaa2-1138-5b07-acbb-41c0e9bbe1ba, which matches
+            # every _RECOVERABLE column directly in the DB yet never appeared
+            # in the exception-level "dispatch deferred" log added earlier)
+            # left no trace of which gate it was stuck behind. Log the
+            # operation_id and the specific reason at each skip point; no
+            # control flow changes. Remove once root-caused.
             if self._recently_dispatched(candidate["operation_id"]):
+                logger.warning(
+                    "Operation recovery skipped (recently dispatched cooldown): operation_id=%s",
+                    candidate["operation_id"],
+                )
                 continue
             try:
                 # No DB lock spans the HTTP call. Gateway independently locks and
@@ -535,20 +559,50 @@ class OperationDispatcher:
                         _RECOVERABLE + " AND o.operation_id=$1",
                         candidate["operation_id"],
                     )
-                if row is None or (
-                    payload_digest(decode_payload(row["request_payload"]))
-                    != row["plan_digest"]
-                ):
+                if row is None:
+                    logger.warning(
+                        "Operation recovery skipped (reread found no eligible row): operation_id=%s",
+                        candidate["operation_id"],
+                    )
+                    continue
+                if payload_digest(decode_payload(row["request_payload"])) != row["plan_digest"]:
+                    logger.warning(
+                        "Operation recovery skipped (payload digest mismatch): operation_id=%s",
+                        candidate["operation_id"],
+                    )
                     continue
                 binding = await self._domain_registration(row)
-                if binding is None or not await self._budget_current(row):
+                if binding is None:
+                    logger.warning(
+                        "Operation recovery skipped (no domain registration): operation_id=%s",
+                        candidate["operation_id"],
+                    )
                     continue
-                if not await self._registration(row) or not await self._lifecycle_ready(
-                    row
-                ):
+                if not await self._budget_current(row):
+                    logger.warning(
+                        "Operation recovery skipped (budget not current): operation_id=%s",
+                        candidate["operation_id"],
+                    )
+                    continue
+                if not await self._registration(row):
+                    logger.warning(
+                        "Operation recovery skipped (registration check failed): operation_id=%s",
+                        candidate["operation_id"],
+                    )
+                    continue
+                if not await self._lifecycle_ready(row):
+                    logger.warning(
+                        "Operation recovery skipped (lifecycle not ready): operation_id=%s",
+                        candidate["operation_id"],
+                    )
                     continue
                 policy = await self._policy(row["org_id"])
                 if policy.adp_org_id != binding["adp_org_id"]:
+                    logger.warning(
+                        "Operation recovery skipped (policy/binding org mismatch): operation_id=%s "
+                        "policy_adp_org_id=%s binding_adp_org_id=%s",
+                        candidate["operation_id"], policy.adp_org_id, binding["adp_org_id"],
+                    )
                     continue
                 request = {
                     "domain": "superplane",
@@ -570,7 +624,18 @@ class OperationDispatcher:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                logger.warning("Operation recovery dispatch deferred", exc_info=False)
+                # TEMPORARY diagnostic (2026-11-19): this used to swallow the
+                # exception completely (exc_info=False, no type, no message),
+                # so a candidate that fails the SAME way on every single pass
+                # -- confirmed live: operation ac9b4e4c-5b87-5aa1-9257-
+                # 7202defd6652 sat here deferring once per pass for ~6 hours
+                # straight -- left no trace of why. Log the operation_id and
+                # the real exception; the retry behavior (defer, try again
+                # next pass) is unchanged. Remove once root-caused.
+                logger.warning(
+                    "Operation recovery dispatch deferred: operation_id=%s",
+                    candidate["operation_id"], exc_info=True,
+                )
         return tuple(delivered)
 
     async def drain_once(self):
