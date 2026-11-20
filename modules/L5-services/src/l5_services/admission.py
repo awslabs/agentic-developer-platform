@@ -632,7 +632,7 @@ async def cancel_and_dispatch(store, sessions, publish, run_id, reason, idempote
 async def reconcile_and_dispatch(store, sessions, publish, run_id, reason, idempotency_key, *, now=None,
                                  recovery_authorization=None, recovery_request=None):
     extra = ({"recovery_authorization": recovery_authorization, "recovery_request": recovery_request}
-             if recovery_request is not None else {})
+             if recovery_request is not None or recovery_authorization is not None else {})
     response = await store.reconcile(run_id, reason, idempotency_key, now=now, **extra)
     try:
         async with sessions() as independent:

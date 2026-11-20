@@ -2569,8 +2569,12 @@ class GatewayConfigurationBackend:
         return await store.cancel_queued(run_id, reason, idempotency_key)
 
     async def reconcile_run(self, product_id, project_id, service_id, run_id, reason, idempotency_key):
-        await self.get_run(product_id, project_id, service_id, run_id)
+        run = await self.get_run(product_id, project_id, service_id, run_id)
         store = await self.run_store(product_id, project_id, service_id)
+        if service_id == "well_architected":
+            from src.l5_wa_recovery import reconcile_original_review
+
+            return await reconcile_original_review(self, store, run, reason, idempotency_key)
         return await reconcile_and_dispatch(store, self.sessions, self.publish, run_id, reason, idempotency_key)
 
     async def recover_devops_report(self, product_id, project_id, run_id, request, idempotency_key):

@@ -420,3 +420,51 @@ async def test_security_recovery_rechecks_broker_without_rereading_expired_sourc
         await asyncio.to_thread(scoped.client("securityagent").batch_get_code_review_jobs)
     assert provider.effects == 1
     sources.read_source.assert_not_awaited()
+
+
+async def test_well_architected_recovery_uses_renewed_grant_at_every_broker_read(monkeypatch):
+    from l5_services.well_architected_recovery import request_recovery
+
+    monkeypatch.setenv("L5_SERVICE_ID", "well_architected")
+    identity = {"account_id": "123456789012", "role_arn": "arn:aws:iam::123456789012:role/Selected",
+                "region": "us-east-1"}
+    scope = {"tenant_id": "tenant-one", "product_id": "product-one", "project_id": "project-one"}
+    run = SimpleNamespace(**scope, service_id="well_architected", run_id="original-run",
+        configuration_revision=1, binding_generation=1, state="expired", native_job_ref=None,
+        deadline_at=datetime.now(UTC) - timedelta(days=1), monitoring={}, manifest={"original": True},
+        input={"capability": "architecture_review", "sources": [{"record_id": "original-source"}]},
+        admission={"scope": scope, "delegation_id": "expired-grant", "delegation_version": 1,
+            "connection_ref": {"record_id": "connection-one"}, "provider_identity": identity,
+            "native_profile_ref": {"record_id": "original-profile"}, "monitoring_policy": {"poll_grace_seconds": 0}})
+    run.monitoring = request_recovery(run, datetime.now(UTC))
+    run.monitoring["well_architected_recovery"]["authorization"] = {
+        "delegation_id": "renewed-grant", "delegation_version": 2}
+    claim = SimpleNamespace(work_id="work-one", owner="worker-one", fence=3, kind="reconcile")
+    issued = {"operation_id": run.run_id, "attempt_id": claim.work_id, "delegation_revision": 2,
+              "provider_identity": identity, "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
+    gateway, sources = AsyncMock(), AsyncMock()
+    gateway.post.return_value = SimpleNamespace(json=lambda: issued, raise_for_status=lambda: None)
+
+    class Provider:
+        reads = 0
+
+        def client(self, service, region_name):
+            assert (service, region_name) == ("wellarchitected", "us-east-1")
+            return self
+
+        def list_agent_recommendation_generations(self):
+            self.reads += 1
+            return {"items": []}
+
+    provider = Provider()
+    scoped = await runtime_support.run_provider_session(run, claim, gateway, sources, lambda *_: provider,
+        service_id="well_architected", allowed_clients={"wellarchitected"})
+    client = scoped.client("wellarchitected")
+    assert await asyncio.to_thread(client.list_agent_recommendation_generations) == {"items": []}
+    assert gateway.post.await_count == 2
+    assert all(call.kwargs["json"]["delegation_id"] == "renewed-grant" for call in gateway.post.await_args_list)
+    gateway.post.side_effect = RuntimeError("renewed consent revoked")
+    with pytest.raises(AuthorityRevoked):
+        await asyncio.to_thread(client.list_agent_recommendation_generations)
+    assert provider.reads == 1
+    sources.read_source.assert_not_awaited()

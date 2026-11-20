@@ -5,9 +5,10 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import Request
+from fastapi import HTTPException, Request
 from l5_services.adapters.well_architected.generation import prepare_generation
 from l5_services.models.attempt import WorkerAttempt
 from l5_services.models.base import Base as L5Base
@@ -15,17 +16,24 @@ from l5_services.models.binding import Binding
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.run import Run
 from l5_services.models.work import Work
+from l5_services.run_access import RunStore
 from l5_services.well_architected_recovery import request_recovery
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from src.internal.auth_deps import verify_internal_or_irsa
+from src.l5_integration import GatewayConfigurationBackend
+from src.l5_wa_recovery import reconcile_original_review
 from src.products.models import ProductSourceBinding
 from src.shared.models import ChannelTenantMap
+from src.shared.models.vault import CredentialServiceDelegation
 from tests.products.test_l5_credential_session import setup_broker
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("renewed_consent", [False, True])
 async def test_expired_original_start_can_read_through_broker_under_current_authority(
-    test_client, db_session, test_engine, app, source_member, monkeypatch
+    test_client, db_session, test_engine, app, source_member, monkeypatch, renewed_consent
 ):
     async with test_engine.begin() as connection:
         await connection.run_sync(L5Base.metadata.create_all)
@@ -135,9 +143,11 @@ async def test_expired_original_start_can_read_through_broker_under_current_auth
             "monitoring_policy": {"poll_grace_seconds": 300},
         },
     )
+    run.admission = {**run.admission, "scope": {**scope, "owner_id": source_member.user_id, "relationship_revision": "1"}}
+    binding.scope = run.admission["scope"]
     run.manifest = {
         "run_id": run.run_id,
-        "scope": scope,
+        "scope": run.admission["scope"],
         "provider_source_uri": "s3://original-bucket/original.zip",
         "archive": {"version": "original-version", "bytes": 100, "sha256": "d" * 64},
     }
@@ -203,6 +213,133 @@ async def test_expired_original_start_can_read_through_broker_under_current_auth
         else:
             assert assumed.call_count == before
 
+    if renewed_consent:
+        # Reproduce a real later-day recovery: both the admitted child and its
+        # original owner grant have expired; a new owner grant has identical scope.
+        version.settings = {**version.settings, "region": "us-east-1", "visibility": grant.visibility, "capabilities": ["architecture_review"]}
+        run.admission = {**run.admission, "configuration_hash": version.hash}
+        grant.execution_scope = {
+            **{
+                field: getattr(grant, field)
+                for field in (
+                    "tenant_id",
+                    "product_id",
+                    "project_id",
+                    "service_id",
+                    "credential_id",
+                    "created_by",
+                    "binding_generation",
+                    "visibility",
+                    "operations",
+                    "sources",
+                    "capabilities",
+                )
+            },
+            "provider_account_id": provider["account_id"],
+            "provider_role_arn": provider["role_arn"],
+            "region": provider["region"],
+            "configuration_id": config.configuration_id,
+            "configuration_revision": version.revision,
+            "configuration_hash": version.hash,
+            "binding_id": binding.binding_id,
+        }
+        fields = (
+            "tenant_id",
+            "product_id",
+            "project_id",
+            "service_id",
+            "credential_id",
+            "created_by",
+            "binding_generation",
+            "visibility",
+            "execution_scope",
+            "operations",
+            "sources",
+            "capabilities",
+        )
+        historical_parent = CredentialServiceDelegation(
+            id="expired-owner",
+            **{field: deepcopy(getattr(grant, field)) for field in fields},
+            expires_at=now - timedelta(days=1),
+            revision=1,
+        )
+        parent = CredentialServiceDelegation(
+            id="renewed-owner",
+            **{field: deepcopy(getattr(grant, field)) for field in fields},
+            expires_at=now + timedelta(hours=1),
+            revision=1,
+        )
+        unrelated_consent = CredentialServiceDelegation(
+            id="current-setup-consent",
+            **{field: deepcopy(getattr(grant, field)) for field in fields if field != "execution_scope"},
+            execution_scope={**grant.execution_scope, "purpose": "setup"},
+            expires_at=now + timedelta(hours=1),
+            revision=1,
+        )
+        grant.parent_delegation_id = historical_parent.id
+        grant.expires_at = now - timedelta(days=1)
+        db_session.add_all([historical_parent, parent, unrelated_consent])
+        await call(403)
+        retained_admission = deepcopy(run.admission)
+        run.monitoring = {**run.monitoring, "state": "recovery_blocked"}
+        work.completed_at, work.lease_owner, work.lease_until = now, None, None
+        await db_session.commit()
+        backend = GatewayConfigurationBackend(db_session, source_member.model_copy(update={"token_use": "access"}), publish=AsyncMock())
+        backend.sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+        store = RunStore(db_session, grant.tenant_id, run.product_id, run.project_id, "well_architected", source_member.user_id, "1")
+        reason, key = "Read original review under renewed consent", "renew-original-review-001"
+        # A revoked original permission and changed new scope cannot authorize it.
+        for target, field, changed in (
+            (historical_parent, "revoked_at", now),
+            (unrelated_consent, "execution_scope", deepcopy(parent.execution_scope)),
+            (parent, "execution_scope", {**parent.execution_scope, "region": "us-west-2"}),
+            (parent, "operations", []),
+            (grant, "sources", []),
+            (binding, "generation", binding.generation + 1),
+            (version, "hash", "b" * 64),
+        ):
+            saved = deepcopy(getattr(target, field))
+            setattr(target, field, changed)
+            await db_session.commit()
+            with pytest.raises(HTTPException) as denied:
+                await reconcile_original_review(backend, store, run, reason, key)
+            assert denied.value.status_code == 403
+            setattr(target, field, saved)
+            await db_session.commit()
+        result = await reconcile_original_review(backend, store, run, reason, key)
+        assert await reconcile_original_review(backend, store, run, reason, key) == result
+        await db_session.refresh(run)
+        authority = run.monitoring["well_architected_recovery"]["authorization"]
+        fresh = await db_session.get(CredentialServiceDelegation, authority["delegation_id"])
+        assert fresh.id != grant.id and fresh.parent_delegation_id == parent.id
+        assert fresh.operation_id == run.run_id and "source:pin" not in fresh.operations
+        assert fresh.expires_at.replace(tzinfo=UTC) <= datetime.fromisoformat(run.monitoring["well_architected_recovery"]["expires_at"])
+        assert run.admission == retained_admission and grant.expires_at.replace(tzinfo=UTC) < now
+        work = await db_session.scalar(select(Work).where(Work.run_id == run.run_id, Work.completed_at.is_(None)))
+        assert work.kind == "reconcile"
+        work.lease_owner, work.lease_until, work.fence = "offline-worker", now + timedelta(minutes=10), 1
+        body.update(
+            delegation_id=fresh.id, delegation_revision=fresh.revision, attempt_id=work.work_id, lease_owner=work.lease_owner, lease_fence=work.fence
+        )
+        grant = fresh
+        parent.revoked_at = now
+        await call(403)
+        parent.revoked_at = None
+    else:
+        # Current legacy authority still uses the same public reconcile path;
+        # it needs neither renewal nor an owner execution_scope retrofit.
+        run.monitoring = {**run.monitoring, "state": "recovery_blocked"}
+        work.completed_at, work.lease_owner, work.lease_until = now, None, None
+        await db_session.commit()
+        backend = GatewayConfigurationBackend(db_session, source_member, publish=AsyncMock())
+        backend.sessions = async_sessionmaker(test_engine, expire_on_commit=False)
+        store = RunStore(db_session, grant.tenant_id, run.product_id, run.project_id, "well_architected", source_member.user_id, "1")
+        await reconcile_original_review(backend, store, run, "Read original review", "current-original-review-001")
+        assert "authorization" not in run.monitoring["well_architected_recovery"]
+        work = await db_session.scalar(select(Work).where(Work.run_id == run.run_id, Work.completed_at.is_(None)))
+        work.lease_owner, work.lease_until, work.fence = "offline-worker", now + timedelta(minutes=10), 1
+        body.update(attempt_id=work.work_id, lease_owner=work.lease_owner, lease_fence=work.fence)
+
     await call(200)
     attempt.status = "prepared"
     await call(200)
@@ -230,6 +367,8 @@ async def test_expired_original_start_can_read_through_broker_under_current_auth
     run.monitoring = request_recovery(run, now - timedelta(minutes=16))
     await call(409)
     run.monitoring = request_recovery(run, now)
+    if renewed_consent:
+        run.monitoring["well_architected_recovery"]["authorization"] = authority
     binding.generation += 1
     await call(409)
     binding.generation -= 1

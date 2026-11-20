@@ -18,7 +18,7 @@ from l5_services.models.run import Run
 from l5_services.models.work import Work
 from l5_services.run_access import RunStore
 from l5_services.well_architected_recovery import (
-    RECOVERY_SECONDS, matches_original_attempt, recovery_deadline, request_recovery,
+    RECOVERY_SECONDS, matches_original_attempt, readback_authority, recovery_deadline, request_recovery,
 )
 from l5_services.workers.execution import ExecutionService
 from test_wa04 import NOW, PROFILE, SCOPE, _database
@@ -61,6 +61,21 @@ def _native(run, attempt):
     return {"tenant_id": run.tenant_id, "project_id": run.project_id,
             "profile_arn": PROFILE["record_id"], "generation_id": "original-generation",
             "name": attempt.prepared_request["name"]}
+
+
+def test_renewed_consent_only_applies_to_bounded_original_reads(original):
+    run, _ = original
+    admitted = {"delegation_id": "expired-original", "delegation_version": 1}
+    renewed = {"delegation_id": "renewed-readback", "delegation_version": 2}
+    run.admission.update(admitted)
+    now = run.deadline_at + timedelta(hours=2)
+    run.monitoring = request_recovery(run, now)
+    run.monitoring["well_architected_recovery"]["authorization"] = renewed
+    assert readback_authority(run, "reconcile", now) == renewed
+    assert readback_authority(run, "submit", now) == admitted
+    assert readback_authority(run, "reconcile", now + timedelta(seconds=RECOVERY_SECONDS)) == admitted
+    run.manifest["archive"]["version"] = "changed-source"
+    assert readback_authority(run, "reconcile", now) == admitted
 
 
 @pytest.mark.parametrize("status", ["prepared", "outcome_unknown", "accepted"])

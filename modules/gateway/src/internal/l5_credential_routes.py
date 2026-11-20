@@ -808,6 +808,10 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
     authority = (
         readback_authority(run, work.kind, now) if run is not None and run.service_id == "devops" else run.admission if run is not None else {}
     )
+    if run is not None and run.service_id == "well_architected":
+        from l5_services.well_architected_recovery import readback_authority as wa_readback_authority
+
+        authority = wa_readback_authority(run, work.kind, now)
     if (
         run is None
         or not isinstance(run.admission, dict)
@@ -1054,18 +1058,17 @@ async def verify_l5_work(db: AsyncSession, grant: CredentialServiceDelegation, b
             raise denied
     snapshots = run.admission.get("source_snapshots") or []
     admitted_ids = frozenset(snapshot["snapshot_id"] for snapshot in snapshots if snapshot.get("source_ref") == selected)
-    if grant.operation_id is None or (is_report_recovery(grant) and grant.attempt_id is None):
+    bound_readback = is_report_recovery(grant) or (
+        run.service_id == "well_architected" and recovery_until is not None and authority.get("delegation_id") != run.admission.get("delegation_id")
+    )
+    if grant.operation_id is None or (bound_readback and grant.attempt_id is None):
         if not body.lease_owner or body.lease_owner != work.lease_owner or body.lease_fence != work.fence:
             raise denied
         bound = await db.execute(
             update(CredentialServiceDelegation)
             .where(
                 CredentialServiceDelegation.id == grant.id,
-                (
-                    CredentialServiceDelegation.operation_id == run.run_id
-                    if is_report_recovery(grant)
-                    else CredentialServiceDelegation.operation_id.is_(None)
-                ),
+                (CredentialServiceDelegation.operation_id == run.run_id if bound_readback else CredentialServiceDelegation.operation_id.is_(None)),
                 CredentialServiceDelegation.attempt_id.is_(None),
                 CredentialServiceDelegation.lease_fence.is_(None),
                 CredentialServiceDelegation.revoked_at.is_(None),
