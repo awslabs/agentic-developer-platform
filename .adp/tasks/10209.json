@@ -1,0 +1,346 @@
+{
+  "version": 2,
+  "issue": 10209,
+  "updated_at": "2026-11-20T08:00:47.364Z",
+  "node_address": "adp-insights-unified-7295/epic-10182/w1/usage",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "ccaaf22f9e5a89604dc7c64ac90b9678806f520f8c805bac0c62f5e86cdf7177",
+  "plan": [
+    {
+      "id": "basis",
+      "title": "Preserve every charge line and its accounting basis",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10209-AC-01-implementation-c1",
+        "aws-e-adp-10209-AC-01-implementation-c2",
+        "aws-e-adp-10209-AC-01-implementation-c-wire",
+        "aws-e-adp-10209-AC-01-implementation-t1",
+        "aws-e-adp-10209-AC-01-implementation-t3",
+        "aws-e-adp-10209-AC-01-implementation-t4"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "scope",
+      "title": "Keep usage evidence within current authorization",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10209-AC-02-implementation-c1",
+        "aws-e-adp-10209-AC-02-implementation-t1",
+        "aws-e-adp-10209-AC-02-implementation-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "replay",
+      "title": "Recover pages without duplicating or rewriting evidence",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10209-AC-03-implementation-c1",
+        "aws-e-adp-10209-AC-03-implementation-t1",
+        "aws-e-adp-10209-AC-03-implementation-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "aws-e-adp-10209-AC-01-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10209:AC-01:implementation",
+      "title": "Define usage-evidence accounting-basis and page schema",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/schemas/usage-evidence-v1.json"
+      ],
+      "note": "Prior completion retained; this batch does not change the schema.",
+      "planStep": {
+        "id": "basis",
+        "title": "Preserve every charge line and its accounting basis"
+      },
+      "commits": [
+        "88a89d2"
+      ],
+      "started_at": "2026-11-19T22:58:21.262Z",
+      "finished_at": "2026-11-19T22:58:21.262Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; this batch does not change the schema."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-01-implementation-c2",
+      "kind": "code",
+      "criterion": "aws-e/adp#10209:AC-01:implementation",
+      "title": "Export bounded source-owned usage pages",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/insights_usage_export.py",
+        "modules/gateway/src/internal/routes.py",
+        "modules/gateway/tests/orchestration/test_internal_plane_guard.py"
+      ],
+      "note": "Prior implementation retained; exporter regressions pass on the current base-integrated candidate. Required final-head CI remains pending.",
+      "planStep": {
+        "id": "basis",
+        "title": "Preserve every charge line and its accounting basis"
+      },
+      "commits": [
+        "1aa088c",
+        "0015d47",
+        "7613d79"
+      ],
+      "started_at": "2026-11-19T23:04:17.991Z",
+      "finished_at": "2026-11-19T23:06:03.256Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 2,
+      "checkpoint_note": "Prior implementation retained; exporter regressions pass on the current base-integrated candidate. Required final-head CI remains pending."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-01-implementation-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10209:AC-01:implementation",
+      "title": "Connect authorized source pages to Insights admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/usage_adapter.py"
+      ],
+      "note": "Prior admission-boundary completion retained; Insights discovery was not repeated for this migration merge. Production sink mounting remains with #10210.",
+      "planStep": {
+        "id": "basis",
+        "title": "Preserve every charge line and its accounting basis"
+      },
+      "commits": [
+        "da3255f"
+      ],
+      "started_at": "2026-11-19T23:02:46.690Z",
+      "finished_at": "2026-11-19T23:04:17.991Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Prior admission-boundary completion retained; Insights discovery was not repeated for this migration merge. Production sink mounting remains with #10210."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-01-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10209:AC-01:implementation",
+      "title": "Run usage schema unit tests for known, unknown and invalid lines",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10209-AC-01-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/schemas/test_usage_evidence.py"
+      ],
+      "note": "Prior schema-suite completion retained; not rerun for this migration-only repair.",
+      "planStep": {
+        "id": "basis",
+        "title": "Preserve every charge line and its accounting basis"
+      },
+      "started_at": "2026-11-19T22:58:21.262Z",
+      "finished_at": "2026-11-19T22:58:21.262Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Prior schema-suite completion retained; not rerun for this migration-only repair."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-02-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10209:AC-02:implementation",
+      "title": "Enforce Project and tenant export scopes with release-time grants",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/insights_usage_export.py"
+      ],
+      "note": "Prior authorization implementation retained; source isolation and release-time grant regressions pass. No authorization semantics changed.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep usage evidence within current authorization"
+      },
+      "commits": [
+        "f969417"
+      ],
+      "started_at": "2026-11-19T23:06:03.256Z",
+      "finished_at": "2026-11-19T23:08:09.634Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Prior authorization implementation retained; source isolation and release-time grant regressions pass. No authorization semantics changed."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-02-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10209:AC-02:implementation",
+      "title": "Run unfinished-attempt and tenant-reconciliation contract tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10209-AC-02-implementation-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_insights_usage_export.py"
+      ],
+      "note": "Unfinished-attempt, tenant reconciliation and absent-attempt accounting regressions pass again.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep usage evidence within current authorization"
+      },
+      "started_at": "2026-11-19T23:08:09.634Z",
+      "finished_at": "2026-11-19T23:08:09.634Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Unfinished-attempt, tenant reconciliation and absent-attempt accounting regressions pass again."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-02-implementation-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10209:AC-02:implementation",
+      "title": "Run colliding-ID isolation and release-barrier revocation tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10209-AC-02-implementation-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_insights_usage_export.py",
+        "modules/insights/tests/test_usage_contract.py"
+      ],
+      "note": "Gateway isolation and release-denial regressions pass on this candidate; prior Insights fixture evidence is retained, not rerun.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep usage evidence within current authorization"
+      },
+      "started_at": "2026-11-19T23:08:09.634Z",
+      "finished_at": "2026-11-19T23:08:09.634Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Gateway isolation and release-denial regressions pass on this candidate; prior Insights fixture evidence is retained, not rerun."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-03-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10209:AC-03:implementation",
+      "title": "Preserve snapshot and accounting basis across cursor replay and correction",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/insights_usage_export.py",
+        "modules/gateway/alembic/versions/201_usage_receipt_timestamp.py",
+        "modules/gateway/alembic/versions/203_merge_credential_usage.py",
+        "modules/insights/emitter/usage_adapter.py"
+      ],
+      "note": "Added a schema-neutral merge revision preserving both credential and usage ancestry. PostgreSQL checks establish one head and unchanged histories and rollback guards.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover pages without duplicating or rewriting evidence"
+      },
+      "commits": [
+        "e893e56"
+      ],
+      "started_at": "2026-11-19T23:08:09.634Z",
+      "finished_at": "2026-11-19T23:13:02.339Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Added a schema-neutral merge revision preserving both credential and usage ancestry. PostgreSQL checks establish one head and unchanged histories and rollback guards."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-03-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10209:AC-03:implementation",
+      "title": "Run restart, replay, correction and empty-page cursor tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10209-AC-03-implementation-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_insights_usage_export.py",
+        "modules/gateway/tests/migrations/test_120_merge_metering_initiatives.py",
+        "modules/gateway/tests/migrations/test_203_merge_credential_usage.py",
+        "modules/insights/tests/test_usage_contract.py"
+      ],
+      "note": "All 31 migration/source checks pass, including both parent upgrades for both shared credential owner types, full receipt/snapshot preservation, existing credential rollback guards and source replay regressions. Production consumer recovery remains with #10210.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover pages without duplicating or rewriting evidence"
+      },
+      "started_at": "2026-11-19T23:13:02.339Z",
+      "finished_at": "2026-11-19T23:13:02.339Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "All 31 migration/source checks pass, including both parent upgrades for both shared credential owner types, full receipt/snapshot preservation, existing credential rollback guards and source replay regressions. Production consumer recovery remains with #10210."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-03-implementation-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10209:AC-03:implementation",
+      "title": "Run lost-acknowledgement duplicate and adjustment-basis negative tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10209-AC-03-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_usage_contract.py"
+      ],
+      "note": "Prior completion retained; not rerun for this merge migration. Deployment and parent live acceptance remain outside the review.",
+      "planStep": {
+        "id": "replay",
+        "title": "Recover pages without duplicating or rewriting evidence"
+      },
+      "commits": [
+        "b2250d0"
+      ],
+      "started_at": "2026-11-19T23:13:02.339Z",
+      "finished_at": "2026-11-19T23:54:29.570Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not rerun for this merge migration. Deployment and parent live acceptance remain outside the review."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-01-implementation-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#10209:AC-01:implementation",
+      "title": "Run deterministic six-line source-page contract tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10209-AC-01-implementation-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_insights_usage_export.py"
+      ],
+      "note": "Source-page accounting, known-zero and unknown-cost regressions pass in the current 31-test run.",
+      "planStep": {
+        "id": "basis",
+        "title": "Preserve every charge line and its accounting basis"
+      },
+      "started_at": "2026-11-19T23:04:17.991Z",
+      "finished_at": "2026-11-19T23:06:03.256Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 2,
+      "checkpoint_note": "Source-page accounting, known-zero and unknown-cost regressions pass in the current 31-test run."
+    },
+    {
+      "id": "aws-e-adp-10209-AC-01-implementation-t4",
+      "kind": "test",
+      "criterion": "aws-e/adp#10209:AC-01:implementation",
+      "title": "Run six-line adapter and admission-prerequisite contract tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10209-AC-01-implementation-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_usage_contract.py"
+      ],
+      "note": "Prior fixture completion retained; not rerun in this migration batch. No production admission claim is added.",
+      "planStep": {
+        "id": "basis",
+        "title": "Preserve every charge line and its accounting basis"
+      },
+      "started_at": "2026-11-19T23:04:17.991Z",
+      "finished_at": "2026-11-19T23:04:17.991Z",
+      "run_id": "orch:4e20458d-d28c-5e30-985d-28659bb3cf3b",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture completion retained; not rerun in this migration batch. No production admission claim is added."
+    }
+  ]
+}

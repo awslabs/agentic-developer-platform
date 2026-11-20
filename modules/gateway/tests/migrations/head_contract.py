@@ -32,11 +32,11 @@ GATEWAY_HEAD = _heads[0]
 # NOT yet derived from the graph (unlike GATEWAY_HEAD above): this is the
 # message alembic actually prints when "downgrade" is run from HEAD toward an
 # older target, which is whichever migration nearest to head raises first
-# while walking backward -- today that is HEAD's own downgrade() (191 raises
+# while walking backward -- today that is HEAD's own downgrade() (201 raises
 # unconditionally). It must be re-pinned by hand whenever the nearest
 # raising migration changes, same as GATEWAY_HEAD used to be. A safe
 # source-level derivation (walk backward, find the first migration whose
 # downgrade() body is exactly `raise RuntimeError(...)`) is a reasonable
 # follow-up but is not implemented here to avoid executing migration
 # downgrade() functions outside a real alembic context.
-HEAD_DOWNGRADE_REFUSAL = "Retain reviewed Continuum remediation receipts during application rollback."
+HEAD_DOWNGRADE_REFUSAL = "Settlement event times must survive rollback; keep the additive column"

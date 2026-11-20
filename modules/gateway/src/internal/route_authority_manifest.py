@@ -121,4 +121,11 @@ def classify_internal_route(route: APIRoute) -> RouteAuthority:
         } or "authorize_vault_metadata" not in _called_verifiers(route.endpoint):
             raise AssertionError(f"vault metadata authority missing: {route.path}")
         return RouteAuthority(DIRECT_VERIFIERS[named.pop()], "verified_vault_metadata")
+    if route.path == "/internal/v1/insights/usage-export":
+        if (
+            route.methods != {"GET"}
+            or endpoint != "src.internal.insights_usage_export.usage_export"
+            or not {"service_actor", "require_service_operation", "service_product_scope", "export_page"} <= _called_verifiers(route.endpoint)
+        ):
+            raise AssertionError("usage export authority missing")
     return RouteAuthority(DIRECT_VERIFIERS[named.pop()], "route_specific")

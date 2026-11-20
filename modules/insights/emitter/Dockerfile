@@ -7,6 +7,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY libs/python/adp-common /opt/adp-common
 RUN pip install --no-cache-dir --no-deps /opt/adp-common
 COPY modules/insights/emitter/server.py /app/server.py
+COPY modules/insights/emitter/usage_adapter.py /app/emitter/usage_adapter.py
+COPY modules/insights/schemas/usage-evidence-v1.json /app/schemas/usage-evidence-v1.json
 RUN addgroup --system --gid 10001 appgroup && adduser --system --uid 10001 --ingroup appgroup appuser
 USER appuser
 EXPOSE 8080

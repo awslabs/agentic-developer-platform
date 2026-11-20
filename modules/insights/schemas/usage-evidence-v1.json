@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.adp.example/insights/usage-evidence-v1.json",
+  "title": "Source-owned usage export page",
+  "type": "object",
+  "required": ["schema_version", "tenant_id", "project_id", "source_stream", "source_revision", "policy_revision", "items", "next_cursor", "high_watermark", "complete"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "usage-evidence-v1"},
+    "tenant_id": {"$ref": "#/$defs/id"},
+    "project_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+    "source_stream": {"enum": ["project", "tenant-reconciliation"]},
+    "source_revision": {"$ref": "#/$defs/id"},
+    "policy_revision": {"$ref": "#/$defs/id"},
+    "items": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/line"}},
+    "next_cursor": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+    "high_watermark": {"type": "integer", "minimum": 0},
+    "complete": {"type": "boolean"}
+  },
+  "allOf": [
+    {"if": {"properties": {"source_stream": {"const": "project"}}}, "then": {"properties": {"project_id": {"$ref": "#/$defs/id"}, "items": {"items": {"properties": {"project_id": {"$ref": "#/$defs/id"}}}}}}},
+    {"if": {"properties": {"source_stream": {"const": "tenant-reconciliation"}}}, "then": {"properties": {"project_id": {"type": "null"}, "items": {"items": {"properties": {"project_id": {"type": "null"}}}}}}},
+    {"if": {"properties": {"complete": {"const": true}}}, "then": {"properties": {"next_cursor": {"type": "null"}}}, "else": {"properties": {"next_cursor": {"$ref": "#/$defs/id"}}}}
+  ],
+  "$defs": {
+    "id": {"type": "string", "minLength": 1},
+    "amount": {"type": "string", "pattern": "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$"},
+    "line": {
+      "type": "object",
+      "required": ["tenant_id", "project_id", "source_event_id", "source_sequence", "line_id", "adjustment_of", "request_id", "run_id", "attempt_id", "basis", "currency", "amount_state", "amount"],
+      "additionalProperties": false,
+      "properties": {
+        "tenant_id": {"$ref": "#/$defs/id"},
+        "project_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "source_event_id": {"$ref": "#/$defs/id"},
+        "source_sequence": {"type": "integer", "minimum": 0},
+        "line_id": {"$ref": "#/$defs/id"},
+        "adjustment_of": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "request_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "run_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "attempt_id": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "basis": {"enum": ["estimated", "metered", "settled"]},
+        "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+        "amount_state": {"enum": ["known", "unknown"]},
+        "amount": {"oneOf": [{"$ref": "#/$defs/amount"}, {"type": "null"}]}
+      },
+      "allOf": [
+        {"if": {"properties": {"amount_state": {"const": "known"}}}, "then": {"properties": {"amount": {"$ref": "#/$defs/amount"}}}, "else": {"properties": {"amount": {"type": "null"}}}}
+      ]
+    }
+  }
+}

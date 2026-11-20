@@ -153,6 +153,7 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/insights/l5-wa-contributions/{contribution_id}", "GET"),
     ("/internal/v1/insights/l5-wa-contributions/{contribution_id}/projection", "GET"),
     ("/internal/v1/insights/l5-wa-contributions/{contribution_id}/invalidate", "POST"),
+    ("/internal/v1/insights/usage-export", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/revisions/{revision}", "GET"),
     ("/internal/v1/products/{product_id}/projects/{project_id}/changes", "GET"),

@@ -92,7 +92,10 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
 
     before_upgrade = snapshot(existing_tables)
     upgrade(pg_url, "head")
-    assert snapshot(existing_tables) == before_upgrade
+    after_upgrade = snapshot(existing_tables)
+    for table in existing_tables:
+        for (original_row,), (upgraded_row,) in zip(before_upgrade[table], after_upgrade[table], strict=True):
+            assert {column: upgraded_row[column] for column in original_row} == original_row
     with psycopg2.connect(pg_url) as connection, connection.cursor() as cursor:
         cursor.execute("SELECT version_num FROM alembic_version")
         assert cursor.fetchall() == [(GATEWAY_HEAD,)]
@@ -105,6 +108,8 @@ def test_parent_upgrade_and_refused_rollback_preserve_both_histories(pg_url, sta
         cursor.execute("SELECT tgname FROM pg_trigger WHERE tgname = 'trg_metering_user_deletion_guard'")
         assert cursor.fetchall() == [("trg_metering_user_deletion_guard",)]
         seed_incoming(cursor)
+        cursor.execute("SELECT created_at IS NOT NULL FROM budget_settlement_receipts")
+        assert cursor.fetchall() == [(True,)]
 
     before_rollback = snapshot(METERING_TABLES + CATALOG_TABLES)
     refused = run_alembic(pg_url, "downgrade", "112_product_profile_foundation")
