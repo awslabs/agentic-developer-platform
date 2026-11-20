@@ -628,6 +628,7 @@ async function runEngineReviewLoop(
     return true;
   };
   let queued = false;
+  let unchangedRepair: ReviewerChecks | undefined;
   while (true) {
     await reviewOperation(runtime.observer, async () => {});
     if (result.repair_blocked) return { ...finish(), delivery_blocked: result.repair_blocked };
@@ -709,9 +710,24 @@ async function runEngineReviewLoop(
       summary: checks.base_repair_required ? "Repair merge conflict or out-of-date base" : "Canonical CI observation for this exact head",
       evidence: checks,
     }];
+    if (unchangedRepair && unchangedRepair.base_sha === checks.base_sha
+        && unchangedRepair.base_repair_required === checks.base_repair_required) {
+      // This observation is newer than the completed repair/inspection. Pending
+      // CI and an approved passing head were handled above without model calls.
+      // A genuinely unresolved failure still stops instead of repeating triage.
+      if (checks.state === "failed" || checks.base_repair_required) {
+        result = { ...result, report: { ...result.report, verdict: "request-changes",
+          findings: [...result.report.findings, { finding_id: "delivery-blocked", stage: "functional",
+            severity: "blocking", disposition: "open", summary: JSON.stringify(findings.at(-1)) }] },
+          body: result.body.replace(/— APPROVE/g, "— REQUEST CHANGES") + "\nDelivery remains blocked: " + JSON.stringify(findings.at(-1)) };
+      }
+      return { ...finish(), delivery_blocked:
+        "Reviewer repair made no progress; unresolved findings or checks require intervention" };
+    }
+    unchangedRepair = undefined;
     if (envelope.cycle.allow_story_repairs) {
-      // Useful repairs share the existing model/time/spend allowance. Stop on
-      // no progress below, rather than imposing a second three-turn cutoff.
+      // Useful repairs share the existing model/time/spend allowance. Decide
+      // no progress on fresh evidence rather than imposing a second turn cap.
       const repairStarted = now();
       result = await runEngineReviewPass({ ...envelope, cycle: { ...envelope.cycle,
         head_sha: result.sha, action: needsRepair ? "repair" : "review", findings,
@@ -720,22 +736,11 @@ async function runEngineReviewLoop(
       // spent waiting for CI without charging implementation against it too.
       deadline += Math.max(0, now() - repairStarted);
     }
-    if (result.sha === previous.sha) {
-      // Running missing validation can resolve a finding without a code change.
-      // Reobserve CI and merge eligibility once approval has actually improved.
-      if (previous.report.verdict !== "approve" && result.report.verdict === "approve"
-          && !result.repair_blocked && checks.state !== "failed" && !checks.base_repair_required) continue;
-      // A genuine external/no-progress blocker must remain visible. Do not spend
-      // another model turn or accidentally approve code with failing checks.
-      if (checks.state === "failed" || checks.base_repair_required) {
-        result = { ...result, report: { ...result.report, verdict: "request-changes",
-          findings: [...result.report.findings, { finding_id: "delivery-blocked", stage: "functional",
-            severity: "blocking", disposition: "open", summary: JSON.stringify(findings.at(-1)) }] },
-          body: result.body.replace(/— APPROVE/g, "— REQUEST CHANGES") + "\nDelivery remains blocked: " + JSON.stringify(findings.at(-1)) };
-      }
-      return { ...finish(), delivery_blocked: result.repair_blocked
-        ?? "Reviewer repair made no progress; unresolved findings or checks require intervention" };
-    }
+    // Triage can finish without an edit while an external CI retry progresses.
+    // Reobserve through the same head, policy, deadline and merge guards before
+    // deciding that unchanged code means no progress. A changed base remains a
+    // new integration assignment rather than inheriting the old failure.
+    unchangedRepair = result.sha === previous.sha ? checks : undefined;
     // The pushed child is inspected already. Observe its checks, and only repair
     // new failures/findings; never dispatch another developer or reviewer here.
   }

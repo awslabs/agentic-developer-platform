@@ -924,6 +924,57 @@ test("temporary refusal remains bounded and retains only the safe reason", async
   assert.doesNotMatch(reason, /SECRET/);
 });
 
+for (const outcome of ["pending", "passed", "failed", "head_changed", "deadline", "refused", "retryable"] as const) {
+  test(`unchanged CI triage rechecks current status (${outcome})`, async t => {
+    const state = await fixture(t);
+    state.envelope.cycle.reviewer_owned_delivery = true;
+    let repairs = 0, reviews = 0, observations = 0, waits = 0, now = 0;
+    const result = await runEngineReview(state.envelope, state.runtime, {
+      github: state.github, now: () => now, deliveryTimeoutMs: 120000,
+      review: async () => { reviews++; return approved; },
+      fix: async () => {
+        assert.equal(++repairs, 1, "the same unchanged code must not enter another repair");
+        return { outcome: "awaiting_ci", summary: "Local reproduction passes; hosted retry is running", remainingWork: ["Required CI"] };
+      },
+      checks: async head => {
+        observations++;
+        if (observations === 1) return checkObservation(head, "failed", state.sha);
+        assert.equal(repairs, 1);
+        if (outcome === "refused") throw Object.assign(new Error("private upstream detail"), { code: "policy_expired", retryable: false });
+        if (outcome === "retryable" && observations === 2) throw new GitHubRequestError(503, "private upstream detail");
+        if (outcome === "head_changed") return checkObservation("f".repeat(40), "passed", state.sha);
+        if (outcome === "failed") return { ...checkObservation(head, "failed", state.sha), failures: [{ name: "unit", details: "Retry also failed" }] };
+        const pending = outcome === "deadline" || outcome === "pending" && observations < 3;
+        return checkObservation(head, pending ? "pending" : "passed", state.sha);
+      },
+      wait: async ms => { waits++; now += ms; assert.equal(reviews, 2, "waiting must not repeat inspection"); },
+      deliver: async result => {
+        assert.ok(outcome === "pending" || outcome === "passed" || outcome === "retryable", "only current passing CI may merge");
+        assert.equal(result.sha, state.sha);
+        assert.equal(result.report.verdict, "approve");
+        return { state: "merged" };
+      },
+    });
+    assert.equal(repairs, 1);
+    assert.equal(reviews, 2);
+    assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), state.sha);
+    if (outcome === "pending" || outcome === "passed" || outcome === "retryable") {
+      assert.equal(result.merged, true);
+      assert.equal(waits, outcome === "passed" ? 0 : 1);
+    } else {
+      assert.equal(result.merged, false);
+      const reason = "delivery_blocked" in result ? result.delivery_blocked : "";
+      if (outcome === "failed") {
+        assert.equal(result.report.verdict, "request-changes");
+        assert.match(result.body, /Retry also failed/, "the blocker must describe the refreshed failure");
+      } else if (outcome === "head_changed") assert.match(reason, /PR head changed/);
+      else if (outcome === "deadline") assert.match(reason, /deadline exceeded/);
+      else assert.equal(reason, "CI observation blocked: policy_expired");
+      assert.doesNotMatch(reason, /private upstream detail/);
+    }
+  });
+}
+
 test("no-progress repair never approves failed CI or loops model calls", async t => {
   const state = await fixture(t);
   state.envelope.cycle.reviewer_owned_delivery = true;
