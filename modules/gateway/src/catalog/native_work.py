@@ -12,6 +12,7 @@ import asyncio
 import json
 import re
 from dataclasses import dataclass
+from functools import partial
 
 import httpx
 from botocore.exceptions import BotoCoreError, ClientError
@@ -115,7 +116,7 @@ async def sources(db, actor, reference) -> tuple[Source, ...] | None:
     return tuple(result)
 
 
-async def read_github(actor, reference, selected, *, client=None):
+async def read_github(actor, reference, selected, *, client=None, require_revision=True):
     from src.admin.connections.service import _get_github_app_credentials
     from src.knowledge.github_app_service import mint_installation_token_with_expiry
 
@@ -167,7 +168,7 @@ async def read_github(actor, reference, selected, *, client=None):
             return None
         if (
             node.get("id") != reference.record_id
-            or node.get("updatedAt") != reference.record_revision
+            or (require_revision and node.get("updatedAt") != reference.record_revision)
             or not any(
                 repository.get("databaseId") == source.repository_id
                 and owner.get("databaseId") == source.owner_id
@@ -191,6 +192,14 @@ async def read_github(actor, reference, selected, *, client=None):
 
 
 async def verify(actor, reference):
+    return await _verify(actor, reference, read_github)
+
+
+async def authorize(actor, reference):
+    return await _verify(actor, reference, partial(read_github, require_revision=False))
+
+
+async def _verify(actor, reference, provider_read):
     if (
         reference.record_type not in ("epic", "story", "release")
         or not re.fullmatch(r"[A-Za-z0-9_+=/-]{1,128}", reference.record_id)
@@ -204,7 +213,7 @@ async def verify(actor, reference):
                 return None
             if not selected:
                 return False
-            result = await read_github(actor, reference, selected)
+            result = await provider_read(actor, reference, selected)
             if result is not True:
                 return result
             # A provider reply cannot preserve access revoked during the read.

@@ -28,8 +28,7 @@ contract in [catalog-openapi.json](../../../docs/product-context/catalog-openapi
 Configure its HTTPS base as the catalog root, including `/api/v1/catalog` for a
 public gateway or `/v1/catalog` for an HTTPS origin. It obtains current session
 headers for each call and refuses redirects. Portfolio, Initiative and
-Project-scoped Contribution paths are defined by that contract; only Portfolio
-routes are implemented in the current gateway. The reader verifies tenant,
+Project-scoped Contribution paths are defined by that contract. The reader verifies tenant,
 source, record ID and exact revision, plus Contribution Project and nested
 qualified references. A newer current revision is not a historical replacement:
 it raises `CatalogRevisionUnavailable("revision_unresolvable")`; missing and
@@ -38,13 +37,14 @@ these failures through to `RegistryAdapter.ingest_catalog`, which quarantines
 them without admitting current content.
 
 The catalog contract is reviewed, not awaiting another readiness approval.
-However, its record GETs have no historical revision selector and do not return
-the original change ID, event timestamp, effective interval or mapping version.
-`get_record` therefore returns the unchanged wire record, **not** the normalized
-`readback(reference)` admission envelope. Do not fabricate those fields from
-current values, invent a `/revisions` endpoint, or query gateway tables. The
-catalog owner must expose authorized revision-pinned change provenance (or an
-equivalent original event delivery) before this client can supply that envelope.
+The current-head `get_record` is unchanged and cannot supply original provenance.
+For historical events, configure `CatalogAPI` with the authorized `product_id`
+and pass the trusted catalog change ID to `readback(reference, change_id=...)`
+or `RegistryAdapter.ingest_catalog(reference, publisher_id, change_id=...)`.
+The client calls the mounted `/changes/{change_id}/revision` endpoint and verifies
+the original event ID and exact subject reference. Without the Product or
+change ID it quarantines an unresolved revision; it never substitutes a head.
+Wiring a real producer of trusted change IDs into the emitter remains separate.
 Until then, passing a bare record to admission quarantines it as unresolved.
 
 The shared emitter service (#7299) still has no implementation or runtime binding

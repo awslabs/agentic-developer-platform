@@ -1,0 +1,364 @@
+{
+  "version": 2,
+  "issue": 8373,
+  "updated_at": "2026-11-20T05:57:14.628Z",
+  "node_address": "adp-insights-unified-7295/epic-8239/w1/provenance",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "2f1e583d977c5e9f6d0717fe308f8c91fc59c3b14f1b74af780a6ee70edc4fcf",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Keep original portfolio and membership history available",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Keep initiative and contribution history stable across later changes",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-t2",
+        "R2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P3",
+      "title": "Prevent historical reads from bypassing current access",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "R1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Preserve original provenance in registry facts",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8373:AC-01:implementation",
+      "title": "Return retained portfolio and membership provenance through mounted APIs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/provenance_routes.py",
+        "modules/gateway/src/app.py"
+      ],
+      "note": "Existing implementation preserved and revalidated by the affected suite.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep original portfolio and membership history available"
+      },
+      "commits": [
+        "49eb653"
+      ],
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Existing implementation preserved and revalidated by the affected suite."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#8373:AC-01:implementation",
+      "title": "Test mounted API against persisted historical portfolio and membership fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/catalog/test_provenance.py"
+      ],
+      "note": "Historical assertions pass in the 61-test affected suite; fixtures use SQLite, not independent PostgreSQL qualification.",
+      "planStep": {
+        "id": "P1",
+        "title": "Keep original portfolio and membership history available"
+      },
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Historical assertions pass in the 61-test affected suite; fixtures use SQLite, not independent PostgreSQL qualification."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8373:AC-02:implementation",
+      "title": "Read retained initiative and contribution versions with bounded change pages",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/provenance_routes.py"
+      ],
+      "note": "Retained reads are preserved; relationship eligibility now respects the captured watermark.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep initiative and contribution history stable across later changes"
+      },
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Retained reads are preserved; relationship eligibility now respects the captured watermark."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#8373:AC-02:implementation",
+      "title": "Test initiative and contribution history and pagination with API fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "R2"
+      ],
+      "files": [
+        "modules/gateway/tests/catalog/test_provenance.py"
+      ],
+      "note": "Historical reads, API-instance replay, and new relationship-watermark regressions pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep initiative and contribution history stable across later changes"
+      },
+      "commits": [
+        "befb17d"
+      ],
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Historical reads, API-instance replay, and new relationship-watermark regressions pass."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#8373:AC-02:implementation",
+      "title": "Test missing historical version returns unavailable without substitution",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/catalog/test_provenance.py"
+      ],
+      "note": "Missing-version assertions pass without current-head substitution.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep initiative and contribution history stable across later changes"
+      },
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Missing-version assertions pass without current-head substitution."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8373:AC-03:implementation",
+      "title": "Recheck current scope and nested-source grants before releasing provenance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/provenance_routes.py"
+      ],
+      "note": "Current scope and release-boundary checks remain intact after separating access authorization from revision verification.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent historical reads from bypassing current access"
+      },
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Current scope and release-boundary checks remain intact after separating access authorization from revision verification."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#8373:AC-03:implementation",
+      "title": "Test forged, cross-tenant and revoked-scope requests with API fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "R1"
+      ],
+      "files": [
+        "modules/gateway/tests/catalog/test_provenance.py"
+      ],
+      "note": "Existing denials and six mounted native-access denial variants pass. Native head advancement remains readable and stale writes remain denied.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent historical reads from bypassing current access"
+      },
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Existing denials and six mounted native-access denial variants pass. Native head advancement remains readable and stale writes remain denied."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#8373:AC-03:implementation",
+      "title": "Test nested-source revocation at release with grant fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/catalog/test_provenance.py"
+      ],
+      "note": "Release-boundary denial and dependency-unavailable cases pass without source payload disclosure.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent historical reads from bypassing current access"
+      },
+      "commits": [
+        "baa8976"
+      ],
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Release-boundary denial and dependency-unavailable cases pass without source payload disclosure."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8373:AC-04:implementation",
+      "title": "Fetch exact original changes through the Insights catalog client",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/emitter/registry_adapter.py"
+      ],
+      "note": "Client unchanged; mounted historical HTTP readback is revalidated after native head advancement.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve original provenance in registry facts"
+      },
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Client unchanged; mounted historical HTTP readback is revalidated after native head advancement."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#8373:AC-04:implementation",
+      "title": "Connect mounted historical readback to registry admission",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/app.py",
+        "modules/insights/emitter/registry_adapter.py"
+      ],
+      "note": "Existing mounted route and registry integration remain connected and tested.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve original provenance in registry facts"
+      },
+      "commits": [
+        "b4efbe8"
+      ],
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Existing mounted route and registry integration remain connected and tested."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#8373:AC-04:implementation",
+      "title": "Test registry fact and quarantine through mounted HTTP fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/catalog/test_provenance.py"
+      ],
+      "note": "Original-event admission and missing-change quarantine pass in the affected suite.",
+      "planStep": {
+        "id": "P4",
+        "title": "Preserve original provenance in registry facts"
+      },
+      "started_at": "2026-11-19T23:57:18.828Z",
+      "finished_at": "2026-11-19T23:57:18.828Z",
+      "run_id": "orch:5c4a6363-afe4-59a3-ab5a-6738d8cfd2e4",
+      "attempt": 1,
+      "checkpoint_note": "Original-event admission and missing-change quarantine pass in the affected suite."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "aws-e/adp#8373:AC-02:implementation",
+      "title": "Prevent relationships created after page capture from changing cursor replay",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/provenance_routes.py"
+      ],
+      "note": "All membership and contribution eligibility subqueries are watermark-bounded. Regression tests pass; current-access invalidation remains intact.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep initiative and contribution history stable across later changes"
+      },
+      "started_at": "2026-11-20T05:57:14.628Z",
+      "finished_at": "2026-11-20T05:57:14.628Z",
+      "run_id": "7d969f19-97f0-57b1-9995-84a55e7d71dc",
+      "attempt": 1,
+      "checkpoint_note": "All membership and contribution eligibility subqueries are watermark-bounded. Regression tests pass; current-access invalidation remains intact."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "aws-e/adp#8373:AC-01:implementation;AC-03:implementation",
+      "title": "Keep historical native references readable after head advancement without weakening access checks",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/catalog/native_work.py",
+        "modules/gateway/src/catalog/provenance_routes.py"
+      ],
+      "note": "Historical authorization omits only current-head equality. Protected source selection and post-provider grant revalidation remain shared with write verification; mounted regressions pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Prevent historical reads from bypassing current access"
+      },
+      "started_at": "2026-11-20T05:57:14.628Z",
+      "finished_at": "2026-11-20T05:57:14.628Z",
+      "run_id": "7d969f19-97f0-57b1-9995-84a55e7d71dc",
+      "attempt": 1,
+      "checkpoint_note": "Historical authorization omits only current-head equality. Protected source selection and post-provider grant revalidation remain shared with write verification; mounted regressions pass."
+    }
+  ]
+}

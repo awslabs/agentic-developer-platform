@@ -174,6 +174,7 @@ UNIT_MODULES = [
     "src.products.runtime_proof_routes",
     "src.catalog.routes",
     "src.catalog.initiative_routes",
+    "src.catalog.provenance_routes",
     "src.products.project_routes",
     "src.products.budget_routes",
     "src.products.transform_budget_routes",

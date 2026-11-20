@@ -24,9 +24,9 @@ class NoCatalogRedirect(HTTPRedirectHandler):
 
 
 class CatalogAPI:
-    """Read exact catalog records; source event provenance is not in this API."""
+    """Read catalog records and original change provenance over authorized HTTP."""
 
-    def __init__(self, base_url, headers, opener=None):
+    def __init__(self, base_url, headers, opener=None, *, product_id=None):
         parsed = urlsplit(base_url)
         if (parsed.scheme != "https" or not parsed.netloc or parsed.username is not None
                 or parsed.password is not None or parsed.query or parsed.fragment):
@@ -34,6 +34,7 @@ class CatalogAPI:
         self.base_url = base_url.rstrip("/")
         self.headers = headers
         self.opener = opener or build_opener(NoCatalogRedirect()).open
+        self.product_id = product_id
 
     def get_record(self, reference):
         if not RegistryAdapter._qualified_ref(reference):
@@ -80,6 +81,31 @@ class CatalogAPI:
             raise CatalogRevisionUnavailable("revision_unresolvable") from None
         RegistryAdapter._scope(record, reference["tenant_id"], reference["project_id"])
         return record
+
+    def readback(self, reference, *, change_id):
+        if (not RegistryAdapter._qualified_ref(reference) or not self.product_id or not isinstance(change_id, str)
+                or not change_id or change_id in (".", "..") or "/" in change_id):
+            raise CatalogRevisionUnavailable("revision_unresolvable")
+        request = Request(
+            self.base_url + "/changes/" + quote(change_id, safe="") + "/revision?" + urlencode({
+                "product_id": self.product_id, "project_id": reference["project_id"]
+            }),
+            headers=self.headers(),
+        )
+        try:
+            with self.opener(request, timeout=30) as response:
+                result = json.load(response)
+        except HTTPError as error:
+            if error.code in (404, 410):
+                raise CatalogRevisionUnavailable("snapshot_expired" if error.code == 410 else "revision_unresolvable") from None
+            raise
+        except ValueError:
+            raise CatalogRevisionUnavailable("revision_unresolvable") from None
+        if not isinstance(result, dict) or result.get("source_event_id") != change_id:
+            raise CatalogRevisionUnavailable("revision_unresolvable")
+        if result.get("subject_ref") != reference:
+            raise AdmissionError("catalog returned a different revision")
+        return result
 
 
 class ProfileAPI:
@@ -257,7 +283,7 @@ class RegistryAdapter:
                                         snapshot={}, relationship_version=version))
         return facts, page["next_cursor"]
 
-    def ingest_catalog(self, reference, publisher_id):
+    def ingest_catalog(self, reference, publisher_id, *, change_id=None):
         tenant_id, project_id = reference["tenant_id"], reference["project_id"]
         connection = reference["source_connection_id"]
         self._scope(reference, tenant_id, project_id)
@@ -265,7 +291,10 @@ class RegistryAdapter:
         if self.catalog is None:
             raise AdmissionError("approved catalog readback unavailable")
         try:
-            readback = self.catalog.readback(reference)
+            if isinstance(self.catalog, CatalogAPI):
+                readback = self.catalog.readback(reference, change_id=change_id)
+            else:
+                readback = self.catalog.readback(reference)
         except CatalogRevisionUnavailable as error:
             self._quarantine(tenant_id, project_id, reference["record_id"], error.reason)
             return None
