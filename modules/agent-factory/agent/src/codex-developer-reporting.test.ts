@@ -53,6 +53,33 @@ test('failure updates the same issue comment and closes the live stream without 
   expect(stop).toHaveBeenCalledTimes(1);
 });
 
+test.each(['agent-codex-developer', 'agent-codex-architect', 'agent-codex-reviewer'])(
+  '%s only receives recovery guidance when it is the developer', async persona => {
+    process.env.ADP_DEVELOPER_RECOVERY_CONTEXT = JSON.stringify({
+      previous_run_id: 'orch:11111111-1111-4111-8111-111111111111', previous_attempt: 1,
+      failure_decision_id: '22222222-2222-4222-8222-222222222222', failure_category: 'unknown',
+    });
+    try {
+      const reporter = await createCodexDeveloperReporter({ ...context, persona });
+      if (persona === 'agent-codex-developer') {
+        expect(reporter.recoveryContext).toContain('orch:11111111-1111-4111-8111-111111111111');
+        expect(reporter.recoveryContext).toContain('accepted story and current issue amendments');
+        expect(reporter.recoveryContext).toContain('Preserve explicit approval, data and deployment boundaries');
+      } else expect(reporter.recoveryContext).toBeUndefined();
+      await reporter.finish({ summary: 'Checkpoint retained.' });
+    } finally { delete process.env.ADP_DEVELOPER_RECOVERY_CONTEXT; }
+  },
+);
+
+test('malformed recovery metadata does not prevent native development', async () => {
+  process.env.ADP_DEVELOPER_RECOVERY_CONTEXT = '{invalid';
+  try {
+    const reporter = await createCodexDeveloperReporter(context);
+    expect(reporter.recoveryContext).toBe('');
+    await reporter.finish({ summary: 'Checkpoint retained.' });
+  } finally { delete process.env.ADP_DEVELOPER_RECOVERY_CONTEXT; }
+});
+
 test('requires a genuine invocation and redacts credentials from public updates', async () => {
   expect(publicDeveloperText('key=private-test-token-value')).not.toContain('private-test-token-value');
   delete process.env.ADP_MESSAGE_ID;

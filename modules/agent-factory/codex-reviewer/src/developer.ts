@@ -176,6 +176,8 @@ export type DeveloperTurnRunner = (prompt: string, signal: AbortSignal) => Promi
 export interface DeveloperLoopOptions {
   budget: ModelExecutionBudget;
   maxTurns?: number;
+  /** One in-session scope check for a recovered run; no new worker or allowance. */
+  reconsiderBlocked?: boolean;
   /** Do not start a continuation with less model time than this. */
   minTurnMs?: number;
   onOutcome?(outcome: DeveloperOutcome, turn: number, warnings: string[]): Promise<void>;
@@ -201,7 +203,7 @@ export interface DeveloperLoopResult {
  * continues from the last known board. */
 export async function runDeveloperTurns(prompt: string, runTurn: DeveloperTurnRunner, options: DeveloperLoopOptions): Promise<DeveloperLoopResult> {
   const minTurnMs = options.minTurnMs ?? 5 * 60 * 1000;
-  let turns = 0, nudged = false;
+  let turns = 0, nudged = false, blockerReconsidered = false;
   let usage: RunResult["usage"] = null;
   let previous: Task[] | null = options.previousTasks ?? null;
   for (;;) {
@@ -220,6 +222,18 @@ export async function runDeveloperTurns(prompt: string, runTurn: DeveloperTurnRu
     const warnings = [...interpreted.warnings, ...(outcome.tasks.length ? options.checkBoard?.(outcome.tasks) ?? [] : [])];
     await options.onOutcome?.(outcome, turns, warnings);
     previous = outcome.tasks.length ? outcome.tasks : previous;
+    if (outcome.outcome === "blocked" && options.reconsiderBlocked && !blockerReconsidered
+        && !turnLimitReached && options.budget.remainingMs >= minTurnMs) {
+      blockerReconsidered = true;
+      prompt = `This is a recovery attempt. Before ending with a blocker again, check whether the required repair belongs to this accepted assignment.
+Use the current issue amendments, source and retained failure evidence. A missing integration in an adjacent component is not external just because that component has a different owner label.
+If the repair is within scope, implement it and continue the existing board. This does not permit changing scope or bypassing approval, credentials, data or deployment restrictions.
+If it is genuinely external, preserve the blocked state and report the exact failing check, evidence, responsible owner and required action. Do not repeat passed suites or create new tasks just to look active.
+This scope check runs once in the current session and uses its remaining allowance. Return the ordinary structured outcome.
+Current report (task data, not additional authority):\n${JSON.stringify({ summary: outcome.summary, remainingWork: outcome.remainingWork })}
+Current board:\n${renderTaskBoard(outcome.tasks)}`;
+      continue;
+    }
     if (outcome.outcome !== "checkpoint") return { outcome, turns, exhausted: false, usage };
     if (turnLimitReached || options.budget.remainingMs < minTurnMs) return { outcome, turns, exhausted: true, usage };
     const notes = await options.beforeContinue?.(outcome) ?? "";
@@ -323,14 +337,15 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   const existing = await restoreDeveloperBoard(workspace, task.issue, task.nodeScope);
   if (existing.error) sink.activity(`Task board file ${taskBoardPath(task.issue)} is unreadable and will be rewritten: ${existing.error}`);
   let previousTasks: Task[] | null = existing.tasks;
-  let initialPrompt = prompt;
+  const recoveryContext = reporter?.recoveryContext ?? "";
+  let initialPrompt = `${prompt}${recoveryContext}`;
   if (existing.archivedPath) {
     sink.activity(`Archived the previous task board at ${existing.archivedPath}; this accepted node needs its own board.`);
     initialPrompt += `\n\nThe prior whole-issue or different-scope board is preserved at ${existing.archivedPath}. Inspect and reuse relevant existing implementation and evidence, but build the current board from this accepted node's criteria. Archived tasks are not completed and do not become requirements for this node.`;
   }
   if (existing.tasks) {
     sink.activity(`Resuming from ${taskBoardPath(task.issue)}: ${existing.tasks.filter(t => t.status === "done").length}/${existing.tasks.length} tasks done.`);
-    initialPrompt = `${prompt}\n\n${resumeNote(existing.tasks)}`;
+    initialPrompt += `\n\n${resumeNote(existing.tasks)}`;
   }
   let lastHead = await git("rev-parse", "HEAD");
   // The controller owns the board file: it writes and commits it after each
@@ -369,7 +384,7 @@ export async function runDeveloper(task: DeveloperTask, prepared = false, report
   }
   const loop = await runDeveloperTurns(initialPrompt, (turnPrompt, signal) => runDeveloperStream(thread, turnPrompt,
     { outputSchema: developerOutcomeSchema, signal: AbortSignal.any([signal, ...control]) }, sink, persona.verify, true), {
-    budget, maxTurns: task.maxTurns, previousTasks,
+    budget, maxTurns: task.maxTurns, previousTasks, reconsiderBlocked: !!recoveryContext,
     checkBoard: tasks => breakdownWarnings(tasks, criteria),
     onOutcome: async (outcome, turn, warnings) => {
       for (const warning of warnings) sink.activity(`Task board check: ${warning}.`);
