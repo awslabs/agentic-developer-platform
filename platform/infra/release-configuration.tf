@@ -19,6 +19,7 @@ output "release_configuration" {
     enable_container_insights              = var.enable_container_insights
     enable_network_policy_controller       = var.enable_network_policy_controller
     single_nat_gateway                     = var.single_nat_gateway
+    superplane_workspace_state_grants      = var.superplane_workspace_state_grants
     vpc_cidr                               = var.vpc_cidr
   }
 }

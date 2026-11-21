@@ -24,6 +24,15 @@ state = load('release_state', 'upgrade-state.py')
 
 
 class ConfigTests(unittest.TestCase):
+    def test_explicit_workspace_state_grants_survive_portable_upgrade(self):
+        saved = {'superplane_workspace_state_grants': {'reviewed': {
+            'role_arn': 'arn:aws:iam::123456789012:role/ADP-Agent-example',
+            'org_id': 'example-org', 'workspace_id': 'example-workspace',
+        }}}
+        fixture = {'resources': [], 'outputs': {'release_configuration': {'value': saved}}}
+        with patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true'):
+            self.assertEqual(state.release_settings(fixture, 'platform'), saved)
+
     def test_validation_wiring_survives_source_and_portable_upgrades(self):
         for portable in ('true', 'false'):
             for module, saved in (

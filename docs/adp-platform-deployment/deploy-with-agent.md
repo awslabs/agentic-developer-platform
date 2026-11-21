@@ -190,7 +190,9 @@ Use [deployment recovery](deployment-recovery.md) for retries and checkpoints.
 Webhook ingress installs KEDA before the factory stage creates resources that
 need its CRDs. Frontend publication runs near the end so account-connection
 templates use the completed infrastructure. Superplane is a separate optional
-module; a core ADP install does not require it.
+module; a core ADP install does not require it. Cross-account workspace state
+requires [explicit reviewed grants](superplane-state-access.md); core defaults
+grant no cross-account state access.
 
 Model defaults must come from the selected checkout's runtime configuration and
 the Bedrock readiness helper, not an older deployment report or a model name
