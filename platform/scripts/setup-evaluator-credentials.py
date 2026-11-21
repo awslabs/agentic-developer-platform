@@ -611,7 +611,9 @@ def check_delete_plan(plan, account, name, selected, registry_table=None):
             "cluster_name": selected["cluster"],
             "principal_arn": f"arn:aws:iam::{account}:role/{role}",
             "policy_arn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy",
-            "access_scope": [{"type": "namespace", "namespaces": [selected["namespace"]]}],
+            "access_scope": [
+                {"type": "namespace", "namespaces": [selected["namespace"]]}
+            ],
         },
         "aws_dynamodb_table_item.product_evaluator[0]": {
             "table_name": registry_table,
@@ -633,12 +635,19 @@ def check_delete_plan(plan, account, name, selected, registry_table=None):
             "Delete plan includes changes outside the selected evaluator credentials; refusing apply",
         )
         if resource["address"] == "aws_dynamodb_table_item.product_evaluator[0]":
-            require(isinstance(registry_table, str) and bool(registry_table),
-                    "Evaluator registry deletion requires the target's discovered table")
-            workers = [r["change"].get("before") or {} for r in plan.get("resource_changes", [])
-                       if r["address"] == "aws_iam_role.instance[0]"]
-            require(len(workers) == 1 and workers[0].get("unique_id"),
-                    "Evaluator registry deletion requires the recorded instance role identity")
+            require(
+                isinstance(registry_table, str) and bool(registry_table),
+                "Evaluator registry deletion requires the target's discovered table",
+            )
+            workers = [
+                r["change"].get("before") or {}
+                for r in plan.get("resource_changes", [])
+                if r["address"] == "aws_iam_role.instance[0]"
+            ]
+            require(
+                len(workers) == 1 and workers[0].get("unique_id"),
+                "Evaluator registry deletion requires the recorded instance role identity",
+            )
             try:
                 item = json.loads(before.get("item", ""))
             except (TypeError, ValueError) as error:
@@ -655,7 +664,10 @@ def check_delete_plan(plan, account, name, selected, registry_table=None):
                 "status": {"S": "active"},
                 "credential_scopes": {"SS": ["internal:product-fixture:retire"]},
             }
-            require(item == expected_item, "Evaluator registry item belongs to another credential")
+            require(
+                item == expected_item,
+                "Evaluator registry item belongs to another credential",
+            )
         if resource["type"] in {
             "aws_iam_role",
             "aws_iam_instance_profile",
@@ -760,7 +772,11 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
     )
     check_idle(session, args.account, name)
     retain_published = getattr(args, "retain_published_secrets", False)
-    secrets = [] if retain_published else owned_secrets(args.repository, args.environment, out)
+    secrets = (
+        []
+        if retain_published
+        else owned_secrets(args.repository, args.environment, out)
+    )
     cluster = session.client("eks").describe_cluster(name=selected["cluster"])[
         "cluster"
     ]
@@ -784,27 +800,41 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
     (out / "delete-plan.txt").write_text(plan)
     planned = json.loads(run(tf + ["show", "-json", "delete.tfplan"]))
     registry_table = None
-    if any(r["address"] == "aws_dynamodb_table_item.product_evaluator[0]"
-           and r["change"]["actions"] != ["no-op"] for r in planned.get("resource_changes", [])):
+    if any(
+        r["address"] == "aws_dynamodb_table_item.product_evaluator[0]"
+        and r["change"]["actions"] != ["no-op"]
+        for r in planned.get("resource_changes", [])
+    ):
         registry_table = session.client("ssm").get_parameter(
             Name=f"/adp/{resource_environment(args)}/gateway/agent-registry-table"
         )["Parameter"]["Value"]
     check_delete_plan(planned, args.account, name, selected, registry_table)
     print("Delete plan: remove evaluator roles/profile, EKS access and observer RBAC.")
-    print("Retain published GitHub secrets unchanged." if retain_published
-          else "Delete setup-owned GitHub secrets after verifying publication ownership.")
+    print(
+        "Retain published GitHub secrets unchanged."
+        if retain_published
+        else "Delete setup-owned GitHub secrets after verifying publication ownership."
+    )
     print(
         "Retain evidence bucket, KMS key/alias, shared OIDC, backend state, fixture credentials and GitHub environment."
     )
-    receipt = dict(target, evaluator=name, status="prepared" if args.apply else "preview",
-                   published_secrets={"action": "retain" if retain_published else "delete",
-                                      "names": list(SECRET_NAMES) if retain_published else secrets})
+    receipt = dict(
+        target,
+        evaluator=name,
+        status="prepared" if args.apply else "preview",
+        published_secrets={
+            "action": "retain" if retain_published else "delete",
+            "names": list(SECRET_NAMES) if retain_published else secrets,
+        },
+    )
+
     def record_deletion(status):
         receipt["status"] = status
         temporary = out / "delete-receipt.json.tmp"
         temporary.write_text(json.dumps(receipt, indent=2) + "\n")
         temporary.chmod(0o600)
         temporary.replace(out / "delete-receipt.json")
+
     record_deletion(receipt["status"])
     if not args.apply:
         print(
@@ -877,12 +907,15 @@ def main(argv=None):
         help="Remove evaluator credentials/access; retain evidence and shared resources",
     )
     parser.add_argument(
-        "--retain-published-secrets", action="store_true",
+        "--retain-published-secrets",
+        action="store_true",
         help="With --delete, retain GitHub target secrets unchanged while removing AWS evaluator access",
     )
     args = parser.parse_args(argv)
-    require(not args.retain_published_secrets or args.delete,
-            "--retain-published-secrets requires --delete")
+    require(
+        not args.retain_published_secrets or args.delete,
+        "--retain-published-secrets requires --delete",
+    )
     os.umask(0o077)
     bindings, catalog = read_json(args.bindings), read_json(args.catalog)
     cfg, selected, name, roles = validate_inputs(args, bindings, catalog)

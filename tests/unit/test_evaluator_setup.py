@@ -822,64 +822,107 @@ def current_evaluator_delete_plan(inputs):
     worker_arn = f"arn:aws:iam::{account}:role/{worker}"
     item = {
         "agent_id": {"S": "00000000-0000-0000-0000-000000008243"},
-        "role_arn": {"S": worker_arn}, "iam_role_id": {"S": "original-role-id"},
+        "role_arn": {"S": worker_arn},
+        "iam_role_id": {"S": "original-role-id"},
         "agent_name": {"S": "product-evaluator-instance"},
-        "org_id": {"S": "__product_evaluation__"}, "team_id": {"S": "__platform__"},
-        "scope": {"S": "internal"}, "owner": {"S": "product-evaluator-terraform-v1"},
-        "status": {"S": "active"}, "credential_scopes": {"SS": ["internal:product-fixture:retire"]},
+        "org_id": {"S": "__product_evaluation__"},
+        "team_id": {"S": "__platform__"},
+        "scope": {"S": "internal"},
+        "owner": {"S": "product-evaluator-terraform-v1"},
+        "status": {"S": "active"},
+        "credential_scopes": {"SS": ["internal:product-fixture:retire"]},
     }
     before = {
         "aws_iam_role.instance[0]": {
-            "name": worker, "arn": worker_arn, "unique_id": "original-role-id",
+            "name": worker,
+            "arn": worker_arn,
+            "unique_id": "original-role-id",
             "tags_all": evaluator["change"]["before"]["tags_all"],
         },
         "aws_iam_role_policy.product_retire[0]": {
-            "role": worker, "name": "protected-product-fixture-retire",
+            "role": worker,
+            "name": "protected-product-fixture-retire",
         },
         "aws_eks_access_policy_association.gateway_view[0]": {
             "cluster_name": selected["cluster"],
             "principal_arn": f"arn:aws:iam::{account}:role/{name}-oidc",
             "policy_arn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy",
-            "access_scope": [{"type": "namespace", "namespaces": [selected["namespace"]]}],
+            "access_scope": [
+                {"type": "namespace", "namespaces": [selected["namespace"]]}
+            ],
         },
         "aws_dynamodb_table_item.product_evaluator[0]": {
-            "table_name": "discovered-registry", "hash_key": "agent_id",
-            "id": "discovered-registry,00000000-0000-0000-0000-000000008243", "item": json.dumps(item),
+            "table_name": "discovered-registry",
+            "hash_key": "agent_id",
+            "id": "discovered-registry,00000000-0000-0000-0000-000000008243",
+            "item": json.dumps(item),
         },
     }
-    plan = {"resource_changes": [evaluator] + [
-        {"address": address, "type": address.split(".")[0],
-         "change": {"actions": ["delete"], "before": attrs}}
-        for address, attrs in before.items()
-    ]}
+    plan = {
+        "resource_changes": [evaluator]
+        + [
+            {
+                "address": address,
+                "type": address.split(".")[0],
+                "change": {"actions": ["delete"], "before": attrs},
+            }
+            for address, attrs in before.items()
+        ]
+    }
     return plan, account, name, selected
 
 
-@pytest.mark.parametrize("mutation", [None, "foreign_policy_role", "cluster_scope", "foreign_namespace",
-                                      "foreign_table", "missing_discovery", "foreign_item_role",
-                                      "recreated_role", "foreign_item_owner", "extra_item_scope"])
-def test_delete_current_product_and_view_credentials_stays_within_owner(inputs, mutation):
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        None,
+        "foreign_policy_role",
+        "cluster_scope",
+        "foreign_namespace",
+        "foreign_table",
+        "missing_discovery",
+        "foreign_item_role",
+        "recreated_role",
+        "foreign_item_owner",
+        "extra_item_scope",
+    ],
+)
+def test_delete_current_product_and_view_credentials_stays_within_owner(
+    inputs, mutation
+):
     plan, account, name, selected = current_evaluator_delete_plan(inputs)
     rows = {r["address"]: r["change"]["before"] for r in plan["resource_changes"]}
     table = "discovered-registry"
     if mutation == "foreign_policy_role":
         rows["aws_iam_role_policy.product_retire[0]"]["role"] = "operator"
     elif mutation == "cluster_scope":
-        rows["aws_eks_access_policy_association.gateway_view[0]"]["access_scope"] = [{"type": "cluster"}]
+        rows["aws_eks_access_policy_association.gateway_view[0]"]["access_scope"] = [
+            {"type": "cluster"}
+        ]
     elif mutation == "foreign_namespace":
-        rows["aws_eks_access_policy_association.gateway_view[0]"]["access_scope"][0]["namespaces"] = ["kube-system"]
+        rows["aws_eks_access_policy_association.gateway_view[0]"]["access_scope"][0][
+            "namespaces"
+        ] = ["kube-system"]
     elif mutation == "foreign_table":
-        rows["aws_dynamodb_table_item.product_evaluator[0]"]["table_name"] = "another-registry"
+        rows["aws_dynamodb_table_item.product_evaluator[0]"]["table_name"] = (
+            "another-registry"
+        )
     elif mutation == "missing_discovery":
         table = None
     elif mutation:
         row = rows["aws_dynamodb_table_item.product_evaluator[0]"]
         item = json.loads(row["item"])
         field, value = {
-            "foreign_item_role": ("role_arn", {"S": f"arn:aws:iam::{account}:role/operator"}),
+            "foreign_item_role": (
+                "role_arn",
+                {"S": f"arn:aws:iam::{account}:role/operator"},
+            ),
             "recreated_role": ("iam_role_id", {"S": "another-incarnation"}),
             "foreign_item_owner": ("owner", {"S": "another-owner"}),
-            "extra_item_scope": ("credential_scopes", {"SS": ["internal:product-fixture:retire", "admin"]}),
+            "extra_item_scope": (
+                "credential_scopes",
+                {"SS": ["internal:product-fixture:retire", "admin"]},
+            ),
         }[mutation]
         item[field] = value
         row["item"] = json.dumps(item)
@@ -993,7 +1036,9 @@ def test_delete_preview_apply_and_interrupted_retry(
     operations = []
 
     def api(path, *, method="GET"):
-        assert not retain_published, "Retained GitHub configuration must not be read or deleted"
+        assert not retain_published, (
+            "Retained GitHub configuration must not be read or deleted"
+        )
         if method == "DELETE":
             key = path.rsplit("/", 1)[-1]
             operations.append(["secret-delete", key])
@@ -1052,10 +1097,17 @@ def test_delete_preview_apply_and_interrupted_retry(
         assert not any(c[0] == "secret-delete" for c in operations)
     receipt = setup.read_json(tmp_path / "delete-receipt.json")
     assert receipt["status"] == ("complete" if apply else "preview")
-    assert receipt["published_secrets"]["action"] == ("retain" if retain_published else "delete")
+    assert receipt["published_secrets"]["action"] == (
+        "retain" if retain_published else "delete"
+    )
     if retain_published:
         assert receipt["published_secrets"]["names"] == list(setup.SECRET_NAMES)
-        assert setup.read_json(tmp_path / "published-secrets.json")[setup.SECRET_NAMES[1]]["updated_at"] != "republished-after-setup"
+        assert (
+            setup.read_json(tmp_path / "published-secrets.json")[setup.SECRET_NAMES[1]][
+                "updated_at"
+            ]
+            != "republished-after-setup"
+        )
 
 
 @pytest.mark.parametrize(
@@ -1109,8 +1161,10 @@ def test_delete_failures_precede_every_remote_mutation(
     api = Mock(return_value={"secrets": []})
     if reason == "replaced_secret":
         original_secret = secret_metadata(setup.SECRET_NAMES[1])
-        (tmp_path / "published-secrets.json").write_text(json.dumps({setup.SECRET_NAMES[1]: original_secret}))
-        api.return_value = {"secrets": [dict(original_secret, updated_at="changed") ]}
+        (tmp_path / "published-secrets.json").write_text(
+            json.dumps({setup.SECRET_NAMES[1]: original_secret})
+        )
+        api.return_value = {"secrets": [dict(original_secret, updated_at="changed")]}
     monkeypatch.setattr(setup, "gh_api", api)
     monkeypatch.setattr(
         setup, "delete_observer_command", Mock(return_value=["kubectl"])
