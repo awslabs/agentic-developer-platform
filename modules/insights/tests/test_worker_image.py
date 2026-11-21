@@ -34,7 +34,7 @@ class ImageRuntimeTest(unittest.TestCase):
         expected = {
             "emitter": ["server.py", "usage_adapter.py", "registry_adapter.py",
                         "registry_runtime.py", "s3_admission.py"],
-            "worker": ["server.py", "pipeline_runtime.py", "registry_adapter.py", "registry_runtime.py",
+            "worker": ["server.py", "pipeline_runtime.py", "dataset_runtime.py", "schedule_runtime.py", "registry_adapter.py", "registry_runtime.py",
                        "s3_admission.py"],
         }
         for service, modules in expected.items():
@@ -68,7 +68,9 @@ class ImageRuntimeTest(unittest.TestCase):
                   for path, methods in module.app.openapi()["paths"].items()}
         self.assertIn(("/engineering-insights/v1/projects/{project_id}/registry/products/{product_id}/facts/{source}/{mapping}/{revision}", ("GET",)), routes)
         self.assertIn(("/health", ("GET",)), routes)
-        self.assertEqual({path for path, methods in routes if "POST" in methods}, {"/internal/v1/pipelines/publish"})
+        self.assertEqual({path for path, methods in routes if "POST" in methods},
+                         {"/internal/v1/pipelines/publish", "/internal/v2/datasets/publish",
+                          "/internal/v2/datasets/slots/tick"})
         self.assertEqual(module.health(), {"status": "ok"})
         self.assertTrue(hasattr(module.results, "ResultsReader"))
 
@@ -77,6 +79,12 @@ class ImageRuntimeTest(unittest.TestCase):
                 publication = await client.post("/internal/v1/pipelines/publish",
                                                 params={"tenant_id": "tenant", "job_id": "job"}, json={})
                 self.assertEqual(publication.status_code, 401)
+                dataset = await client.post("/internal/v2/datasets/publish", json={
+                    "tenant_id": "tenant", "project_id": "project", "product_id": "product",
+                    "admission_ids": ["a" * 64], "generation": 1})
+                self.assertEqual(dataset.status_code, 403)
+                slot = await client.post("/internal/v2/datasets/slots/tick")
+                self.assertEqual(slot.status_code, 403)
                 return await client.get("/engineering-insights/v1/projects/project/registry/products/product/facts/adp.profile/map/rev")
 
         self.assertEqual(asyncio.run(exercise()).status_code, 401)

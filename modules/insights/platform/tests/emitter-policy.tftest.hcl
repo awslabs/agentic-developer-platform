@@ -158,9 +158,9 @@ run "worker_reader_only_sees_registry_with_bucket_key_context" {
   assert {
     condition = (length(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement) == 5 &&
       jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Action == ["s3:GetObject"] &&
-      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Resource) == toset(["arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/*", "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*"]) &&
-      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[0].Condition.StringLike["s3:prefix"]) == toset(["registry/v1/tenant=*/project=*/*", "pipelines/v1/*"]) &&
-      jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource == ["arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*"] &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Resource) == toset(["arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/*", "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*", "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*"]) &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[0].Condition.StringLike["s3:prefix"]) == toset(["registry/v1/tenant=*/project=*/*", "pipelines/v1/*", "datasets/v2/*"]) &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource) == toset(["arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*", "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*"]) &&
       jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[4].Action == ["kms:GenerateDataKey"] &&
     !strcontains(aws_iam_role_policy.service["worker-reader"].policy, "s3:DeleteObject"))
     error_message = "Worker reads registry facts and writes only separate versioned pipeline objects."

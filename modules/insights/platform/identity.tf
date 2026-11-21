@@ -37,7 +37,7 @@ resource "aws_iam_role_policy" "service" {
         Effect    = "Allow"
         Action    = ["s3:ListBucket"]
         Resource  = aws_s3_bucket.evidence.arn
-        Condition = { StringLike = { "s3:prefix" = each.key == "worker-reader" ? ["registry/v1/tenant=*/project=*/*", "pipelines/v1/*"] : each.key == "emitter" ? ["assurance/v1/l5/insights/contributions/*", "registry/v1/tenant=*/project=*/*"] : ["assurance/v1/*"] } }
+        Condition = { StringLike = { "s3:prefix" = each.key == "worker-reader" ? ["registry/v1/tenant=*/project=*/*", "pipelines/v1/*", "datasets/v2/*"] : each.key == "emitter" ? ["assurance/v1/l5/insights/contributions/*", "registry/v1/tenant=*/project=*/*"] : ["assurance/v1/*"] } }
       },
       {
         Effect   = "Allow"
@@ -51,7 +51,7 @@ resource "aws_iam_role_policy" "service" {
       {
         Effect = "Allow"
         Action = ["s3:GetObject"]
-        Resource = each.key == "worker-reader" ? ["${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*", "${aws_s3_bucket.evidence.arn}/pipelines/v1/*"] : each.key == "emitter" ? [
+        Resource = each.key == "worker-reader" ? ["${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*", "${aws_s3_bucket.evidence.arn}/pipelines/v1/*", "${aws_s3_bucket.evidence.arn}/datasets/v2/*"] : each.key == "emitter" ? [
           "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*",
           "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*"
         ] : ["${aws_s3_bucket.evidence.arn}/assurance/v1/*"]
@@ -59,7 +59,7 @@ resource "aws_iam_role_policy" "service" {
       ], [for statement in [{
         Effect = "Allow"
         Action = ["s3:PutObject"]
-        Resource = each.key == "worker-reader" ? ["${aws_s3_bucket.evidence.arn}/pipelines/v1/*"] : each.key == "emitter" ? [
+        Resource = each.key == "worker-reader" ? ["${aws_s3_bucket.evidence.arn}/pipelines/v1/*", "${aws_s3_bucket.evidence.arn}/datasets/v2/*"] : each.key == "emitter" ? [
           "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*",
           "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*"
         ] : ["${aws_s3_bucket.evidence.arn}/assurance/v1/*/insights/*"]

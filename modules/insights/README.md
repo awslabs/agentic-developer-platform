@@ -188,12 +188,55 @@ not. Expired, non-revoked continuations can renew within the original job and gr
 deadlines. A newer authorized snapshot can conditionally supersede an abandoned
 pending publication without authorizing its old payload or first clearing the
 last-good pointer. The worker role and its operator-approved boundary
-must permit S3 writes **only** to that prefix and bucket-context-bound KMS key
+must permit S3 writes **only** to that prefix and the separately scoped
+`datasets/v2/` general dataset prefix, with bucket-context-bound KMS key
 generation; existing `results/v1` and registry facts retain their own paths.
 Configure the route, network admission, role boundary, pinned image, and restart
 readback during rollout; local contract tests do not establish live acceptance.
 The deployed health verifier's destination inventory must recognize this admitted
 path before live qualification; offline policy assertions are not connectivity evidence.
+
+General dataset publication in the same worker is disabled unless protected
+`INSIGHTS_DATASET_PUBLICATION_ENABLED=true` is set. Its private
+`/internal/v2/datasets/publish` route accepts committed admission IDs, checks
+the caller's current Product/Project/source grants, independently reads the
+sealed records, then pins input checksums, revisions and a Parquet object in an
+immutable manifest. The `datasets/v2/` pointer changes only after verification;
+pending publications reconcile after restart. The owning rollout must include
+the `datasets/v2/` S3 permissions in the worker's operator-approved permissions
+boundary before enabling this route. It is not a managed Iceberg catalog or a
+live Product view.
+
+Recovery authorizes the sources of the pending manifest's committed admissions,
+not the admissions supplied by the request that happened to trigger recovery.
+The catalog retains typed record identities and validates nested source references
+and declared sources under the same tenant/Project boundary as upload admission.
+Existing admission-v2 records do not require a per-record mapping version.
+The manifest preserves any supplied mapping versions and reports `mapping_status`
+as `recorded`, `partial`, or `not_recorded`; an empty version list does not assert
+an invented mapping. Sealed input bytes, source revisions, schema declarations,
+and policy revisions remain pinned even when the producer supplied no mapping version.
+
+Daily slot admission is also disabled by default. Protected
+`INSIGHTS_DATASET_SCHEDULE_ENABLED=true` and
+`INSIGHTS_DATASET_SCHEDULE_SELECTION` select a tenant, Project, Product, two
+source connection IDs and their two existing grant IDs. An authenticated human
+caller may tick `/internal/v2/datasets/slots/tick`; the worker checks current
+sources, records a UTC slot and calls the existing human-authorized collection
+job endpoint with a stable idempotency key. It never creates or renews grants.
+Rotating grants cannot start another job for the same source set and slot.
+Before admission, the ledger freezes the authenticated actor ID, cutoff, grants,
+and profile revision, but never bearer credentials. Only that actor can replay
+an uncertain admission, using the frozen request. A rejected replay remains
+uncertain rather than being treated as proof that no job started. Later slots
+reconcile it before admitting more work. Claims durably marked as unsent can be
+conditionally abandoned after the UTC date changes; a `submitting` claim must
+instead be replayed or reconciled. If current profile/grant checks prevent replay,
+the source set stays held for operator reconciliation, not automatic resubmission
+with a new identity. Legacy claims lacking the frozen request also stay held;
+they cannot safely be assumed unsent.
+There is no unattended trigger or live enablement in this delivery node; the
+owning operator must separately authorize any operational schedule.
 
 Emitter and worker installations start with one replica; distiller starts with
 zero until its owning rollout enables it. Replica counts remain rollout-owned

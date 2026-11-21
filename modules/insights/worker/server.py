@@ -1,13 +1,18 @@
 """Insights registry reader and receipt-authorized pipeline publisher."""
 
 import os
+import json
+from datetime import UTC, datetime
 from functools import lru_cache
+from urllib.request import urlopen
 
 import boto3
 from fastapi import FastAPI
 
 from insights import results as results
 from registry_runtime import GatewayAuthority, registry_router
+from dataset_runtime import dataset_router
+from schedule_runtime import schedule_router
 from pipeline_runtime import pipeline_router
 from s3_admission import S3Admission
 
@@ -39,6 +44,12 @@ install_read_routes()
 app.include_router(pipeline_router(os.environ["INSIGHTS_GATEWAY_URL"],
                                    boto3.client("s3", region_name=os.environ["AWS_REGION"]),
                                    os.environ["L5_INSIGHTS_EVIDENCE_BUCKET"]))
+app.include_router(dataset_router(authority(), store(),
+    enabled=lambda: os.environ.get("INSIGHTS_DATASET_PUBLICATION_ENABLED") == "true"))
+app.include_router(schedule_router(authority(), store(),
+    enabled=lambda: os.environ.get("INSIGHTS_DATASET_SCHEDULE_ENABLED") == "true",
+    selection=lambda: json.loads(os.environ["INSIGHTS_DATASET_SCHEDULE_SELECTION"]),
+    clock=lambda: datetime.now(UTC), opener=urlopen))
 
 
 @app.get("/health")
