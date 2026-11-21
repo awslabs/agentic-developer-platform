@@ -337,7 +337,24 @@ def project(env, lock, docs):
                 {"key": "skypilot-token", "path": "skypilot-token"}
             ]
         if "emptyDir" in volume:
-            volume["emptyDir"] = {"medium": "Memory", "sizeLimit": "64Mi"}
+            if volume["name"] == "temporary":
+                # This is the worker's /tmp -- Terraform's own working directory,
+                # including `terraform init`'s provider plugin downloads (the
+                # hashicorp/aws provider alone is well over 64Mi uncompressed).
+                # The blanket 64Mi/Memory default below is sized for the small
+                # token/credential scratch files the *other* emptyDir volumes
+                # (task, private) actually hold; applying it here as well left
+                # every real-account workspace provisioning attempt failing with
+                # "no space left on device" partway through `terraform init`,
+                # confirmed live (issue #10260's investigation). Disk-backed
+                # (no "medium": "Memory") rather than tmpfs: a one-time plugin
+                # download has no latency requirement that justifies spending
+                # pod memory on it, and this keeps the fix from silently
+                # reintroducing the same class of bug if the pod's memory
+                # limit is ever tightened independently of this volume.
+                volume["emptyDir"] = {"sizeLimit": "1Gi"}
+            else:
+                volume["emptyDir"] = {"medium": "Memory", "sizeLimit": "64Mi"}
     spec["triggers"][0]["metadata"].update(
         queueURL=config["queue_url"], awsRegion=env["region"]
     )
