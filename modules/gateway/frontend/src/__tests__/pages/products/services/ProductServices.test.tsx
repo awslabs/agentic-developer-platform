@@ -200,18 +200,21 @@ describe('Security configuration', () => {
   });
 
   it('requires an override reason for explicitly selected source revisions', async () => {
+    const user = userEvent.setup();
     vi.mocked(getSecurityOptions).mockResolvedValue({ ...options, sources: [{ ...reference, record_type: 'document', record_id: 'document-one', record_revision: '15' }] });
     vi.mocked(getSecurityConfiguration).mockRejectedValue({ status: 404 });
     vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
     render(<SecurityConfiguration productId="product-one" projectId="project-one" />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Advanced settings', exact: true }));
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Threat modeling' }));
-    await userEvent.click(screen.getByLabelText(/document-one/));
-    await userEvent.click(screen.getByRole('button', { name: 'Save advanced settings' }));
+    await user.click(await screen.findByRole('button', { name: 'Advanced settings', exact: true }));
+    await user.click(screen.getByRole('checkbox', { name: 'Threat modeling' }));
+    await user.click(screen.getByLabelText(/document-one/));
+    await user.click(screen.getByRole('button', { name: 'Save advanced settings' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Add a short reason for changing');
     expect(saveSecurityConfiguration).not.toHaveBeenCalled();
-    await userEvent.type(screen.getByLabelText('Why use these Security settings?'), 'Scope the assessment to the selected document revision');
-    await userEvent.click(screen.getByRole('button', { name: 'Save advanced settings' }));
+    // This tests validation and the saved audit reason, not per-key rendering.
+    await user.click(screen.getByLabelText('Why use these Security settings?'));
+    await user.paste('Scope the assessment to the selected document revision');
+    await user.click(screen.getByRole('button', { name: 'Save advanced settings' }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       source_refs: [{ ...reference, record_type: 'document', record_id: 'document-one', record_revision: '15' }],
       overrides: [expect.objectContaining({ field: 'source_refs', reason: 'Scope the assessment to the selected document revision' })],

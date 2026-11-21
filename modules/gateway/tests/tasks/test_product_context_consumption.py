@@ -1653,6 +1653,10 @@ async def test_human_task_event_stream_rechecks_bound_product_package(human_prod
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("revocation", ["tenant", "team", "product"])
+# The first parameter can build the complete migrated PostgreSQL template on a
+# busy CI worker. Runtime revocation retains its own 500 ms DB lock limit and
+# five-second event wait; allow the one-time schema setup its separate budget.
+@pytest.mark.timeout(180)
 async def test_product_revocation_commits_during_event_stream(human_product_inspection, pg_head_url, monkeypatch, revocation, caplog):
     """Exercise real Product membership locks while source inventory stays fixture-backed."""
     import asyncio

@@ -51,12 +51,27 @@ resource "aws_iam_role" "product_session" {
     Version = "2012-10-17"
     Statement = [{
       Effect = "Allow", Principal = { AWS = var.gateway_role_arn }
-      Action = ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+      Action = ["sts:AssumeRole"]
       Condition = {
         Null                        = { "aws:RequestTag/adp_tenant_id" = "false", "aws:RequestTag/adp_product_id" = "false" }
         "ForAllValues:StringEquals" = { "aws:TagKeys" = ["adp_tenant_id", "adp_product_id"] }
         StringEquals                = { "sts:SourceIdentity" = "knowledge-ingestion" }
       }
+      }, {
+      # TagSession supports ownership tags, but not sts:SourceIdentity.
+      Effect = "Allow", Principal = { AWS = var.gateway_role_arn }
+      Action = ["sts:TagSession"]
+      Condition = {
+        Null                        = { "aws:RequestTag/adp_tenant_id" = "false", "aws:RequestTag/adp_product_id" = "false" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["adp_tenant_id", "adp_product_id"] }
+      }
+      }, {
+      # SetSourceIdentity does not support aws:RequestTag or aws:TagKeys.
+      # Keep mandatory Product tags on AssumeRole/TagSession and authorize
+      # this dependent action only for the same principal and source identity.
+      Effect    = "Allow", Principal = { AWS = var.gateway_role_arn }
+      Action    = ["sts:SetSourceIdentity"]
+      Condition = { StringEquals = { "sts:SourceIdentity" = "knowledge-ingestion" } }
     }]
   })
   tags = var.tags
@@ -90,9 +105,16 @@ resource "aws_iam_role_policy" "product_session" {
   })
 }
 
+# Preserve the existing resource identity when opting into conditional ownership.
+moved {
+  from = aws_iam_role_policy.gateway_broker
+  to   = aws_iam_role_policy.gateway_broker[0]
+}
+
 resource "aws_iam_role_policy" "gateway_broker" {
-  role = var.gateway_role_name
-  name = "${var.name_prefix}-context-storage-broker"
+  count = var.manage_gateway_broker_policy ? 1 : 0
+  role  = var.gateway_role_name
+  name  = "${var.name_prefix}-context-storage-broker"
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
