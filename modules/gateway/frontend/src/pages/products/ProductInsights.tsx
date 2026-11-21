@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { Modal } from '@/components/ui';
-import { getBusinessContextEvidence } from '@/services/engineeringInsights';
+import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, isPipelinePublished, pipelineGrantRequest, pipelineJobRequest, preparePipelineSources } from '@/services/engineeringInsights';
+import type { PipelineGrantRequest, PipelineHistory as PipelineHistoryResponse, PipelineJob, PipelineJobRequest } from '@/services/engineeringInsights';
 import { listSourceBindings } from '@/services/products';
 import { workspacePath } from './productWorkspaceNavigation';
 
@@ -66,15 +67,302 @@ function Sources({ productId, projectId }: Props) {
     <Link className="product-action-link" to={`${workspacePath(productId, projectId, 'profile')}#product-connections`}>Review product connections</Link></div>;
 }
 
+function PipelineHistory({ productId, projectId }: Props) {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const requestController = useRef<AbortController | null>(null);
+  const [gitlabSelection, setGitlabSelection] = useState('');
+  const [jenkinsSelection, setJenkinsSelection] = useState('');
+  const [days, setDays] = useState(7);
+  const [end, setEnd] = useState(() => new Date().toISOString());
+  const [cursors, setCursors] = useState<string[]>([]);
+  const [accessDenied, setAccessDenied] = useState(false);
+  const start = new Date(new Date(end).getTime() - days * 86400000 + (days === 30 ? 60000 : 0)).toISOString();
+  const cursor = cursors[cursors.length - 1];
+  const bindings = useQuery({ queryKey: ['pipeline-bindings', user?.orgId, user?.id, productId, projectId],
+    queryFn: () => listSourceBindings(productId, projectId), enabled: !!user && !accessDenied, retry: false, gcTime: 0 });
+  const gitlabSources = bindings.data?.items.filter(binding => binding.selection?.provider === 'gitlab') ?? [];
+  const jenkinsSources = bindings.data?.items.filter(binding => binding.selection?.provider === 'jenkins') ?? [];
+  const gitlabId = gitlabSelection || (gitlabSources.length === 1 ? gitlabSources[0].id : '');
+  const jenkinsId = jenkinsSelection || (jenkinsSources.length === 1 ? jenkinsSources[0].id : '');
+  const preparation = useQuery({ queryKey: ['pipeline-preparation', user?.orgId, user?.id, productId, projectId, gitlabId, jenkinsId],
+    queryFn: ({ signal }) => preparePipelineSources(productId, projectId, gitlabId, jenkinsId, signal),
+    enabled: !!gitlabId && !!jenkinsId && !!user && !accessDenied, retry: false, gcTime: 0 });
+  const prepared = preparation.data;
+  const needsConsent = prepared?.sources.filter(source => source.consent.state === 'absent' || source.consent.state === 'expired') ?? [];
+  const consentEligible = !!prepared?.cell && prepared.refresh.state === 'consent_required' && needsConsent.length > 0 &&
+    prepared.sources.every(source => source.status === 'healthy' && ['usable', 'absent', 'expired'].includes(source.consent.state));
+  const refreshEligible = !!prepared?.cell && prepared.refresh.state === 'ready' && prepared.sources.every(source =>
+    source.status === 'healthy' && source.consent.state === 'usable' && !!source.consent.grant_id && !!source.consent.expires_at);
+  const blocked = prepared?.refresh.state === 'blocked' || prepared?.refresh.state === 'consent_required' && !consentEligible ||
+    prepared?.refresh.state === 'ready' && !refreshEligible;
+  const [confirmConsent, setConfirmConsent] = useState(false);
+  const [pendingRequest, setPendingRequest] = useState<{ kind: 'grant'; request: PipelineGrantRequest } | { kind: 'job'; request: PipelineJobRequest; startedAt: number } | null>(null);
+  const [job, setJob] = useState<PipelineJob | null>(null);
+  const [startedAt, setStartedAt] = useState(0);
+  const [grantDeadline, setGrantDeadline] = useState(0);
+  const [publicationStartedAt, setPublicationStartedAt] = useState(0);
+  const [stage, setStage] = useState<'idle' | 'admitting' | 'polling' | 'publication' | 'check_again' | 'published' | 'failed'>('idle');
+  const [checking, setChecking] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const scope = [user?.orgId, user?.id, productId, projectId];
+  const query = useQuery({ queryKey: ['pipeline-history', ...scope, gitlabSelection, jenkinsSelection, start, end, cursor],
+    queryFn: ({ signal }) => getPipelineHistory(productId, projectId, start, end, cursor, signal), enabled: !!user && !accessDenied, retry: false, gcTime: 0 });
+  const status = (query.error as { status?: number } | null)?.status;
+  const unavailable = (value: string | number | null) => value === null || value === '' ? 'Unavailable' : String(value);
+  const date = (value: string | null) => value ? new Date(value).toLocaleString() : 'Unavailable';
+  const nativeLink = (url: string | null) => {
+    try { return url && /^https?:$/.test(new URL(url).protocol) ? url : null; } catch { return null; }
+  };
+  useEffect(() => () => {
+    requestController.current?.abort();
+    for (const name of ['pipeline-history', 'pipeline-preparation', 'pipeline-bindings']) {
+      const queryKey = [name, user?.orgId, user?.id, productId, projectId];
+      void queryClient.cancelQueries({ queryKey });
+      queryClient.removeQueries({ queryKey });
+    }
+  }, [queryClient, user?.orgId, user?.id, productId, projectId]);
+  const resetAction = useCallback(() => {
+    requestController.current?.abort();
+    setPendingRequest(null); setJob(null); setStage('idle'); setChecking(false); setActionError(''); setConfirmConsent(false); setCursors([]);
+  }, []);
+  const denyScope = useCallback(() => {
+    resetAction(); setAccessDenied(true);
+    for (const name of ['pipeline-history', 'pipeline-preparation', 'pipeline-bindings']) {
+      const queryKey = [name, user?.orgId, user?.id, productId, projectId];
+      void queryClient.cancelQueries({ queryKey });
+      queryClient.removeQueries({ queryKey });
+    }
+  }, [resetAction, queryClient, user?.orgId, user?.id, productId, projectId]);
+  useEffect(() => {
+    if (!accessDenied && [query.error, preparation.error, bindings.error].some(error => {
+      const status = (error as { status?: number } | null)?.status;
+      return status === 403 || status === 404;
+    })) denyScope();
+  }, [accessDenied, query.error, preparation.error, bindings.error, denyScope]);
+  const mutationError = (error: unknown) => {
+    const failure = error as { status?: number; detail?: { code?: string } };
+    return failure.status === 404 || failure.status === 403 ? 'Collection is unavailable for your current access.'
+      : failure.status === 409 ? `Collection request conflicted (${failure.detail?.code ?? 'stale selection'}). Check the selected sources before starting a new request.`
+        : failure.detail?.code ? `Collection request could not be confirmed (${failure.detail.code}). Retry this request or check the selected sources.`
+          : 'Collection request could not be confirmed. Retry the same request; do not start another collection.';
+  };
+  const submitGrant = async (request: PipelineGrantRequest) => {
+    setPendingRequest({ kind: 'grant', request }); setStage('admitting'); setActionError('');
+    const controller = new AbortController(); requestController.current = controller;
+    try {
+      await createPipelineGrant(productId, projectId, request, controller.signal);
+      if (!controller.signal.aborted) {
+        setPendingRequest(null); setConfirmConsent(false);
+        await preparation.refetch();
+        if (!controller.signal.aborted) setStage('idle');
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const failure = error as { status?: number; detail?: { code?: string } };
+        if (failure.status === 403 || failure.status === 404) { denyScope(); return; }
+        if (failure.status === 409 && failure.detail?.code === 'stale_source_or_profile') {
+          setPendingRequest(null); void preparation.refetch();
+        }
+        setStage('idle'); setActionError(mutationError(error));
+      }
+    }
+  };
+  const submitJob = async (request: PipelineJobRequest, admittedAt: number) => {
+    setPendingRequest({ kind: 'job', request, startedAt: admittedAt }); setStage('admitting'); setActionError('');
+    const controller = new AbortController(); requestController.current = controller;
+    try {
+      const admitted = await createPipelineJob(productId, projectId, request, controller.signal);
+      if (!controller.signal.aborted) {
+        setPendingRequest(null); setStartedAt(admittedAt);
+        setJob({ job_id: admitted.job_id, tenant_id: admitted.tenant_id, state: admitted.state, product_id: productId,
+          project_id: projectId, cell_id: preparation.data!.cell!.id, created_at: new Date(admittedAt).toISOString(), receipt: null });
+        setStage('polling');
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const failure = error as { status?: number; detail?: { code?: string } };
+        if (failure.status === 403 || failure.status === 404) { denyScope(); return; }
+        if (failure.status === 409 && failure.detail?.code === 'stale_source_or_profile') {
+          setPendingRequest(null); void preparation.refetch();
+        }
+        setStage('idle'); setActionError(mutationError(error));
+      }
+    }
+  };
+  const authorize = () => {
+    if (prepared && consentEligible) void submitGrant(pipelineGrantRequest(prepared, needsConsent[0]));
+  };
+  const refresh = () => {
+    if (!prepared || !refreshEligible) return;
+    const now = Date.now();
+    const deadline = Math.min(...prepared.sources.map(source => new Date(source.consent.expires_at!).getTime()));
+    if (now >= deadline || now - new Date(start).getTime() > 30 * 86400000) {
+      setActionError('Consent or the selected window expired. Check the selected sources and window again.');
+      void preparation.refetch(); return;
+    }
+    setGrantDeadline(deadline);
+    void submitJob(pipelineJobRequest(prepared, start), now);
+  };
+  const completePublication = useCallback((published: PipelineHistoryResponse) => {
+    void queryClient.cancelQueries({ queryKey: ['pipeline-history', user?.orgId, user?.id, productId, projectId] });
+    queryClient.setQueryData(['pipeline-history', user?.orgId, user?.id, productId, projectId, gitlabSelection, jenkinsSelection, start, end, undefined], published);
+    setCursors([]); setStage('published');
+  }, [queryClient, user?.orgId, user?.id, productId, projectId, gitlabSelection, jenkinsSelection, start, end]);
+  useEffect(() => {
+    if (!job || (stage !== 'polling' && stage !== 'publication')) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = stage === 'polling' ? Math.min(startedAt + 30 * 60000, grantDeadline) : publicationStartedAt + 2 * 60000;
+    const expire = () => {
+      controller.abort(); clearTimeout(timer); setStage('check_again');
+    };
+    const deadlineTimer = setTimeout(expire, Math.max(0, deadline - Date.now()));
+    const check = async () => {
+      if (controller.signal.aborted) return;
+      if (Date.now() >= deadline) { expire(); return; }
+      try {
+        if (stage === 'polling') {
+          const observed = await getPipelineJob(productId, projectId, job.job_id, controller.signal);
+          if (controller.signal.aborted) return;
+          if (observed.state === 'succeeded') {
+            if (!observed.receipt?.content_digest || observed.selected_sources?.length !== 2) {
+              setActionError('Collection succeeded but its source and receipt details are unavailable. Check the compatible service revision.');
+              setStage('failed'); return;
+            }
+            setJob(observed); setPublicationStartedAt(Date.now()); setStage('publication'); return;
+          }
+          if (observed.state !== 'pending' && observed.state !== 'running') {
+            setActionError(`Collection ended with state ${observed.state}. Check sources before requesting another refresh.`);
+            setStage('failed'); return;
+          }
+        } else {
+          const published = await getPipelineHistory(productId, projectId, start, end, undefined, controller.signal);
+          if (controller.signal.aborted) return;
+          if (isPipelinePublished(published, job)) {
+            completePublication(published); return;
+          }
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const failure = error as { status?: number };
+        if (failure.status === 403 || failure.status === 404) {
+          denyScope(); return;
+        }
+      }
+      timer = setTimeout(() => void check(), 5000);
+    };
+    void check();
+    return () => { controller.abort(); clearTimeout(timer); clearTimeout(deadlineTimer); };
+  }, [stage, job, startedAt, grantDeadline, publicationStartedAt, productId, projectId, start, end, completePublication, denyScope]);
+  const checkAgain = async () => {
+    if (!job || checking) return;
+    setChecking(true);
+    setActionError('');
+    const controller = new AbortController(); requestController.current = controller;
+    try {
+      let observed = job;
+      if (job.state !== 'succeeded') observed = await getPipelineJob(productId, projectId, job.job_id, controller.signal);
+      if (controller.signal.aborted) return;
+      if (observed.state === 'pending' || observed.state === 'running') {
+        setActionError('Collection is still pending. Check again later; no additional job was submitted.'); return;
+      }
+      if (observed.state !== 'succeeded' || !observed.receipt?.content_digest || observed.selected_sources?.length !== 2) {
+        setActionError('Collection did not return a compatible successful source receipt.'); setStage('failed'); return;
+      }
+      setJob(observed);
+      const published = await getPipelineHistory(productId, projectId, start, end, undefined, controller.signal);
+      if (controller.signal.aborted) return;
+      if (isPipelinePublished(published, observed)) {
+        completePublication(published);
+      } else setActionError('Matching publication is still pending. Check again later.');
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const status = (error as { status?: number }).status;
+        if (status === 403 || status === 404) denyScope();
+        else setActionError(mutationError(error));
+      }
+    }
+    finally { if (!controller.signal.aborted) setChecking(false); }
+  };
+  if (accessDenied) return <section className="product-lifecycle" aria-label="Pipeline history"><h3>Pipeline history</h3>
+    <p role="alert">Pipeline history and collection are unavailable for this scope or current access.</p>
+    <button onClick={() => setAccessDenied(false)}>Retry pipeline access</button>
+  </section>;
+  return <section className="product-lifecycle" aria-label="Pipeline history">
+    <h3>Pipeline history</h3>
+    <label>History window <select value={days} onChange={event => { resetAction(); setDays(Number(event.target.value)); }}>
+      <option value={1}>Past day</option><option value={7}>Past 7 days</option><option value={30}>Past 30 days</option>
+    </select></label>
+    <p className="product-muted">UTC window: {start} to {end}. Pipeline history is source evidence, not a delivery metric.</p>
+    <div className="product-header-links">
+      {([['gitlab', gitlabSources, gitlabId, setGitlabSelection], ['jenkins', jenkinsSources, jenkinsId, setJenkinsSelection]] as const).map(([provider, sources, selected, select]) =>
+        <label key={provider}>{provider} source <select aria-label={`${provider} source`} value={selected} onChange={event => { resetAction(); select(event.target.value); }}>
+          <option value="">Select a source</option>{sources.map(binding => <option key={binding.id} value={binding.id}>{binding.selection?.namespace}/{binding.selection?.native_id}</option>)}
+        </select></label>)}
+    </div>
+    {bindings.isError && <p role="alert">Could not load Product source bindings. <button onClick={() => void bindings.refetch()}>Retry sources</button></p>}
+    {!gitlabId || !jenkinsId ? <p>Select one saved GitLab and Jenkins source to prepare refresh.</p>
+      : preparation.isPending ? <p role="status">Checking source readiness…</p> : preparation.isError ? <p role="alert">Could not prepare these sources. <button onClick={() => void preparation.refetch()}>Retry preparation</button></p>
+        : <div><p>Refresh readiness: {preparation.data.refresh.state}{preparation.data.refresh.reason ? ` (${preparation.data.refresh.reason})` : ''}.</p>
+          {preparation.data.sources.map(source => <p key={source.binding_id}>{source.label} · {source.provider} · consent {source.consent.state}</p>)}
+          {consentEligible && <><p>Collection consent is missing or expired for {needsConsent.map(source => source.label).join(', ')}. Confirm before granting collection access; collection starts only when you choose Refresh.</p>
+            {confirmConsent
+              ? <button disabled={stage === 'admitting' || preparation.isFetching || !!pendingRequest} onClick={authorize}>Confirm collection consent</button>
+              : <button disabled={stage === 'admitting' || preparation.isFetching || !!pendingRequest} onClick={() => setConfirmConsent(true)}>Authorize collection for selected sources</button>}</>}
+          {refreshEligible && <button disabled={stage === 'admitting' || stage === 'polling' || stage === 'publication' || stage === 'check_again' || preparation.isFetching || !!pendingRequest} onClick={refresh}>Refresh pipelines</button>}
+          {blocked && <div><p role="status">{preparation.data.refresh.reason === 'disabled' ? 'Pipeline refresh is disabled in this deployment. Ask the platform owner to enable it.'
+              : preparation.data.refresh.reason === 'runtime_unavailable' ? 'No eligible collection runtime is available for this Project. Review its setup.'
+                : preparation.data.refresh.reason === 'consent_revoked' ? 'Collection consent was revoked. Review consent in Product source setup; it will not renew automatically.'
+                  : 'Selected sources or consent are stale or unavailable. Recheck this selection before granting or collecting.'}</p>
+              {preparation.data.refresh.reason !== 'disabled' && <><button onClick={() => { resetAction(); void preparation.refetch(); }}>Recheck selected sources</button>{' '}
+                <Link to={`${workspacePath(productId, projectId, 'profile')}#product-connections`}>Review Product source setup</Link></>}</div>}
+        </div>}
+    {pendingRequest && stage !== 'admitting' && <button onClick={() => void (pendingRequest.kind === 'grant'
+      ? submitGrant(pendingRequest.request) : submitJob(pendingRequest.request, pendingRequest.startedAt))}>Retry the same {pendingRequest.kind} request</button>}
+    {actionError && <p role="alert">{actionError}</p>}
+    {stage === 'admitting' && <p role="status">Confirming collection request…</p>}
+    {stage === 'polling' && <p role="status">Collecting selected sources…</p>}
+    {stage === 'publication' && <p role="status">Collection succeeded; waiting for matching source and receipt publication…</p>}
+    {stage === 'check_again' && <p role="status">Collection or publication is still unconfirmed. Check again later; this does not submit another job.</p>}
+    {stage === 'check_again' && <button disabled={checking} onClick={() => void checkAgain()}>Check existing job again</button>}
+    {stage === 'published' && <p role="status">Matching pipeline publication is available.</p>}
+    {query.isPending ? <p role="status">Loading pipeline history…</p> : query.isError ? <div role="alert"><p>{status === 404 || status === 403
+      ? 'Pipeline history is unavailable for this scope or current access.'
+      : status === 409 ? 'The pipeline snapshot changed or is incomplete. Check again after publication.'
+        : status === 503 ? 'Pipeline history is not available right now.' : 'Could not load pipeline history.'}</p>
+      <button className="product-action-link" onClick={() => void query.refetch()}>Retry history</button></div>
+      : query.data && <>
+        <p>Coverage: {query.data.coverage.status}{query.data.coverage.reasons.length ? ` (${query.data.coverage.reasons.join(', ')})` : ''} · Last published: {date(query.data.as_of)}</p>
+        {query.data.coverage.refresh?.state === 'failed' && <p role="alert">Latest refresh failed: {unavailable(query.data.coverage.refresh.reason)}. Previously published records remain available.</p>}
+        {query.data.coverage.refresh?.state === 'pending' && <p role="status">Latest refresh is awaiting publication.</p>}
+        {query.data.items.length ? <ul>{query.data.items.map((row, index) => <li className="product-activity-row" key={`${row.provider}:${row.source_ref.source_connection_id}:${row.native_id}:${index}`}>
+          <div><h4>{row.provider} · {unavailable(row.source_name)}</h4><p>{nativeLink(row.url)
+            ? <a href={nativeLink(row.url)!} target="_blank" rel="noopener noreferrer">Open source pipeline</a>
+            : 'Source link unavailable'} · {row.native_id}</p>
+            <p>Started: {date(row.started_at)} · Finished: {date(row.finished_at)} · Duration: {row.duration_seconds === null ? 'Unavailable' : `${row.duration_seconds} seconds`}</p>
+            <p>Status: {unavailable(row.status)} · Result: {unavailable(row.result)} · Original status: {unavailable(row.original_status)} · Original result: {unavailable(row.original_result)}</p>
+          </div></li>)}</ul> : query.data.coverage.status === 'complete' ? <p>No pipeline records in this window. Coverage: complete.</p>
+            : <p>Pipeline records are unavailable for this window while coverage is {query.data.coverage.status}.</p>}
+        <div className="product-header-links"><button disabled={!cursors.length || query.isFetching} onClick={() => setCursors(items => items.slice(0, -1))}>Previous pipelines</button><button disabled={!query.data.next_cursor || query.isFetching} onClick={() => setCursors(items => [...items, query.data!.next_cursor!])}>Next pipelines</button></div>
+      </>}
+    <button className="product-action-link" disabled={!!pendingRequest || stage === 'admitting' || stage === 'polling' || stage === 'publication' || stage === 'check_again'} onClick={() => { resetAction(); setEnd(new Date().toISOString()); void preparation.refetch(); }}>Check latest pipelines</button>
+  </section>;
+}
+
 export default function ProductInsights(props: Props) {
+  const { user } = useAuth();
   const [report, setReport] = useState<Report | null>(null);
   const [metric, setMetric] = useState<number | null>(null);
   const [sources, setSources] = useState(false);
   const [evidence, setEvidence] = useState(false);
+  const [history, setHistory] = useState(false);
   const selected = report ? reports[report] : null;
   return <section className="blueprint-card product-card product-lifecycle" aria-label="Product insights">
     <header className="product-section-heading"><div><h2>Insights</h2><p className="product-muted">Understand delivery performance, quality and engineering outcomes.</p></div><button className="product-action-link" onClick={() => setSources(true)}>Data sources &amp; coverage</button></header>
     <p className="product-muted">Team-level reporting · Current product and project</p>
+    <button className="product-action-link" onClick={() => setHistory(value => !value)} aria-expanded={history}>Pipeline history</button>
+    {history && <PipelineHistory key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} />}
     <ul>{Object.entries(reports).map(([id, entry]) => <li className="product-activity-row" key={id}><div><h3>{entry.title}</h3><p className="product-muted">{entry.description}</p><p className="product-muted">{entry.source} · Metrics not available in this UI yet</p></div><button className="product-action-link" onClick={() => { setReport(id as Report); setMetric(null); setEvidence(false); }}>View report</button></li>)}</ul>
     <details><summary>Where these insights come from</summary><p>DevLake collects engineering-tool data. Engineering Insights links requirements, tests, runs and delivery evidence. Metrics need qualified source events, definitions and coverage before values can be shown.</p></details>
     <Modal isOpen={sources} onClose={() => setSources(false)} title="Data sources & coverage" size="xl">{sources && <div className="product-workspace"><Sources {...props} /></div>}</Modal>

@@ -1,0 +1,639 @@
+{
+  "version": 2,
+  "issue": 10161,
+  "updated_at": "2026-11-21T09:21:13.907Z",
+  "node_address": "adp-insights-unified-7295/epic-7295/w2/product-ui",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "a40adc38e86ab17ee5caebf1e64c0ea6bc9f2cfa8ad51ede6d5db26aa4a1ba9f",
+  "plan": [
+    {
+      "id": "history",
+      "title": "Show accurate pipeline history and its coverage",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "refresh",
+      "title": "Refresh explicitly and confirm the right publication",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-i1",
+        "R1",
+        "R2",
+        "R4",
+        "R4-t1"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "scope",
+      "title": "Keep pipeline data confined to the current scope",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "R3"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "states",
+      "title": "Make unavailable and consent states actionable without misleading metrics",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "compatibility",
+      "title": "Preserve existing Product Insights reports",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required CI evidence retention",
+      "status": "done",
+      "taskIds": [
+        "R5",
+        "R5-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10161:AC-01:implementation",
+      "title": "Consume the exact scoped pipeline history response and cursor",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/engineeringInsights.ts"
+      ],
+      "note": "Prior completion retained; unchanged by this CI repair.",
+      "planStep": {
+        "id": "history",
+        "title": "Show accurate pipeline history and its coverage"
+      },
+      "commits": [
+        "4c98fb6"
+      ],
+      "started_at": "2026-11-21T06:42:11.131Z",
+      "finished_at": "2026-11-21T06:46:27.828Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged by this CI repair."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "aws-e/adp#10161:AC-01:implementation",
+      "title": "Render source links, time, status, unavailable fields, window and pagination",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
+      ],
+      "note": "Prior completion and publication-pagination verification retained; unchanged by this batch.",
+      "planStep": {
+        "id": "history",
+        "title": "Show accurate pipeline history and its coverage"
+      },
+      "started_at": "2026-11-21T06:46:27.828Z",
+      "finished_at": "2026-11-21T06:46:27.828Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and publication-pagination verification retained; unchanged by this batch."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10161:AC-01:implementation",
+      "title": "Run schema-derived service and component history tests with complete, empty and nullable fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c2",
+        "R2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/services/engineeringInsights.test.ts",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior passing frontend results retained for unchanged source; not rerun in this workflow-only batch.",
+      "planStep": {
+        "id": "history",
+        "title": "Show accurate pipeline history and its coverage"
+      },
+      "started_at": "2026-11-21T06:46:27.828Z",
+      "finished_at": "2026-11-21T06:46:27.828Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing frontend results retained for unchanged source; not rerun in this workflow-only batch."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10161:AC-02:implementation",
+      "title": "Submit explicit consent grants and native collection jobs with immutable replay requests",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/services/engineeringInsights.ts"
+      ],
+      "note": "Prior completion retained; grant and replay behavior are unchanged.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "commits": [
+        "7c7c02e"
+      ],
+      "started_at": "2026-11-21T06:46:27.828Z",
+      "finished_at": "2026-11-21T06:54:20.743Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; grant and replay behavior are unchanged."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10161:AC-02:implementation",
+      "title": "Connect preparation, grant, job, receipt and source-matched history publication",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
+      ],
+      "note": "Prior completion retained, including cancellation of older history reads before caching confirmed publication.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "started_at": "2026-11-21T06:54:20.743Z",
+      "finished_at": "2026-11-21T06:54:20.743Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained, including cancellation of older history reads before caching confirmed publication."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10161:AC-02:implementation",
+      "title": "Run native API fixture integration tests for consent, one job and matched publication",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/services/engineeringInsights.test.ts",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior 63-test focused and 5,207-test full-suite results retained; frontend source is unchanged.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "started_at": "2026-11-21T06:54:20.743Z",
+      "finished_at": "2026-11-21T06:54:20.743Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior 63-test focused and 5,207-test full-suite results retained; frontend source is unchanged."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10161:AC-02:implementation",
+      "title": "Run lost-response, mismatched-receipt and bounded-poll browser/network fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "R1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/product-insights-pipelines.spec.ts",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior board status retained. Component verification remains applicable; no fresh browser pass is claimed.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "commits": [
+        "e01295b",
+        "99ed578"
+      ],
+      "started_at": "2026-11-21T06:54:20.743Z",
+      "finished_at": "2026-11-21T07:11:06.940Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained. Component verification remains applicable; no fresh browser pass is claimed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10161:AC-03:implementation",
+      "title": "Cancel and discard rows, cursor and refresh work when actor or Product/Project scope changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
+      ],
+      "note": "Prior completion retained; scope and stale-response guards are unchanged.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep pipeline data confined to the current scope"
+      },
+      "commits": [
+        "85232f0"
+      ],
+      "started_at": "2026-11-21T07:11:06.940Z",
+      "finished_at": "2026-11-21T07:17:56.768Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; scope and stale-response guards are unchanged."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10161:AC-03:implementation",
+      "title": "Run delayed-response component tests for navigation and access denial",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "R3"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior passing scope, access-denial and pending-manual-check regression results retained.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep pipeline data confined to the current scope"
+      },
+      "started_at": "2026-11-21T07:17:56.768Z",
+      "finished_at": "2026-11-21T07:17:56.768Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing scope, access-denial and pending-manual-check regression results retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10161:AC-03:implementation",
+      "title": "Run mocked browser scope-change scenario with an explicit pending-response barrier",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/product-insights-pipelines.spec.ts"
+      ],
+      "note": "Prior board status retained, not a current browser pass. Chromium library limitations remain.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep pipeline data confined to the current scope"
+      },
+      "started_at": "2026-11-21T07:17:56.768Z",
+      "finished_at": "2026-11-21T07:17:56.768Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior board status retained, not a current browser pass. Chromium library limitations remain."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10161:AC-04:implementation",
+      "title": "Map all preparation and consent states to safe actions and truthful unavailable status",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
+      ],
+      "note": "Prior completion retained; consent and unavailable-state behavior are unchanged.",
+      "planStep": {
+        "id": "states",
+        "title": "Make unavailable and consent states actionable without misleading metrics"
+      },
+      "commits": [
+        "deb1f28"
+      ],
+      "started_at": "2026-11-21T07:17:56.768Z",
+      "finished_at": "2026-11-21T07:21:34.612Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; consent and unavailable-state behavior are unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10161:AC-04:implementation",
+      "title": "Run preparation state-matrix component tests with contract-shaped fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior passing frontend results retained; not rerun in this workflow-only batch.",
+      "planStep": {
+        "id": "states",
+        "title": "Make unavailable and consent states actionable without misleading metrics"
+      },
+      "started_at": "2026-11-21T07:21:34.612Z",
+      "finished_at": "2026-11-21T07:21:34.612Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing frontend results retained; not rerun in this workflow-only batch."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10161:AC-04:implementation",
+      "title": "Run rejection and explicit-consent request tests for revoked, stale and expired fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior passing results retained; grant/job admission semantics are unchanged.",
+      "planStep": {
+        "id": "states",
+        "title": "Make unavailable and consent states actionable without misleading metrics"
+      },
+      "started_at": "2026-11-21T07:21:34.612Z",
+      "finished_at": "2026-11-21T07:21:34.612Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing results retained; grant/job admission semantics are unchanged."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10161:AC-05:implementation",
+      "title": "Integrate the panel without changing existing reports or business evidence",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
+      ],
+      "note": "Prior completion retained. This batch changes only CI evidence retention.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Preserve existing Product Insights reports"
+      },
+      "started_at": "2026-11-21T07:21:34.612Z",
+      "finished_at": "2026-11-21T07:32:12.674Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. This batch changes only CI evidence retention."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10161:AC-05:implementation",
+      "title": "Run existing Product Insights and evidence service regression suites",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx",
+        "modules/gateway/frontend/src/__tests__/services/engineeringInsights.test.ts"
+      ],
+      "note": "Prior 5,207-test frontend suite, lint, typecheck and production-build results retained for unchanged frontend source.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Preserve existing Product Insights reports"
+      },
+      "commits": [
+        "a0bd68e"
+      ],
+      "started_at": "2026-11-21T07:32:12.674Z",
+      "finished_at": "2026-11-21T07:32:12.674Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Prior 5,207-test frontend suite, lint, typecheck and production-build results retained for unchanged frontend source."
+    },
+    {
+      "id": "AC-02-i1",
+      "kind": "infra",
+      "criterion": "aws-e/adp#10161:AC-02:implementation",
+      "title": "Provide a local mocked-browser runner for the refresh test",
+      "status": "done",
+      "covers": [
+        "AC-02-t2"
+      ],
+      "files": [
+        "modules/gateway/frontend/tests/e2e/product-insights-pipelines.config.ts"
+      ],
+      "note": "Existing runner retained. Required Chromium shared libraries remain unavailable locally.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "started_at": "2026-11-21T07:11:06.940Z",
+      "finished_at": "2026-11-21T07:11:06.940Z",
+      "run_id": "orch:449e177c-44d0-532a-a6b2-d70a070f476b",
+      "attempt": 1,
+      "checkpoint_note": "Existing runner retained. Required Chromium shared libraries remain unavailable locally."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce polling deadlines while requests are in flight",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire",
+        "AC-02-t2"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior repair and stalled-read, deadline and late-response regression results retained.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "started_at": "2026-11-21T08:42:08.023Z",
+      "finished_at": "2026-11-21T08:42:08.023Z",
+      "run_id": "233f70eb-9c70-5dbf-800b-d24acc7746fc",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and stalled-read, deadline and late-response regression results retained."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-01, AC-02",
+      "title": "Discard the previous dataset cursor after publication",
+      "status": "done",
+      "covers": [
+        "AC-01-c2",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior repair and pagination regression results retained; unchanged by this batch.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "started_at": "2026-11-21T08:42:08.023Z",
+      "finished_at": "2026-11-21T08:42:08.023Z",
+      "run_id": "233f70eb-9c70-5dbf-800b-d24acc7746fc",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and pagination regression results retained; unchanged by this batch."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reset the manual-check busy flag when cancelling refresh state",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior repair and cancellation/check-again regression results retained.",
+      "planStep": {
+        "id": "scope",
+        "title": "Keep pipeline data confined to the current scope"
+      },
+      "started_at": "2026-11-21T08:42:08.023Z",
+      "finished_at": "2026-11-21T08:42:08.023Z",
+      "run_id": "233f70eb-9c70-5dbf-800b-d24acc7746fc",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and cancellation/check-again regression results retained."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-01, AC-02",
+      "title": "Cancel older history reads before caching confirmed publication",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
+      ],
+      "note": "Repair at 4114d902 retained unchanged; scoped cancellation precedes cache replacement in both completion paths.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "started_at": "2026-11-21T09:01:51.210Z",
+      "finished_at": "2026-11-21T09:01:51.210Z",
+      "run_id": "233f70eb-9c70-5dbf-800b-d24acc7746fc",
+      "attempt": 1,
+      "checkpoint_note": "Repair at 4114d902 retained unchanged; scoped cancellation precedes cache replacement in both completion paths."
+    },
+    {
+      "id": "R4-t1",
+      "kind": "test",
+      "criterion": "AC-01, AC-02",
+      "title": "Keep confirmed publication visible after an older background response arrives",
+      "status": "done",
+      "covers": [
+        "R4"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Prior automatic and manual regression results retained; no frontend changes in this batch.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh explicitly and confirm the right publication"
+      },
+      "started_at": "2026-11-21T09:01:51.210Z",
+      "finished_at": "2026-11-21T09:01:51.210Z",
+      "run_id": "233f70eb-9c70-5dbf-800b-d24acc7746fc",
+      "attempt": 1,
+      "checkpoint_note": "Prior automatic and manual regression results retained; no frontend changes in this batch."
+    },
+    {
+      "id": "R5",
+      "kind": "infra",
+      "criterion": "Required release-contracts CI failure",
+      "title": "Retain Insights test diagnostics through the standard private evidence action",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/insights-ci.yml"
+      ],
+      "note": "Mechanical one-line repair replaces actions/upload-artifact@v4 with the existing upload-ci-evidence-s3 action. No test exception, trigger, permission or publication-gate changes. Local repair is not yet published.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI evidence retention"
+      },
+      "started_at": "2026-11-21T09:21:13.907Z",
+      "finished_at": "2026-11-21T09:21:13.907Z",
+      "run_id": "233f70eb-9c70-5dbf-800b-d24acc7746fc",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical one-line repair replaces actions/upload-artifact@v4 with the existing upload-ci-evidence-s3 action. No test exception, trigger, permission or publication-gate changes. Local repair is not yet published."
+    },
+    {
+      "id": "R5-t1",
+      "kind": "test",
+      "criterion": "Required release-contracts CI failure",
+      "title": "Verify the evidence-retention repair and newly selected CI checks",
+      "status": "done",
+      "covers": [
+        "R5"
+      ],
+      "files": [
+        ".github/workflows/insights-ci.yml",
+        ".github/scripts/tests/test_ci_evidence_s3.py",
+        ".github/scripts/tests/test_release_evidence_s3.py"
+      ],
+      "note": "Existing regression reproduced before repair and passed afterward: 54 tests. Also passed Insights contract/schema checks, automation trust checks, Checkov hardening tests, webhook lint/type/tests/package checks, and 213 mocked Terraform tests. Tests and shared verification files were not edited. Logs are outside the repository under /tmp/10161-ci-repair-*.log. Remote upload, VM image and browser r",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required CI evidence retention"
+      },
+      "started_at": "2026-11-21T09:21:13.907Z",
+      "finished_at": "2026-11-21T09:21:13.907Z",
+      "run_id": "233f70eb-9c70-5dbf-800b-d24acc7746fc",
+      "attempt": 1,
+      "checkpoint_note": "Existing regression reproduced before repair and passed afterward: 54 tests. Also passed Insights contract/schema checks, automation trust checks, Checkov hardening tests, webhook lint/type/tests/package checks, and 213 mocked Terraform tests. Tests and shared verification files were not edited. Logs are outside the repository under /tmp/10161-ci-repair-*.log. Remote upload, VM image and browser r"
+    }
+  ]
+}

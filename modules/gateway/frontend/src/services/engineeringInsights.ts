@@ -1,4 +1,5 @@
 import { apiClient, buildQueryString } from './api';
+import { productPath, productReceipt } from './products';
 
 export interface BusinessContextEvidence {
   schema_version: 'results/1.0'; view: 'business_context'; product_id: string; project_id: string;
@@ -16,4 +17,173 @@ export async function getBusinessContextEvidence(productId: string, projectId: s
     !value.cost_by_currency || typeof value.cost_by_currency !== 'object' || Array.isArray(value.cost_by_currency) || !Object.values(value.cost_by_currency).every(amount => typeof amount === 'string' && /^-?\d+(\.\d+)?$/.test(amount)) ||
     !(value.next_cursor === null || typeof value.next_cursor === 'string')) throw new Error('Evidence does not match the requested product, project or reporting snapshot.');
   return value;
+}
+
+export interface PipelineSourceReceipt {
+  content_digest: string;
+  batch_id: string | null;
+}
+
+export interface PipelineCoverageSource {
+  provider: 'gitlab' | 'jenkins';
+  connection_id: string;
+  scope: string;
+  binding_id: string;
+  binding_generation: number;
+  binding_revision: number;
+  input_receipts: PipelineSourceReceipt[];
+}
+
+export interface PipelineRow {
+  provider: 'gitlab' | 'jenkins';
+  source_name: string | null;
+  native_id: string;
+  url: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_seconds: number | null;
+  status: string | null;
+  result: string | null;
+  original_status: string | null;
+  original_result: string | null;
+  source_ref: {
+    tenant_id: string; project_id: string; source_connection_id: string;
+    record_type: 'cicd_pipelines'; record_id: string; record_revision: string;
+  };
+}
+
+export interface PipelineHistory {
+  schema_version: 'pipeline-history/1.0';
+  product_id: string;
+  project_id: string;
+  dataset_version: string;
+  as_of: string;
+  window: { start: string; end: string };
+  coverage: {
+    status: 'complete' | 'stale' | 'incomplete';
+    reasons: string[];
+    sources: PipelineCoverageSource[];
+    refresh: { state: 'pending' | 'failed' | 'published'; content_digest: string | null; reason: string | null } | null;
+  };
+  items: PipelineRow[];
+  next_cursor: string | null;
+}
+
+export async function getPipelineHistory(productId: string, projectId: string, start: string, end: string, cursor?: string, signal?: AbortSignal): Promise<PipelineHistory> {
+  const value = await apiClient.get<PipelineHistory>(`/engineering-insights/v1/projects/${encodeURIComponent(projectId)}/pipelines${buildQueryString({ product_id: productId, start, end, limit: 25, cursor })}`, signal);
+  if (value?.schema_version !== 'pipeline-history/1.0' || value.product_id !== productId || value.project_id !== projectId ||
+    value.window?.start !== start || value.window?.end !== end || typeof value.dataset_version !== 'string' || typeof value.as_of !== 'string' ||
+    !['complete', 'stale', 'incomplete'].includes(value.coverage?.status) || !Array.isArray(value.coverage?.reasons) ||
+    !value.coverage.reasons.every(reason => typeof reason === 'string') || !Array.isArray(value.coverage.sources) ||
+    !value.coverage.sources.every(source => ['gitlab', 'jenkins'].includes(source?.provider) &&
+      ['connection_id', 'scope', 'binding_id'].every(field => typeof source[field as keyof PipelineCoverageSource] === 'string') &&
+      Number.isInteger(source.binding_generation) && source.binding_generation > 0 && Number.isInteger(source.binding_revision) && source.binding_revision > 0 &&
+      Array.isArray(source.input_receipts) && source.input_receipts.every(receipt => typeof receipt?.content_digest === 'string' && (receipt.batch_id === null || typeof receipt.batch_id === 'string'))) ||
+    !(value.coverage.refresh === null || (['pending', 'failed', 'published'].includes(value.coverage.refresh?.state) &&
+      (value.coverage.refresh.content_digest === null || typeof value.coverage.refresh.content_digest === 'string') &&
+      (value.coverage.refresh.reason === null || typeof value.coverage.refresh.reason === 'string'))) ||
+    !Array.isArray(value.items) || value.items.length > 100 || !value.items.every(row =>
+      ['gitlab', 'jenkins'].includes(row?.provider) && typeof row.native_id === 'string' &&
+      ['source_name', 'url', 'started_at', 'finished_at', 'status', 'result', 'original_status', 'original_result'].every(field =>
+        row[field as keyof PipelineRow] === null || typeof row[field as keyof PipelineRow] === 'string') &&
+      (row.duration_seconds === null || (typeof row.duration_seconds === 'number' && Number.isFinite(row.duration_seconds) && row.duration_seconds >= 0)) &&
+      row.source_ref?.project_id === projectId && row.source_ref.record_type === 'cicd_pipelines' && row.source_ref.record_id === row.native_id &&
+      typeof row.source_ref.tenant_id === 'string' && typeof row.source_ref.source_connection_id === 'string' && typeof row.source_ref.record_revision === 'string') ||
+    !(value.next_cursor === null || typeof value.next_cursor === 'string')) throw new Error('Pipeline history does not match the requested product, project or reporting window.');
+  return value;
+}
+
+export interface PipelinePreparation {
+  schema_version: 'pipeline-preparation-v1';
+  product_id: string; project_id: string;
+  profile_revision: number; generated_at: string;
+  cell: { id: string; consumer: string } | null;
+  sources: Array<{
+    provider: 'gitlab' | 'jenkins'; label: string; binding_id: string;
+    binding_generation: number; binding_revision: number; status: 'healthy' | 'stale';
+    consent: { state: 'usable' | 'absent' | 'expired' | 'revoked' | 'stale'; grant_id: string | null; expires_at: string | null };
+  }>;
+  refresh: { state: 'blocked' | 'consent_required' | 'ready'; reason: string | null };
+}
+
+export async function preparePipelineSources(productId: string, projectId: string, gitlabId: string, jenkinsId: string, signal?: AbortSignal): Promise<PipelinePreparation> {
+  if (!gitlabId || !jenkinsId || gitlabId === jenkinsId) throw new Error('Select one GitLab and one Jenkins source.');
+  const params = new URLSearchParams({ product_id: productId });
+  params.append('binding_id', gitlabId);
+  params.append('binding_id', jenkinsId);
+  const value = await apiClient.get<PipelinePreparation>(`/engineering-insights/v1/projects/${encodeURIComponent(projectId)}/pipeline-sources?${params}`, signal);
+  if (value?.schema_version !== 'pipeline-preparation-v1' || value.product_id !== productId || value.project_id !== projectId ||
+    !Number.isSafeInteger(value.profile_revision) || value.profile_revision < 1 || typeof value.generated_at !== 'string' ||
+    !(value.cell === null || (typeof value.cell?.id === 'string' && typeof value.cell.consumer === 'string')) ||
+    !Array.isArray(value.sources) || value.sources.length !== 2 || value.sources[0]?.provider !== 'gitlab' || value.sources[1]?.provider !== 'jenkins' ||
+    value.sources[0].binding_id !== gitlabId || value.sources[1].binding_id !== jenkinsId ||
+    !value.sources.every(source => typeof source.label === 'string' && ['healthy', 'stale'].includes(source.status) &&
+      Number.isInteger(source.binding_generation) && source.binding_generation > 0 && Number.isInteger(source.binding_revision) && source.binding_revision > 0 &&
+      ['usable', 'absent', 'expired', 'revoked', 'stale'].includes(source.consent?.state) &&
+      (source.consent.state === 'usable' ? typeof source.consent.grant_id === 'string' && typeof source.consent.expires_at === 'string' : source.consent.grant_id === null && source.consent.expires_at === null)) ||
+    !['blocked', 'consent_required', 'ready'].includes(value.refresh?.state) || !(value.refresh.reason === null || typeof value.refresh.reason === 'string'))
+    throw new Error('Pipeline preparation does not match the selected sources and current scope.');
+  return value;
+}
+
+export interface PipelineGrantRequest {
+  body: { binding_id: string; binding_generation: number; binding_revision: number; cell_id: string; consumer: string; purpose: 'collection' };
+  profileRevision: number;
+  key: string;
+}
+
+export function pipelineGrantRequest(preparation: PipelinePreparation, source: PipelinePreparation['sources'][number]): PipelineGrantRequest {
+  if (!preparation.cell || preparation.refresh.state !== 'consent_required' || !['absent', 'expired'].includes(source.consent.state))
+    throw new Error('This source is not eligible for collection consent.');
+  return { body: { binding_id: source.binding_id, binding_generation: source.binding_generation, binding_revision: source.binding_revision,
+    cell_id: preparation.cell.id, consumer: preparation.cell.consumer, purpose: 'collection' }, profileRevision: preparation.profile_revision, key: productReceipt() };
+}
+
+export function createPipelineGrant(productId: string, projectId: string, request: PipelineGrantRequest, signal?: AbortSignal) {
+  return apiClient.request<{ id: string; expires_at: string }>(`/v1${productPath(productId, projectId)}/collection-grants`, {
+    method: 'POST', headers: { 'Idempotency-Key': request.key, 'If-Profile-Revision': String(request.profileRevision) }, body: request.body, signal,
+  });
+}
+
+export interface PipelineJobRequest {
+  body: { grant_ids: [string, string]; cutoff: string; page_size: 100; page_limit: 5 };
+  profileRevision: number;
+  key: string;
+}
+
+export function pipelineJobRequest(preparation: PipelinePreparation, cutoff: string): PipelineJobRequest {
+  if (preparation.refresh.state !== 'ready' || !preparation.cell || preparation.sources.some(source => source.consent.state !== 'usable' || !source.consent.grant_id))
+    throw new Error('Collection requires current consent for both sources.');
+  return { body: { grant_ids: [preparation.sources[0].consent.grant_id!, preparation.sources[1].consent.grant_id!], cutoff, page_size: 100, page_limit: 5 },
+    profileRevision: preparation.profile_revision, key: productReceipt() };
+}
+
+export function createPipelineJob(productId: string, projectId: string, request: PipelineJobRequest, signal?: AbortSignal) {
+  return apiClient.request<{ job_id: string; tenant_id: string; state: string }>(`/v1${productPath(productId, projectId)}/collection-jobs`, {
+    method: 'POST', headers: { 'Idempotency-Key': request.key, 'If-Profile-Revision': String(request.profileRevision) }, body: request.body, signal,
+  });
+}
+
+export interface PipelineJob {
+  job_id: string; tenant_id: string; product_id: string; project_id: string; cell_id: string;
+  created_at: string; state: string; receipt: { content_digest: string; batch_id?: string | null } | null;
+  completed_at?: string;
+  selected_sources?: Array<{ tool: 'gitlab' | 'jenkins'; connection_id: string; scope: string; binding_id: string; generation: number; revision: number }>;
+}
+
+export async function getPipelineJob(productId: string, projectId: string, jobId: string, signal?: AbortSignal): Promise<PipelineJob> {
+  const value = await apiClient.get<PipelineJob>(`/v1${productPath(productId, projectId)}/collection-jobs/${encodeURIComponent(jobId)}`, signal);
+  if (!value || value.job_id !== jobId || value.product_id !== productId || value.project_id !== projectId ||
+    typeof value.tenant_id !== 'string' || typeof value.cell_id !== 'string' || typeof value.created_at !== 'string' || typeof value.state !== 'string')
+    throw new Error('Collection job does not match the current scope.');
+  return value;
+}
+
+export function isPipelinePublished(history: PipelineHistory, job: PipelineJob): boolean {
+  if (job.state !== 'succeeded' || !job.receipt?.content_digest || history.coverage.status !== 'complete' ||
+    job.selected_sources?.length !== 2 || history.coverage.sources.length !== 2) return false;
+  return job.selected_sources.every(source => history.coverage.sources.some(published =>
+    published.provider === source.tool && published.connection_id === source.connection_id && published.scope === source.scope &&
+    published.binding_id === source.binding_id && published.binding_generation === source.generation && published.binding_revision === source.revision &&
+    published.input_receipts.some(receipt => receipt.content_digest === job.receipt!.content_digest)));
 }
