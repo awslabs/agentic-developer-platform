@@ -228,6 +228,19 @@ class OperationDispatcher:
         if len(self._recent_recovery_dispatch) > 1000:
             oldest = min(self._recent_recovery_dispatch, key=self._recent_recovery_dispatch.get)
             del self._recent_recovery_dispatch[oldest]
+            # #10264 diagnostic: this eviction was completely silent, so a dict
+            # that is actually hitting the 1000-entry cap -- one of the three
+            # hypotheses #10264 asks to distinguish between live -- left no
+            # trace that it had. If `evicted` below is ever the SAME operation
+            # id this process just marked (i.e. this process's own dict somehow
+            # exceeds 1000 live operations), or this line recurs often in a dev
+            # environment that should not plausibly have 1000 distinct
+            # recoverable operations, that is this hypothesis confirmed live.
+            logger.warning(
+                "Operation recovery cooldown entry evicted (1000-entry cap): "
+                "operation_id=%s dict_size=%s",
+                oldest, len(self._recent_recovery_dispatch) + 1,
+            )
 
     async def _policy(self, org_id):
         if self.policy_for is not None:
@@ -733,11 +746,53 @@ class OperationDispatcher:
             # operation_id and the specific reason at each skip point; no
             # control flow changes. Remove once root-caused.
             if self._recently_dispatched(candidate["operation_id"]):
+                # #10264 diagnostic: `dispatcher_id`/`marked_seconds_ago` are
+                # what let a live capture tell the three hypotheses apart --
+                # (1) multiple independent instances: `dispatcher_id` differs
+                # across log lines for the SAME operation_id, or
+                # `marked_seconds_ago` resets to near-zero right after this
+                # process logged a cooldown-skip near the 90s boundary, which
+                # it should not if this process is the only one marking it;
+                # (2) the 1000-entry cap: watch for an "entry evicted" line
+                # (added alongside this one) racing this operation's own mark;
+                # (3) `cleanup_required` is read straight from this candidate
+                # row (no extra query) so it is visible on every single skip
+                # line, not just at the point this fix's own carve-out reads
+                # it later. If `marked_seconds_ago` ever exceeds
+                # RECOVERY_COOLDOWN_SECONDS for this operation_id on this same
+                # `dispatcher_id`, this cooldown mechanism itself is broken --
+                # not yet reproduced in any test here, so this is instrumented
+                # rather than guess-fixed.
                 logger.warning(
-                    "Operation recovery skipped (recently dispatched cooldown): operation_id=%s",
+                    "Operation recovery skipped (recently dispatched cooldown): "
+                    "operation_id=%s dispatcher_id=%s marked_seconds_ago=%.1f "
+                    "cleanup_required=%s",
                     candidate["operation_id"],
+                    id(self),
+                    time.monotonic()
+                    - self._recent_recovery_dispatch.get(
+                        candidate["operation_id"], time.monotonic()
+                    ),
+                    candidate["cleanup_required"],
                 )
                 continue
+            # #10264: mark the cooldown the moment we decide to work this
+            # candidate, not after it clears every gate below. The old call
+            # site -- immediately before `self._dispatch(...)` -- left every
+            # gate between here and there (the reread, digest check, approval
+            # expiry, domain registration, budget, registration, lifecycle
+            # readiness, policy/org match) completely uncovered: a candidate
+            # that fails any one of them the SAME way on every pass (a `continue`
+            # or a raised exception) never reached the old call site, so it was
+            # never cooled down and was re-attempted on literally every 5s
+            # `_run()` tick instead of at most once per 90s -- confirmed live as
+            # a cluster of operation IDs logging "Operation recovery dispatch
+            # deferred" on every single poll pass. Marking here applies the same
+            # 90s ceiling to every outcome (success, a gate's `continue`, or an
+            # exception) uniformly, which is what the cooldown's own docstring
+            # ("bounds how often any single operation is retried") already
+            # promised.
+            self._mark_dispatched(candidate["operation_id"])
             try:
                 # No DB lock spans the HTTP call. Gateway independently locks and
                 # verifies current lease eligibility before any task is published.
@@ -841,7 +896,6 @@ class OperationDispatcher:
                         )
                     },
                 }
-                self._mark_dispatched(row["operation_id"])
                 if await self._dispatch(request, policy):
                     delivered.append(row["operation_id"])
             except asyncio.CancelledError:
@@ -855,9 +909,22 @@ class OperationDispatcher:
                 # straight -- left no trace of why. Log the operation_id and
                 # the real exception; the retry behavior (defer, try again
                 # next pass) is unchanged. Remove once root-caused.
+                # #10264: retry behavior itself changed from "every pass" to
+                # "every pass, but no sooner than the 90s cooldown now
+                # guarantees" -- see the comment at this candidate's
+                # `_mark_dispatched` call above. `dispatcher_id` is logged so a
+                # live capture spanning multiple `superplane-api` replicas (the
+                # deployment runs 2 -- see `deploy/deployment.yaml` -- each with
+                # its own independent in-process cooldown dict and its own 5s
+                # loop) can tell whether a "retried every ~5s" operation is one
+                # instance ignoring its own cooldown (a real bug) or two
+                # instances each correctly honoring a 90s cooldown on their own,
+                # independent schedules (expected, interleaved in a combined log
+                # view, and not fixable in-process -- see the module-level note
+                # near `RECOVERY_COOLDOWN_SECONDS`).
                 logger.warning(
-                    "Operation recovery dispatch deferred: operation_id=%s",
-                    candidate["operation_id"], exc_info=True,
+                    "Operation recovery dispatch deferred: operation_id=%s dispatcher_id=%s",
+                    candidate["operation_id"], id(self), exc_info=True,
                 )
         return tuple(delivered)
 
