@@ -571,7 +571,7 @@ def check_idle(session, account, name):
         )
 
 
-def check_delete_plan(plan, account, name, selected):
+def check_delete_plan(plan, account, name, selected, registry_table=None):
     role = f"{name}-oidc"
     worker = f"{name}-instance"
     allowed = {
@@ -595,6 +595,10 @@ def check_delete_plan(plan, account, name, selected):
             "role": worker,
             "name": "evaluation-bundle-and-fixture",
         },
+        "aws_iam_role_policy.product_retire[0]": {
+            "role": worker,
+            "name": "protected-product-fixture-retire",
+        },
         "aws_iam_role_policy_attachment.ssm[0]": {
             "role": worker,
             "policy_arn": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
@@ -602,6 +606,19 @@ def check_delete_plan(plan, account, name, selected):
         "aws_eks_access_entry.evaluator[0]": {
             "cluster_name": selected["cluster"],
             "principal_arn": f"arn:aws:iam::{account}:role/{role}",
+        },
+        "aws_eks_access_policy_association.gateway_view[0]": {
+            "cluster_name": selected["cluster"],
+            "principal_arn": f"arn:aws:iam::{account}:role/{role}",
+            "policy_arn": "arn:aws:eks::aws:cluster-access-policy/AmazonEKSViewPolicy",
+            "access_scope": [
+                {"type": "namespace", "namespaces": [selected["namespace"]]}
+            ],
+        },
+        "aws_dynamodb_table_item.product_evaluator[0]": {
+            "table_name": registry_table,
+            "hash_key": "agent_id",
+            "id": f"{registry_table},00000000-0000-0000-0000-000000008243",
         },
     }
     for resource in plan.get("resource_changes", []):
@@ -613,9 +630,44 @@ def check_delete_plan(plan, account, name, selected):
         require(
             change["actions"] == ["delete"]
             and expected
+            and resource["type"] == resource["address"].split(".")[0]
             and all(before.get(k) == v for k, v in expected.items()),
             "Delete plan includes changes outside the selected evaluator credentials; refusing apply",
         )
+        if resource["address"] == "aws_dynamodb_table_item.product_evaluator[0]":
+            require(
+                isinstance(registry_table, str) and bool(registry_table),
+                "Evaluator registry deletion requires the target's discovered table",
+            )
+            workers = [
+                r["change"].get("before") or {}
+                for r in plan.get("resource_changes", [])
+                if r["address"] == "aws_iam_role.instance[0]"
+            ]
+            require(
+                len(workers) == 1 and workers[0].get("unique_id"),
+                "Evaluator registry deletion requires the recorded instance role identity",
+            )
+            try:
+                item = json.loads(before.get("item", ""))
+            except (TypeError, ValueError) as error:
+                raise SetupError("Evaluator registry item is invalid") from error
+            expected_item = {
+                "agent_id": {"S": "00000000-0000-0000-0000-000000008243"},
+                "role_arn": {"S": f"arn:aws:iam::{account}:role/{worker}"},
+                "iam_role_id": {"S": workers[0]["unique_id"]},
+                "agent_name": {"S": "product-evaluator-instance"},
+                "org_id": {"S": "__product_evaluation__"},
+                "team_id": {"S": "__platform__"},
+                "scope": {"S": "internal"},
+                "owner": {"S": "product-evaluator-terraform-v1"},
+                "status": {"S": "active"},
+                "credential_scopes": {"SS": ["internal:product-fixture:retire"]},
+            }
+            require(
+                item == expected_item,
+                "Evaluator registry item belongs to another credential",
+            )
         if resource["type"] in {
             "aws_iam_role",
             "aws_iam_instance_profile",
@@ -719,7 +771,12 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
         Bucket=args.state_bucket, Key=backend["key"], ExpectedBucketOwner=args.account
     )
     check_idle(session, args.account, name)
-    secrets = owned_secrets(args.repository, args.environment, out)
+    retain_published = getattr(args, "retain_published_secrets", False)
+    secrets = (
+        []
+        if retain_published
+        else owned_secrets(args.repository, args.environment, out)
+    )
     cluster = session.client("eks").describe_cluster(name=selected["cluster"])[
         "cluster"
     ]
@@ -741,18 +798,44 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
         ]
     )
     (out / "delete-plan.txt").write_text(plan)
-    check_delete_plan(
-        json.loads(run(tf + ["show", "-json", "delete.tfplan"])),
-        args.account,
-        name,
-        selected,
-    )
+    planned = json.loads(run(tf + ["show", "-json", "delete.tfplan"]))
+    registry_table = None
+    if any(
+        r["address"] == "aws_dynamodb_table_item.product_evaluator[0]"
+        and r["change"]["actions"] != ["no-op"]
+        for r in planned.get("resource_changes", [])
+    ):
+        registry_table = session.client("ssm").get_parameter(
+            Name=f"/adp/{resource_environment(args)}/gateway/agent-registry-table"
+        )["Parameter"]["Value"]
+    check_delete_plan(planned, args.account, name, selected, registry_table)
+    print("Delete plan: remove evaluator roles/profile, EKS access and observer RBAC.")
     print(
-        "Delete plan: remove evaluator roles/profile, EKS access, observer RBAC and setup-owned GitHub secrets."
+        "Retain published GitHub secrets unchanged."
+        if retain_published
+        else "Delete setup-owned GitHub secrets after verifying publication ownership."
     )
     print(
         "Retain evidence bucket, KMS key/alias, shared OIDC, backend state, fixture credentials and GitHub environment."
     )
+    receipt = dict(
+        target,
+        evaluator=name,
+        status="prepared" if args.apply else "preview",
+        published_secrets={
+            "action": "retain" if retain_published else "delete",
+            "names": list(SECRET_NAMES) if retain_published else secrets,
+        },
+    )
+
+    def record_deletion(status):
+        receipt["status"] = status
+        temporary = out / "delete-receipt.json.tmp"
+        temporary.write_text(json.dumps(receipt, indent=2) + "\n")
+        temporary.chmod(0o600)
+        temporary.replace(out / "delete-receipt.json")
+
+    record_deletion(receipt["status"])
     if not args.apply:
         print(
             f"Preview only. Review {out / 'delete-plan.txt'}; repeat with --delete --apply to remove access."
@@ -760,10 +843,12 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
         return 0
     # Recheck immediately before mutation. Role secret is removed first to stop new consumers.
     check_idle(session, args.account, name)
-    require(
-        owned_secrets(args.repository, args.environment, out) == secrets,
-        "Secrets changed during planning; retry",
-    )
+    if not retain_published:
+        require(
+            owned_secrets(args.repository, args.environment, out) == secrets,
+            "Secrets changed during planning; retry",
+        )
+    record_deletion("applying")
     if SECRET_NAMES[0] in secrets:
         gh_api(
             f"repos/{args.repository}/environments/{args.environment}/secrets/{SECRET_NAMES[0]}",
@@ -779,10 +864,12 @@ def delete_credentials(args, session, cfg, selected, name, out, target):
                 f"repos/{args.repository}/environments/{args.environment}/secrets/{key}",
                 method="DELETE",
             )
-    require(
-        not owned_secrets(args.repository, args.environment, out),
-        "Evaluator secrets remain after deletion",
-    )
+    if not retain_published:
+        require(
+            not owned_secrets(args.repository, args.environment, out),
+            "Evaluator secrets remain after deletion",
+        )
+    record_deletion("complete")
     print(
         "Evaluator credentials and observer access removed. Evidence and shared resources retained; storage charges may continue."
     )
@@ -819,7 +906,16 @@ def main(argv=None):
         action="store_true",
         help="Remove evaluator credentials/access; retain evidence and shared resources",
     )
+    parser.add_argument(
+        "--retain-published-secrets",
+        action="store_true",
+        help="With --delete, retain GitHub target secrets unchanged while removing AWS evaluator access",
+    )
     args = parser.parse_args(argv)
+    require(
+        not args.retain_published_secrets or args.delete,
+        "--retain-published-secrets requires --delete",
+    )
     os.umask(0o077)
     bindings, catalog = read_json(args.bindings), read_json(args.catalog)
     cfg, selected, name, roles = validate_inputs(args, bindings, catalog)
