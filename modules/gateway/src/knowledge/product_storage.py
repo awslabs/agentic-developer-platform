@@ -57,6 +57,15 @@ def configured():
     return bool(os.environ.get("PRODUCT_CONTEXT_STORAGE_ROLE_ARN"))
 
 
+def deployment_configured():
+    """Validate publication prerequisites without making AWS calls or spending."""
+    return bool(
+        configured()
+        and re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", os.environ.get("AGENT_CONTEXT_S3_BUCKET", ""))
+        and KEY_ARN.fullmatch(os.environ.get("PRODUCT_CONTEXT_DEFAULT_KMS_KEY_ARN", ""))
+    )
+
+
 def product_prefix(tenant, product):
     if not all(isinstance(value, str) and IDENTIFIER.fullmatch(value) for value in (tenant, product)):
         raise HTTPException(400, "Invalid Product storage scope")
@@ -121,7 +130,7 @@ async def load_storage(db, tenant, product, *, lock=False):
     role = os.environ.get("PRODUCT_CONTEXT_STORAGE_ROLE_ARN", "")
     bucket = os.environ.get("AGENT_CONTEXT_S3_BUCKET", "")
     default_key = os.environ.get("PRODUCT_CONTEXT_DEFAULT_KMS_KEY_ARN", "")
-    if not role or not re.fullmatch(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]", bucket) or not KEY_ARN.fullmatch(default_key):
+    if not deployment_configured():
         raise unavailable()
     await require_storage_schema(db)
     if lock:

@@ -141,6 +141,9 @@ async def catalog_command(db, authority: IngestionAuthority, command: str, args:
         if stage == "deepwiki":
             if not isinstance(dependencies, dict) or set(dependencies) - {"structure"}:
                 raise deny()
+            # This checkpoint precedes model generation even on a cache miss.
+            # Refuse absent publication storage before spending on a guide.
+            await product_storage.load_storage(db, authority.tenant_id, authority.product_id)
             structure = None
             if plan["configuration"]["capabilities"]["structure"] or plan["configuration"]["capabilities"]["impact"]:
                 structure = await db.scalar(

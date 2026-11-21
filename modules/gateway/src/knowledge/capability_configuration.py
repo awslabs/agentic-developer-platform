@@ -8,6 +8,8 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
+from src.knowledge.product_storage import deployment_configured
+
 
 class SourceChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -67,9 +69,10 @@ class ConfigurationUpdate(Configuration):
 
 
 def engine_availability(engines: Engines) -> dict[str, bool]:
-    """Resolve the deployment's declared engine versions, not indexing progress."""
+    """Require declared engines and publication configuration, not indexing progress."""
     deployed = {name.strip() for name in os.environ.get("PRODUCT_CONTEXT_AVAILABLE_ENGINES", "").split(",")}
     available = {name: version in deployed for name, version in engines.model_dump().items()}
+    available["documentation"] = available["documentation"] and deployment_configured()
     return {**available, "impact": available["structure"]}
 
 
@@ -87,6 +90,9 @@ def describe(configuration: Configuration, revision: int, *, availability: dict[
         if effective[name] and not available[name]:
             effective[name] = False
             reasons[name] = "engine_unavailable"
+    if enabled["documentation"] and not deployment_configured():
+        effective["documentation"] = False
+        reasons["documentation"] = "storage_unavailable"
     if enabled["impact"] and not effective["structure"]:
         effective["impact"] = False
         reasons["impact"] = "requires_structure"

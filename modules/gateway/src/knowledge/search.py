@@ -20,7 +20,7 @@ from src.agentauth.envelope import EnvelopeError
 from src.agentauth.knowledge_service import door_config, forward_door
 from src.knowledge.product_access import require_product_access
 from src.knowledge.schemas import AssetResponse
-from src.knowledge.search_billing import admit_search, finalize_search
+from src.knowledge.search_billing import SearchBudgetUnavailable, admit_search, finalize_search
 from src.shared.identity.product_scope import product_member
 from src.shared.identity.resolver import resolve_asset_owner_id
 from src.shared.identity.workspaces import login_subject_for_user, primary_team_for_workspace
@@ -239,9 +239,12 @@ async def search_knowledge(body: KnowledgeSearchRequest, db, gateway_db, current
                 )
                 seen.add(str(row.id))
             return KnowledgeSearchResponse(items=items, query=body.query)
+    except SearchBudgetUnavailable:
+        raise
     except HTTPException as exc:
         if exc.status_code < 500:
             raise
+        logger.warning("Knowledge content search dependency unavailable", extra={"dependency_status": exc.status_code})
     except (
         httpx.HTTPError,
         TimeoutError,

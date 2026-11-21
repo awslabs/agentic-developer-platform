@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from src.agentauth.chat_authority import current_chat_member
+from src.agentauth.chat_authority import current_chat_member, tenant_member_principal
 from src.agentauth.chat_capability import ChatAuthorizationRefusedError
 from src.agentauth.chat_event_journal import ChatEventJournal
 from src.agentauth.chat_session_cleanup import request_session_end
@@ -122,7 +122,14 @@ async def owned_session(session_id: str, user: TokenContext, table, db: AsyncSes
     row = await run_in_threadpool(lambda: table.get_item(Key={"session_id": session_id}, ConsistentRead=True).get("Item"))
     if not owned(row, user) or row.get("session_id") != session_id or number(row.get("expires_at")) <= int(time.time()):
         raise HTTPException(404, detail={"error": "session_not_found"})
-    if not await current_chat_member(db, user.org_id, user.user_id, user.team_id or ""):
+    # Session ownership retains the authenticated login recorded by ingress.
+    # Membership is keyed by the canonical tenant member, which may have a
+    # different id. Resolve through the same authority as chat admission.
+    try:
+        member = await tenant_member_principal(db, user.org_id, user.user_id, username=user.cognito_username or "")
+    except ChatAuthorizationRefusedError:
+        raise HTTPException(404, detail={"error": "session_not_found"}) from None
+    if not await current_chat_member(db, user.org_id, member.id, user.team_id or ""):
         raise HTTPException(404, detail={"error": "session_not_found"})
     return row
 

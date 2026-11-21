@@ -289,3 +289,10 @@ async def test_same_attempt_admission_recovers_before_stage_receipt(monkeypatch,
     assert await catalog_command(db, authority, "checkpoint_stage", identity) is None
     db.recorded_dependencies = None
     assert await catalog_command(db, authority, "checkpoint_stage", identity) is None
+    # A cache miss must not authorize new model work when publication storage
+    # is unavailable. Existing checkpoint and admission checks remain intact.
+    product_storage.load_storage.side_effect = product_storage.unavailable()
+    with pytest.raises(HTTPException) as error:
+        await catalog_command(db, authority, "checkpoint_stage", {**identity, "source_hash": "d" * 64})
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "context_storage_unavailable"

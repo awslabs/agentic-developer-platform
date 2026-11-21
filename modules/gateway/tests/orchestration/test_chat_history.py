@@ -3,7 +3,7 @@
 import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import boto3
 import pytest
@@ -43,6 +43,7 @@ def row(user):
 @pytest.fixture
 def api(monkeypatch, user, row):
     monkeypatch.setenv("FEATURE_CHAT_ENABLED", "true")
+    monkeypatch.setattr(chat, "tenant_member_principal", AsyncMock(return_value=SimpleNamespace(id=user.user_id)))
     table = Mock()
     table.get_item.return_value = {"Item": row}
     table.query.return_value = {"Items": [row]}

@@ -192,7 +192,8 @@ export function ProductContextSetup({ productId, onChanged }: { productId: strin
               ? <span>({view.availability.structure ? 'includes Architecture maps automatically' : 'requires Architecture maps; engine unavailable'})</span>
               : view.reasons[name] === 'required_by_impact'
                 ? draft.capabilities.impact && !draft.capabilities.structure && <span>(included for Impact analysis)</span>
-                : view.reasons[name] && <span>({view.reasons[name] === 'requires_structure' ? 'requires Architecture maps' : 'engine unavailable'})</span>}
+                : view.reasons[name] && <span>({view.reasons[name] === 'requires_structure' ? 'requires Architecture maps'
+                  : view.reasons[name] === 'storage_unavailable' ? 'storage setup required' : 'engine unavailable'})</span>}
             {!view.availability[name] && <span>(unavailable)</span>}
           </label>)}
         </fieldset>

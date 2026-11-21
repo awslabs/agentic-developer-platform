@@ -120,6 +120,17 @@ async def test_invalid_door_configuration_creates_no_budget_hold(content, monkey
     content[3].assert_not_awaited()
 
 
+async def test_budget_reconciliation_failure_is_actionable_without_dispatch(content):
+    search.admit_search.side_effect = billing.SearchBudgetUnavailable()
+    with pytest.raises(HTTPException) as error:
+        await call(content)
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "context_search_budget_unavailable"
+    assert "spending could not be verified" in error.value.detail["message"]
+    search.finalize_search.assert_not_awaited()
+    content[3].assert_not_awaited()
+
+
 @pytest.fixture
 async def content(registry, monkeypatch):  # noqa: F811
     await registry.upgrade()

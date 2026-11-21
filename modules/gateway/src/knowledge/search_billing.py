@@ -37,6 +37,19 @@ TOOL = "knowledge___search"
 MAX_INPUT_TOKENS = 8192
 
 
+class SearchBudgetUnavailable(HTTPException):
+    def __init__(self):
+        super().__init__(
+            503,
+            detail={
+                "code": "context_search_budget_unavailable",
+                "message": (
+                    "Search is paused because spending could not be verified. Ask a platform administrator to check the budget and accounting status."
+                ),
+            },
+        )
+
+
 @dataclass(frozen=True)
 class SearchPrice:
     snapshot: object
@@ -184,7 +197,11 @@ async def admit_search(request, context, *, human_id, subject, aliases=()):
     if not result.allowed:
         if result.deny_reason == DenyReason.BUDGET_EXCEEDED:
             raise HTTPException(429, "Context search budget is exhausted", headers={"Retry-After": "60"})
-        raise HTTPException(503, "Context search budget is unavailable")
+        logger.warning(
+            "Knowledge search budget unavailable before dispatch",
+            extra={"scope": result.scope, "deny_reason": result.deny_reason, "request_id": admission.request_id},
+        )
+        raise SearchBudgetUnavailable()
     try:
         await run_in_threadpool(
             admission.activity.record_tool_call,

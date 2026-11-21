@@ -788,6 +788,8 @@ async def test_documentation_checkpoint_requires_current_structural_publication(
     from src.knowledge.ingestion_authority import IngestionAuthority
     from src.knowledge.ingestion_catalog import catalog_command
 
+    monkeypatch.setattr(product_storage, "load_storage", AsyncMock(return_value=object()))
+
     authority = IngestionAuthority(
         asset_id=str(uuid.uuid4()),
         attempt_id=str(uuid.uuid4()),
@@ -854,7 +856,6 @@ async def test_documentation_checkpoint_requires_current_structural_publication(
         "attempt_id": authority.attempt_id,
         "artifact_manifest": [artifact],
     }
-    monkeypatch.setattr(product_storage, "load_storage", AsyncMock(return_value=object()))
     monkeypatch.setattr(understanding_admission, "verified_objects", Mock(return_value={}))
     result = await catalog_command(
         db,

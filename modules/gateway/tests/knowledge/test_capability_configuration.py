@@ -26,6 +26,22 @@ from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  
 @pytest.fixture(autouse=True)
 def deployed_engines(monkeypatch):
     monkeypatch.setenv("PRODUCT_CONTEXT_AVAILABLE_ENGINES", "search-v1,scip-v1,markdown-v1")
+    monkeypatch.setenv("PRODUCT_CONTEXT_STORAGE_ROLE_ARN", "arn:aws:iam::123456789012:role/context-storage")
+    monkeypatch.setenv("AGENT_CONTEXT_S3_BUCKET", "context-test-storage")
+    monkeypatch.setenv("PRODUCT_CONTEXT_DEFAULT_KMS_KEY_ARN", "arn:aws:kms:us-east-1:123456789012:key/test-key")
+
+
+@pytest.mark.parametrize("missing", ["PRODUCT_CONTEXT_STORAGE_ROLE_ARN", "AGENT_CONTEXT_S3_BUCKET", "PRODUCT_CONTEXT_DEFAULT_KMS_KEY_ARN"])
+def test_documentation_requires_publication_storage(monkeypatch, missing):
+    configuration = Configuration(capabilities={"documentation": True})
+    assert describe(configuration, 1)["effective"]["capabilities"]["documentation"]
+    monkeypatch.delenv(missing)
+    view = describe(configuration, 1)
+    assert view["requested"]["capabilities"]["documentation"]
+    assert not view["effective"]["capabilities"]["documentation"]
+    assert not view["availability"]["documentation"]
+    assert view["reasons"]["documentation"] == "storage_unavailable"
+    assert view["effective"]["capabilities"]["search"]
 
 
 async def test_alembic_upgrade_records_configuration_revision(pg_url):  # noqa: F811
