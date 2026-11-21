@@ -301,6 +301,7 @@ describe('chat data transport', () => {
       [{ error: 'chat_artifacts_unconfigured' }, 'chat_artifacts_unconfigured'],
       [{ detail: { error: 'Traceback: not a code' } }, undefined],
       [{ detail: 'sensitive outage text' }, undefined],
+      [{ detail: { code: 'unknown_sensitive_code', message: 'sensitive' } }, undefined],
     ])('exposes only a well-formed error code from a 503 body as detail (%j)', async (body, detail) => {
       // A fresh Response per call: the unavailable retry reads the body again.
       fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => json(body, 503));
@@ -309,6 +310,16 @@ describe('chat data transport', () => {
       await expect(failure).rejects.not.toThrow('sensitive');
       await expect(failure).rejects.not.toThrow('Traceback');
       expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('preserves the known accounting code without retrying or exposing the backend message', async () => {
+      fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => json({
+        detail: { code: 'context_search_budget_unavailable', message: 'sensitive internal data' },
+      }, 503));
+      const failure = client.sessionRequest('draft/read', 'session-a');
+      await expect(failure).rejects.toMatchObject({ code: 'unavailable', detail: 'context_search_budget_unavailable' });
+      await expect(failure).rejects.not.toThrow('sensitive');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it('classifies 429 with Retry-After seconds as rate_limited and waits that long before one identical retry', async () => {
@@ -320,6 +331,16 @@ describe('chat data transport', () => {
       expect(sleep.mock.calls).toEqual([[2_000]]);
       expect(fetchMock.mock.calls[1][1]?.body).toBe(fetchMock.mock.calls[2][1]?.body);
       expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it('preserves the known accounting code without retrying or exposing the backend message', async () => {
+      fetchMock.mockResolvedValueOnce(json(binding)).mockImplementation(async () => json({
+        detail: { code: 'context_search_budget_unavailable', message: 'sensitive internal data' },
+      }, 503));
+      const failure = client.sessionRequest('draft/read', 'session-a');
+      await expect(failure).rejects.toMatchObject({ code: 'unavailable', detail: 'context_search_budget_unavailable' });
+      await expect(failure).rejects.not.toThrow('sensitive');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it('classifies 429 with an HTTP-date Retry-After relative to now and caps the wait', async () => {

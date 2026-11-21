@@ -260,6 +260,9 @@ async function responseErrorCode(response: Response): Promise<Classified> {
     const body = await boundedJsonBody(response);
     const refusal = modelPolicyErrorSchema.safeParse(body);
     if (refusal.success) return { code: fallback, policy: refusal.data.detail };
+    if (z.object({ detail: z.object({ code: z.literal('context_search_budget_unavailable') }) }).safeParse(body).success) {
+      return { code: fallback, detail: 'context_search_budget_unavailable' };
+    }
     const named = namedErrorBodySchema.safeParse(body);
     return named.success ? { code: fallback, detail: 'detail' in named.data ? named.data.detail.error : named.data.error } : { code: fallback };
   }
@@ -515,6 +518,7 @@ export class ChatDataClient {
         return await action(binding);
       } catch (error) {
         if (!(error instanceof ChatDataError)) throw error;
+        if (error.detail === 'context_search_budget_unavailable') throw error;
         if (attempt === 1) throw refreshed && error.code === 'denied' ? new ChatDataError('denied', error.status) : error;
         if (error.code === 'rate_limited') {
           await this.#sleep(Math.min(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS, RATE_LIMIT_WAIT_CAP_MS));

@@ -34,7 +34,7 @@ vi.mock('@/services/chatSession', async () => {
   return { ...actual, requestServerSessionId: vi.fn() };
 });
 
-vi.mock('@/services/products', () => ({ assignChatProject: vi.fn() }));
+vi.mock('@/services/products', () => ({ assignChatProject: vi.fn(), getProduct: vi.fn().mockRejectedValue(new Error('unavailable')), getProjectBudget: vi.fn().mockRejectedValue(new Error('unavailable')) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'user-001', orgId: 'org-001' } }) }));
 
 vi.mock('@/services/chatMode', () => ({ readChatMode: vi.fn(), selectChatMode: vi.fn(), endChatSession: vi.fn() }));

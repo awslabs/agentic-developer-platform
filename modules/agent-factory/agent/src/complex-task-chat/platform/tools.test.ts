@@ -48,6 +48,20 @@ describe('first-party platform tools (#8113)', () => {
     expect(evidence.compose()?.product_answer).toEqual(answer);
   });
 
+  it('explains blocked accounting and preserves the one-search-per-turn gate', async () => {
+    const runRequest = jest.fn().mockRejectedValue(new ChatDataError('unavailable', 503, undefined, undefined, undefined, 'context_search_budget_unavailable'));
+    const evidence = new EvidenceCollector();
+    const [explain] = platformTools(client(runRequest), toolListingSchema.parse({ ...listing, tools: [{
+      name: 'knowledge___explain', description: 'Explain', inputSchema: { type: 'object' }, kind: 'first_party', read_only: true,
+    }] }), evidence);
+    const result = await explain.handler({ question: 'What changed?' });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain('reconcile the Project accounting');
+    expect(evidence.compose()?.coverage[0].reason).toBe('context_search_budget_unavailable');
+    expect((await explain.handler({ question: 'Try again?' })).content[0].text).toContain('explain_turn_limit');
+    expect(runRequest).toHaveBeenCalledTimes(1);
+  });
+
   it('registers known tools with the client-side strict input contracts and calls the data plane with a fresh request id', async () => {
     const runRequest = jest.fn().mockResolvedValue({
       tool: 'platform___my_work_items', receipt_id: 'r1', request_id: 'ignored', status: 'confirmed',

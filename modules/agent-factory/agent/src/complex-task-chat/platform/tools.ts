@@ -206,6 +206,10 @@ export function platformTools(client: ChatDataClient, listing: ToolListing, evid
           if (!(error instanceof ChatDataError) || !READABLE_FAILURES.has(error.code) || error.reason !== undefined) throw error;
           const status = error.code === 'denied' ? 'denied' : 'unavailable';
           evidence.failure(offered.name, status, error.detail ?? error.code);
+          if (error.detail === 'context_search_budget_unavailable') {
+            return { isError: true, content: [{ type: 'text', text:
+              'context_search_budget_unavailable: Product knowledge search is paused because Project spending could not be verified. Ask a platform administrator to reconcile the Project accounting. No knowledge was retrieved; do not guess or retry this search until accounting is resolved.' }] };
+          }
           return { isError: true, content: [{ type: 'text', text: `${offered.name} ${status === 'denied' ? 'was refused' : 'is unavailable'} (${error.detail ?? error.code}). Report this gap to the owner instead of guessing.` }] };
         }
         if (offered.name === 'knowledge___explain') {
