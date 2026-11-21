@@ -1,0 +1,405 @@
+{
+  "version": 2,
+  "issue": 10162,
+  "updated_at": "2026-11-21T11:54:53.117Z",
+  "node_address": "adp-insights-unified-7295/epic-7295/w2/release-checks",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "8f6d50908a9b6fae94070c996009a2437b7472b041231a8501bb085c2481ec7e",
+  "plan": [
+    {
+      "id": "journey",
+      "title": "Make the product refresh journey verifiable without inventing live evidence",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "recovery",
+      "title": "Detect changed or duplicated history after a replay or restart",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "access",
+      "title": "Show that lost access does not reveal pipeline history",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "contract",
+      "title": "Expose contract mismatches instead of relying on browser fixtures",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "handoff",
+      "title": "Leave an auditable cleanup and recovery handoff",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "malformed-inputs",
+      "title": "Preserve verification reports for malformed API observations",
+      "status": "done",
+      "taskIds": [
+        "R1-code",
+        "R1-test"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10162:AC-01:implementation",
+      "title": "Record product refresh and history observations against independent expectations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/verify_pipeline_release.py"
+      ],
+      "note": "Existing row and tenant-lineage comparisons remain intact; malformed API observations now fail before traversal.",
+      "planStep": {
+        "id": "journey",
+        "title": "Make the product refresh journey verifiable without inventing live evidence"
+      },
+      "commits": [
+        "45a2d67",
+        "0d142ad"
+      ],
+      "started_at": "2026-11-21T10:11:32.363Z",
+      "finished_at": "2026-11-21T10:13:02.705Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Existing row and tenant-lineage comparisons remain intact; malformed API observations now fail before traversal."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10162:AC-01:implementation",
+      "title": "Connect the product verifier to existing refresh and history interfaces",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/verify_pipeline_release.py"
+      ],
+      "note": "Preserved supplied-observation integration; no live actions performed.",
+      "planStep": {
+        "id": "journey",
+        "title": "Make the product refresh journey verifiable without inventing live evidence"
+      },
+      "started_at": "2026-11-21T10:13:02.705Z",
+      "finished_at": "2026-11-21T10:13:02.705Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied-observation integration; no live actions performed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10162:AC-01:implementation",
+      "title": "Run isolated product-journey fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_release.py"
+      ],
+      "note": "Journey fixtures pass within the 29-test focused suite.",
+      "planStep": {
+        "id": "journey",
+        "title": "Make the product refresh journey verifiable without inventing live evidence"
+      },
+      "started_at": "2026-11-21T10:13:02.705Z",
+      "finished_at": "2026-11-21T10:13:02.705Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Journey fixtures pass within the 29-test focused suite."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10162:AC-02:implementation",
+      "title": "Record replay and recovery identity comparisons",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/verify_pipeline_release.py"
+      ],
+      "note": "Preserved pinned-observation comparisons; no live restart performed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Detect changed or duplicated history after a replay or restart"
+      },
+      "commits": [
+        "9aa8ba6"
+      ],
+      "started_at": "2026-11-21T10:13:02.705Z",
+      "finished_at": "2026-11-21T10:13:55.226Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved pinned-observation comparisons; no live restart performed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10162:AC-02:implementation",
+      "title": "Run isolated replay and restart fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_release.py"
+      ],
+      "note": "Recovery fixtures pass within the 29-test focused suite.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Detect changed or duplicated history after a replay or restart"
+      },
+      "started_at": "2026-11-21T10:13:55.226Z",
+      "finished_at": "2026-11-21T10:13:55.226Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Recovery fixtures pass within the 29-test focused suite."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10162:AC-03:implementation",
+      "title": "Check denial after scope revocation or feature disable",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/verify_pipeline_release.py"
+      ],
+      "note": "Preserved supplied denial-readback checks; no grants changed.",
+      "planStep": {
+        "id": "access",
+        "title": "Show that lost access does not reveal pipeline history"
+      },
+      "commits": [
+        "64dab9d"
+      ],
+      "started_at": "2026-11-21T10:13:55.226Z",
+      "finished_at": "2026-11-21T10:14:47.792Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved supplied denial-readback checks; no grants changed."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10162:AC-03:implementation",
+      "title": "Run isolated denied-access fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_release.py"
+      ],
+      "note": "Denial fixtures pass within the 29-test focused suite.",
+      "planStep": {
+        "id": "access",
+        "title": "Show that lost access does not reveal pipeline history"
+      },
+      "started_at": "2026-11-21T10:14:47.792Z",
+      "finished_at": "2026-11-21T10:14:47.792Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Denial fixtures pass within the 29-test focused suite."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10162:AC-04:implementation",
+      "title": "Compare observed keys, types, nullability and absent source fields",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/verify_pipeline_release.py"
+      ],
+      "note": "Container mismatches are enumerated without aborting the report.",
+      "planStep": {
+        "id": "contract",
+        "title": "Expose contract mismatches instead of relying on browser fixtures"
+      },
+      "commits": [
+        "2267788"
+      ],
+      "started_at": "2026-11-21T10:14:47.792Z",
+      "finished_at": "2026-11-21T10:16:00.684Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Container mismatches are enumerated without aborting the report."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10162:AC-04:implementation",
+      "title": "Connect API-field checks to product-view expectations",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/verify_pipeline_release.py"
+      ],
+      "note": "Missing-field matching safely handles malformed API pages and rows while preserving contract errors.",
+      "planStep": {
+        "id": "contract",
+        "title": "Expose contract mismatches instead of relying on browser fixtures"
+      },
+      "started_at": "2026-11-21T10:16:00.684Z",
+      "finished_at": "2026-11-21T10:16:00.684Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Missing-field matching safely handles malformed API pages and rows while preserving contract errors."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10162:AC-04:implementation",
+      "title": "Run isolated field-contract and missing-value fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_release.py"
+      ],
+      "note": "Existing contract fixtures and new malformed-container CLI regressions pass.",
+      "planStep": {
+        "id": "contract",
+        "title": "Expose contract mismatches instead of relying on browser fixtures"
+      },
+      "started_at": "2026-11-21T10:16:00.684Z",
+      "finished_at": "2026-11-21T10:16:00.684Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Existing contract fixtures and new malformed-container CLI regressions pass."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10162:AC-05:implementation",
+      "title": "Produce a bounded cleanup inventory and concise operating handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/verify_pipeline_release.py",
+        "docs/engineering-insights/pipeline-release-product.md"
+      ],
+      "note": "Existing offline inventory and handoff remain unchanged; live cleanup belongs to its later owner.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Leave an auditable cleanup and recovery handoff"
+      },
+      "commits": [
+        "4f47c7a"
+      ],
+      "started_at": "2026-11-21T10:16:00.684Z",
+      "finished_at": "2026-11-21T10:18:23.608Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Existing offline inventory and handoff remain unchanged; live cleanup belongs to its later owner."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10162:AC-05:implementation",
+      "title": "Run isolated cleanup-inventory and report fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_release.py"
+      ],
+      "note": "Report/cleanup fixtures pass; public-documentation scan checked 2,168 files with zero findings.",
+      "planStep": {
+        "id": "handoff",
+        "title": "Leave an auditable cleanup and recovery handoff"
+      },
+      "started_at": "2026-11-21T10:18:23.608Z",
+      "finished_at": "2026-11-21T10:18:23.608Z",
+      "run_id": "orch:02c64cb9-195c-58db-8e5d-f27735cd388a",
+      "attempt": 1,
+      "checkpoint_note": "Report/cleanup fixtures pass; public-documentation scan checked 2,168 files with zero findings."
+    },
+    {
+      "id": "R1-code",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Preserve criterion reporting when API containers are malformed",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/scripts/verify_pipeline_release.py"
+      ],
+      "note": "Reused schema validation before journey traversal and guarded missing-field row matching; no broad exception suppression.",
+      "planStep": {
+        "id": "malformed-inputs",
+        "title": "Preserve verification reports for malformed API observations"
+      },
+      "started_at": "2026-11-21T11:54:53.117Z",
+      "finished_at": "2026-11-21T11:54:53.117Z",
+      "run_id": "d5c0d183-8ca9-5d2c-b91b-8a7d747cccb4",
+      "attempt": 1,
+      "checkpoint_note": "Reused schema validation before journey traversal and guarded missing-field row matching; no broad exception suppression."
+    },
+    {
+      "id": "R1-test",
+      "kind": "test",
+      "criterion": "R1",
+      "title": "Verify malformed inputs produce failed checks and a complete private report",
+      "status": "done",
+      "covers": [
+        "R1-code"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_release.py"
+      ],
+      "note": "Seven CLI cases verify nonzero exit, report creation, AC/SCN statuses, retained error details, unaffected criteria, and live_accepted=false. Reproduced failures before repair; all cases now pass.",
+      "planStep": {
+        "id": "malformed-inputs",
+        "title": "Preserve verification reports for malformed API observations"
+      },
+      "started_at": "2026-11-21T11:54:53.117Z",
+      "finished_at": "2026-11-21T11:54:53.117Z",
+      "run_id": "d5c0d183-8ca9-5d2c-b91b-8a7d747cccb4",
+      "attempt": 1,
+      "checkpoint_note": "Seven CLI cases verify nonzero exit, report creation, AC/SCN statuses, retained error details, unaffected criteria, and live_accepted=false. Reproduced failures before repair; all cases now pass."
+    }
+  ]
+}
