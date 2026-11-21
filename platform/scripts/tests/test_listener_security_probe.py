@@ -60,7 +60,9 @@ def test_preserves_observed_overlap_across_later_rotation_without_rewriting_acce
     config,doc,calls,request=setup(tmp_path)
     m.prepare(config,request)
     original=Path(config['receipt_path']).read_bytes()
-    now=time.time();monkeypatch.setattr(m.time,'time',lambda:now)
+    # Match the receipt's microsecond precision: rounding a frozen sub-microsecond
+    # clock upward can otherwise make our own observed_at appear in the future.
+    now=datetime.now(timezone.utc).timestamp();monkeypatch.setattr(m.time,'time',lambda:now)
     old=doc['current'];doc.update(current=dict(token='b'*43,epoch=2,expires_at=iso(now+3600)),
         previous={**old,'valid_until':iso(now+20)},staged_at=iso(now-10))
     save(config,doc)

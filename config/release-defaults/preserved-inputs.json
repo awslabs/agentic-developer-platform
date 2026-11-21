@@ -15,6 +15,7 @@
     "manage_bedrock_invocation_logging",
     "manage_ecr_registry_scanning",
     "single_nat_gateway",
+    "superplane_workspace_state_grants",
     "vpc_cidr"
   ],
   "gateway": [

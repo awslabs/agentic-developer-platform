@@ -232,6 +232,32 @@ variable "state_bucket" {
   default     = ""
 }
 
+variable "superplane_workspace_state_grants" {
+  description = "Reviewed optional cross-account state grants, each binding an existing role ARN to one organization/workspace. Empty for core installations."
+  type = map(object({
+    role_arn     = string
+    org_id       = string
+    workspace_id = string
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition = alltrue([for grant in var.superplane_workspace_state_grants :
+      can(regex("^arn:aws:iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+$", grant.role_arn))
+    ])
+    error_message = "Workspace state grants require exact IAM role ARNs with a fixed account and no wildcards."
+  }
+
+  validation {
+    condition = alltrue([for grant in var.superplane_workspace_state_grants :
+      can(regex("^[A-Za-z0-9_-]{1,128}$", grant.org_id)) &&
+      can(regex("^[A-Za-z0-9_-]{1,128}$", grant.workspace_id))
+    ])
+    error_message = "Workspace state grants require concrete organization and workspace IDs, without slashes or wildcards."
+  }
+}
+
 
 variable "securityagent_log_retention_days" {
   description = "Retention for the nightly Security Agent log group (#4443)."
