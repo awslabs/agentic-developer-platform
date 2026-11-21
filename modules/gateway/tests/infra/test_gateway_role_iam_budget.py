@@ -184,6 +184,24 @@ def other_stack_inline_policies(environment: str, region: str, account: str, *, 
 
 class TestConsolidatedManagedPolicies:
     @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
+    def test_identity_projection_updates_are_limited_to_the_user_index(self, target):
+        """Core-attribute and membership projections use UpdateItem, not PutItem."""
+        environment, region, account = target
+        documents = consolidated_documents(*target, everything_on=target is WORST)
+        grant = next(s for s in documents["identity"]["Statement"] if s["Sid"] == "UserIdentityIndexAccess")
+        assert grant["Effect"] == "Allow"
+        assert set(grant["Action"]) == {"dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:GetItem", "dynamodb:DeleteItem"}
+        table = f"arn:aws:dynamodb:{region}:{account}:table/adp-{environment}-user-identity-index"
+        assert grant["Resource"] == table
+        for unrelated in (
+            table.replace(f"adp-{environment}-", "adp-other-"),
+            table.replace(f":{account}:", ":999999999999:"),
+            table.replace("user-identity-index", "agent-registry"),
+            table + "/index/by-user",
+        ):
+            assert not fnmatchcase(unrelated, grant["Resource"])
+
+    @pytest.mark.parametrize("target", [WORST, DEV], ids=["worst-case", "dev"])
     def test_jira_managed_secret_access_preserves_the_adapter_boundary(self, target):
         environment, region, account = target
         documents = consolidated_documents(*target, everything_on=target is WORST)
