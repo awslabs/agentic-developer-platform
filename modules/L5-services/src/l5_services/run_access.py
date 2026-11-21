@@ -280,6 +280,8 @@ class RunStore:
             from l5_services.well_architected_recovery import request_recovery
 
             run.monitoring = request_recovery(run, now or datetime.now(UTC))
+            if recovery_authorization is not None:
+                run.monitoring["well_architected_recovery"]["authorization"] = recovery_authorization
         run.revision += 1
         self.session.add(Work(
             tenant_id=self.tenant_id, work_id=str(uuid4()), run_id=run_id,

@@ -4,31 +4,37 @@ import hashlib
 import json
 import os
 import re
+import time
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import get_args
+from urllib.parse import urlsplit
 
 import boto3
+import httpx
 from botocore.exceptions import BotoCoreError, ClientError
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from contracts.insights import results
 from src.auth.dependencies import get_current_user
-from src.products.connector_policy import PolicyScopeError, derive_current_envelope
+from src.products.connector_policy import PolicyDependency, PolicyScopeError, derive_current_envelope, derive_policy_envelope
 from src.products.models import (
     ConnectorCell,
+    ConnectorCollectionGrant,
     ConnectorEvidenceDependency,
     ConnectorPolicyRealm,
     Product,
     ProductChange,
+    ProductOperation,
     ProductProjectBinding,
     ProductSourceBinding,
     Project,
 )
-from src.products.routes import change_in_project
-from src.products.source_routes import KINDS, binding_view, connection_access
+from src.products.routes import change_in_project, scoped_product
+from src.products.source_routes import KINDS, binding_view, collection_connection_access, connection_access
 from src.shared.config import get_settings
 from src.shared.database import get_db
 from src.shared.identity.product_scope import product_member, product_visibility_scope
@@ -60,10 +66,11 @@ AUTHORITY_MODELS = (
     UserCredential,
     UserIdentity,
 )
+PREPARATION_AUTHORITY_MODELS = AUTHORITY_MODELS + (ConnectorCollectionGrant, ProductOperation)
 
 
 @asynccontextmanager
-async def release_authority(db: AsyncSession):
+async def release_authority(db: AsyncSession, models=AUTHORITY_MODELS):
     """Guard the final decision, including inserted revocations and dependency versions.
 
     Storage I/O precedes this short read-only critical section. Shared table locks
@@ -75,7 +82,7 @@ async def release_authority(db: AsyncSession):
         dialect = db.get_bind().dialect.name
         if dialect == "postgresql":
             await db.connection(execution_options={"isolation_level": "READ COMMITTED"})
-            tables = ", ".join(sorted(model.__table__.name for model in AUTHORITY_MODELS))
+            tables = ", ".join(sorted(model.__table__.name for model in models))
             await db.execute(text(f"LOCK TABLE {tables} IN SHARE MODE NOWAIT"))
         elif dialect == "sqlite":
             await db.execute(text("BEGIN IMMEDIATE"))
@@ -302,6 +309,10 @@ async def current_policy_access(db: AsyncSession, actor: TokenContext, project_i
         if current != envelope:
             return False
     identities = [dict(zip(results.projection.REFERENCE_FIELDS, key)) for key in dependency_keys]
+    return await current_dependency_access(db, actor, project_id, identities)
+
+
+async def current_dependency_access(db: AsyncSession, actor: TokenContext, project_id: str, identities: list[dict], *, include_managed=False) -> bool:
     profile_identities = [identity for identity in identities if identity["source_connection_id"] == "adp.profile"]
     if profile_identities and not await current_profile_access(db, actor, project_id, profile_identities):
         return False
@@ -317,7 +328,11 @@ async def current_policy_access(db: AsyncSession, actor: TokenContext, project_i
                 ProductSourceBinding.tenant_id == actor.org_id,
                 ProductSourceBinding.project_id == project_id,
                 ProductSourceBinding.unlinked_at.is_(None),
-                or_(ProductSourceBinding.installation_id.in_(sources), ProductSourceBinding.credential_id.in_(sources)),
+                or_(
+                    ProductSourceBinding.installation_id.in_(sources),
+                    ProductSourceBinding.credential_id.in_(sources),
+                    ProductSourceBinding.managed_gitlab_product_id.in_(sources) if include_managed else False,
+                ),
             )
             .limit(101)
             .execution_options(populate_existing=True)
@@ -326,7 +341,11 @@ async def current_policy_access(db: AsyncSession, actor: TokenContext, project_i
     if len(bindings) > 100:
         return False
     for source in sources:
-        matching = [binding for binding in bindings if (binding.installation_id or binding.credential_id) == source]
+        matching = [
+            binding
+            for binding in bindings
+            if (binding.installation_id or binding.credential_id or (binding.managed_gitlab_product_id if include_managed else None)) == source
+        ]
         if not matching:
             return False
         selections = {
@@ -342,6 +361,476 @@ async def current_policy_access(db: AsyncSession, actor: TokenContext, project_i
             if binding_view(binding, True)["status"] != "healthy" or await connection_access(db, actor, binding) is None:
                 return False
     return True
+
+
+async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_id: str, cell: ConnectorCell, bindings, references) -> bool:
+    realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision), populate_existing=True)
+    if realm is None or not isinstance(realm.descriptor, dict) or realm.descriptor.get("audience_expression") != "current:project-readers":
+        return False
+    rows = (
+        await db.scalars(
+            select(ConnectorEvidenceDependency)
+            .where(
+                ConnectorEvidenceDependency.tenant_id == actor.org_id,
+                ConnectorEvidenceDependency.project_id == project_id,
+                ConnectorEvidenceDependency.cell_id == cell.id,
+            )
+            .order_by(ConnectorEvidenceDependency.identity_hash, ConnectorEvidenceDependency.revision.desc())
+            .limit(101)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if len(rows) > 100:
+        return False
+    latest = {}
+    for row in rows:
+        latest.setdefault(row.identity_hash, row)
+    connections = {binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id for binding in bindings}
+    roots = [row.identity for row in latest.values() if isinstance(row.identity, dict) and row.identity.get("source_connection_id") in connections]
+    identities = {}
+    try:
+        for binding in bindings:
+            identity = {
+                "tenant_id": actor.org_id,
+                "project_id": project_id,
+                "source_connection_id": binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id,
+                "record_type": binding.kind,
+                "record_id": binding.native_id,
+                "record_revision": str(binding.revision),
+            }
+            derive_policy_envelope(realm, identity, [PolicyDependency(identity, ())], asserted_audience="shared")
+        for root in [*roots, *references]:
+            if root["source_connection_id"] not in connections:
+                return False
+            envelope = derive_current_envelope(realm, root, latest, "shared")
+            for identity in envelope["dependency_identities"]:
+                identities[tuple(identity[field] for field in results.projection.REFERENCE_FIELDS)] = identity
+    except (PolicyScopeError, KeyError, TypeError, ValueError):
+        return False
+    return not identities or await current_dependency_access(db, actor, project_id, list(identities.values()), include_managed=True)
+
+
+async def pipeline_sources(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str, *, references=()) -> list[str] | None:
+    if actor.account_type != "human":
+        return None
+    try:
+        _, product, project = await scoped_product(db, actor, product_id, project_id)
+    except Exception:
+        return None
+    if product.archived_at is not None or project.archived_at is not None:
+        return None
+    cells = (
+        await db.scalars(
+            select(ConnectorCell)
+            .where(
+                ConnectorCell.tenant_id == actor.org_id,
+                ConnectorCell.project_id == project_id,
+                ConnectorCell.state == "active",
+                ConnectorCell.audience == "shared",
+            )
+            .limit(2)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if len(cells) != 1:
+        return None
+    bindings = (
+        await db.scalars(
+            select(ProductSourceBinding)
+            .where(
+                ProductSourceBinding.tenant_id == actor.org_id,
+                ProductSourceBinding.project_id == project_id,
+                ProductSourceBinding.provider.in_(("gitlab", "jenkins")),
+                ProductSourceBinding.unlinked_at.is_(None),
+            )
+            .limit(3)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if (
+        len(bindings) != 2
+        or {binding.provider for binding in bindings} != {"gitlab", "jenkins"}
+        or any(binding.status == "revoked" for binding in bindings)
+    ):
+        return None
+    if not await pipeline_policy_access(db, actor, project_id, cells[0], bindings, references):
+        return None
+    sources = []
+    for binding in bindings:
+        if binding_view(binding, True)["status"] != "healthy" or await connection_access(db, actor, binding) is None:
+            return None
+        connection_id = binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id
+        if not connection_id:
+            return None
+        sources.append(
+            json.dumps(
+                {
+                    "CellID": cells[0].id,
+                    "TenantID": actor.org_id,
+                    "ProjectID": project_id,
+                    "Tool": binding.provider,
+                    "ConnectionID": connection_id,
+                    "Scope": binding.native_id,
+                },
+                separators=(",", ":"),
+                ensure_ascii=False,
+                allow_nan=False,
+            )
+            .replace("&", "\\u0026")
+            .replace("<", "\\u003c")
+            .replace(">", "\\u003e")
+            .replace("\u2028", "\\u2028")
+            .replace("\u2029", "\\u2029")
+        )
+    return sorted(sources)
+
+
+def pipeline_response_scoped(body: bytes, actor: TokenContext, product_id: str, project_id: str, sources: list[str], start: str, end: str) -> bool:
+    try:
+        result = json.loads(body)
+        expected = {(item["Tool"], item["ConnectionID"]) for item in map(json.loads, sources)}
+        return (
+            isinstance(result, dict)
+            and result["schema_version"] == "pipeline-history/1.0"
+            and result["product_id"] == product_id
+            and result["project_id"] == project_id
+            and result["window"] == {"start": start, "end": end}
+            and sorted(result["coverage"]["sources"]) == sources
+            and isinstance(result["items"], list)
+            and len(result["items"]) <= 100
+            and all(
+                (item["provider"], item["source_ref"]["source_connection_id"]) in expected
+                and item["source_ref"]["tenant_id"] == actor.org_id
+                and item["source_ref"]["project_id"] == project_id
+                for item in result["items"]
+            )
+        )
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def pipeline_worker_error(answer: httpx.Response) -> tuple[int, str]:
+    codes = {
+        404: {"not_found": "not_found"},
+        409: {"cursor_invalidated": "snapshot_invalidated", "snapshot_incomplete": "snapshot_incomplete"},
+        422: {"invalid_request": "invalid_query", "query_limit": "query_limit_exceeded"},
+        429: {"worker_capacity": "query_capacity_exceeded"},
+        503: {
+            "reader_deadline": "query_timeout",
+            "reader_memory": "query_memory_exceeded",
+            "feature_disabled": "service_unavailable",
+            "dataset_unavailable": "service_unavailable",
+            "reader_unavailable": "service_unavailable",
+        },
+    }
+    status = answer.status_code if answer.status_code in codes else 503
+    try:
+        detail = answer.json()["detail"]
+    except (ValueError, KeyError, TypeError):
+        detail = None
+    defaults = {404: "not_found", 409: "snapshot_incomplete", 422: "invalid_query", 429: "query_capacity_exceeded", 503: "service_unavailable"}
+    return status, codes[status].get(detail, defaults[status]) if isinstance(detail, str) else defaults[status]
+
+
+async def pipeline_preparation(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str, binding_ids: list[str]) -> dict:
+    if actor.account_type != "human":
+        raise HTTPException(404)
+    db.expire_all()
+    member, product, project = await scoped_product(db, actor, product_id, project_id)
+    if product.archived_at is not None or project.archived_at is not None:
+        raise HTTPException(404)
+    bindings = (
+        await db.scalars(
+            select(ProductSourceBinding)
+            .where(
+                ProductSourceBinding.tenant_id == actor.org_id,
+                ProductSourceBinding.project_id == project_id,
+                ProductSourceBinding.id.in_(binding_ids),
+                ProductSourceBinding.unlinked_at.is_(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if len(bindings) != 2 or any(binding.status == "revoked" for binding in bindings):
+        raise HTTPException(404)
+    if {binding.provider for binding in bindings} != {"gitlab", "jenkins"}:
+        raise HTTPException(422)
+    bindings.sort(key=lambda binding: (binding.provider != "gitlab", binding.id))
+    now = datetime.now(UTC)
+    for binding in bindings:
+        if await collection_connection_access(db, actor, binding, product_id) is None:
+            raise HTTPException(404)
+    cells = (
+        await db.scalars(
+            select(ConnectorCell)
+            .where(
+                ConnectorCell.tenant_id == actor.org_id,
+                ConnectorCell.project_id == project_id,
+                ConnectorCell.state == "active",
+            )
+            .limit(2)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    cell = cells[0] if len(cells) == 1 else None
+    realm = (
+        await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision), populate_existing=True)
+        if cell is not None
+        else None
+    )
+    if realm is None or realm.state != "active":
+        cell = None
+    sources = []
+    for binding in bindings:
+        status = "healthy" if binding_view(binding, True, now)["status"] == "healthy" else "stale"
+        consent = "absent"
+        grant = None
+        if cell is not None:
+            grant = await db.scalar(
+                select(ConnectorCollectionGrant)
+                .where(
+                    ConnectorCollectionGrant.tenant_id == actor.org_id,
+                    ConnectorCollectionGrant.project_id == project_id,
+                    ConnectorCollectionGrant.binding_id == binding.id,
+                    ConnectorCollectionGrant.cell_id == cell.id,
+                    ConnectorCollectionGrant.consumer == cell.workload_id,
+                    ConnectorCollectionGrant.purpose == "collection",
+                    ConnectorCollectionGrant.granting_actor_id == member.id,
+                )
+                .order_by(ConnectorCollectionGrant.created_at.desc(), ConnectorCollectionGrant.id.desc())
+                .limit(1)
+                .execution_options(populate_existing=True)
+            )
+            if grant is not None:
+                operation = await db.scalar(
+                    select(ProductOperation)
+                    .where(
+                        ProductOperation.tenant_id == actor.org_id,
+                        ProductOperation.product_id == product_id,
+                        ProductOperation.project_id == project_id,
+                        ProductOperation.binding_id == binding.id,
+                        ProductOperation.actor_id == member.id,
+                        ProductOperation.operation == "createCollectionGrant",
+                        ProductOperation.receipt["grant_id"].as_string() == grant.id,
+                    )
+                    .limit(1)
+                    .execution_options(populate_existing=True)
+                )
+                expected_source = {
+                    "tenant_id": actor.org_id,
+                    "project_id": project_id,
+                    "source_connection_id": binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id,
+                    "record_type": binding.kind,
+                    "record_id": binding.native_id,
+                    "record_revision": (binding.observed or {}).get("source_revision"),
+                }
+                if grant.state == "revoked":
+                    consent = "revoked"
+                elif (
+                    operation is None
+                    or operation.state != "succeeded"
+                    or not isinstance(operation.request, dict)
+                    or not isinstance(operation.request.get("selection"), dict)
+                    or operation.request["selection"].get("binding_revision") != binding.revision
+                    or operation.request.get("expected_revision") != product.revision
+                    or operation.request["selection"].get("binding_generation") != binding.generation
+                    or operation.request["selection"].get("cell_id") != cell.id
+                    or operation.request["selection"].get("consumer") != cell.workload_id
+                    or operation.request["selection"].get("purpose") != "collection"
+                    or grant.policy_revision != realm.revision
+                    or grant.binding_generation != binding.generation
+                    or grant.source_selections != [expected_source]
+                    or not expected_source["record_revision"]
+                ):
+                    consent = "stale"
+                elif grant.expires_at.replace(tzinfo=UTC) <= now:
+                    consent = "expired"
+                else:
+                    consent = "usable"
+        if status == "stale" and consent == "usable":
+            consent = "stale"
+        sources.append(
+            {
+                "provider": binding.provider,
+                "label": (
+                    binding.desired.get("display_name")
+                    if isinstance(binding.desired, dict) and isinstance(binding.desired.get("display_name"), str) and binding.desired["display_name"]
+                    else f"{binding.namespace}/{binding.native_id}"
+                ),
+                "binding_id": binding.id,
+                "binding_generation": binding.generation,
+                "binding_revision": binding.revision,
+                "status": status,
+                "consent": {
+                    "state": consent,
+                    "grant_id": grant.id if consent == "usable" else None,
+                    "expires_at": grant.expires_at.replace(tzinfo=UTC).isoformat().replace("+00:00", "Z") if consent == "usable" else None,
+                },
+            }
+        )
+    if os.environ.get("INSIGHTS_PIPELINE_ENABLED", "true") != "true":
+        state, reason = "blocked", "disabled"
+    elif cell is None:
+        state, reason = "blocked", "runtime_unavailable"
+    elif any(source["status"] == "stale" or source["consent"]["state"] == "stale" for source in sources):
+        state, reason = "blocked", "stale_source_or_profile"
+    elif any(source["consent"]["state"] == "revoked" for source in sources):
+        state, reason = "blocked", "consent_revoked"
+    elif any(source["consent"]["state"] in ("absent", "expired") for source in sources):
+        state, reason = "consent_required", "collection_consent_required"
+    else:
+        state, reason = "ready", None
+    return {
+        "schema_version": "pipeline-preparation-v1",
+        "product_id": product_id,
+        "project_id": project_id,
+        "profile_revision": product.revision,
+        "generated_at": now.isoformat().replace("+00:00", "Z"),
+        "cell": {"id": cell.id, "consumer": cell.workload_id} if cell is not None else None,
+        "sources": sources,
+        "refresh": {"state": state, "reason": reason},
+    }
+
+
+@router.get("/engineering-insights/v1/projects/{project_id}/pipeline-sources", operation_id="preparePipelineSources")
+async def prepare_pipeline_sources(
+    project_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    def denied(code: str, status: int):
+        return Response(
+            content=json.dumps({"error": {"code": code, "message": "Pipeline unavailable"}}),
+            status_code=status,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    params = request.query_params
+    binding_ids = params.getlist("binding_id")
+    if (
+        set(params) != {"product_id", "binding_id"}
+        or len(params.getlist("product_id")) != 1
+        or not IDENTIFIER.fullmatch(params["product_id"])
+        or len(binding_ids) != 2
+        or len(set(binding_ids)) != 2
+        or any(not IDENTIFIER.fullmatch(identifier) for identifier in binding_ids)
+    ):
+        return denied("invalid_query", 422)
+    try:
+        prepared = await pipeline_preparation(db, actor, params["product_id"], project_id, binding_ids)
+        async with release_authority(db, PREPARATION_AUTHORITY_MODELS):
+            checked = await pipeline_preparation(db, actor, params["product_id"], project_id, binding_ids)
+            if {key: value for key, value in prepared.items() if key != "generated_at"} != {
+                key: value for key, value in checked.items() if key != "generated_at"
+            }:
+                return denied("not_found", 404)
+            return Response(content=json.dumps(checked), media_type="application/json", headers={"Cache-Control": "no-store"})
+    except HTTPException as error:
+        if error.status_code == 422:
+            return denied("invalid_query", 422)
+        return denied("not_found" if error.status_code == 404 else "service_unavailable", 404 if error.status_code == 404 else 503)
+    except Exception:
+        return denied("service_unavailable", 503)
+
+
+@router.get("/engineering-insights/v1/projects/{project_id}/pipelines", operation_id="readPipelineHistory")
+async def read_pipeline_history(
+    project_id: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    actor: TokenContext = Depends(get_current_user),
+):
+    def denied(code, status):
+        return Response(
+            content=json.dumps({"error": {"code": code, "message": "Pipeline unavailable"}}),
+            status_code=status,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    entered = time.monotonic()
+    params = request.query_params
+    if (not {"product_id", "start", "end"} <= set(params) or set(params) - {"product_id", "start", "end", "limit", "cursor"}) or any(
+        len(params.getlist(key)) != 1 for key in params
+    ):
+        return denied("invalid_query", 422)
+    try:
+        limit = int(params.get("limit", "25"))
+        if not 1 <= limit <= 100 or str(limit) != params.get("limit", "25"):
+            raise ValueError
+        if any(not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z", params[field]) for field in ("start", "end")):
+            raise ValueError
+        start = datetime.fromisoformat(params["start"].replace("Z", "+00:00"))
+        end = datetime.fromisoformat(params["end"].replace("Z", "+00:00"))
+        if start.tzinfo != UTC or not start < end <= start + timedelta(days=30):
+            raise ValueError
+        if "cursor" in params and not re.fullmatch(r"[A-Za-z0-9_-]{1,450}\.[0-9a-f]{64}", params["cursor"]):
+            raise ValueError
+    except (ValueError, OverflowError):
+        return denied("invalid_query", 422)
+    product_id = params["product_id"]
+    try:
+        sources = await pipeline_sources(db, actor, product_id, project_id)
+    except Exception:
+        return denied("not_found", 404)
+    if sources is None:
+        return denied("not_found", 404)
+    if os.environ.get("INSIGHTS_PIPELINE_ENABLED", "true") != "true":
+        return denied("service_unavailable", 503)
+    remaining = 30 - (time.monotonic() - entered)
+    if remaining <= 0:
+        return denied("query_timeout", 503)
+    endpoint = os.environ.get("INSIGHTS_PIPELINE_READ_URL", "")
+    url = urlsplit(endpoint)
+    if (
+        not (
+            url.scheme == "https" or (url.scheme == "http" and url.hostname == "insights-worker.adp-insights.svc.cluster.local" and url.port == 8080)
+        )
+        or not url.netloc
+        or url.username
+        or url.password
+        or url.query
+        or url.fragment
+        or url.path != "/internal/v1/pipelines/read"
+    ):
+        return denied("service_unavailable", 503)
+    query = [
+        ("tenant_id", actor.org_id),
+        ("project_id", project_id),
+        ("product_id", product_id),
+        ("start", params["start"]),
+        ("end", params["end"]),
+        ("limit", limit),
+    ]
+    query.extend(("source", source) for source in sources)
+    if "cursor" in params:
+        query.append(("cursor", params["cursor"]))
+    try:
+        async with httpx.AsyncClient(timeout=remaining) as client:
+            answer = await client.get(endpoint, params=query, headers={"Authorization": request.headers.get("Authorization", "")})
+        if answer.status_code != 200:
+            status, code = pipeline_worker_error(answer)
+            return denied(code, status)
+        body = answer.content
+        if len(body) > 1 << 20:
+            return denied("query_limit_exceeded", 422)
+        if not pipeline_response_scoped(body, actor, product_id, project_id, sources, params["start"], params["end"]):
+            return denied("not_found", 404)
+        async with release_authority(db):
+            if time.monotonic() - entered >= 30:
+                return denied("query_timeout", 503)
+            references = [item["source_ref"] for item in json.loads(body)["items"]]
+            if await pipeline_sources(db, actor, product_id, project_id, references=references) != sources:
+                return denied("not_found", 404)
+            if time.monotonic() - entered >= 30:
+                return denied("query_timeout", 503)
+            return Response(content=body, media_type="application/json", headers={"Cache-Control": "no-store"})
+    except (httpx.HTTPError, OSError):
+        return denied("query_timeout" if time.monotonic() - entered >= 30 else "service_unavailable", 503)
+    except Exception:
+        return denied("not_found", 404)
 
 
 @router.get("/engineering-insights/v1/projects/{project_id}/results", operation_id="readBusinessContextResults")

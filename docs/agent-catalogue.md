@@ -98,6 +98,16 @@ Native Architect uses the same reporting/control integration as Developer, inclu
 command activity and explanations. A tool-rich runtime makes comprehensive audits
 possible; it does not by itself prove that an audit is complete.
 
+Native Codex Developer receives the existing flow recovery context, including the
+previous attempt and failure evidence reference. When a recovered run reports a
+blocker, it can reconsider ownership once in the same SDK session, within the
+remaining time and turn allowance. Related component changes needed by the
+accepted story should be implemented when in scope; external prerequisites need
+a concrete failed check, evidence, owner and next action. This is a continuation
+of the existing developer, with no separate Task API investigation or new approval
+gate. It does not classify failures as permanent or change the engine's retry
+eligibility. Malformed recovery context is ignored so it cannot prevent startup.
+
 ## Progress and transcript coverage
 
 Progress reports observed activity and public agent messages; it does not expose

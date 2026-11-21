@@ -34,7 +34,7 @@ class ImageRuntimeTest(unittest.TestCase):
         expected = {
             "emitter": ["server.py", "usage_adapter.py", "registry_adapter.py",
                         "registry_runtime.py", "s3_admission.py"],
-            "worker": ["server.py", "registry_adapter.py", "registry_runtime.py",
+            "worker": ["server.py", "pipeline_runtime.py", "registry_adapter.py", "registry_runtime.py",
                        "s3_admission.py"],
         }
         for service, modules in expected.items():
@@ -48,7 +48,7 @@ class ImageRuntimeTest(unittest.TestCase):
                 if service == "worker":
                     self.assertIn("projection.py modules/insights/results.py", dockerfile)
 
-    def test_worker_exposes_only_authorized_read_and_health(self):
+    def test_worker_exposes_authorized_pipeline_publication_and_read(self):
         settings = {
             "AWS_REGION": "us-east-1",
             "AWS_ACCESS_KEY_ID": "testing",
@@ -62,18 +62,21 @@ class ImageRuntimeTest(unittest.TestCase):
         }
         spec = importlib.util.spec_from_file_location("worker_server", ROOT / "worker" / "server.py")
         module = importlib.util.module_from_spec(spec)
-        with patch.dict(os.environ, settings), patch.object(sys, "path", [str(ROOT.parent), str(ROOT / "emitter"), *sys.path]):
+        with patch.dict(os.environ, settings), patch.object(sys, "path", [str(ROOT.parent), str(ROOT / "worker"), str(ROOT / "emitter"), *sys.path]):
             spec.loader.exec_module(module)
-        routes = {(route.path, tuple(sorted(route.methods))) for route in module.app.routes
-                  if hasattr(route, "methods")}
+        routes = {(path, tuple(sorted(method.upper() for method in methods)))
+                  for path, methods in module.app.openapi()["paths"].items()}
         self.assertIn(("/engineering-insights/v1/projects/{project_id}/registry/products/{product_id}/facts/{source}/{mapping}/{revision}", ("GET",)), routes)
         self.assertIn(("/health", ("GET",)), routes)
-        self.assertNotIn("POST", {method for _, methods in routes for method in methods})
+        self.assertEqual({path for path, methods in routes if "POST" in methods}, {"/internal/v1/pipelines/publish"})
         self.assertEqual(module.health(), {"status": "ok"})
         self.assertTrue(hasattr(module.results, "ResultsReader"))
 
         async def exercise():
             async with AsyncClient(transport=ASGITransport(app=module.app), base_url="http://test") as client:
+                publication = await client.post("/internal/v1/pipelines/publish",
+                                                params={"tenant_id": "tenant", "job_id": "job"}, json={})
+                self.assertEqual(publication.status_code, 401)
                 return await client.get("/engineering-insights/v1/projects/project/registry/products/product/facts/adp.profile/map/rev")
 
         self.assertEqual(asyncio.run(exercise()).status_code, 401)

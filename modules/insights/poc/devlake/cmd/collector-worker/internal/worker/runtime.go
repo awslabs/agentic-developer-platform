@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net/url"
 	"time"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/celldb"
@@ -59,6 +60,17 @@ func Poll(ctx context.Context, config Config, gateway *Gateway, open OpenPool, i
 		if err == nil && job != nil {
 			assigned := config
 			assigned.TenantID, assigned.JobID = job.TenantID, job.JobID
+			if job.Recovery {
+				if job.AttemptID == "" || job.Fence < 1 || job.Receipt.BatchID == "" {
+					return ErrWork
+				}
+				gateway.JobPath = "/internal/v1/collection-jobs/" + url.PathEscape(job.TenantID) + "/" + url.PathEscape(job.JobID)
+				gateway.Claim = Claim{TenantID: job.TenantID, JobID: job.JobID, AttemptID: job.AttemptID, Fence: job.Fence}
+				if err := publishCompleted(ctx, assigned, gateway, open, nil, job.Receipt); err != nil {
+					return err
+				}
+				continue
+			}
 			digest := sha256.Sum256([]byte("devlake-cell-claim\x00" + config.CellID + "\x00" + job.JobID + "\x00" + hex.EncodeToString(claimant)))
 			assigned.ClaimKey = hex.EncodeToString(digest[:])
 			jobContext, cancel := context.WithTimeout(ctx, 30*time.Minute)
@@ -89,6 +101,12 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	if receipt, err := gateway.Recover(ctx, config.TenantID, config.JobID, config.ClaimKey); err != nil {
 		return result, err
 	} else if receipt != nil {
+		if open != nil && gateway.PublicationRequired {
+			gateway.Claim = gateway.RecoveredClaim
+			if err := publishCompleted(ctx, config, gateway, open, nil, *receipt); err != nil {
+				return *receipt, err
+			}
+		}
 		return *receipt, nil
 	}
 	digest, err := collection.PinnedManifestDigest(config.SchemaPath, config.BuildManifestPath)
@@ -157,6 +175,11 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 			return result, err
 		}
+		if pipelinePair(job.Sources) {
+			if err := publishCompleted(ctx, config, gateway, open, reader, result); err != nil {
+				return result, err
+			}
+		}
 		return result, nil
 	}
 	if operation == config.JobID && attempt == gateway.Claim.AttemptID {
@@ -189,6 +212,12 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			gateway, collection.SQLGenerationReader{DB: writer}, current, gateway.Claim.AttemptID, true, job.Cutoff.UTC(), now)
 		if err != nil {
 			return result, err
+		}
+		if pipelinePair(job.Sources) {
+			plan, err = pipelineSnapshotPlan(source, plan, current)
+			if err != nil {
+				return result, err
+			}
 		}
 		var upserts []collection.BatchItem
 		for _, change := range plan.Changes {
@@ -233,7 +262,85 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 		return result, err
 	}
+	if pipelinePair(job.Sources) {
+		if err := publishCompleted(ctx, config, gateway, open, reader, result); err != nil {
+			return result, err
+		}
+	}
 	return result, nil
+}
+
+func pipelinePair(sources []collection.Source) bool {
+	return len(sources) == 2 && (sources[0].Tool == "gitlab" && sources[1].Tool == "jenkins" ||
+		sources[0].Tool == "jenkins" && sources[1].Tool == "gitlab")
+}
+
+func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open OpenPool, existing *sql.DB, receipt Result) error {
+	continuation, sources, err := gateway.Export(ctx, receipt)
+	if err != nil {
+		return err
+	}
+	if !pipelinePair(sources) {
+		return nil
+	}
+	reader := existing
+	if reader == nil {
+		target, err := selectCell(collection.Job{Sources: sources}, gateway.Contexts, config.Cells)
+		if err != nil {
+			return err
+		}
+		reader, err = open(celldb.Config{Host: target.Host, Database: target.Database, Username: target.Reader,
+			Region: target.Region, CAPath: target.CAPath, MaxOpen: 2})
+		if err != nil {
+			return err
+		}
+		defer reader.Close()
+	}
+	batch, err := collection.LoadSealedBatch(ctx, reader, continuation.CellID, receipt.BatchID)
+	if err != nil || batch.ContentSHA256 != receipt.ContentDigest || len(batch.Items) != receipt.Items || len(batch.SourceKeys) != len(sources) {
+		return ErrWork
+	}
+	owned := make(map[string]bool, len(sources))
+	for _, source := range sources {
+		owned[collection.SourceCheckpointKey(source)] = true
+	}
+	for _, key := range batch.SourceKeys {
+		if !owned[key] {
+			return ErrWork
+		}
+	}
+	var pages []collection.AuthorizedExportPage
+	var cursor string
+	items, totalBytes := 0, 0
+	for {
+		page, err := collection.ExportAuthorizedPage(ctx, reader, continuation.CellID, receipt.BatchID,
+			sources, cursor, collection.MaxExportPageItems, collection.MaxExportPageBytes, gateway)
+		if err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(page)
+		if err != nil {
+			return ErrWork
+		}
+		totalBytes += len(encoded)
+		items += len(page.Page.Items)
+		if totalBytes > 100*1024*1024 || items > receipt.Items || len(pages) > 1000 ||
+			page.Page.BatchID != receipt.BatchID || page.Page.ManifestSHA256 != receipt.ContentDigest {
+			return ErrWork
+		}
+		pages = append(pages, page)
+		if page.Page.Complete {
+			break
+		}
+		if page.Page.NextCursor == "" || page.Page.NextCursor == cursor {
+			return ErrWork
+		}
+		cursor = page.Page.NextCursor
+	}
+	if items != receipt.Items {
+		return ErrWork
+	}
+	return gateway.Publish(ctx, continuation.PublicationURL, continuation.PublicationToken, batch.Generation, pages)
 }
 
 func selectCell(job collection.Job, contexts map[collection.Source]SourceContext, cells []Cell) (*Cell, error) {

@@ -33,6 +33,9 @@ EMITTER_CONTEXT_PATHS = (
 WORKER_CONTEXT_PATHS = (
     "modules/insights/worker/Dockerfile",
     "modules/insights/worker/server.py",
+    "modules/insights/worker/pipeline_runtime.py",
+    "modules/insights/pipelines",
+    "modules/insights/schemas/evidence-policy/v1/descriptor.schema.json",
     "modules/insights/emitter/requirements.txt",
     "modules/insights/emitter/registry_adapter.py",
     "modules/insights/emitter/registry_runtime.py",

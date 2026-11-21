@@ -10,9 +10,11 @@ import { containsSecret } from './experience-save-hook';
 import { writeFailureReport } from './failure-report';
 import { createWorkerActivityLog } from './worker-activity-log';
 import { renderClosureReport, type ClosureReport } from './run-record';
+import { developerRecoveryContext } from './developer-recovery';
 
 export interface DeveloperReportingContext { provider?: "github" | "gitlab"; repository: string; issue: number; model: string; persona?: string }
 export interface DeveloperReporter {
+  recoveryContext?: string;
   control?: { signal: AbortSignal; socket: string; operation<T>(work: () => Promise<T>): Promise<T> };
   observeEvent?(event: { type: string; item?: { id: string; type: string } }): void;
   progress?(text: string, detail: ProgressDetail): void;
@@ -107,6 +109,9 @@ export async function createCodexDeveloperReporter(context: DeveloperReportingCo
     throw error;
   }
   return {
+    // Use the same validated dispatch metadata as the legacy developer. A native
+    // SDK process does not execute agent-worker.ts's prompt construction.
+    ...(persona === 'agent-codex-developer' ? { recoveryContext: developerRecoveryContext(process.env.ADP_DEVELOPER_RECOVERY_CONTEXT) } : {}),
     ...(adapter ? { control: { signal: adapter.signal, socket: adapter.socket,
       async operation<T>(work: () => Promise<T>): Promise<T> {
         adapter.signal.throwIfAborted();

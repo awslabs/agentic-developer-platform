@@ -163,6 +163,27 @@ nor create/adopt native resources. Profile selection requires current binding
 authority and rechecks configuration, connection and consent after native reads.
 Only the normal binding operation can adopt the returned Profile reference.
 
+For an expired review with `recovery_blocked`, use `adp service reconcile` on
+the original run. If its execution consent has expired, first renew Owner
+consent for the unchanged configuration and binding. Reconciliation derives a
+read-only grant lasting at most 15 minutes from that consent. It keeps the
+original admission, pinned source, native attempt and allowance reservation.
+Revoked consent, changed configuration, changed source access or a changed
+binding cannot authorize this recovery. The broker checks the current grant and
+work lease on each read; recovery cannot start another architecture review.
+An empty generation list after an uncertain Start is still an unknown outcome,
+not proof that AWS created no review.
+
+AWS's [architecture review guide][architecture-review] and [Start API][start-api]
+describe `types: ["ARCHITECTURE"]`, pillar scope and an `additionalContext`
+object containing `s3Uri`, optional `s3VersionId` and `lensArns`. ADP supplies the
+pinned version of its Terraform/CDK source ZIP in the Profile's Region. The
+documented ZIP limit is 25 MB. Source-only architecture generation and scheduled
+resource generation have separate eligibility; a missing schedule eligibility
+flag does not establish a source-only request error. A provider HTTP 500 must be
+reconciled using retained request and native readback evidence, without changing
+request fields or permissions speculatively.
+
 Manual and scheduled review admission recheck the current Product selection and
 inherited Product revision before native readback. Product edits return
 `profile_revision_stale`; deselecting Well-Architected also returns
@@ -195,5 +216,7 @@ does not complete native acceptance or the delivery flow.
 
 [getting-started]: https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent-getting-started.html
 [api]: https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent-api-quickstart.html
+[architecture-review]: https://docs.aws.amazon.com/wellarchitected/latest/userguide/agent-architecture-reviews.html
+[start-api]: https://docs.aws.amazon.com/wellarchitected/latest/APIReference/API_StartAgentRecommendationGeneration.html
 [source-module]: ../../../modules/L5-services/infra/well-architected-sources/main.tf
 [source-workflow]: ../../../.github/workflows/l5-well-architected-sources.yml

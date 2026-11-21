@@ -156,14 +156,14 @@ run "worker_reader_only_sees_registry_with_bucket_key_context" {
     error_message = "Worker stage must have a ready private service with its own exact reader trust and role boundary."
   }
   assert {
-    condition = (length(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement) == 3 &&
+    condition = (length(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement) == 5 &&
       jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Action == ["s3:GetObject"] &&
-      jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Resource == ["arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/*"] &&
-      jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[0].Condition.StringLike["s3:prefix"] == ["registry/v1/tenant=*/project=*/*"] &&
-      !strcontains(aws_iam_role_policy.service["worker-reader"].policy, "s3:PutObject") &&
-      !strcontains(aws_iam_role_policy.service["worker-reader"].policy, "kms:GenerateDataKey") &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Resource) == toset(["arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/*", "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*"]) &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[0].Condition.StringLike["s3:prefix"]) == toset(["registry/v1/tenant=*/project=*/*", "pipelines/v1/*"]) &&
+      jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource == ["arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*"] &&
+      jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[4].Action == ["kms:GenerateDataKey"] &&
     !strcontains(aws_iam_role_policy.service["worker-reader"].policy, "s3:DeleteObject"))
-    error_message = "Reader can get/list registry facts only; it can never write or mint an encryption key."
+    error_message = "Worker reads registry facts and writes only separate versioned pipeline objects."
   }
   assert {
     condition = alltrue([for service, policy in aws_iam_role_policy.service :

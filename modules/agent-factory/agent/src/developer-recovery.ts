@@ -17,6 +17,12 @@ If prior logs are unavailable, state that explicitly; do not invent a failure ca
 Inspect available prior-run logs, checkpoints, the existing story branch and any PR before making changes.
 Preserve existing commits and continue the same story/PR; do not reset the branch or create a duplicate PR.
 Establish what failed and which hypotheses were disproved. Do not repeat the previous investigation without new evidence.
+Check the accepted story and current issue amendments before assigning a blocker to another owner.
+Missing wiring or a required change in an adjacent repository component can be part of this same assignment;
+a component name or a different team's label alone is not an external dependency. Implement related changes
+needed for the accepted behavior when they are within scope. Preserve explicit approval, data and deployment boundaries.
+If a prerequisite really is external, retain the exact failed check, supporting evidence, required change
+and responsible owner in the final report. State what changed since the previous attempt; do not just repeat its conclusion.
 Use the existing tests and a consistent reproduction environment. If the original failure cannot be reproduced,
 capture the actual command, exit status, stdout/stderr and installed version instead of inventing another mock failure.
 Implement and verify the remaining change, then deliver it through the normal PR/review workflow.

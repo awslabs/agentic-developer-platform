@@ -86,7 +86,7 @@ source_access:
 images:
   skypilot-api: sha256:565b3a3090688a4e325d7b8b13ec99207a935d858ed2e02bcf206af57e758636
   superplane-controller: sha256:cb5dbf14eff53e665e00f7810f67a7a063dcb7f99fa7693853d35676aa769635
-  superplane-api: sha256:a1b455ebe5adc22d9d16920c398b00419c10d8609ad08f681624e71c5a2d7759
+  superplane-api: sha256:6b84515a1846843dfaa938acbd64bcab927d7e93554dc3366db224f428d15b4f
   superplane-platform-monitor: sha256:0b62e74cb32b93519476f85a6f7d10792c7084315f9b046ff1c21765bef32792
   superplane-executor: sha256:89504aee46365b40c67226ef73bb4224add695f27a0dfbb59ae57eeeddd91891
 
@@ -128,15 +128,22 @@ image_sources:
     repository: adp-superplane-api
     ecr_repository: adp-superplane-api
     source_path: src/superplane-api
-    source_revision: 9bb98c92f08b1e1c7e44f0b779e23f56412399ae
+    source_revision: f480c9ca2675e6e28781cdc11ad96d09cd58eaf2
     build_workflow: .github/workflows/superplane-api-build.yml
-    tag: 9bb98c92f08b1e1c7e44f0b779e23f56412399ae
-    resolved_by: ECR digest read-back, 2026-11-17 (ADP commit 9bb98c92f, built by superplane-api-build.yml)
-    selected_because: Picks up three merged fixes never promoted past this unchanged
-      entry since 2026-09-27 -- recover_once attempts-ceiling enforcement (this
-      change), the native paid-worker egress render fix, and the heartbeat
-      transient-ConnectError retry; the live deployment had drifted two builds
-      behind this lock for weeks.
+    tag: f480c9ca2675e6e28781cdc11ad96d09cd58eaf2
+    resolved_by: ECR digest read-back, 2026-11-21 (ADP commit f480c9ca2, built by superplane-api-build.yml)
+    selected_because: "Picks up PR 10265 (issue 10264): recover_once's cooldown
+      timer was only set right before a successful dispatch call, so any
+      candidate that failed an earlier gate (digest mismatch, no domain
+      registration, lifecycle not ready, etc.) or raised an exception on every
+      pass never got cooled down at all and was retried every single poll tick
+      instead of once per 90 seconds, while other operations sat frozen in a
+      cooldown that correctly applied but never got a second chance. Moves the
+      cooldown mark to apply uniformly as soon as a candidate clears the
+      initial check, before any gate runs. Needed live: this exact
+      inconsistency was observed via a live 100-second log capture while
+      trying to unblock a still-stuck cross-account workspace provisioning
+      operation, immediately after PR 10261 deployed."
   superplane-executor:
     registry: 879318057152.dkr.ecr.us-east-1.amazonaws.com
     repository: adp-superplane-executor

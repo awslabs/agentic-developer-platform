@@ -28,6 +28,10 @@ DIRECT_VERIFIERS = {
 
 
 INLINE_VERIFIERS = {
+    "/internal/v1/collection-jobs/{tenant}/{job_id}/publication-authority": (
+        "src.products.collection_jobs.publication_authority",
+        "verify_publication_authority",
+    ),
     "/internal/v1/l5/contribution-authority": ("src.internal.l5_consumer_routes.contribution_authority", "verify"),
     "/internal/v1/knowledge-assets/ingestion-control": ("src.internal.ingestion_control_routes.ingestion_control", "authorize_ingestion"),
     "/internal/v1/tools/knowledge/mcp": ("src.internal.tools_knowledge.knowledge_mcp", "require_transport"),

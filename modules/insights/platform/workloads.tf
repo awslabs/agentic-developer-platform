@@ -92,8 +92,8 @@ resource "kubernetes_deployment_v1" "service" {
             }
           }
           resources {
-            requests = { cpu = "100m", memory = "128Mi" }
-            limits   = { cpu = "500m", memory = "512Mi" }
+            requests = { cpu = "100m", memory = each.key == "worker" ? "256Mi" : "128Mi" }
+            limits   = { cpu = "500m", memory = each.key == "worker" ? "2Gi" : "512Mi" }
           }
           security_context {
             allow_privilege_escalation = false

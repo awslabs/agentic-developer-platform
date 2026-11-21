@@ -301,6 +301,30 @@ def test_lifecycle_projection_preserves_reviewed_mounts_and_separates_schemas(na
     assert by_kind["NetworkPolicy"]["spec"]["egress"] == []
 
 
+def test_temporary_volume_has_room_for_terraform_provider_downloads(native):
+    # Issue #10260's investigation: the worker's /tmp is Terraform's own working
+    # directory, including `terraform init`'s provider plugin downloads (the
+    # hashicorp/aws provider alone is well over 64Mi uncompressed). A blanket
+    # 64Mi/Memory default sized for the small token/credential scratch files the
+    # *other* emptyDir volumes hold left every real-account workspace
+    # provisioning attempt failing with "no space left on device" partway
+    # through `terraform init` -- confirmed live.
+    env, lock = native
+    lifecycle_config(env)
+    paid_worker.validate(env, lock)
+    docs = [{"metadata": {"labels": {LABEL: "owned"}}}]
+    paid_worker.project(env, lock, docs)
+    job = next(d for d in docs[1:] if d["kind"] == "ScaledJob")
+    pod = job["spec"]["jobTargetRef"]["template"]["spec"]
+    volumes = {v["name"]: v for v in pod["volumes"]}
+    temporary = volumes["temporary"]["emptyDir"]
+    assert temporary.get("medium") != "Memory"
+    assert temporary["sizeLimit"] == "1Gi"
+    # The small-file volumes are untouched by this fix.
+    for name in ("task", "private"):
+        assert volumes[name]["emptyDir"] == {"medium": "Memory", "sizeLimit": "64Mi"}
+
+
 @pytest.mark.parametrize(
     "key,value",
     [

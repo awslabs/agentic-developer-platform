@@ -1,0 +1,439 @@
+{
+  "version": 2,
+  "issue": 10160,
+  "updated_at": "2026-11-21T05:55:19.647Z",
+  "node_address": "adp-insights-unified-7295/epic-7295/w2/pipeline-reader",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "49c22b097bba531ea7d6cfc58a40a73eae8100253c3a33c0b17b2fa5f5d1a24c",
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Return complete, correctly ordered pipeline history",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Prevent cross-project and revoked-access disclosure",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Keep pipeline queries safe and predictable",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3"
+      ],
+      "completed": 5,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Prepare refresh safely without silently granting consent",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Report truthful availability without changing existing results",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10160:AC-01:implementation",
+      "title": "Read sealed manifest rows in stable bounded pages with native fields",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/reader.py"
+      ],
+      "note": "Prior verified completion retained; unchanged during this CI investigation.",
+      "planStep": {
+        "id": "P1",
+        "title": "Return complete, correctly ordered pipeline history"
+      },
+      "commits": [
+        "8d72679"
+      ],
+      "started_at": "2026-11-21T03:05:18.637Z",
+      "finished_at": "2026-11-21T03:07:47.460Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; unchanged during this CI investigation."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10160:AC-01:implementation",
+      "title": "Connect authorized Gateway pipeline-history responses to the reader",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/routes.py",
+        "modules/insights/worker/pipeline_runtime.py"
+      ],
+      "note": "Prior publisher-compatible source-key repair and verification retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Return complete, correctly ordered pipeline history"
+      },
+      "commits": [
+        "761bebe"
+      ],
+      "started_at": "2026-11-21T03:07:47.460Z",
+      "finished_at": "2026-11-21T03:12:40.347Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior publisher-compatible source-key repair and verification retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10160:AC-01:implementation",
+      "title": "Prove exact paged rows with an independent published-Parquet fixture",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_reader.py"
+      ],
+      "note": "Prior passing published-Parquet fixture evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Return complete, correctly ordered pipeline history"
+      },
+      "started_at": "2026-11-21T03:07:47.460Z",
+      "finished_at": "2026-11-21T03:07:47.460Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing published-Parquet fixture evidence retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10160:AC-02:implementation",
+      "title": "Bind cursors and output release to current actor and source scope",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/reader.py",
+        "modules/gateway/src/insights_results/routes.py"
+      ],
+      "note": "Prior realm, audience and dependency-policy authorization repair retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-project and revoked-access disclosure"
+      },
+      "commits": [
+        "6ad42bf"
+      ],
+      "started_at": "2026-11-21T03:12:40.347Z",
+      "finished_at": "2026-11-21T03:16:25.396Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior realm, audience and dependency-policy authorization repair retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10160:AC-02:implementation",
+      "title": "Prove foreign cursors and release-barrier revocation conceal rows",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_reader.py",
+        "modules/gateway/tests/insights/test_pipeline_route.py"
+      ],
+      "note": "Prior passing scope, cursor and policy-revocation regressions retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Prevent cross-project and revoked-access disclosure"
+      },
+      "started_at": "2026-11-21T03:16:25.396Z",
+      "finished_at": "2026-11-21T03:16:25.396Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing scope, cursor and policy-revocation regressions retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10160:AC-03:implementation",
+      "title": "Enforce fixed queries and reader resource ceilings in isolated execution",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/reader.py",
+        "modules/insights/worker/pipeline_runtime.py"
+      ],
+      "note": "Prior absolute-deadline and child-process cancellation repair retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep pipeline queries safe and predictable"
+      },
+      "commits": [
+        "0b9fa8d",
+        "cef043b"
+      ],
+      "started_at": "2026-11-21T03:16:25.396Z",
+      "finished_at": "2026-11-21T03:18:59.250Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior absolute-deadline and child-process cancellation repair retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10160:AC-03:implementation",
+      "title": "Translate invalid, capacity and deadline failures to exact Gateway statuses",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/routes.py"
+      ],
+      "note": "Prior verified status translation retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep pipeline queries safe and predictable"
+      },
+      "commits": [
+        "8a12c37"
+      ],
+      "started_at": "2026-11-21T03:18:59.250Z",
+      "finished_at": "2026-11-21T03:22:24.065Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified status translation retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10160:AC-03:implementation",
+      "title": "Prove resource ceilings with real reader fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_reader.py",
+        "modules/insights/tests/test_pipeline_worker_read.py"
+      ],
+      "note": "Prior passing deadline, memory, capacity and cancellation evidence retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep pipeline queries safe and predictable"
+      },
+      "started_at": "2026-11-21T03:18:59.250Z",
+      "finished_at": "2026-11-21T03:18:59.250Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing deadline, memory, capacity and cancellation evidence retained."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10160:AC-03:implementation",
+      "title": "Reject malicious SQL, paths, windows and cursors through Gateway fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/insights/test_pipeline_route.py"
+      ],
+      "note": "Prior passing malformed and oversized input regressions retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep pipeline queries safe and predictable"
+      },
+      "started_at": "2026-11-21T03:22:24.065Z",
+      "finished_at": "2026-11-21T03:22:24.065Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing malformed and oversized input regressions retained."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10160:AC-04:implementation",
+      "title": "Prepare exact v1 refresh handoff without modifying grants or jobs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/routes.py"
+      ],
+      "note": "Prior verified completion retained; preparation behavior unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prepare refresh safely without silently granting consent"
+      },
+      "commits": [
+        "b4c0702",
+        "c8095ee",
+        "e1320d9"
+      ],
+      "started_at": "2026-11-21T03:22:24.065Z",
+      "finished_at": "2026-11-21T03:28:33.170Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified completion retained; preparation behavior unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10160:AC-04:implementation",
+      "title": "Prove five grant states, exact response and zero writes with Gateway fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/insights/test_pipeline_route.py"
+      ],
+      "note": "Prior passing preparation-state, response-shape and zero-write evidence retained.",
+      "planStep": {
+        "id": "P4",
+        "title": "Prepare refresh safely without silently granting consent"
+      },
+      "commits": [
+        "a6ed092"
+      ],
+      "started_at": "2026-11-21T03:28:33.170Z",
+      "finished_at": "2026-11-21T03:28:33.170Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing preparation-state, response-shape and zero-write evidence retained."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10160:AC-05:implementation",
+      "title": "Distinguish disabled, missing, empty and last-good pipeline states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/reader.py",
+        "modules/gateway/src/insights_results/routes.py"
+      ],
+      "note": "Prior verified availability behavior retained.",
+      "planStep": {
+        "id": "P5",
+        "title": "Report truthful availability without changing existing results"
+      },
+      "commits": [
+        "cecbca5"
+      ],
+      "started_at": "2026-11-21T03:28:33.170Z",
+      "finished_at": "2026-11-21T04:12:35.566Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior verified availability behavior retained."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10160:AC-05:implementation",
+      "title": "Prove pipeline availability states and existing business-results regression",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_reader.py",
+        "modules/gateway/tests/insights/test_pipeline_route.py",
+        "modules/gateway/tests/insights/test_results_route.py"
+      ],
+      "note": "Prior passing availability and business-results evidence retained. Deployment and live acceptance were not performed.",
+      "planStep": {
+        "id": "P5",
+        "title": "Report truthful availability without changing existing results"
+      },
+      "started_at": "2026-11-21T04:12:35.566Z",
+      "finished_at": "2026-11-21T04:12:35.566Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing availability and business-results evidence retained. Deployment and live acceptance were not performed."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10160:AC-01:implementation",
+      "title": "Prove scoped Gateway-to-worker paging with fixture rows",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/insights/test_pipeline_route.py",
+        "modules/insights/tests/test_pipeline_worker_read.py"
+      ],
+      "note": "Prior passing Unicode and isolated-worker fixture evidence retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Return complete, correctly ordered pipeline history"
+      },
+      "started_at": "2026-11-21T03:12:40.347Z",
+      "finished_at": "2026-11-21T03:12:40.347Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing Unicode and isolated-worker fixture evidence retained."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#10160:AC-03:implementation",
+      "title": "Prove Gateway capacity, deadline and malformed-input status translation",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/insights/test_pipeline_route.py"
+      ],
+      "note": "Prior passing error-mapping and response-size regressions retained.",
+      "planStep": {
+        "id": "P3",
+        "title": "Keep pipeline queries safe and predictable"
+      },
+      "started_at": "2026-11-21T03:22:24.065Z",
+      "finished_at": "2026-11-21T03:22:24.065Z",
+      "run_id": "orch:54889c65-9204-5127-a9f7-475153da4fe4",
+      "attempt": 1,
+      "checkpoint_note": "Prior passing error-mapping and response-size regressions retained."
+    }
+  ]
+}

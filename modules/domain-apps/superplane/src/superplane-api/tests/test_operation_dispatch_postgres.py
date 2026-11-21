@@ -21,6 +21,8 @@ from app.models.controller_deployment import ControllerDeploymentOperation
 from app.models.organization import Organization
 from app.models.workspace import Workspace
 from app.models.lifecycle import WorkspaceLifecycleControlOperation
+from app.models.operation_approval import OperationApproval
+from app.models.operation_reauthorization import OperationReauthorization
 from tests.test_operation_settlement_postgres import (
     installation_postgres_url as installation_postgres_url,
     ledger as ledger,
@@ -94,6 +96,17 @@ async def dispatch(settlement, installation_postgres_url, monkeypatch, tmp_path)
                 Deployment.__table__,
                 ControllerDeploymentOperation.__table__,
                 WorkspaceLifecycleControlOperation.__table__,
+                # #10260 Gap 1: recover_once now reads these to decide whether the
+                # operation's bound approval has expired. Both tables live in the
+                # shared schema in production (migrations 0xx and 046); every
+                # existing test in this module relied on the shared schema never
+                # being asked about an operation's approval row and so never
+                # created them. Creating them empty here keeps every existing test
+                # byte-for-byte unchanged (no approval row -> `_approval_expiry`
+                # returns `None` -> the new check is a no-op) while making a real
+                # table available for the tests that do seed one.
+                OperationApproval.__table__,
+                OperationReauthorization.__table__,
             ],
         )
     sessions = async_sessionmaker(engine, expire_on_commit=False)

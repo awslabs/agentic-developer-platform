@@ -27,6 +27,19 @@ def request_recovery(run, now):
     }}
 
 
+def readback_authority(run, kind, now):
+    """A renewed grant applies only to the original, bounded readback window."""
+    if recovery_deadline(run, kind, now) is not None:
+        authority = ((run.monitoring or {}).get("well_architected_recovery") or {}).get("authorization")
+        if (isinstance(authority, dict)
+                and set(authority) == {"delegation_id", "delegation_version"}
+                and isinstance(authority["delegation_id"], str) and authority["delegation_id"]
+                and type(authority["delegation_version"]) is int and authority["delegation_version"] > 0):
+            return authority
+    admission = run.admission if isinstance(run.admission, dict) else {}
+    return {key: admission.get(key) for key in ("delegation_id", "delegation_version")}
+
+
 def recovery_deadline(run, kind, now):
     """Describe the read window; current consent/source/work checks remain required."""
     if (run.service_id != "well_architected" or kind not in {"reconcile", "poll", "collect"}

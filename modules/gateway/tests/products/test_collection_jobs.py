@@ -26,6 +26,7 @@ from src.products.models import (
     ProductOperation,
     ProductSourceBinding,
 )
+from src.shared.models.organization import Organization
 from src.shared.models.vault import ChannelTenantMap, CredentialServiceDelegation, UserCredential
 from tests.products.test_connector_grants import make_native_collection_selection, make_registered_selection
 from tests.products.test_managed_gitlab_source import managed_gitlab_source, managed_source_setup  # noqa: F401
@@ -636,6 +637,158 @@ async def test_trusted_job_claim_context_renew_and_finish(test_client, db_sessio
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["collection_revoked", "delegation_revoked", "continuation_expired"])
+async def test_completed_job_creates_export_only_continuation(test_client, db_session, two_sources, app, boundary):
+    _, path, claim = await admit(test_client, two_sources)
+    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
+    receipt = {"batch_id": "12345678-1234-1234-1234-123456789abc", "content_digest": "a" * 64, "items": 2}
+    assert (await test_client.post(path + "/export", json=lease)).status_code == 409
+    assert (await test_client.post(path + "/finish", json={**lease, "state": "succeeded", **receipt})).status_code == 200
+    assert (await test_client.post(path + "/export", json=lease)).status_code == 409
+    assert not (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "exportConnectorSource"))).all()
+
+    grant_path = two_sources["path"].replace("collection-jobs", "collection-grants")
+    for collection_grant_id in two_sources["body"]["grant_ids"]:
+        original = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], collection_grant_id))
+        binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], original.binding_id))
+        exported = await test_client.post(
+            grant_path,
+            json={
+                "binding_id": binding.id,
+                "binding_generation": binding.generation,
+                "binding_revision": binding.revision,
+                "cell_id": original.cell_id,
+                "consumer": original.consumer,
+                "purpose": "export",
+            },
+            headers={**two_sources["headers"], "Idempotency-Key": "export-" + binding.id},
+        )
+        assert exported.status_code == 201, exported.text
+    continuation = await test_client.post(path + "/export", json=lease)
+    assert continuation.status_code == 200, continuation.text
+    assert continuation.json()["receipt"] == receipt
+    assert len(continuation.json()["contexts"]) == 2
+    renewed = await test_client.post(path + "/export", json=lease)
+    assert renewed.status_code == 200
+    assert renewed.json()["receipt"] == continuation.json()["receipt"]
+    assert renewed.json()["contexts"] == continuation.json()["contexts"]
+    assert renewed.json()["publication_token"] != continuation.json()["publication_token"]
+    authority = path + "/publication-authority"
+    token = renewed.json()["publication_token"]
+    forged_token = ("A" if token[0] != "A" else "B") + token[1:]
+    for authorization in (None, "Basic " + token, "Bearer short", "Bearer " + forged_token):
+        headers = {"Authorization": authorization} if authorization else {}
+        denied = await test_client.post(authority, headers=headers)
+        assert denied.status_code == 401, denied.text
+        assert denied.json()["detail"] == {"code": "publication_unauthorized"}
+    db_session.add(Organization(id="foreign-tenant", name="Independent synthetic tenant"))
+    await db_session.commit()
+    for foreign_authority in (
+        authority.replace(two_sources["tenant"], "foreign-tenant"),
+        path.rsplit("/", 1)[0] + "/foreign-job/publication-authority",
+    ):
+        denied = await test_client.post(foreign_authority, headers={"Authorization": "Bearer " + token})
+        assert denied.status_code == 401, denied.text
+        assert denied.json()["detail"] == {"code": "publication_unauthorized"}
+    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + continuation.json()["publication_token"]})).status_code == 401
+    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + renewed.json()["publication_token"]})).status_code == 200
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], path.rsplit("/", 1)[-1]))
+    job.request = {**job.request, "pipeline_publication_required": True}
+    await db_session.commit()
+    pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": continuation.json()["cell_id"]})
+    assert pickup.status_code == 200 and pickup.json()["job"]["recovery"] is True
+    assert pickup.json()["job"]["receipt"] == receipt
+    acknowledged = await test_client.post(path + "/published", json={**lease, "dataset_version": "c" * 64})
+    assert acknowledged.status_code == 200, acknowledged.text
+    pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": continuation.json()["cell_id"]})
+    assert pickup.status_code == 200 and pickup.json()["job"] is None
+    handles = []
+    for requested in continuation.json()["contexts"]:
+        resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=requested)
+        assert resolved.status_code == 201, resolved.text
+        handle = resolved.json()["handle"]
+        handles.append(handle)
+        current = await test_client.get("/internal/v1/connector-contexts/" + handle)
+        assert current.status_code == 200, current.text
+        assert current.json()["purpose"] == "export"
+        assert (
+            await test_client.get("/internal/v1/connector-contexts/" + handle + "/page", params={"kind": "repository", "page": 1, "limit": 100})
+        ).status_code == 409
+    first_export = await db_session.get(ProductOperation, (two_sources["tenant"], continuation.json()["contexts"][0]["operation_id"]))
+    delegation = await db_session.get(CredentialServiceDelegation, first_export.request["delegation_id"])
+    if boundary == "delegation_revoked":
+        delegation.revoked_at = datetime.now(UTC)
+        await db_session.commit()
+        assert (await test_client.post(authority, headers={"Authorization": "Bearer " + renewed.json()["publication_token"]})).status_code == 403
+        assert (await test_client.get("/internal/v1/connector-contexts/" + handles[0])).status_code == 404
+        assert (await test_client.post(path + "/export", json=lease)).status_code == 404
+        delegation.expires_at = first_export.expires_at = first_export.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+        await db_session.commit()
+        assert (await test_client.post(path + "/export", json=lease)).status_code == 409
+        return
+    if boundary == "continuation_expired":
+        old_revision = delegation.revision
+        delegation.expires_at = first_export.expires_at = first_export.lease_until = datetime.now(UTC) - timedelta(seconds=1)
+        await db_session.commit()
+        assert (await test_client.post(authority, headers={"Authorization": "Bearer " + renewed.json()["publication_token"]})).status_code == 403
+        recovered = await test_client.post(path + "/export", json=lease)
+        assert recovered.status_code == 200, recovered.text
+        assert recovered.json()["receipt"] == receipt
+        requested = recovered.json()["contexts"][0]
+        assert requested["delegation_revision"] == old_revision + 1
+        assert requested["operation_id"] == first_export.id
+        assert requested["attempt_id"] != continuation.json()["contexts"][0]["attempt_id"]
+        assert (await test_client.get("/internal/v1/connector-contexts/" + handles[0])).status_code == 404
+        assert _aware(first_export.expires_at) <= _aware(job.expires_at)
+        assert _aware(first_export.expires_at) <= datetime.now(UTC) + timedelta(minutes=10)
+        assert (await test_client.post(authority, headers={"Authorization": "Bearer " + renewed.json()["publication_token"]})).status_code == 401
+        assert (await test_client.post(authority, headers={"Authorization": "Bearer " + recovered.json()["publication_token"]})).status_code == 200
+        resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=requested)
+        assert resolved.status_code == 201, resolved.text
+        assert (
+            await test_client.get(
+                "/internal/v1/connector-contexts/" + resolved.json()["handle"] + "/page", params={"kind": "repository", "page": 1, "limit": 100}
+            )
+        ).status_code == 409
+        job.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        await db_session.commit()
+        assert (await test_client.post(path + "/export", json=lease)).status_code == 409
+        assert (await test_client.post(authority, headers={"Authorization": "Bearer " + recovered.json()["publication_token"]})).status_code == 401
+        return
+    grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], first_export.request["collection_grant_id"]))
+    grant.state = "revoked"
+    await db_session.commit()
+    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + renewed.json()["publication_token"]})).status_code == 403
+    assert (
+        await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], first_export.request["collection_grant_id"]), populate_existing=True)
+    ).state == "revoked"
+    assert (await test_client.get("/internal/v1/connector-contexts/" + handles[0])).status_code == 409
+    assert (await test_client.post(path + "/export", json=lease)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_foreign_service_cannot_create_export_continuation(test_client, db_session, two_sources, app):
+    _, path, claim = await admit(test_client, two_sources)
+    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
+    assert (
+        await test_client.post(
+            path + "/finish",
+            json={**lease, "state": "succeeded", "batch_id": "12345678-1234-1234-1234-123456789abc", "content_digest": "a" * 64, "items": 0},
+        )
+    ).status_code == 200
+    original_identity = app.dependency_overrides[verify_internal_or_irsa]
+
+    async def foreign_identity(request: Request):
+        request.state.token_context = two_sources["service"].model_copy(update={"agent_registry_id": "foreign-worker"})
+
+    app.dependency_overrides[verify_internal_or_irsa] = foreign_identity
+    try:
+        assert (await test_client.post(path + "/export", json=lease)).status_code == 404
+    finally:
+        app.dependency_overrides[verify_internal_or_irsa] = original_identity
+
+
+@pytest.mark.asyncio
 async def test_off_creates_no_job_and_revocation_denies_renew(test_client, db_session, two_sources, monkeypatch):
     monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "false")
     response = await test_client.post(two_sources["path"], json=two_sources["body"], headers=two_sources["headers"])
@@ -806,6 +959,7 @@ async def test_terminal_receipt_recovery_preserves_retired_authority(test_client
             "state": "succeeded",
             **lease,
             "receipt": receipt,
+            "publication_required": False,
         }
     assert (await test_client.post(path + "/claim", json=original)).status_code == 409
     assert (await test_client.post(path + "/renew", json=lease)).status_code == 409

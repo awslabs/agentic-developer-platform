@@ -11,8 +11,15 @@ from urllib.parse import urlsplit
 
 import botocore.session
 import httpx
-from harness_jobs.identity import decode_payload, payload_digest
+from asyncpg.exceptions import UndefinedTableError
+from harness_jobs.identity import (
+    REQUIRED_PERMISSION,
+    ResolvedPrincipal,
+    decode_payload,
+    payload_digest,
+)
 from harness_jobs.outbox import DispatchOutbox
+from harness_jobs.recovery import request_cancellation
 
 from app.adapters.iam_signing import signed_headers
 from app.operation_activation import dispatch_enabled
@@ -38,7 +45,7 @@ PREFIX = "/internal/v1/controller-execution"
 # resending something recover_once's own completion contract already
 # considers to have run out of permitted tries.
 _RECOVERABLE = """
-SELECT o.*, a.reservation_id, a.reservation_state,
+SELECT o.*, a.approval_id, a.reservation_id, a.reservation_state,
        a.max_resource_units, a.max_runtime_seconds, a.max_cost_micros,
        CASE WHEN l.holder IS NULL THEN 'execution' ELSE 'recovery' END AS mode
 FROM harness_operations o
@@ -221,6 +228,19 @@ class OperationDispatcher:
         if len(self._recent_recovery_dispatch) > 1000:
             oldest = min(self._recent_recovery_dispatch, key=self._recent_recovery_dispatch.get)
             del self._recent_recovery_dispatch[oldest]
+            # #10264 diagnostic: this eviction was completely silent, so a dict
+            # that is actually hitting the 1000-entry cap -- one of the three
+            # hypotheses #10264 asks to distinguish between live -- left no
+            # trace that it had. If `evicted` below is ever the SAME operation
+            # id this process just marked (i.e. this process's own dict somehow
+            # exceeds 1000 live operations), or this line recurs often in a dev
+            # environment that should not plausibly have 1000 distinct
+            # recoverable operations, that is this hypothesis confirmed live.
+            logger.warning(
+                "Operation recovery cooldown entry evicted (1000-entry cap): "
+                "operation_id=%s dict_size=%s",
+                oldest, len(self._recent_recovery_dispatch) + 1,
+            )
 
     async def _policy(self, org_id):
         if self.policy_for is not None:
@@ -350,6 +370,84 @@ class OperationDispatcher:
                 else ("confirmed", "retained", "released")
             )
         )
+
+    async def _approval_expiry(self, row):
+        """The expiry currently governing `row`'s bound approval, or `None`.
+
+        The original `operation_approvals` row's `expires_at` is never edited once
+        written (`operation_approvals.py`'s own comment: "the old approval row and
+        expiry are never edited") -- a fresh decision is recorded as a new
+        `operation_reauthorizations` row instead (`dispatch_recovery.py`'s resume
+        flow). So the most recent accepted, unrevoked reauthorization for this
+        operation supersedes the original when one exists; same precedence gateway's
+        `domain_operation_approval._current_approval` already applies for the live
+        admission path. `None` means no approval record was found at all, which this
+        caller treats as "nothing to compare against" rather than "expired" -- an
+        operation that reached dispatch at all already passed that gate once.
+
+        Opens its own connection, matching every other per-row check here
+        (`_domain_registration`, `_budget_current`, ...): nothing in this loop holds
+        the reread connection open past the reread itself.
+
+        `operation_approvals`/`operation_reauthorizations` are superplane-api's own
+        SQLAlchemy models, not part of `harness_jobs`' shared schema (`schema.py`
+        never creates them) -- confirmed by several existing PostgreSQL test
+        fixtures in this suite (e.g. `test_controller_deployment_postgres.py`'s
+        `runtime.publish`, `test_staged_cleanup_postgres.py`) that admit directly
+        against `harness_jobs.admission` and never create either table at all. A
+        missing table and a missing row answer this exact question the same way --
+        "nothing to compare the operation's approval against" -- so both are treated
+        identically rather than as two cases, one of which this fix would otherwise
+        turn into an unhandled error on every recovery pass in those environments.
+        """
+        try:
+            async with self.connect() as connection:
+                reauth = await connection.fetchrow(
+                    "SELECT expires_at FROM operation_reauthorizations "
+                    "WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 "
+                    "AND result='allowed-once' AND NOT revoked "
+                    "ORDER BY created_at DESC LIMIT 1",
+                    row["operation_id"],
+                    row["org_id"],
+                    row["workspace_id"],
+                )
+                if reauth is not None:
+                    return reauth["expires_at"]
+                original = await connection.fetchrow(
+                    "SELECT expires_at FROM operation_approvals WHERE approval_id=$1",
+                    row["approval_id"],
+                )
+                return original["expires_at"] if original is not None else None
+        except UndefinedTableError:
+            return None
+
+    async def _stop_expired_approval(self, row, expires_at):
+        """Request cancellation for an operation whose bound approval has expired.
+
+        Reuses `cancel_requested_at` -- recovery's own existing first-class
+        mechanism (#5527) for "stop running this operation" -- through
+        `request_cancellation`, rather than inventing a second one. The actor is the
+        system, not a human: no one approved stopping retries on an operation whose
+        human approval already lapsed, and none needs to, because this writes a
+        request to stop, not a grant to spend. `request_cancellation`'s own
+        `cancel_requested_at IS NULL` guard makes a second call against an
+        already-flagged operation a no-op and return `False`, which is what lets the
+        caller log the distinct ERROR line exactly once per operation instead of
+        every 90s cooldown cycle the way the existing WARNING does.
+        """
+        principal = ResolvedPrincipal(
+            row["org_id"],
+            row["workspace_id"],
+            "system:recover_once",
+            frozenset({REQUIRED_PERMISSION}),
+        )
+        async with self.connect() as connection:
+            return await request_cancellation(
+                connection,
+                operation_id=row["operation_id"],
+                principal=principal,
+                reason=f"approval expired before admission (expires_at={expires_at.isoformat()})",
+            )
 
     async def _registration(self, row):
         request = decode_payload(row["request_payload"])
@@ -648,11 +746,53 @@ class OperationDispatcher:
             # operation_id and the specific reason at each skip point; no
             # control flow changes. Remove once root-caused.
             if self._recently_dispatched(candidate["operation_id"]):
+                # #10264 diagnostic: `dispatcher_id`/`marked_seconds_ago` are
+                # what let a live capture tell the three hypotheses apart --
+                # (1) multiple independent instances: `dispatcher_id` differs
+                # across log lines for the SAME operation_id, or
+                # `marked_seconds_ago` resets to near-zero right after this
+                # process logged a cooldown-skip near the 90s boundary, which
+                # it should not if this process is the only one marking it;
+                # (2) the 1000-entry cap: watch for an "entry evicted" line
+                # (added alongside this one) racing this operation's own mark;
+                # (3) `cleanup_required` is read straight from this candidate
+                # row (no extra query) so it is visible on every single skip
+                # line, not just at the point this fix's own carve-out reads
+                # it later. If `marked_seconds_ago` ever exceeds
+                # RECOVERY_COOLDOWN_SECONDS for this operation_id on this same
+                # `dispatcher_id`, this cooldown mechanism itself is broken --
+                # not yet reproduced in any test here, so this is instrumented
+                # rather than guess-fixed.
                 logger.warning(
-                    "Operation recovery skipped (recently dispatched cooldown): operation_id=%s",
+                    "Operation recovery skipped (recently dispatched cooldown): "
+                    "operation_id=%s dispatcher_id=%s marked_seconds_ago=%.1f "
+                    "cleanup_required=%s",
                     candidate["operation_id"],
+                    id(self),
+                    time.monotonic()
+                    - self._recent_recovery_dispatch.get(
+                        candidate["operation_id"], time.monotonic()
+                    ),
+                    candidate["cleanup_required"],
                 )
                 continue
+            # #10264: mark the cooldown the moment we decide to work this
+            # candidate, not after it clears every gate below. The old call
+            # site -- immediately before `self._dispatch(...)` -- left every
+            # gate between here and there (the reread, digest check, approval
+            # expiry, domain registration, budget, registration, lifecycle
+            # readiness, policy/org match) completely uncovered: a candidate
+            # that fails any one of them the SAME way on every pass (a `continue`
+            # or a raised exception) never reached the old call site, so it was
+            # never cooled down and was re-attempted on literally every 5s
+            # `_run()` tick instead of at most once per 90s -- confirmed live as
+            # a cluster of operation IDs logging "Operation recovery dispatch
+            # deferred" on every single poll pass. Marking here applies the same
+            # 90s ceiling to every outcome (success, a gate's `continue`, or an
+            # exception) uniformly, which is what the cooldown's own docstring
+            # ("bounds how often any single operation is retried") already
+            # promised.
+            self._mark_dispatched(candidate["operation_id"])
             try:
                 # No DB lock spans the HTTP call. Gateway independently locks and
                 # verifies current lease eligibility before any task is published.
@@ -672,6 +812,42 @@ class OperationDispatcher:
                         "Operation recovery skipped (payload digest mismatch): operation_id=%s",
                         candidate["operation_id"],
                     )
+                    continue
+                # `cleanup_required` rows are deliberately excluded here (same boundary
+                # as `test_cancelled_released_budget_still_gets_observation_recovery`,
+                # pre-existing): that flag means a prior attempt may have had a real
+                # provider effect, and this operation must still be recovered to
+                # observe/settle it even after cancellation was already requested by
+                # another path -- that redispatch is not the forever-retry this fix
+                # (#10260 Gap 1) is about, and stopping it here would silently strand
+                # an operation that still needs reconciling.
+                expires_at = (
+                    None
+                    if row["cleanup_required"]
+                    else await self._approval_expiry(row)
+                )
+                # Same boundary as `harness_jobs.approval.evaluate_approval` step (4):
+                # `<=` against an aware now, so an approval expiring exactly now is
+                # expired. Only the expiry step is applied, deliberately: the rest of
+                # that function (approver authority, envelope, binding) needs a live
+                # human principal this sweep does not have, and stopping on any of
+                # those here would be broader than this fix (#10260 Gap 1) intends.
+                if expires_at is not None and expires_at <= datetime.now(UTC):
+                    # Distinct from every WARNING above: those are transient gates a
+                    # later pass may clear (#10254). This one never will -- the human
+                    # approval behind this operation is gone, every redispatch the
+                    # gateway would receive is refused on it (#10260 Gap 1), and
+                    # retrying regardless is what backed up the shared dispatch queue
+                    # to 284 messages behind a maxReplicaCount=1 worker. ERROR, and
+                    # only on the pass that actually requests cancellation, so this
+                    # does not blend into the 90s-cooldown noise it exists to cut.
+                    if await self._stop_expired_approval(row, expires_at):
+                        logger.error(
+                            "Operation recovery stopped (approval expired before "
+                            "admission): operation_id=%s approval_expires_at=%s",
+                            candidate["operation_id"],
+                            expires_at,
+                        )
                     continue
                 binding = await self._domain_registration(row)
                 if binding is None:
@@ -720,7 +896,6 @@ class OperationDispatcher:
                         )
                     },
                 }
-                self._mark_dispatched(row["operation_id"])
                 if await self._dispatch(request, policy):
                     delivered.append(row["operation_id"])
             except asyncio.CancelledError:
@@ -734,9 +909,22 @@ class OperationDispatcher:
                 # straight -- left no trace of why. Log the operation_id and
                 # the real exception; the retry behavior (defer, try again
                 # next pass) is unchanged. Remove once root-caused.
+                # #10264: retry behavior itself changed from "every pass" to
+                # "every pass, but no sooner than the 90s cooldown now
+                # guarantees" -- see the comment at this candidate's
+                # `_mark_dispatched` call above. `dispatcher_id` is logged so a
+                # live capture spanning multiple `superplane-api` replicas (the
+                # deployment runs 2 -- see `deploy/deployment.yaml` -- each with
+                # its own independent in-process cooldown dict and its own 5s
+                # loop) can tell whether a "retried every ~5s" operation is one
+                # instance ignoring its own cooldown (a real bug) or two
+                # instances each correctly honoring a 90s cooldown on their own,
+                # independent schedules (expected, interleaved in a combined log
+                # view, and not fixable in-process -- see the module-level note
+                # near `RECOVERY_COOLDOWN_SECONDS`).
                 logger.warning(
-                    "Operation recovery dispatch deferred: operation_id=%s",
-                    candidate["operation_id"], exc_info=True,
+                    "Operation recovery dispatch deferred: operation_id=%s dispatcher_id=%s",
+                    candidate["operation_id"], id(self), exc_info=True,
                 )
         return tuple(delivered)
 

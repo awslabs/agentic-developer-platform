@@ -295,6 +295,10 @@ async def run_provider_session(run, claim, transport, sources, provider_factory,
         from l5_services.devops.recovery import readback_authority
 
         authority = readback_authority(run, getattr(claim, "kind", None), datetime.now(UTC))
+    elif service_id == "well_architected":
+        from l5_services.well_architected_recovery import readback_authority
+
+        authority = readback_authority(run, getattr(claim, "kind", None), datetime.now(UTC))
     request = {"delegation_id": authority["delegation_id"],
                "delegation_revision": authority["delegation_version"],
                "operation_id": run.run_id, "attempt_id": claim.work_id,

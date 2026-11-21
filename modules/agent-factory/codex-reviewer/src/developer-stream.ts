@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Thread, ThreadEvent, RunResult, TurnOptions } from '@openai/codex-sdk';
 
 export interface DeveloperReporter {
+  recoveryContext?: string;
   control?: { signal: AbortSignal; socket: string };
   observeEvent?(event: ThreadEvent): void;
   progress?(text: string, detail: { id: string; category: 'message' | 'tool' | 'plan'; state: 'running' | 'completed' | 'failed'; plan_scope?: 'assignment' | 'inspection' }): void;
