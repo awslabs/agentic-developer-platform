@@ -1,16 +1,68 @@
 """Receive bounded sealed exports under current Gateway publication authority."""
 
+import asyncio
 import json
+import os
+import threading
+import time
+from functools import partial
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request as URLRequest, urlopen
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 
-from insights.pipelines import publisher
+from insights.pipelines import publisher, reader
+
+
+def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener, authorization, expires_at):
+    from registry_runtime import GatewayAuthority
+
+    def bounded_open(request, timeout):
+        remaining = expires_at - time.monotonic()
+        if remaining <= 0:
+            raise reader.ReadError(503, "reader_deadline")
+        return opener(request, timeout=min(timeout, remaining))
+
+    authority = GatewayAuthority(gateway_url, opener=bounded_open)
+    try:
+        token, actor = authority.authenticate(authorization)
+        if actor["org_id"] != parameters["tenant_id"] or len(parameters["sources"]) != 2:
+            raise reader.ReadError(404, "not_found")
+
+        def current():
+            selections = []
+            for encoded in parameters["sources"]:
+                try:
+                    selection = json.loads(encoded)
+                    if (
+                        set(selection) != {"CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope"}
+                        or selection["TenantID"] != parameters["tenant_id"]
+                        or selection["ProjectID"] != parameters["project_id"]
+                        or selection["Tool"] not in ("gitlab", "jenkins")
+                        or not authority.grant(
+                            token, actor, parameters["tenant_id"], parameters["project_id"],
+                            parameters["product_id"], selection["ConnectionID"],
+                            {"record_type": "cicd_pipelines", "record_id": selection["Scope"]},
+                        )
+                    ):
+                        return False
+                    selections.append(selection)
+                except (KeyError, TypeError, ValueError):
+                    return False
+            return {item["Tool"] for item in selections} == {"gitlab", "jenkins"} and len({item["CellID"] for item in selections}) == 1
+
+        return reader.PipelineReader(storage, bucket, secret).read(
+            **parameters, viewer_id=actor["user_id"], authorized=current
+        )
+    except HTTPException as error:
+        raise reader.ReadError(error.status_code, error.detail) from None
+    except (TimeoutError, URLError):
+        raise reader.ReadError(503, "reader_deadline") from None
 
 
 def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
+    reader.query_limits()
     origin = urlsplit(gateway_url)
     if (
         origin.scheme != "https"
@@ -22,6 +74,60 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
     ):
         raise ValueError("Gateway publication authority requires HTTPS")
     router = APIRouter()
+
+    @router.get("/internal/v1/pipelines/read")
+    async def read_pipelines(
+        response: Response,
+        tenant_id: str,
+        project_id: str,
+        product_id: str,
+        start: str,
+        end: str,
+        source: list[str] = Query(),
+        limit: int = 25,
+        cursor: str | None = None,
+        authorization: str | None = Header(default=None),
+    ):
+        expires_at = time.monotonic() + reader.query_limits()["timeout"]
+        cancelled = threading.Event()
+        try:
+            result = await asyncio.wait_for(
+                asyncio.to_thread(
+                    reader.run_isolated,
+                    storage,
+                    bucket,
+                    os.environ["INSIGHTS_PIPELINE_CURSOR_SECRET"],
+                    {
+                        "tenant_id": tenant_id,
+                        "product_id": product_id,
+                        "project_id": project_id,
+                        "sources": source,
+                        "start": start,
+                        "end": end,
+                        "limit": limit,
+                        "cursor": cursor,
+                    },
+                    expires_at=expires_at,
+                    cancelled=cancelled,
+                    read_function=partial(
+                        _authorized_read, gateway_url=gateway_url, opener=opener,
+                        authorization=authorization, expires_at=expires_at,
+                    ),
+                ),
+                timeout=max(0, expires_at - time.monotonic()),
+            )
+            if time.monotonic() >= expires_at:
+                raise reader.ReadError(503, "reader_deadline")
+        except KeyError:
+            raise HTTPException(503, detail="feature_disabled") from None
+        except TimeoutError:
+            raise HTTPException(503, detail="reader_deadline") from None
+        except reader.ReadError as error:
+            raise HTTPException(error.status, detail=error.code) from None
+        finally:
+            cancelled.set()
+        response.headers["Cache-Control"] = "no-store"
+        return result
 
     @router.post("/internal/v1/pipelines/publish")
     async def publish(
