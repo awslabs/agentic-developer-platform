@@ -73,6 +73,7 @@ REVIEWED_WRAPPERS: frozenset[object] = frozenset(
 # prefix is /internal/v1 and sub-routers add further prefixes.
 REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
     {
+        (frozenset({"POST"}), "/internal/v1/collection-jobs/{tenant}/{job_id}/publication-authority"),
         # Ed25519 audience/expiry/semantic-key proof plus fresh Product, grant,
         # publication and task authority. Returns only a non-cacheable boolean.
         # Mounted crypto rejection tests: test_l5_contribution_callback.py.
@@ -298,10 +299,14 @@ class TestReviewedExceptionsAreStable:
         Mounted rejection tests cover missing and forged transport proof.
         Disabled connector metadata uses the same exact Gateway role and both
         private edge proofs before reading the body, with no callable tools.
+        Pipeline publication authority compares a bearer capability's SHA-256
+        to the tenant/job-bound stored digest in constant time, then rechecks job
+        expiry, export leases, grants, delegation and source ownership. Mounted
+        token and revocation rejection tests live in test_collection_jobs.py.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 40, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 40. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 41, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 41. If a new exception was reviewed and added, update this count."
         )
 
     def test_disabled_metadata_keeps_reviewed_private_transport_verifier(self, internal_routes):

@@ -943,7 +943,8 @@ async def read_page(
     job = await db.get(ProductOperation, (before["tenant_id"], operation.request.get("job_id")), populate_existing=True) if operation else None
     binding = await db.get(ProductSourceBinding, (before["tenant_id"], before["binding_id"]), populate_existing=True)
     if (
-        job is None
+        before["purpose"] != "collection"
+        or job is None
         or binding is None
         or job.state != "running"
         or limit != (min(job.request["page_size"], 10) if binding.provider == "gitlab" and kind == "pipeline_detail" else job.request["page_size"])

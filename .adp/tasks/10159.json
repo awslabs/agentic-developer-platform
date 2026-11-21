@@ -1,0 +1,452 @@
+{
+  "version": 2,
+  "issue": 10159,
+  "updated_at": "2026-11-21T02:15:44.300Z",
+  "node_address": "adp-insights-unified-7295/epic-7295/w2/pipeline-publisher",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "plan": [
+    {
+      "id": "projection",
+      "title": "Turn completed pipeline evidence into a traceable dataset",
+      "status": "blocked",
+      "taskIds": [
+        "aws-e-adp-10159-AC-01-implementation-c1",
+        "aws-e-adp-10159-AC-01-implementation-c-wire",
+        "aws-e-adp-10159-AC-01-implementation-t1",
+        "aws-e-adp-10159-AC-01-implementation-t2",
+        "aws-e-adp-10159-AC-01-implementation-t3"
+      ],
+      "completed": 4,
+      "total": 5
+    },
+    {
+      "id": "ordering",
+      "title": "Keep replays and older source revisions from regressing the dataset",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10159-AC-02-implementation-c1",
+        "aws-e-adp-10159-AC-02-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "recovery",
+      "title": "Keep the last good dataset readable through interruptions",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10159-AC-03-implementation-c1",
+        "aws-e-adp-10159-AC-03-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "admission",
+      "title": "Reject unsafe publication without disturbing valid empty results",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10159-AC-04-implementation-c1",
+        "aws-e-adp-10159-AC-04-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "compatibility",
+      "title": "Keep existing business-context results unchanged",
+      "status": "done",
+      "taskIds": [
+        "aws-e-adp-10159-AC-05-implementation-c1",
+        "aws-e-adp-10159-AC-05-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "ci-repair",
+      "title": "Restore required Gateway checks without weakening authorization",
+      "status": "in_progress",
+      "taskIds": [
+        "aws-e-adp-10159-ci-broker-contract",
+        "aws-e-adp-10159-ci-auth-inventory",
+        "aws-e-adp-10159-ci-named-verifier"
+      ],
+      "completed": 3,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "aws-e-adp-10159-AC-01-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10159:AC-01:implementation",
+      "title": "Project verified sealed rows into pipeline Parquet and traceable immutable manifest",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/publisher.py"
+      ],
+      "note": "Prior completed status retained. Publisher implementation is unchanged by this repair.",
+      "planStep": {
+        "id": "projection",
+        "title": "Turn completed pipeline evidence into a traceable dataset"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Publisher implementation is unchanged by this repair."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-01-implementation-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10159:AC-01:implementation",
+      "title": "Wire admitted collection completion to automatic bounded export and publication",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/gateway.go",
+        "modules/insights/worker/pipeline_runtime.py"
+      ],
+      "note": "Prior completed status retained. Publication authorization now has a named entry point; its complete logic and public route contract are unchanged.",
+      "planStep": {
+        "id": "projection",
+        "title": "Turn completed pipeline evidence into a traceable dataset"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Publication authorization now has a named entry point; its complete logic and public route contract are unchanged."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-01-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10159:AC-01:implementation",
+      "title": "Run fixed-source oracle against exported Parquet and manifest",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10159-AC-01-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_publication.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/pipeline_export_fixture_test.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/testdata/pipeline-export.json"
+      ],
+      "note": "Prior oracle evidence retained. Unchanged Go exporter and Python publisher tests were not rerun in this batch.",
+      "planStep": {
+        "id": "projection",
+        "title": "Turn completed pipeline evidence into a traceable dataset"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior oracle evidence retained. Unchanged Go exporter and Python publisher tests were not rerun in this batch."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-01-implementation-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10159:AC-01:implementation",
+      "title": "Run admitted-job automatic publication callback integration test",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10159-AC-01-implementation-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_jobs.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/pipeline_handoff_test.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/pipeline_runtime_test.go",
+        "modules/insights/tests/test_pipeline_runtime.py"
+      ],
+      "note": "From modules/gateway: pytest tests/internal/test_route_authority_manifest.py tests/auth/test_mounted_route_identity_coverage.py tests/products/test_collection_jobs.py tests/products/test_connector_grants.py -q --tb=short --timeout=60 -n 4 --dist loadfile — 121 passed, one skipped. Prior Go/Insights evidence retained.",
+      "planStep": {
+        "id": "projection",
+        "title": "Turn completed pipeline evidence into a traceable dataset"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "From modules/gateway: pytest tests/internal/test_route_authority_manifest.py tests/auth/test_mounted_route_identity_coverage.py tests/products/test_collection_jobs.py tests/products/test_connector_grants.py -q --tb=short --timeout=60 -n 4 --dist loadfile — 121 passed, one skipped. Prior Go/Insights evidence retained."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-01-implementation-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#10159:AC-01:implementation",
+      "title": "Run final-tree applicable offline CI suites before the ready-PR handoff",
+      "status": "blocked",
+      "covers": [
+        "aws-e-adp-10159-AC-01-implementation-c-wire"
+      ],
+      "files": [
+        ".github/workflows/gateway-ci.yml",
+        ".github/workflows/l5-services-ci.yml"
+      ],
+      "note": "Full final-head CI remains controller-owned. Local checks used Python 3.12.16 and Ruff 0.9.6. Both passed: ruff check src/ tests/ pricing_policy/ deployment_evidence/; ruff format --check src/ tests/ pricing_policy/ deployment_evidence/. Gateway, Insights, DevLake, hardening, L5 and Superplane selection remains applicable. Cloud smoke builds were not invoked locally.",
+      "planStep": {
+        "id": "projection",
+        "title": "Turn completed pipeline evidence into a traceable dataset"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Full final-head CI remains controller-owned. Local checks used Python 3.12.16 and Ruff 0.9.6. Both passed: ruff check src/ tests/ pricing_policy/ deployment_evidence/; ruff format --check src/ tests/ pricing_policy/ deployment_evidence/. Gateway, Insights, DevLake, hardening, L5 and Superplane selection remains applicable. Cloud smoke builds were not invoked locally."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-02-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10159:AC-02:implementation",
+      "title": "Select newest owned source generation and make identical publication idempotent",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/publisher.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/pipeline_snapshot.go"
+      ],
+      "note": "Prior completed status retained; snapshot and generation ordering are unchanged.",
+      "planStep": {
+        "id": "ordering",
+        "title": "Keep replays and older source revisions from regressing the dataset"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained; snapshot and generation ordering are unchanged."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-02-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10159:AC-02:implementation",
+      "title": "Run pinned old/new source fixture and reverse-order replay assertions",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10159-AC-02-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_publication.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/pipeline_snapshot_test.go"
+      ],
+      "note": "Prior completed replay evidence retained; these unchanged suites were not rerun.",
+      "planStep": {
+        "id": "ordering",
+        "title": "Keep replays and older source revisions from regressing the dataset"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed replay evidence retained; these unchanged suites were not rerun."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-03-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10159:AC-03:implementation",
+      "title": "Recover immutable objects and conditional pointer across process interruption",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/publisher.py",
+        "modules/insights/worker/pipeline_runtime.py",
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Prior completed status retained. Continuation renewal and pointer recovery behavior are unchanged.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep the last good dataset readable through interruptions"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Continuation renewal and pointer recovery behavior are unchanged."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-03-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10159:AC-03:implementation",
+      "title": "Run pre-pointer and post-pointer fault injection with restart readback",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10159-AC-03-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_publication.py",
+        "modules/insights/tests/test_pipeline_runtime.py",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Gateway continuation recovery tests pass in the affected suite. Prior pointer-boundary evidence retained; live restart acceptance remains outside this repair.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Keep the last good dataset readable through interruptions"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Gateway continuation recovery tests pass in the affected suite. Prior pointer-boundary evidence retained; live restart acceptance remains outside this repair."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-04-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10159:AC-04:implementation",
+      "title": "Reject foreign, revoked, corrupt, capped and incomplete inputs before publishing while allowing complete empty batches",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/publisher.py",
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Prior completed status retained. Syntax-tree comparison confirms all existing publication authorization checks are preserved in the named verifier.",
+      "planStep": {
+        "id": "admission",
+        "title": "Reject unsafe publication without disturbing valid empty results"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. Syntax-tree comparison confirms all existing publication authorization checks are preserved in the named verifier."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-04-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10159:AC-04:implementation",
+      "title": "Run separate complete-empty and invalid-input storage-write-count fixtures",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10159-AC-04-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_publication.py",
+        "modules/insights/tests/test_pipeline_runtime.py",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Gateway token, foreign-scope, expiry and revocation regressions pass. Prior unchanged Insights invalid-input and empty-publication evidence retained.",
+      "planStep": {
+        "id": "admission",
+        "title": "Reject unsafe publication without disturbing valid empty results"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Gateway token, foreign-scope, expiry and revocation regressions pass. Prior unchanged Insights invalid-input and empty-publication evidence retained."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-05-implementation-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10159:AC-05:implementation",
+      "title": "Preserve business-context schema, storage prefix and result totals beside pipeline datasets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/publisher.py"
+      ],
+      "note": "Prior completed status retained. No business-context implementation changed.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep existing business-context results unchanged"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed status retained. No business-context implementation changed."
+    },
+    {
+      "id": "aws-e-adp-10159-AC-05-implementation-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10159:AC-05:implementation",
+      "title": "Run existing Insights business-context result regression and prefix isolation tests",
+      "status": "done",
+      "covers": [
+        "aws-e-adp-10159-AC-05-implementation-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_publication.py"
+      ],
+      "note": "Prior completed compatibility evidence retained. Insights tests were not rerun in this bounded Gateway repair.",
+      "planStep": {
+        "id": "compatibility",
+        "title": "Keep existing business-context results unchanged"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior completed compatibility evidence retained. Insights tests were not rerun in this bounded Gateway repair."
+    },
+    {
+      "id": "aws-e-adp-10159-ci-broker-contract",
+      "kind": "test",
+      "criterion": "required-checks:Test shard 1",
+      "title": "Restore the Jira cursor regression’s collection-context contract",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Prior repair retained. Supplied current-head CI confirms shard 1 succeeds; the broker fixture was not changed again.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required Gateway checks without weakening authorization"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Supplied current-head CI confirms shard 1 succeeds; the broker fixture was not changed again."
+    },
+    {
+      "id": "aws-e-adp-10159-ci-auth-inventory",
+      "kind": "test",
+      "criterion": "required-checks:Test shard 13",
+      "title": "Classify publication authentication and verify token rejection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/auth/test_mounted_route_identity_coverage.py",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Prior inventory repair retained. Supplied current-head shard 13 succeeds, and the inventory plus publication rejection tests pass in the current affected suite.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required Gateway checks without weakening authorization"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Prior inventory repair retained. Supplied current-head shard 13 succeeds, and the inventory plus publication rejection tests pass in the current affected suite."
+    },
+    {
+      "id": "aws-e-adp-10159-ci-named-verifier",
+      "kind": "code",
+      "criterion": "required-checks:Test shard 6",
+      "title": "Register the publication route’s named verifier without changing authorization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/gateway/src/internal/route_authority_manifest.py",
+        "modules/gateway/tests/internal/test_route_authority_manifest.py"
+      ],
+      "note": "Reproduced both failures, extracted unchanged logic and registered the exact route. From modules/gateway: pytest tests/ -q --tb=short -m 'not live_only and not chat_ports' --timeout=60 --ci-file-shards 16 --ci-file-shard 6 -n 4 --dist loadfile — 3,009 passed, 11 skipped. Used isolated synthetic AWS credentials and AWS_DEFAULT_REGION=us-east-1. Log: /tmp/10159-shard-6-final.log. Missing-proof and v",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Restore required Gateway checks without weakening authorization"
+      },
+      "started_at": "2026-11-21T02:15:44.300Z",
+      "finished_at": "2026-11-21T02:15:44.300Z",
+      "run_id": "b2e0b1c1-bce8-55a4-9a2b-8645c6fea113",
+      "attempt": 1,
+      "checkpoint_note": "Reproduced both failures, extracted unchanged logic and registered the exact route. From modules/gateway: pytest tests/ -q --tb=short -m 'not live_only and not chat_ports' --timeout=60 --ci-file-shards 16 --ci-file-shard 6 -n 4 --dist loadfile — 3,009 passed, 11 skipped. Used isolated synthetic AWS credentials and AWS_DEFAULT_REGION=us-east-1. Log: /tmp/10159-shard-6-final.log. Missing-proof and v"
+    }
+  ]
+}

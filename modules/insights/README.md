@@ -168,6 +168,30 @@ The operator must verify these addresses against the actual TLS endpoints and
 maintain the mapping if DNS changes. TLS hostname verification stays enabled.
 Only configured origins open rules, on their configured TCP port (443 by default),
 and only emitter/worker pods can use them. Unrelated destinations remain denied.
+
+Pipeline publication uses the same optional Insights worker, not a per-dataset
+service. After a successful GitLab/Jenkins collection, Gateway issues a short-lived
+export-purpose continuation and selects the HTTPS destination through its protected
+`INSIGHTS_PIPELINE_PUBLISH_URL` setting. That URL must terminate at the worker's
+`/internal/v1/pipelines/publish` route (for example,
+`https://insights.example.invalid/internal/v1/pipelines/publish`); admit the
+registered cell's HTTPS egress and the worker's ingress through the approved
+private route. Do not route bounded exports through an API with a smaller body
+limit. The worker rechecks the Gateway-issued publication token and current
+source grants before writing immutable `pipelines/v1` objects and again before
+moving the visible pointer, including the export delegation and its owner's
+current Product/source access. Pipeline batches contain the complete bounded
+enumeration, including unchanged rows; removal records remain available to the
+upstream history, while the Parquet dataset contains only current rows. An empty
+complete enumeration therefore clears the dataset, but an unchanged refresh does
+not. Expired, non-revoked continuations can renew within the original job and grant
+deadlines. A newer authorized snapshot can conditionally supersede an abandoned
+pending publication without authorizing its old payload or first clearing the
+last-good pointer. The worker role and its operator-approved boundary
+must permit S3 writes **only** to that prefix and bucket-context-bound KMS key
+generation; existing `results/v1` and registry facts retain their own paths.
+Configure the route, network admission, role boundary, pinned image, and restart
+readback during rollout; local contract tests do not establish live acceptance.
 The deployed health verifier's destination inventory must recognize this admitted
 path before live qualification; offline policy assertions are not connectivity evidence.
 

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.internal.l5_credential_routes import CredentialSessionRequest, L5WorkPermit, WorkAuthorizer
-from src.products.models import ProductOperation, ProductSourceBinding
+from src.products.models import ConnectorCollectionGrant, ProductOperation, ProductSourceBinding
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
 
@@ -33,7 +33,7 @@ def get_connector_work_authorizer(db: AsyncSession = Depends(get_db)) -> WorkAut
             .where(
                 ProductOperation.tenant_id == delegation.tenant_id,
                 ProductOperation.id == requested.operation_id,
-                ProductOperation.operation == "collectConnectorSource",
+                ProductOperation.operation.in_(("collectConnectorSource", "exportConnectorSource")),
             )
             .execution_options(populate_existing=True)
         )
@@ -58,6 +58,32 @@ def get_connector_work_authorizer(db: AsyncSession = Depends(get_db)) -> WorkAut
             or operation.request.get("source_ref") != requested.connection_ref.model_dump()
         ):
             raise HTTPException(409, detail={"code": "stale_collection_work"})
+        if operation.operation == "exportConnectorSource":
+            job = await db.get(ProductOperation, (delegation.tenant_id, operation.request.get("job_id")), populate_existing=True)
+            original_grant = await db.get(
+                ConnectorCollectionGrant, (delegation.tenant_id, operation.request.get("collection_grant_id")), populate_existing=True
+            )
+            if (
+                job is None
+                or job.operation != "collectConnectorSources"
+                or job.state != "succeeded"
+                or job.product_id != operation.product_id
+                or job.project_id != operation.project_id
+                or job.request.get("consumer") != operation.request.get("consumer")
+                or job.request.get("cell_id") != operation.request.get("cell_id")
+                or operation.id not in job.request.get("export_children", [])
+                or not isinstance(job.receipt, dict)
+                or not job.receipt.get("batch_id")
+                or not job.receipt.get("content_digest")
+                or job.receipt.get("items") is None
+                or _aware(job.expires_at) <= utcnow()
+                or original_grant is None
+                or original_grant.purpose != "collection"
+                or original_grant.state != "active"
+                or _aware(original_grant.expires_at) <= utcnow()
+                or original_grant.binding_id != operation.binding_id
+            ):
+                raise HTTPException(409, detail={"code": "stale_export_work"})
         binding = await db.get(ProductSourceBinding, (delegation.tenant_id, operation.binding_id), populate_existing=True)
         if binding is None or binding.generation != operation.binding_generation:
             raise HTTPException(409, detail={"code": "stale_collection_work"})

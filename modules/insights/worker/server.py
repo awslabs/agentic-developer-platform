@@ -1,4 +1,4 @@
-"""Read-only Insights registry worker; source admission stays with the emitter."""
+"""Insights registry reader and receipt-authorized pipeline publisher."""
 
 import os
 from functools import lru_cache
@@ -6,12 +6,13 @@ from functools import lru_cache
 import boto3
 from fastapi import FastAPI
 
-from insights import results
+from insights import results as results
 from registry_runtime import GatewayAuthority, registry_router
+from pipeline_runtime import pipeline_router
 from s3_admission import S3Admission
 
 
-app = FastAPI(title="Engineering Insights read worker")
+app = FastAPI(title="Engineering Insights worker")
 
 
 @lru_cache(maxsize=1)
@@ -35,6 +36,9 @@ def install_read_routes():
 
 
 install_read_routes()
+app.include_router(pipeline_router(os.environ["INSIGHTS_GATEWAY_URL"],
+                                   boto3.client("s3", region_name=os.environ["AWS_REGION"]),
+                                   os.environ["L5_INSIGHTS_EVIDENCE_BUCKET"]))
 
 
 @app.get("/health")

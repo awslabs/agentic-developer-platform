@@ -26,12 +26,14 @@ import (
 var ErrWork = errors.New("collection_work_unavailable")
 
 type Gateway struct {
-	URL      string
-	Client   *http.Client
-	Sign     func(*http.Request, []byte) error
-	JobPath  string
-	Claim    Claim
-	Contexts map[collection.Source]SourceContext
+	URL                 string
+	Client              *http.Client
+	Sign                func(*http.Request, []byte) error
+	JobPath             string
+	Claim               Claim
+	RecoveredClaim      Claim
+	PublicationRequired bool
+	Contexts            map[collection.Source]SourceContext
 }
 
 type Claim struct {
@@ -47,8 +49,12 @@ type Claim struct {
 }
 
 type PickupJob struct {
-	JobID    string `json:"job_id"`
-	TenantID string `json:"tenant_id"`
+	JobID     string `json:"job_id"`
+	TenantID  string `json:"tenant_id"`
+	Recovery  bool   `json:"recovery"`
+	AttemptID string `json:"attempt_id"`
+	Fence     int    `json:"lease_fence"`
+	Receipt   Result `json:"receipt"`
 }
 
 func (gateway *Gateway) Pickup(ctx context.Context, cellID string) (*PickupJob, error) {
@@ -196,6 +202,7 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 			Items          *int   `json:"items"`
 			BatchAttemptID string `json:"batch_attempt_id"`
 		} `json:"receipt"`
+		PublicationRequired bool `json:"publication_required"`
 	}
 	path := "/internal/v1/collection-jobs/" + url.PathEscape(tenant) + "/" + url.PathEscape(jobID) + "/receipt"
 	if err := gateway.call(ctx, "POST", path, map[string]string{"claim_key": claimKey}, &stored); err != nil {
@@ -220,7 +227,75 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 		receipt.BatchID != batchIdentity(jobID, batchAttempt) || receipt.Items == nil || *receipt.Items < 0 || *receipt.Items > 100000 {
 		return nil, ErrWork
 	}
+	gateway.JobPath = path[:len(path)-len("/receipt")]
+	gateway.RecoveredClaim = Claim{TenantID: tenant, JobID: jobID, AttemptID: stored.AttemptID, Fence: stored.Fence}
+	gateway.PublicationRequired = stored.PublicationRequired
 	return &Result{BatchID: receipt.BatchID, ContentDigest: receipt.ContentDigest, Items: *receipt.Items, BatchAttemptID: receipt.BatchAttemptID}, nil
+}
+
+type ExportContinuation struct {
+	Receipt          Result            `json:"receipt"`
+	CellID           string            `json:"cell_id"`
+	Contexts         []json.RawMessage `json:"contexts"`
+	PublicationToken string            `json:"publication_token"`
+	PublicationURL   string            `json:"publication_url"`
+}
+
+func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportContinuation, []collection.Source, error) {
+	var continuation ExportContinuation
+	if gateway.JobPath == "" || gateway.Claim.Fence < 1 || gateway.call(ctx, "POST", gateway.JobPath+"/export", gateway.lease(), &continuation) != nil ||
+		continuation.Receipt != receipt || continuation.CellID == "" || len(continuation.Contexts) != 2 || len(continuation.PublicationToken) != 43 {
+		return ExportContinuation{}, nil, ErrWork
+	}
+	destination, err := url.Parse(continuation.PublicationURL)
+	if err != nil || destination.Scheme != "https" || destination.Host == "" || destination.User != nil || destination.RawQuery != "" || destination.Fragment != "" ||
+		destination.Path != "/internal/v1/pipelines/publish" {
+		return ExportContinuation{}, nil, ErrWork
+	}
+	contexts := make(map[collection.Source]SourceContext)
+	var sources []collection.Source
+	for _, requested := range continuation.Contexts {
+		var selectedWork struct {
+			AttemptID   string `json:"attempt_id"`
+			OperationID string `json:"operation_id"`
+		}
+		if json.Unmarshal(requested, &selectedWork) != nil || selectedWork.AttemptID == "" || selectedWork.OperationID == "" {
+			return ExportContinuation{}, nil, ErrWork
+		}
+		var handle struct {
+			Handle string `json:"handle"`
+		}
+		if gateway.call(ctx, "POST", "/internal/v1/connector-contexts/resolve", requested, &handle) != nil || handle.Handle == "" {
+			return ExportContinuation{}, nil, ErrWork
+		}
+		var current SourceContext
+		if gateway.call(ctx, "GET", "/internal/v1/connector-contexts/"+url.PathEscape(handle.Handle), nil, &current) != nil ||
+			current.Purpose != "export" || current.TenantID != gateway.Claim.TenantID || current.CellID != continuation.CellID ||
+			current.AttemptID != selectedWork.AttemptID || current.OperationID != selectedWork.OperationID ||
+			current.LeaseFence != gateway.Claim.Fence || len(current.Selections) != 1 || !current.Expires.After(time.Now()) {
+			return ExportContinuation{}, nil, ErrWork
+		}
+		selected := current.Selections[0]
+		tool, err := sourceTool(current.Provider, selected.RecordID)
+		if err != nil || selected.TenantID != current.TenantID || selected.ProjectID != current.ProjectID || selected.ConnectionID == "" ||
+			current.GrantID == "" || current.BindingID == "" || current.Consumer == "" || current.SourceGeneration < 1 || current.BindingRevision < 1 {
+			return ExportContinuation{}, nil, ErrWork
+		}
+		source := collection.Source{Tool: tool, TenantID: current.TenantID, ProjectID: current.ProjectID, CellID: current.CellID,
+			ConnectionID: selected.ConnectionID, BindingID: current.BindingID, BindingGeneration: current.SourceGeneration,
+			BindingRevision: current.BindingRevision, GrantID: current.GrantID, Consumer: current.Consumer, Scope: selected.RecordID}
+		if _, exists := contexts[source]; exists {
+			return ExportContinuation{}, nil, ErrWork
+		}
+		current.Handle = handle.Handle
+		contexts[source] = current
+		sources = append(sources, source)
+	}
+	if sources[0].ProjectID != sources[1].ProjectID || sources[0].Consumer != sources[1].Consumer || sources[0].Tool == sources[1].Tool {
+		return ExportContinuation{}, nil, ErrWork
+	}
+	gateway.Contexts = contexts
+	return continuation, sources, nil
 }
 
 func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey string) (collection.Job, error) {
@@ -309,8 +384,10 @@ func (gateway *Gateway) CurrentSource(ctx context.Context, source collection.Sou
 		return collection.CurrentSource{}, ErrWork
 	}
 	var renewed map[string]any
-	if err := gateway.call(ctx, "POST", gateway.JobPath+"/renew", gateway.lease(), &renewed); err != nil {
-		return collection.CurrentSource{}, err
+	if expected.Purpose != "export" {
+		if err := gateway.call(ctx, "POST", gateway.JobPath+"/renew", gateway.lease(), &renewed); err != nil {
+			return collection.CurrentSource{}, err
+		}
 	}
 	var current SourceContext
 	if err := gateway.call(ctx, "GET", "/internal/v1/connector-contexts/"+url.PathEscape(expected.Handle), nil, &current); err != nil {
@@ -323,6 +400,53 @@ func (gateway *Gateway) CurrentSource(ctx context.Context, source collection.Sou
 	}
 	return collection.CurrentSource{Source: source, BindingActive: true, CellActive: true, GrantActive: true,
 		GrantPurpose: current.Purpose, GrantExpires: expires}, nil
+}
+
+func (gateway *Gateway) Publish(ctx context.Context, destination, token string, generation int64, pages []collection.AuthorizedExportPage) error {
+	endpoint, err := url.Parse(destination)
+	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Path != "/internal/v1/pipelines/publish" {
+		return ErrWork
+	}
+	query := endpoint.Query()
+	query.Set("tenant_id", gateway.Claim.TenantID)
+	query.Set("job_id", gateway.Claim.JobID)
+	endpoint.RawQuery = query.Encode()
+	payload, err := json.Marshal(map[string]any{"generation": generation, "pages": pages})
+	if err != nil || len(payload) > 100*1024*1024+8192 {
+		return ErrWork
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(payload))
+	if err != nil {
+		return ErrWork
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	client := *gateway.Client
+	client.Timeout = 3 * time.Minute
+	response, err := client.Do(request)
+	if err != nil {
+		return ErrWork
+	}
+	defer response.Body.Close()
+	var result struct {
+		DatasetVersion string `json:"dataset_version"`
+	}
+	if response.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(response.Body, 2048)).Decode(&result) != nil || len(result.DatasetVersion) != 64 {
+		return ErrWork
+	}
+	_, err = hex.DecodeString(result.DatasetVersion)
+	if err != nil || result.DatasetVersion != strings.ToLower(result.DatasetVersion) {
+		return ErrWork
+	}
+	var acknowledged struct {
+		DatasetVersion string `json:"dataset_version"`
+	}
+	input := gateway.lease()
+	input["dataset_version"] = result.DatasetVersion
+	if gateway.call(ctx, "POST", gateway.JobPath+"/published", input, &acknowledged) != nil || acknowledged.DatasetVersion != result.DatasetVersion {
+		return ErrWork
+	}
+	return nil
 }
 
 type Page struct {

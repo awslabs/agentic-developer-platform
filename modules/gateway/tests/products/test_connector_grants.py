@@ -129,6 +129,32 @@ async def test_collection_grant_uses_current_authority_and_server_source(test_cl
 
 
 @pytest.mark.asyncio
+async def test_export_grant_requires_distinct_explicit_consent(test_client, db_session, registered_selection):
+    selection = registered_selection
+    collected = await test_client.post(selection["path"], json=selection["body"], headers=selection["headers"])
+    assert collected.status_code == 201, collected.text
+    export = await test_client.post(
+        selection["path"],
+        json={**selection["body"], "purpose": "export"},
+        headers={**selection["headers"], "Idempotency-Key": "explicit_export_grant_123456"},
+    )
+    assert export.status_code == 201, export.text
+    assert export.json()["id"] != collected.json()["id"]
+    grant = await db_session.get(ConnectorCollectionGrant, (selection["tenant_id"], export.json()["id"]))
+    assert grant.purpose == "export"
+    assert (
+        grant.source_selections
+        == (await db_session.get(ConnectorCollectionGrant, (selection["tenant_id"], collected.json()["id"]))).source_selections
+    )
+    forged = await test_client.post(
+        selection["path"],
+        json={**selection["body"], "purpose": "publish"},
+        headers={**selection["headers"], "Idempotency-Key": "forged_export_grant_123456"},
+    )
+    assert forged.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_collection_grant_denies_unregistered_selection_and_stale_authority(test_client, db_session, app, source_member, registered_selection):
     selection = registered_selection
     for changed in ({"cell_id": "foreign-cell"}, {"consumer": "unregistered-worker"}, {"database_ref": "injected"}):

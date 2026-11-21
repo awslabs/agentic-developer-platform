@@ -1,6 +1,10 @@
 """Admit and lease bounded collection work from explicit Product source grants."""
 
 import hashlib
+import hmac
+import json
+import os
+import secrets
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -17,7 +21,14 @@ from src.internal.connector_work_authority import get_connector_work_authorizer
 from src.internal.l5_product_routes import service_actor
 from src.product_onboarding.routes import fingerprint, preconditions
 from src.product_onboarding.source_discovery import connector_credential
-from src.products.models import ConnectorCell, ConnectorCollectionGrant, ConnectorOperationContext, ProductOperation, ProductSourceBinding
+from src.products.models import (
+    ConnectorCell,
+    ConnectorCollectionGrant,
+    ConnectorOperationContext,
+    ConnectorPolicyRealm,
+    ProductOperation,
+    ProductSourceBinding,
+)
 from src.products.routes import scoped_product
 from src.products.source_routes import binding_view, collection_connection_access, native_gitlab_repository_id
 from src.shared.database import get_db
@@ -116,6 +127,12 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
             or_(
                 ProductOperation.state == "pending",
                 and_(ProductOperation.state == "running", ProductOperation.lease_until <= now),
+                and_(
+                    ProductOperation.state == "succeeded",
+                    ProductOperation.expires_at > now,
+                    ProductOperation.request["pipeline_publication_required"].as_boolean().is_(True),
+                    ProductOperation.request["published_version"].as_string().is_(None),
+                ),
             ),
         )
         .order_by(ProductOperation.created_at, ProductOperation.id)
@@ -130,6 +147,19 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
         if error.status_code == 409 and error.detail == {"code": "collection_retired"}:
             return {"job": None}
         raise
+    if job.state == "succeeded":
+        if _aware(job.expires_at) <= now:
+            return {"job": None}
+        return {
+            "job": {
+                "job_id": job.id,
+                "tenant_id": job.tenant_id,
+                "recovery": True,
+                "attempt_id": job.lease_owner,
+                "lease_fence": job.attempt_count,
+                "receipt": job.receipt,
+            }
+        }
     if job.state not in ("pending", "running") or (job.state == "running" and (job.lease_until is None or _aware(job.lease_until) > now)):
         return {"job": None}
     grant_ids = job.request.get("grant_ids")
@@ -378,6 +408,7 @@ async def create_job(
         "children": children,
         "source_pins_version": 1,
         "expected_revision": expected_revision,
+        "pipeline_publication_required": {row[1].provider for row in selected} == {"gitlab", "jenkins"},
     }
     db.add(job)
     try:
@@ -550,6 +581,7 @@ async def read_receipt(tenant: str, job_id: str, body: ClaimInput, request: Requ
         "attempt_id": job.lease_owner,
         "lease_fence": job.attempt_count,
         "receipt": job.receipt if job.state == "succeeded" else None,
+        "publication_required": job.state == "succeeded" and job.request.get("pipeline_publication_required", False),
     }
 
 
@@ -698,3 +730,300 @@ async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Reque
         child.receipt = receipt
     await db.commit()
     return {"state": job.state}
+
+
+@router.post("/internal/v1/collection-jobs/{tenant}/{job_id}/export", dependencies=[Depends(verify_internal_or_irsa)])
+async def export_continuation(tenant: str, job_id: str, body: LeaseInput, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    actor, job, children = await owned_job(db, request, tenant, job_id)
+    await enabled(db, tenant)
+    now = utcnow()
+    receipt = job.receipt if isinstance(job.receipt, dict) else {}
+    if (
+        job.state != "succeeded"
+        or job.lease_owner != body.attempt_id
+        or job.attempt_count != body.lease_fence
+        or _aware(job.expires_at) <= now
+        or len(children) != 2
+        or not isinstance(receipt.get("batch_id"), str)
+        or not isinstance(receipt.get("content_digest"), str)
+        or type(receipt.get("items")) is not int
+        or not 0 <= receipt["items"] <= 100000
+    ):
+        raise HTTPException(409, detail={"code": "stale_export_work"})
+    export_children = job.request.get("export_children")
+    if export_children is None:
+        selected = []
+        for child, _ in children:
+            original = await db.get(ConnectorCollectionGrant, (tenant, child.request.get("grant_id")), populate_existing=True)
+            if (
+                original is None
+                or original.purpose != "collection"
+                or original.state != "active"
+                or _aware(original.expires_at) <= now
+                or original.binding_id != child.binding_id
+            ):
+                raise HTTPException(409, detail={"code": "stale_export_work"})
+            candidates = (
+                await db.scalars(
+                    select(ConnectorCollectionGrant).where(
+                        ConnectorCollectionGrant.tenant_id == tenant,
+                        ConnectorCollectionGrant.project_id == job.project_id,
+                        ConnectorCollectionGrant.binding_id == child.binding_id,
+                        ConnectorCollectionGrant.purpose == "export",
+                        ConnectorCollectionGrant.state == "active",
+                    )
+                )
+            ).all()
+            matches = [
+                grant
+                for grant in candidates
+                if grant.granting_actor_id == job.actor_id
+                and grant.cell_id == job.request["cell_id"]
+                and grant.consumer == actor.agent_registry_id
+                and grant.binding_generation == child.binding_generation
+                and grant.source_selections == [child.request["source_ref"]]
+                and _aware(grant.expires_at) > now
+            ]
+            if len(matches) != 1:
+                raise HTTPException(409, detail={"code": "export_grant_required"})
+            selected.append((child, matches[0]))
+        export_children = []
+        for child, grant in selected:
+            deadline = min(_aware(job.expires_at), _aware(grant.expires_at), now + timedelta(minutes=10))
+            binding = await db.get(ProductSourceBinding, (tenant, child.binding_id), populate_existing=True)
+            if binding is None or binding.generation != child.binding_generation:
+                raise HTTPException(409, detail={"code": "stale_export_work"})
+            operation_id, delegation_id = new_uuid(), new_uuid()
+            delegation = CredentialServiceDelegation(
+                id=delegation_id,
+                tenant_id=tenant,
+                credential_id=binding.credential_id,
+                installation_id=binding.installation_id,
+                managed_gitlab_product_id=binding.managed_gitlab_product_id,
+                service_id=actor.agent_registry_id,
+                product_id=job.product_id,
+                project_id=job.project_id,
+                created_by=job.actor_id,
+                operations=["product:read", "source:read"],
+                sources=[child.request["source_ref"]],
+                capabilities=[],
+                visibility="restricted",
+                operation_id=operation_id,
+                binding_generation=binding.generation,
+                revision=job.attempt_count,
+                attempt_id=job.lease_owner,
+                lease_fence=job.attempt_count,
+                expires_at=deadline,
+            )
+            export_child = ProductOperation(
+                id=operation_id,
+                tenant_id=tenant,
+                product_id=job.product_id,
+                project_id=job.project_id,
+                actor_id=job.actor_id,
+                operation="exportConnectorSource",
+                key_hash=fingerprint({"export_job": job.id, "grant": grant.id}),
+                request_hash=job.request_hash,
+                state="running",
+                binding_id=binding.id,
+                binding_generation=binding.generation,
+                lease_owner=job.lease_owner,
+                lease_until=deadline,
+                attempt_count=job.attempt_count,
+                expires_at=deadline,
+                request={
+                    "job_id": job.id,
+                    "consumer": actor.agent_registry_id,
+                    "cell_id": job.request["cell_id"],
+                    "grant_id": grant.id,
+                    "collection_grant_id": child.request["grant_id"],
+                    "delegation_id": delegation_id,
+                    "delegation_revision": job.attempt_count,
+                    "source_ref": child.request["source_ref"],
+                },
+            )
+            db.add_all([delegation, export_child])
+            export_children.append(operation_id)
+        job.request = {**job.request, "export_children": export_children}
+        await db.commit()
+    if not isinstance(export_children, list) or len(export_children) != 2:
+        raise HTTPException(409, detail={"code": "stale_export_work"})
+    contexts = []
+    for child_id in export_children:
+        child = await db.get(ProductOperation, (tenant, child_id), populate_existing=True)
+        delegation = await db.get(CredentialServiceDelegation, child.request.get("delegation_id"), populate_existing=True) if child else None
+        if child is None or delegation is None:
+            raise HTTPException(409, detail={"code": "stale_export_work"})
+        if min(_aware(child.expires_at), _aware(child.lease_until), _aware(delegation.expires_at)) <= now:
+            if delegation.revoked_at is not None or child.state != "running":
+                raise HTTPException(409, detail={"code": "stale_export_work"})
+            grant = await db.get(ConnectorCollectionGrant, (tenant, child.request.get("grant_id")), populate_existing=True)
+            if grant is None or grant.state != "active" or _aware(grant.expires_at) <= now:
+                raise HTTPException(409, detail={"code": "stale_export_work"})
+            deadline = min(_aware(job.expires_at), _aware(grant.expires_at), now + timedelta(minutes=10))
+            child.expires_at = child.lease_until = delegation.expires_at = deadline
+            delegation.revision += 1
+            await db.execute(
+                update(ConnectorOperationContext)
+                .where(
+                    ConnectorOperationContext.tenant_id == tenant,
+                    ConnectorOperationContext.operation_id == child.id,
+                    ConnectorOperationContext.revoked_at.is_(None),
+                )
+                .values(revoked_at=now)
+            )
+            child.lease_owner = delegation.attempt_id = new_uuid()
+            child.request = {**child.request, "delegation_revision": delegation.revision}
+            await db.flush()
+        await _authorize(db, actor, source_request(job, child, delegation), get_connector_work_authorizer(db))
+        contexts.append(source_request(job, child, delegation).model_dump())
+    response.headers["Cache-Control"] = "no-store"
+    token = secrets.token_urlsafe(32)
+    job.request = {**job.request, "publication_token_hash": hashlib.sha256(token.encode()).hexdigest()}
+    await db.commit()
+    return {
+        "receipt": receipt,
+        "cell_id": job.request["cell_id"],
+        "window": [job.request["cutoff"], _aware(job.created_at).isoformat()],
+        "contexts": contexts,
+        "publication_token": token,
+        "publication_url": os.environ.get("INSIGHTS_PIPELINE_PUBLISH_URL", ""),
+    }
+
+
+class PublishedInput(LeaseInput):
+    dataset_version: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/internal/v1/collection-jobs/{tenant}/{job_id}/published", dependencies=[Depends(verify_internal_or_irsa)])
+async def published_job(tenant: str, job_id: str, body: PublishedInput, request: Request, db: AsyncSession = Depends(get_db)):
+    _, job = await owned_operation(db, request, tenant, job_id)
+    if (
+        job.state != "succeeded"
+        or job.lease_owner != body.attempt_id
+        or job.attempt_count != body.lease_fence
+        or not job.request.get("pipeline_publication_required")
+        or not job.request.get("publication_token_hash")
+    ):
+        raise HTTPException(409, detail={"code": "stale_export_work"})
+    if job.request.get("published_version") not in (None, body.dataset_version):
+        raise HTTPException(409, detail={"code": "publication_conflict"})
+    job.request = {**job.request, "published_version": body.dataset_version}
+    await db.commit()
+    return {"dataset_version": body.dataset_version}
+
+
+async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSession, authorization: str | None):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, detail={"code": "publication_unauthorized"})
+    token = authorization[7:]
+    if len(token) != 43:
+        raise HTTPException(401, detail={"code": "publication_unauthorized"})
+    await enabled(db, tenant)
+    job = await db.get(ProductOperation, (tenant, job_id), populate_existing=True)
+    expected = job.request.get("publication_token_hash") if job else None
+    if (
+        job is None
+        or job.operation != "collectConnectorSources"
+        or job.state != "succeeded"
+        or not isinstance(expected, str)
+        or not hmac.compare_digest(expected, hashlib.sha256(token.encode()).hexdigest())
+        or _aware(job.expires_at) <= utcnow()
+    ):
+        raise HTTPException(401, detail={"code": "publication_unauthorized"})
+    keys = []
+    actor = TokenContext(
+        user_id=job.request["consumer"],
+        org_id=tenant,
+        team_id="",
+        department_id="",
+        account_type="service",
+        auth_source="iam",
+        scope="internal",
+        agent_registry_id=job.request["consumer"],
+        expires_at=_aware(job.expires_at),
+    )
+    for child_id in job.request.get("export_children", []):
+        child = await db.get(ProductOperation, (tenant, child_id), populate_existing=True)
+        if (
+            child is None
+            or child.operation != "exportConnectorSource"
+            or child.state != "running"
+            or child.lease_until is None
+            or min(_aware(child.expires_at), _aware(child.lease_until)) <= utcnow()
+        ):
+            raise HTTPException(403, detail={"code": "publication_revoked"})
+        delegation = await db.get(CredentialServiceDelegation, child.request.get("delegation_id"), populate_existing=True)
+        if delegation is None:
+            raise HTTPException(403, detail={"code": "publication_revoked"})
+        try:
+            await _authorize(db, actor, source_request(job, child, delegation), get_connector_work_authorizer(db))
+        except HTTPException as error:
+            raise HTTPException(403, detail={"code": "publication_revoked"}) from error
+        grant = await db.get(ConnectorCollectionGrant, (tenant, child.request.get("grant_id")), populate_existing=True)
+        original = await db.get(ConnectorCollectionGrant, (tenant, child.request.get("collection_grant_id")), populate_existing=True)
+        binding = await db.get(ProductSourceBinding, (tenant, child.binding_id), populate_existing=True)
+        cell = await db.get(ConnectorCell, (tenant, job.request["cell_id"]), populate_existing=True)
+        realm = (
+            await db.get(ConnectorPolicyRealm, (tenant, job.project_id, cell.realm_id, cell.realm_revision), populate_existing=True) if cell else None
+        )
+        if (
+            grant is None
+            or original is None
+            or binding is None
+            or grant.purpose != "export"
+            or original.purpose != "collection"
+            or grant.state != "active"
+            or original.state != "active"
+            or min(_aware(grant.expires_at), _aware(original.expires_at)) <= utcnow()
+            or binding.generation != child.binding_generation
+            or binding.unlinked_at is not None
+            or binding.project_id != job.project_id
+            or binding_view(binding, True)["status"] != "healthy"
+            or cell is None
+            or cell.state != "active"
+            or cell.project_id != job.project_id
+            or cell.workload_id != job.request["consumer"]
+            or realm is None
+            or realm.state != "active"
+            or grant.policy_revision != realm.revision
+            or grant.binding_id != child.binding_id
+            or original.binding_id != child.binding_id
+            or grant.granting_actor_id != job.actor_id
+            or grant.consumer != job.request["consumer"]
+            or grant.cell_id != job.request["cell_id"]
+            or grant.source_selections != [child.request["source_ref"]]
+            or child.request["source_ref"].get("record_revision") != (binding.observed or {}).get("source_revision")
+            or child.request.get("job_id") != job.id
+        ):
+            raise HTTPException(403, detail={"code": "publication_revoked"})
+        reference = child.request["source_ref"]
+        tool = "jira" if binding.provider == "atlassian-mcp" else binding.provider
+        keys.append(
+            json.dumps(
+                {
+                    "CellID": job.request["cell_id"],
+                    "TenantID": tenant,
+                    "ProjectID": job.project_id,
+                    "Tool": tool,
+                    "ConnectionID": reference["source_connection_id"],
+                    "Scope": reference["record_id"],
+                },
+                separators=(",", ":"),
+            )
+        )
+    if len(keys) != 2 or len(set(keys)) != 2:
+        raise HTTPException(403, detail={"code": "publication_revoked"})
+    return {
+        "receipt": job.receipt,
+        "tenant_id": tenant,
+        "project_id": job.project_id,
+        "cell_id": job.request["cell_id"],
+        "source_keys": keys,
+        "window": {"start": job.request["cutoff"], "end": _aware(job.created_at).isoformat()},
+    }
+
+
+@router.post("/internal/v1/collection-jobs/{tenant}/{job_id}/publication-authority")
+async def publication_authority(tenant: str, job_id: str, db: AsyncSession = Depends(get_db), authorization: str | None = Header(default=None)):
+    return await verify_publication_authority(tenant, job_id, db, authorization)

@@ -28,7 +28,7 @@ class CollectionGrantInput(BaseModel):
     binding_revision: int = Field(ge=1)
     cell_id: str = Field(min_length=1, max_length=36)
     consumer: str = Field(min_length=1, max_length=255)
-    purpose: Literal["collection"]
+    purpose: Literal["collection", "export"]
 
 
 def _aware(value: datetime) -> datetime:
