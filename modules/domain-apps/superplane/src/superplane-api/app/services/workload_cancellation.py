@@ -13,6 +13,7 @@ from app.adapters.harness_operation_facade import _translate
 from app.adapters.operation_authority_source import GrantBackedAuthority
 from app.database import async_session_factory
 from app.models.controller_deployment import ControllerDeploymentOperation
+from app.models.operation_budget import OperationBudgetReservation
 from app.models.workspace import Workspace
 from app.services import deployment_operations
 from app.services.provisioning import ProvisioningRefused, ProvisioningUnavailable
@@ -91,23 +92,21 @@ async def cancel(
             )
         except Exception as error:
             raise _translate(error) from error
-        unused = await connection.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM harness_operations o "
+        unused = await connection.fetchrow(
+            "SELECT a.reservation_id,o.org_id,o.workspace_id,o.job_id,o.attempt_id "
+            "FROM harness_operations o "
             "JOIN harness_operation_leases l USING(operation_id) "
             "JOIN harness_approval_consumption a USING(operation_id) "
-            "JOIN operation_budget_reservations b ON b.reservation_id=a.reservation_id "
-            "AND b.org_id=o.org_id AND b.workspace_id=o.workspace_id "
-            "AND b.job_id=o.job_id AND b.attempt_id=o.attempt_id "
             "WHERE o.operation_id=$1 AND o.org_id=$2 AND o.workspace_id=$3 "
             "AND o.plan_digest=$4 AND o.state='cancelled' AND o.cancel_requested_at IS NOT NULL "
             "AND l.org_id=o.org_id AND l.workspace_id=o.workspace_id "
             "AND a.org_id=o.org_id AND a.workspace_id=o.workspace_id AND a.plan_digest=o.plan_digest "
             "AND NOT o.cleanup_required AND l.closed_at IS NOT NULL AND l.fence_token=0 "
-            "AND l.holder IS NULL AND a.reservation_state='released' AND b.state='released' "
+            "AND l.holder IS NULL AND a.reservation_state='released' "
             "AND NOT EXISTS(SELECT 1 FROM harness_dispatch_outbox WHERE operation_id=o.operation_id) "
             "AND NOT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=o.operation_id) "
             "AND NOT EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$2 "
-            "AND workspace_id=$3 AND allocation_id=$5))",
+            "AND workspace_id=$3 AND allocation_id=$5)",
             operation_id,
             str(org_id),
             str(workspace_id),
@@ -121,6 +120,25 @@ async def cancel(
             str(org_id),
             str(workspace_id),
         )
+    if unused is not None:
+        # The budget owner uses the domain connection; shared operation credentials
+        # must never gain access to domain tables just to classify cancellation.
+        released = await db.scalar(
+            select(OperationBudgetReservation.reservation_id).where(
+                *(
+                    getattr(OperationBudgetReservation, key) == unused[key]
+                    for key in (
+                        "reservation_id",
+                        "org_id",
+                        "workspace_id",
+                        "job_id",
+                        "attempt_id",
+                    )
+                ),
+                OperationBudgetReservation.state == "released",
+            )
+        )
+        unused = released is not None
     unused = bool(unused and intent.status not in {"Deleting", "Deleted"})
     if unused:
         intent.status = "CancelledBeforeDispatch"
