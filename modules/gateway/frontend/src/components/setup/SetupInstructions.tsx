@@ -22,7 +22,7 @@
  * 3. **Sign-in is one browser approval — no credential ever passes through a
  *    human.** `adp login` opens the browser, the user clicks Approve, done. One
  *    login serves every tool, because they share one token store; the pasted-
- *    token panel remains only as a collapsed fallback for headless machines.
+ *    token panel remains only as a collapsed compatibility fallback.
  *
  * Invariants worth preserving on edit:
  * - The base URL is resolved at runtime from the real origin. Never a placeholder.
@@ -195,7 +195,8 @@ function AdpPrereqItems() {
   return (
     <>
       <li>
-        <code className={CODE}>curl</code>, <code className={CODE}>jq</code> and{' '}
+        macOS or Linux with Bash, <code className={CODE}>curl</code>,{' '}
+        <code className={CODE}>jq</code> and Python 3.11 or newer available as{' '}
         <code className={CODE}>python3</code> on your PATH
       </li>
       <li>Signed in to this dashboard — you already are, or you could not see this page</li>
@@ -256,25 +257,36 @@ function SignInStep() {
       </p>
       <details className="mt-1">
         <summary className={SUMMARY}>
-          On a headless machine (SSH, no browser)? Use a pasted token instead
+          On a headless machine (SSH, no browser)?
         </summary>
         <div className="mt-2 space-y-2">
           <p>
-            Where no browser can open, seed the CLI from this browser session: run{' '}
-            <code className={CODE}>adp import</code> and paste the revealed refresh token when
-            prompted.
+            Run this in the SSH terminal, open the printed approval URL on your own computer,
+            and approve after checking that the short codes match:
           </p>
-          <ConnectCliPanel />
+          <CodeSnippet>{'adp login --no-browser'}</CodeSnippet>
+          <p>No local AWS credentials or token copying are needed.</p>
+          <details>
+            <summary className={SUMMARY}>Compatibility fallback: import a browser refresh token</summary>
+            <p className="mt-2">
+              This fallback requires AWS CLI. Run <code className={CODE}>adp import</code> and
+              paste the revealed refresh token at its hidden prompt.
+            </p>
+            <ConnectCliPanel />
+          </details>
         </div>
       </details>
       <details className="mt-1">
         <summary className={SUMMARY}>
-          Have a Cognito password? (accounts not created via GitHub sign-in)
+          First administrator, before GitHub sign-in is configured?
         </summary>
         <p className="mt-2">
-          <code className={CODE}>adp login</code> uses browser approval. For the interactive password
-          flow, call the underlying helper directly:{' '}
-          <code className={CODE}>~/.adp/bin/bg-cognito-auth.sh login</code>
+          Use your Cognito administrator username and password. Native administrator login
+          handles password-change and MFA challenges without AWS CLI:
+        </p>
+        <CodeSnippet>{'adp admin login\nadp admin setup'}</CodeSnippet>
+        <p>
+          Other users should use the sign-in method enabled by their administrator.
         </p>
       </details>
     </>
@@ -361,6 +373,9 @@ export function SetupInstructions() {
       body: (
         <ul className="list-disc space-y-1">
           <li>
+            Node.js and npm, using a Node.js version supported by Claude Code, for the npm install below
+          </li>
+          <li>
             Claude Code installed (
             <code className={CODE}>npm install -g @anthropic-ai/claude-code</code>)
           </li>
@@ -437,9 +452,11 @@ export function SetupInstructions() {
       title: 'Prerequisites',
       body: (
         <ul className="list-disc space-y-1">
-          <li>Codex CLI installed</li>
           <li>
-            <code className={CODE}>python3</code> (stdlib only — macOS and Linux ship it)
+            Node.js and npm, using a Node.js version supported by Codex, for the npm install below
+          </li>
+          <li>
+            Codex CLI installed (<code className={CODE}>npm install -g @openai/codex</code>)
           </li>
           <AdpPrereqItems />
         </ul>

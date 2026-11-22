@@ -4,14 +4,17 @@
 
 ## Prerequisites
 
-- macOS or Linux with Bash, `curl`, `jq` and Python 3.9 or newer.
+- macOS or Linux with Bash, `curl`, `jq` and Python 3.11 or newer available as
+  `python3` on `PATH`. The CLI uses Python's standard library, including `tomllib`.
 - The URL of an existing ADP deployment and an account on it.
 - Codex or Claude Code installed and available on `PATH` to use that launcher.
-- AWS CLI v2 and an authorized AWS role session only when creating AWS roles
-  directly. Ordinary ADP browser login and tool use do not require local AWS
-  credentials.
+- AWS CLI v2 for direct AWS operations or the legacy Cognito login/import
+  fallback. Creating AWS roles also requires an authorized AWS role session.
+  ADP browser login, native administrator login and gateway token refresh do
+  not require AWS CLI or local AWS credentials.
 
-For example, if you manage the tools with npm:
+If you manage the tools with npm, install Node.js and npm first, then install
+the tool you intend to use:
 
 ```bash
 npm install -g @openai/codex
@@ -65,7 +68,8 @@ On an EC2 instance, SSH session or machine without a browser:
 adp login --no-browser
 ```
 
-Open the printed approval URL on your own computer. You do not need to copy a
+Open the printed approval URL on your own computer and confirm that the short
+codes match before approving. You do not need to copy a
 password or token into the EC2 terminal for this flow.
 
 To explicitly configure a gateway on a single-deployment installation:
@@ -92,7 +96,9 @@ supports password-change and SMS/authenticator MFA challenges. If further
 enrollment is required, follow the browser action it reports and rerun login.
 
 `admin setup` checks Bedrock and GitHub configuration and offers to resume
-pending setup. ADP administrator privileges do not grant AWS role-creation or
+pending setup. On an interactive terminal it can also prompt for native login
+when you have no session; it does not require an existing tenant selection.
+Use `--org` to select the organization for provider setup. ADP administrator privileges do not grant AWS role-creation or
 GitHub organization-owner privileges. Use a download handoff or an existing
 GitHub App when someone else controls those systems.
 

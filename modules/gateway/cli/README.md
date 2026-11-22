@@ -46,15 +46,19 @@ before starting a separate create with a different name.
 
 ### Prerequisites
 
-- `curl`, `jq`, `python3`
+- macOS or Linux with Bash, `curl`, `jq`, and Python 3.11 or newer available as
+  `python3` on `PATH` (standard library only)
 - `ps` (the `procps` package) — only for named deployments, and only on a slim
   Linux image that ships without it. It is already present on macOS and on any
   normal Linux install, and `/proc` is used in preference where available.
 - A Cognito user account (ask your platform admin) — GitHub sign-in counts
 - Claude Code (`npm install -g @anthropic-ai/claude-code`) or the Codex CLI
+  (`npm install -g @openai/codex`); install Node.js and npm first if using these
+  commands, with a Node.js version supported by the chosen tool
 
-The `aws` CLI is **not** required. Refresh is routed through the gateway, so
-ordinary users need no AWS credentials of their own.
+AWS CLI is not required for browser login, native administrator login or gateway
+token refresh. Direct AWS operations and the legacy Cognito login/import fallback
+require AWS CLI. Ordinary gateway users need no local AWS credentials.
 
 ### Your Smart Endpoint preference
 
@@ -370,11 +374,16 @@ refresh token is short-lived (24 h by default, vs 30 days for the browser) and
 **rotates on every background refresh**, so a stolen copy dies the next time
 your machine refreshes.
 
-Fallbacks:
-- **Cognito password account** (not created via GitHub sign-in): use `login`
-  without `--web` — it prompts for username/password.
-- **Headless machine** (SSH, no browser): use `import` — see the next section.
-- `--no-browser` prints the approval URL instead of opening a browser.
+Other sign-in options:
+
+- **Headless machine** (SSH, no browser): add `--no-browser` and open the printed
+  approval URL on your own computer. Confirm that the short codes match.
+- **First platform administrator**: use `adp admin login`, then `adp admin setup`.
+  Native administrator login handles password-change and MFA challenges without
+  AWS CLI. Other members use the provider sign-in enabled by their administrator.
+- **Legacy Cognito password flow**: raw `login` without `--web` requires AWS CLI
+  and the deployment's Cognito/identity-pool configuration. It is separate from
+  native administrator login.
 
 ### Step 4: Launch Claude Code
 
@@ -382,20 +391,30 @@ Fallbacks:
 claude
 ```
 
-That's it. Claude Code calls `bg-cognito-auth.sh token` automatically via `apiKeyHelper`, which returns a fresh Cognito JWT. The token auto-refreshes — you won't need to login again for 30 days.
+Claude Code calls `bg-cognito-auth.sh token` automatically via `apiKeyHelper`.
+The helper refreshes the access token while the refresh session remains valid.
+When that session expires, repeat sign-in.
 
-## Headless machine? Use `import` instead of `login --web`
+## Headless sign-in and compatibility import
 
-`login --web` needs a browser on the same machine. On a box that has none (SSH
-target, container), seed the CLI from a browser session on another machine.
-This also remains the fallback while a deployment hasn't enabled web CLI login
-yet (`login --web` reports it). Note the pasted refresh token is the **SPA
-client's** (30-day, non-rotating) — prefer `login --web` wherever a browser
-exists:
+On an SSH target or container, use `adp login --no-browser`. With a hand-installed
+helper, use:
+
+```bash
+~/bin/bg-cognito-auth.sh login --web --no-browser --gateway-url https://gateway.example.com/api
+```
+
+Open the printed approval URL on your own computer and approve the matching
+short code. The browser can be on a different machine; AWS CLI and token copying
+are not required.
+
+If the deployment does not support browser CLI approval, the compatibility
+`import` flow can seed a session from a browser refresh token. This fallback
+requires AWS CLI and a token for the matching Cognito client:
 
 1. Sign in to the dashboard with GitHub.
 2. Open **Settings → Connect CLI**, click **Reveal token**, and copy the refresh token.
-3. On your laptop:
+3. On the machine where the CLI is installed:
 
 ```bash
 ~/bin/bg-cognito-auth.sh import --gateway-url https://<CLOUDFRONT_DOMAIN>/api
@@ -426,7 +445,9 @@ Browser: Sign in with GitHub
 | `--user-pool-id <id>` | no | Overrides discovery |
 | `--region <region>` | no | Overrides discovery (default `us-east-1`) |
 
-There is no `--identity-pool-id`: `import` performs no AWS-credential exchange and writes nothing to `~/.aws/`. The `token` subcommand — the only thing Claude Code calls — needs just `client_id`, `region`, and a valid refresh token.
+There is no `--identity-pool-id`: `import` performs no AWS-credential exchange.
+It validates and refreshes tokens directly through Cognito using AWS CLI, so
+AWS CLI must remain installed for this legacy session's automatic refresh.
 
 ### Notes and limits
 
@@ -630,10 +651,10 @@ Developer runs `claude`
 # Sign in via browser approval (primary path — no password, no copy-paste)
 bg-cognito-auth.sh login --web --gateway-url https://gateway.example.com/api
 
-# Login (interactive, one-time — requires a Cognito password)
+# Legacy login (requires AWS CLI and the deployment's Cognito/identity-pool configuration)
 bg-cognito-auth.sh login --gateway-url https://gateway.example.com/api
 
-# Seed from a GitHub browser login (no password; token pasted on stdin)
+# Compatibility import (requires AWS CLI; token pasted on stdin)
 bg-cognito-auth.sh import --gateway-url https://gateway.example.com/api
 
 # Refresh tokens (non-interactive)

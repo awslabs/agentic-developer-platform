@@ -28,7 +28,7 @@
 #   ./install.sh --prefix /path/to/bin                  # custom install dir
 #   ./install.sh --uninstall
 #
-# Requirements: curl, jq, python3. Deliberately NOT the aws CLI — ordinary gateway users
+# Requirements: Bash, curl, jq, Python 3.11+. Deliberately NOT the aws CLI — ordinary gateway users
 # hold no AWS credentials, and the point of the gateway-routed refresh (#4846) is
 # that they need none. The previous version of this script installed the
 # deprecated bg-auth.sh and hard-required `aws`.
@@ -131,9 +131,14 @@ check_dependencies() {
     command -v curl >/dev/null 2>&1 || missing="curl"
     command -v jq >/dev/null 2>&1 || missing="${missing:+${missing} }jq"
     command -v python3 >/dev/null 2>&1 || missing="${missing:+${missing} }python3"
+    command -v bash >/dev/null 2>&1 || missing="${missing:+${missing} }bash"
     if [ -n "${missing}" ]; then
         log_error "Missing required dependencies: ${missing}"
         log_info "Install them with your package manager (e.g. 'brew install ${missing}' or 'sudo apt install ${missing}')."
+        exit 1
+    fi
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        log_error "Python 3.11 or newer is required. Install it and ensure python3 on PATH selects it."
         exit 1
     fi
 }

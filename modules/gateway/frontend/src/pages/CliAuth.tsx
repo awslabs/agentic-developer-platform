@@ -34,7 +34,7 @@ function errorMessage(err: unknown): string {
     return 'This CLI sign-in was already approved or denied. If that was not you, re-run login --web to start fresh.';
   }
   if (code === 'password_login_required') {
-    return e?.detail?.message ?? 'Your account uses a Cognito password — use bg-cognito-auth.sh login in the terminal instead.';
+    return 'Browser CLI approval requires a supported provider sign-in. Platform administrators can run adp admin login, then adp admin setup. Other users should ask their administrator which CLI sign-in method is enabled.';
   }
   return e?.detail?.message ?? e?.message ?? 'Something went wrong. Re-run login --web and try again.';
 }

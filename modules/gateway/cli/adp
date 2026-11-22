@@ -302,8 +302,13 @@ check_dependencies() {
     local missing=()
     command -v curl >/dev/null 2>&1 || missing+=("curl")
     command -v jq >/dev/null 2>&1 || missing+=("jq")
+    command -v python3 >/dev/null 2>&1 || missing+=("python3 (3.11 or newer)")
     if [ ${#missing[@]} -ne 0 ]; then
         print_error "Missing dependencies: ${missing[*]}"
+        exit 1
+    fi
+    if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        print_error "Python 3.11 or newer is required. Install it and ensure python3 on PATH selects it."
         exit 1
     fi
 }
@@ -2460,6 +2465,15 @@ main() {
     # global workspace. Repair/local commands remain usable without a tenant.
     local local_tool_setup=false
     case "${command}:${1:-}" in
+        admin:setup)
+            # First-admin setup offers native login before any tenant exists.
+            # Its providers select an organization through --org themselves.
+            if [ -n "${requested_tenant}${ADP_TENANT:-}${ADP_TENANT_ID:-}" ]; then
+                print_error "Administrator setup uses --org; tenant selectors are not supported."
+                return 1
+            fi
+            local_tool_setup=true
+            ;;
         credential:use|credential:delivery-status|credential:host-setup|credential:host-register|credential:host-serve)
             # Private delivery authenticates its native session directly. A
             # generic tenant/proxy namespace cannot replace canonical authority.
