@@ -326,6 +326,13 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'smart-endpoint.yml': {
             'smart-endpoint-verify-${{ github.run_id }}-${{ github.run_attempt }}',
         },
+        # Superplane's downstream jobs consume these exact producer artifact IDs;
+        # private release provenance remains on the ordinary S3 evidence transport.
+        'superplane-k8s-deploy.yml': {
+            'superplane-dev-release-${{ github.run_id }}-${{ github.run_attempt }}',
+            'superplane-dev-delivery-${{ github.run_id }}-${{ github.run_attempt }}',
+            'superplane-dev-migration-preflight-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
         'tools-platform-deploy.yml': {
             'atlassian-identity-${{ github.run_id }}-${{ github.run_attempt }}',
         },
