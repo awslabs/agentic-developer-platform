@@ -29,7 +29,13 @@ name: Agent Control CI
 # than the thing it verifies.
 
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      source_sha:
+        description: 'Full source SHA for a manually dispatched reusable-workflow caller'
+        required: false
+        type: string
+        default: ''
   pull_request:
     paths:
       - '.github/actions/upload-ci-evidence-s3/**'
