@@ -887,14 +887,18 @@ class Provider:
                 reference = json.dumps(
                     {"cluster_name": plan.cluster_name, "request_id": request_id}
                 )
-                if not await self.sky.complete(
-                    request_id, authorize
-                ) or await self.instances(operation, plan):
+                if not await self.sky.complete(request_id, authorize):
                     return CallOutcome.UNKNOWN, None, reference
                 if cleanup_nodes is not None:
+                    # SkyPilot acknowledgement precedes EC2 terminal state.
+                    # Observe the retained original IDs under this same authority
+                    # before checking aggregate absence and removing their Nodes.
                     terminated_instances = await node_cleanup.terminated(
                         self, operation, plan, cleanup_resources, authorize
                     )
+                if await self.instances(operation, plan):
+                    return CallOutcome.UNKNOWN, None, reference
+                if cleanup_nodes is not None:
                     await node_cleanup.remove(
                         self,
                         operation,

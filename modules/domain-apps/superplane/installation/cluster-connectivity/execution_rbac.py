@@ -85,14 +85,10 @@ def manifests(namespace, group):
                 },
                 # Cleanup must detect unrelated Pods anywhere on the exact node.
                 {"apiGroups": [""], "resources": ["pods"], "verbs": ["list"]},
+                # Standard drain ignores actual DaemonSet-managed Pods wherever
+                # installed, after verifying their namespace/name/owner UID.
+                {"apiGroups": ["apps"], "resources": ["daemonsets"], "verbs": ["get"]},
             ],
-        ),
-        # Cleanup checks the actual owning DaemonSet UID before ignoring system Pods.
-        *pair(
-            "Role",
-            [{"apiGroups": ["apps"], "resources": ["daemonsets"], "verbs": ["get"]}],
-            "kube-system",
-            "-system-observer",
         ),
     ]
 

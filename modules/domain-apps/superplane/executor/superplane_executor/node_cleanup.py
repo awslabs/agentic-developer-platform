@@ -10,6 +10,11 @@ from harness_jobs.inventory import InventoryAuthority
 from . import node_inventory
 
 
+# EC2 termination is asynchronous and GPU guests can take several minutes.
+# This bounds observation only; the original lease deadline remains authoritative.
+TERMINATION_WAIT_SECONDS = 600
+
+
 def remaining(operation, seconds):
     value = min(
         seconds,
@@ -162,22 +167,33 @@ async def node_pods(
                     raise OperationRefused("original Pod identity changed during drain")
                 active.append(pod)
                 continue
-            if namespace == "kube-system" and owner.get("kind") == "DaemonSet":
+            if owner.get("kind") == "DaemonSet":
                 # Preserve the shared DaemonSet. Verify its actual UID, not merely
                 # a caller-supplied owner kind on a foreign Pod.
+                if not all(
+                    isinstance(value, str) and value
+                    for value in (namespace, owner.get("name"), owner.get("uid"))
+                ):
+                    raise OperationRefused("DaemonSet owner identity unavailable")
                 response = await checked_request(
                     provider,
                     operation,
                     target,
                     authorize,
                     "GET",
-                    "/apis/apps/v1/namespaces/kube-system/daemonsets/"
+                    "/apis/apps/v1/namespaces/"
+                    + quote(namespace, safe="")
+                    + "/daemonsets/"
                     + quote(owner.get("name", ""), safe=""),
                 )
-                if response.status_code != 200 or response.json().get(
-                    "metadata", {}
-                ).get("uid") != owner.get("uid"):
-                    raise OperationRefused("system DaemonSet identity unavailable")
+                daemon = response.json() if response.status_code == 200 else {}
+                actual = daemon.get("metadata", {})
+                if (actual.get("namespace"), actual.get("name"), actual.get("uid")) != (
+                    namespace,
+                    owner["name"],
+                    owner["uid"],
+                ):
+                    raise OperationRefused("DaemonSet identity unavailable")
                 continue
             if namespace != target["namespace"]:
                 raise OperationRefused("original Node contains unrelated workload")
@@ -272,7 +288,7 @@ async def terminated(provider, operation, plan, resources, authorize):
     ]
     if not originals:
         raise OperationRefused("original compute inventory unavailable")
-    async with asyncio.timeout(remaining(operation, 120)):
+    async with asyncio.timeout(remaining(operation, TERMINATION_WAIT_SECONDS)):
         while True:
             complete = True
             observed = []
