@@ -96,14 +96,12 @@ def restore_activation(installer):
 
 
 def activate(installer, token):
+    from . import adapter_staging, lifecycle_worker
+
     if not installer.env.get("api_adapters"):
         return
-    if (
-        installer.control_plane_only
-        and installer.env.get("paid_worker", {}).get("mode") != "native-lifecycle"
-    ):
+    if installer.control_plane_only and not lifecycle_worker.enabled(installer.env):
         return
-    from . import adapter_staging
 
     installer.phase(
         "adapter-stage-quiescence", lambda: adapter_staging.require_quiescent(installer)

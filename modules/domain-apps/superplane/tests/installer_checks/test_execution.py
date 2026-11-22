@@ -10,8 +10,9 @@ from installation.runner import Installer, local_lock
 
 @pytest.mark.parametrize("mode", ["native-controller", "native-lifecycle"])
 @pytest.mark.parametrize("refuse_verification", [False, True])
+@pytest.mark.parametrize("scoped", [False, True])
 def test_native_management_installation_activates_only_after_proof(
-    monkeypatch, mode, refuse_verification
+    monkeypatch, mode, refuse_verification, scoped
 ):
     from contextlib import nullcontext
     from unittest.mock import Mock
@@ -65,19 +66,30 @@ def test_native_management_installation_activates_only_after_proof(
         return result
 
     installer.phase = phase
+
+    def execute():
+        if scoped:
+            from installation import runtime_readiness
+
+            runtime_readiness.activate(installer, "verification-token")
+        else:
+            Installer.execute(installer, "reviewed", "verification-token")
+
     if refuse_verification:
         with pytest.raises(Refusal, match="prepared proof refused"):
-            Installer.execute(installer, "reviewed", "verification-token")
+            execute()
         assert "activate" not in calls and "verify_active" not in calls
     else:
-        Installer.execute(installer, "reviewed", "verification-token")
+        execute()
         assert (
-            calls.index("worker-quiescence")
+            calls.index("require_quiescent")
             < calls.index("prepared-proof")
             < calls.index("activate")
             < calls.index("verify_active")
         )
-        assert installer.receipt["status"] == "installed-and-verified"
+        if not scoped:
+            assert calls.index("worker-quiescence") < calls.index("prepared-proof")
+            assert installer.receipt["status"] == "installed-and-verified"
 
 
 class ToolProcess:
