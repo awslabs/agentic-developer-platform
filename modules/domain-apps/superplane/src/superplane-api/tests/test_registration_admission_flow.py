@@ -44,6 +44,7 @@ async def test_public_registration_preview_approval_admission_replay(
     facade = provisioning._facade
     composition, proof, producer, _, transport_calls = runtime
     composition.operation_connect = context.connections.connect
+    composition.domain_connect = context.connections.connect
     facade._lifecycle_verify = composition.dispatcher.binding_ready
     monkeypatch.setattr(provisioning, "get_operation_facade", lambda: facade)
     proof.update(org_id=str(context.org_id), adp_org_id="adp-test")
