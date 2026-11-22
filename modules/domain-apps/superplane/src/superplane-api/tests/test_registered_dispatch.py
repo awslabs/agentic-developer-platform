@@ -575,3 +575,29 @@ def test_registration_validates_actual_batch_profile_without_serving_options(tmp
             "gpu",
             profile,
         )
+
+
+def test_registered_batch_preview_preserves_real_batch_execution(tmp_path):
+    from superplane_executor.deployment_plan import validate_request
+
+    _, handoff, scope, target, _ = registered_scope(tmp_path)
+    plan = scope["profile"]["plan"]
+    plan["model_options"] = {}
+    plan["serving_auth_contract"] = None
+    plan["workload"].update(
+        kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+    )
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"gpu": scope["profile"]})
+    )
+    preview = approved_preview(
+        handoff, target=target, name="gpu-check", model_options={}, **scope
+    )
+    validated = validate_request(
+        preview.request,
+        preview.deployment_target,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+    )
+    assert validated.data["workload"]["kind"] == "batch"
+    assert validated.data["workload"]["command"] == ["nvidia-smi"]

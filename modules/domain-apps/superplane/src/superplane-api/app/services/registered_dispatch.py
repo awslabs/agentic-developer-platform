@@ -317,6 +317,7 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
     from superplane_executor.deployment_plan import (
         DeploymentPreview,
         MODEL_FIELDS,
+        BATCH_FIELDS,
         build_deployment_preview,
         document_digest,
         validate_request,
@@ -326,8 +327,9 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
     plan = scope["profile"]["plan"]
     binding = scope["binding"]
     try:
+        kind = plan["workload"]["kind"]
         if (
-            set(model_options) != MODEL_FIELDS
+            set(model_options) != (set() if kind == "batch" else MODEL_FIELDS)
             or model_options != plan["model_options"]
             or plan["credential_reference"]
             != {
@@ -382,6 +384,12 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             target=target,
             name=name,
             model_options=model_options,
+            workload_kind=kind,
+            batch_options=(
+                {key: controller_profile["workload"][key] for key in BATCH_FIELDS}
+                if kind == "batch"
+                else None
+            ),
         )
         parameters = dict(preview.request.parameters)
         document = {
