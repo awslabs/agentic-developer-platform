@@ -55,6 +55,11 @@ async def split_registered(registered, installation_postgres_url):  # noqa: F811
             await admin.execute(
                 f'ALTER TABLE "{domain_schema}"."{row["tablename"]}" SET SCHEMA "{operation_schema}"'
             )
+        await admin.execute("""
+            CREATE TABLE IF NOT EXISTS controller_provider_requests(idempotency_key text PRIMARY KEY,operation_id text,org_id text,workspace_id text,cluster_name text);
+            CREATE TABLE IF NOT EXISTS controller_capacity(org_id text,workspace_id text,cluster_name text,state text);
+            CREATE TABLE IF NOT EXISTS controller_workload_submissions(operation_id text,org_id text,workspace_id text,allocation_id text);
+        """)
         for role, schema in (
             (domain_role, domain_schema),
             (operation_role, operation_schema),
@@ -392,6 +397,13 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
             created = await create_batch(
                 context.workload_id, body, context.api_request, context.org_id, db
             )
+    if held:
+        dispatcher = OperationDispatcher(
+            context.operation_connections.connect,
+            GatewayTransport(expected_lifecycle_binding(), adp_org_id="adp-test"),
+            domain_connect=context.domain_connections.connect,
+        )
+        assert (await dispatcher.drain_once()).delivered == 1
     async with context.operation_connections.connect() as operations:
         with pytest.raises(UndefinedTableError):
             await operations.fetchval(
@@ -425,7 +437,7 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
     assert answers[0] == answers[1]
     assert answers[0]["cancellation_requested"] is True
     assert answers[0]["operation_state"] == (
-        created["operation_state"] if held else "cancelled"
+        "running" if held else "cancelled"
     )
     assert answers[0]["cleanup_status"] == ("unconfirmed" if held else "not-required")
     if not held:
@@ -514,6 +526,7 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
         transport.post.assert_awaited_once()
         transport.post.reset_mock()
         async with context.domain_connections.connect() as domain:
+            endpoint = await domain.fetchval("SELECT endpoint FROM clusters")
             await domain.execute("UPDATE clusters SET endpoint='https://changed.invalid'")
         with context.actor(workspace_id=context.workload_id), pytest.raises((ApprovalDenied, OperationRefused)):
             await service.observe(
@@ -522,3 +535,51 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
             )
         transport.post.assert_not_awaited()
         assert await snapshot() == before
+
+        # Restore only the disposable fixture mutation; recovery reads the same
+        # current cluster binding that the public observation endpoint admitted.
+        async with context.domain_connections.connect() as domain:
+            await domain.execute("UPDATE clusters SET endpoint=$1", endpoint)
+        from harness_jobs.identity import ResolvedPrincipal
+        from superplane_executor.recovery import ScopedRecovery
+        provider = SimpleNamespace(
+            execution_pool=SimpleNamespace(acquire=context.operation_connections.connect),
+            domain_pool=SimpleNamespace(acquire=context.domain_connections.connect),
+        )
+        recovery = ScopedRecovery(
+            provider,
+            principal=ResolvedPrincipal(str(context.org_id), str(context.workload_id), "authenticated-recovery-run#1", frozenset({"workspace:recover"})),
+            operation_id=created["operation_id"],
+        )
+        (recovered,) = await recovery.run()
+        assert recovered.action == "cancellation_ready"
+        async with context.operation_connections.connect() as operations:
+            assert await operations.fetchval("SELECT holder IS NULL AND closed_at IS NULL FROM harness_operation_leases")
+        with context.actor(workspace_id=context.workload_id):
+            async with context.sessions() as db:
+                closed = await cancel_batch(
+                    context.workload_id, created["job_id"],
+                    CancelWorkloadRequest(operation_id=created["operation_id"]),
+                    context.api_request, context.org_id, db,
+                )
+        assert closed["operation_state"] == "cancelled"
+        assert closed["status"] == "Failed"
+        assert closed["observed_cost_micros"] is None
+        async with context.operation_connections.connect() as operations:
+            assert await operations.fetchval("SELECT holder IS NULL AND closed_at IS NOT NULL FROM harness_operation_leases")
+            assert await operations.fetchval("SELECT count(*) FROM harness_operations WHERE state IN ('pending','running') OR cleanup_required") == 0
+            assert await operations.fetchval("SELECT count(*) FROM harness_provider_call_intent") == 0
+            assert await operations.fetchval("SELECT reservation_state FROM harness_approval_consumption") == "retained"
+        async with context.domain_connections.connect() as domain:
+            assert await domain.fetchval("SELECT state FROM operation_budget_reservations") == "retained"
+        import importlib.util
+        from pathlib import Path
+        spec = importlib.util.spec_from_file_location("native_quiescence_test", Path(__file__).resolve().parents[3] / "installation/native_quiescence.py")
+        quiescence = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(quiescence)
+        async with context.domain_connections.connect() as domain, context.operation_connections.connect() as operations:
+            report = await quiescence.check(domain, operations, {
+                "domain_schema": context.store_names[0], "operation_schema": context.store_names[1],
+                "org_id": str(context.org_id), "adp_org_id": "adp-test",
+            })
+        assert not any(report["counts"].values())

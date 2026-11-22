@@ -1,13 +1,15 @@
 """Cancel an original workload operation through shared fencing and accounting.
 
-Cancellation grants no provider execution authority. Only a never-acquired,
-withdrawn operation with released accounting can relinquish model quota here;
-every other workload retains its quota until the owned-inventory finalizer runs.
+Cancellation grants no provider execution authority. A never-acquired operation
+can release unused accounting. An original recovered no-call cancellation can
+mark its deployment failed to start without asserting inventory or cost settlement.
 """
+
+import json
 
 from harness_jobs.identity import decode_payload, payload_digest
 from harness_jobs.recovery import request_cancellation, settle_unheld_cancellation
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.adapters.harness_operation_facade import _translate
 from app.adapters.operation_authority_source import GrantBackedAuthority
@@ -120,6 +122,27 @@ async def cancel(
             str(org_id),
             str(workspace_id),
         )
+        stopped = await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM harness_operations o "
+            "JOIN harness_operation_leases l USING(operation_id) "
+            "JOIN harness_execution_audit a ON a.operation_id=o.operation_id "
+            "AND a.org_id=o.org_id AND a.workspace_id=o.workspace_id "
+            "AND a.fence_token=l.fence_token "
+            "WHERE o.operation_id=$1 AND o.org_id=$2 AND o.workspace_id=$3 "
+            "AND o.plan_digest=$4 AND o.state='cancelled' "
+            "AND o.cancel_requested_at IS NOT NULL AND NOT o.cleanup_required "
+            "AND l.org_id=o.org_id AND l.workspace_id=o.workspace_id "
+            "AND l.closed_at IS NOT NULL AND l.holder IS NULL AND l.fence_token>0 "
+            "AND a.event='recovery.cancellation_ready' AND a.allowed "
+            "AND NOT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=$1) "
+            "AND NOT EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$2 "
+            "AND workspace_id=$3 AND allocation_id=$5))",
+            operation_id,
+            str(org_id),
+            str(workspace_id),
+            registration.plan_digest,
+            registration.allocation_id,
+        )
     if unused is not None:
         # The budget owner uses the domain connection; shared operation credentials
         # must never gain access to domain tables just to classify cancellation.
@@ -143,6 +166,33 @@ async def cancel(
     if unused:
         intent.status = "CancelledBeforeDispatch"
         intent.actual_replicas = 0
+    elif stopped and intent.status not in {"Deleting", "Deleted"}:
+        effects = await db.scalar(
+            text(
+                "SELECT EXISTS(SELECT 1 FROM controller_provider_requests WHERE "
+                "operation_id=:operation OR (org_id=:org AND workspace_id=:workspace "
+                "AND cluster_name=:capacity)) "
+                "OR EXISTS(SELECT 1 FROM controller_capacity WHERE org_id=:org "
+                "AND workspace_id=:workspace AND cluster_name=:capacity) "
+                "OR EXISTS(SELECT 1 FROM controller_workload_submissions WHERE "
+                "operation_id=:operation OR (org_id=:org AND workspace_id=:workspace "
+                "AND allocation_id=:allocation))"
+            ),
+            {
+                "operation": operation_id,
+                "org": str(org_id),
+                "workspace": str(workspace_id),
+                "capacity": json.loads(original.request.parameters["execution_steps"])[
+                    0
+                ]["target"],
+                "allocation": registration.allocation_id,
+            },
+        )
+        if not effects:
+            # Dispatch happened, so this is not CancelledBeforeDispatch. No
+            # provider call started; budget and unknown cleanup/cost stay intact.
+            intent.status = "Failed"
+            intent.actual_replicas = 0
     await db.commit()
     return {
         "deployment_id": str(intent.id),

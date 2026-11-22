@@ -45,6 +45,10 @@ MANAGEMENT_ROUTES = frozenset(
             "POST",
             "/workspaces/{workspace_id}/lifecycle-proposals/{artifact_id}/continue",
         ),
+        # Cancellation and status remain available while paid dispatch is paused.
+        # The original workload binding and current workspace grants still apply.
+        ("GET", "/workspaces/{workspace_id}/batch-jobs/{job_id}"),
+        ("POST", "/workspaces/{workspace_id}/batch-jobs/{job_id}/cancellation"),
         ("GET", "/workspaces/{workspace_id}/deployments"),
         ("POST", "/workspaces/{workspace_id}/deployments/preview"),
         ("POST", "/workspaces/{workspace_id}/deployments"),
