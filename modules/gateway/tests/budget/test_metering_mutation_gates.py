@@ -164,11 +164,15 @@ async def test_held_tenant_person_and_default_writers_do_not_block_disjoint_admi
     )
     admission, engine = admission_for(metering_db, journal)
     factory = async_sessionmaker(engine, expire_on_commit=False)
+    # Preparation includes SQL and journal I/O, with a 30-second fixture budget.
+    # Finishing before writer.commit() proves independence; an overlapping lock
+    # still refuses at the production 500 ms timeout checked separately below.
+    preparation_timeout = 30
     try:
         async with factory() as writer:
             await lock_policy_mutation(writer, tenant_id="tenant-1", scope_kind="org", identity="tenant-1")
             intersecting = asyncio.create_task(prepare(admission, context(), "tenant-blocked"))
-            await asyncio.wait_for(prepare(admission, context("tenant-2", "owner-2"), "tenant-independent"), 3)
+            await asyncio.wait_for(prepare(admission, context("tenant-2", "owner-2"), "tenant-independent"), preparation_timeout)
             # The overlapping request must refuse at the production lock timeout,
             # even if the independent admission takes longer than that timeout.
             with pytest.raises(DBAPIError) as blocked:
@@ -176,11 +180,11 @@ async def test_held_tenant_person_and_default_writers_do_not_block_disjoint_admi
             assert blocked.value.orig.sqlstate == "55P03"
             assert "lock timeout" in str(blocked.value.orig)
             await writer.commit()
-            await asyncio.wait_for(prepare(admission, context(), "tenant-blocked"), 3)
+            await asyncio.wait_for(prepare(admission, context(), "tenant-blocked"), preparation_timeout)
         async with factory() as writer:
             await lock_policy_mutation(writer, person_anchor="github:123")
             intersecting = asyncio.create_task(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "person-blocked"))
-            await asyncio.wait_for(prepare(admission, rooted_context("tenant-2", "owner-2", "root-b"), "person-independent"), 3)
+            await asyncio.wait_for(prepare(admission, rooted_context("tenant-2", "owner-2", "root-b"), "person-independent"), preparation_timeout)
             # The overlapping request must refuse at the production lock timeout,
             # even if the independent admission takes longer than that timeout.
             with pytest.raises(DBAPIError) as blocked:
@@ -188,11 +192,11 @@ async def test_held_tenant_person_and_default_writers_do_not_block_disjoint_admi
             assert blocked.value.orig.sqlstate == "55P03"
             assert "lock timeout" in str(blocked.value.orig)
             await writer.commit()
-            await asyncio.wait_for(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "person-blocked"), 3)
+            await asyncio.wait_for(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "person-blocked"), preparation_timeout)
         async with factory() as writer:
             await lock_policy_mutation(writer, default_scope="org:tenant-1")
             intersecting = asyncio.create_task(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "default-blocked"))
-            await asyncio.wait_for(prepare(admission, rooted_context("tenant-2", "owner-2", "root-b"), "default-independent"), 3)
+            await asyncio.wait_for(prepare(admission, rooted_context("tenant-2", "owner-2", "root-b"), "default-independent"), preparation_timeout)
             # The overlapping request must refuse at the production lock timeout,
             # even if the independent admission takes longer than that timeout.
             with pytest.raises(DBAPIError) as blocked:
@@ -200,7 +204,7 @@ async def test_held_tenant_person_and_default_writers_do_not_block_disjoint_admi
             assert blocked.value.orig.sqlstate == "55P03"
             assert "lock timeout" in str(blocked.value.orig)
             await writer.commit()
-            await asyncio.wait_for(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "default-blocked"), 3)
+            await asyncio.wait_for(prepare(admission, rooted_context("tenant-1", "owner-1", "root-a"), "default-blocked"), preparation_timeout)
         with psycopg2.connect(metering_db) as connection, connection.cursor() as cursor:
             cursor.execute("SELECT request_id, tenant_id, state FROM metering_attempts ORDER BY request_id")
             assert cursor.fetchall() == [
