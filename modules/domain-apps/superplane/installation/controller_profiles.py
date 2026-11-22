@@ -188,9 +188,13 @@ def policy(env):
             and profile["plan"]["physical_gpus"] <= 8
             and profile["plan"]["max_runtime_seconds"] <= 86400
             and isinstance(profile["plan"].get("model_options"), dict)
-            and bool(profile["plan"]["model_options"])
             and isinstance(profile["plan"].get("workload"), dict)
             and bool(profile["plan"]["workload"])
+            and (
+                not profile["plan"]["model_options"]
+                if profile["plan"]["workload"].get("kind") == "batch"
+                else bool(profile["plan"]["model_options"])
+            )
             and (
                 bool(profile["plan"].get("regions"))
                 or isinstance(profile["plan"].get("region"), str)

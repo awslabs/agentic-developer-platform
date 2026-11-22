@@ -541,3 +541,37 @@ def test_native_skypilot_registration_refuses_implicit_remote_or_mixed_bootstrap
         plan["regions"] = plan["regions"][:1]
     with pytest.raises(ValueError):
         execution_profile(scope["profile"], scope["binding"], target["cluster_id"])
+
+
+def test_registration_validates_actual_batch_profile_without_serving_options(tmp_path):
+    from app.services.registered_dispatch import validate_registration_profile
+    from app.services.registered_profiles import valid_profile
+
+    _, _, scope, _, _ = registered_scope(tmp_path)
+    profile = scope["profile"]
+    plan = profile["plan"]
+    plan["model_options"] = {}
+    plan["serving_auth_contract"] = None
+    plan["workload"].update(
+        kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+    )
+    assert valid_profile(profile)
+    validate_registration_profile(
+        "org-a",
+        scope["operation_id"],
+        {**scope["binding"], "name": "gpu-check"},
+        "gpu",
+        profile,
+    )
+    plan["model_options"] = {"model_name": "unrequested/model"}
+    assert not valid_profile(profile)
+    from harness_jobs.identity import OperationRefused
+
+    with pytest.raises(OperationRefused):
+        validate_registration_profile(
+            "org-a",
+            scope["operation_id"],
+            {**scope["binding"], "name": "gpu-check"},
+            "gpu",
+            profile,
+        )

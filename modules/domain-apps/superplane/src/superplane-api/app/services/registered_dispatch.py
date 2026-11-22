@@ -278,9 +278,13 @@ def validate_registration_profile(org_id, operation_id, binding, profile_id, pro
 
     This creates no workspace, paid operation, lease or Product run.
     """
-    from superplane_executor.deployment_plan import build_deployment_preview
+    from superplane_executor.deployment_plan import (
+        BATCH_FIELDS,
+        build_deployment_preview,
+    )
 
     selected = execution_profile(profile, binding, profile["plan"]["cluster_id"])
+    kind = selected["workload"]["kind"]
     build_deployment_preview(
         org_id=str(org_id),
         workspace_id=operation_id,
@@ -299,6 +303,12 @@ def validate_registration_profile(org_id, operation_id, binding, profile_id, pro
         },
         name=binding["name"],
         model_options=selected["model_options"],
+        workload_kind=kind,
+        batch_options=(
+            {key: selected["workload"][key] for key in BATCH_FIELDS}
+            if kind == "batch"
+            else None
+        ),
     )
 
 

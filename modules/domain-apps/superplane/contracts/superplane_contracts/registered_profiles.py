@@ -122,9 +122,13 @@ def valid_profile(profile):
         and type(plan.get("max_runtime_seconds")) is int
         and 1 <= plan["max_runtime_seconds"] <= 86400
         and isinstance(plan.get("model_options"), dict)
-        and bool(plan["model_options"])
         and isinstance(plan.get("workload"), dict)
         and bool(plan["workload"])
+        and (
+            not plan["model_options"]
+            if plan["workload"].get("kind") == "batch"
+            else bool(plan["model_options"])
+        )
         and (bool(plan.get("regions")) or isinstance(plan.get("region"), str))
         and (
             "provider_probe" not in plan
