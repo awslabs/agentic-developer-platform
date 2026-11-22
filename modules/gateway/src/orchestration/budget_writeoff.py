@@ -114,20 +114,34 @@ async def prepare_writeoff(db, *, flow_id, actor, request, lock=False):
             entries = await client.hgetall(key)
             if entries and (request_id in entries or "unbounded:" + request_id in entries):
                 meter_keys.append(key)
+    project_key = None
+    if observation.project_id:
+        from src.budget.project_budget import project_target
+
+        # Captured request attribution survives subsequent flow/project moves.
+        project_key = project_target(actor.org_id, observation.project_id).key()
+        meter_keys.append(project_key)
     meters = {}
     for key in meter_keys:
         entries = await client.hgetall(key)
         fields = [request_id, "unbounded:" + request_id]
-        if key == target.key():
+        if key in {target.key(), project_key}:
             fields.append("__initialized__")
+        if key == project_key:
+            fields.append("retained:" + request_id)
         try:
             for field in fields:
                 amount, deadline = map(Decimal, entries[field].split(":"))
                 if not amount.is_finite() or amount != 0 or not deadline.is_finite() or deadline < 0:
                     raise ValueError()
-                if key == target.key() and field != "unbounded:" + request_id and deadline <= Decimal(str(store._clock())):
+                if (
+                    (key == target.key() and field != "unbounded:" + request_id) or (key == project_key and field == request_id)
+                ) and deadline <= Decimal(str(store._clock())):
                     raise ValueError()
-            if any(prefix + request_id in entries for prefix in ("pending:", "bounded:", "retained:")):
+            forbidden = ("pending:", "bounded:") if key == project_key else ("pending:", "bounded:", "retained:")
+            if any(prefix + request_id in entries for prefix in forbidden):
+                raise ValueError()
+            if key == project_key and (await client.ttl(key) != -1 or await client.exists(key + ":settled:" + request_id)):
                 raise ValueError()
         except (KeyError, ValueError, ArithmeticError):
             raise BudgetWriteoffError("live_unbounded_observation_required") from None
@@ -154,7 +168,8 @@ async def prepare_writeoff(db, *, flow_id, actor, request, lock=False):
         "meters_before": meters,
         "agent_run_id": rows[0].agent_run_id,
         "chain_id": rows[0].chain_id,
-        "scope": "flow_delivery_only",
+        "scope": "flow_delivery_and_project" if project_key else "flow_delivery_only",
+        **({"project_scope_key": project_key, "project_id": observation.project_id} if project_key else {}),
         "measured_usage_unchanged": True,
     }
     return document, target, gap
@@ -168,7 +183,7 @@ async def preview_writeoff(db, *, flow_id, actor, request):
 async def retain_writeoff(store, target, document, decision_id):
     """CAS only this observed request; preserve all deadlines and other fields."""
     script = """
-    local id, estimate, decision, now, flow_key = ARGV[1], ARGV[2], ARGV[3], tonumber(ARGV[4]), ARGV[5]
+    local id, estimate, decision, now, flow_key, project_key = ARGV[1], ARGV[2], ARGV[3], tonumber(ARGV[4]), ARGV[5], ARGV[6]
     local proof = KEYS[#KEYS]
     local prior = redis.call('GET', proof)
     if prior and prior ~= decision then return 0 end
@@ -183,7 +198,7 @@ async def retain_writeoff(store, target, document, decision_id):
     end
     -- Validate every participating counter before writing any of them.
     for i = 1, #KEYS - 1 do
-        local key, offset = KEYS[i], 5 + (i - 1) * 3
+        local key, offset = KEYS[i], 6 + (i - 1) * 4
         local value = redis.call('HGET', key, id)
         local amount, deadline = parse(value)
         local anchor = redis.call('HGET', key, '__initialized__')
@@ -191,12 +206,21 @@ async def retain_writeoff(store, target, document, decision_id):
             local aa, ad = parse(anchor)
             if aa ~= 0 or ad <= now or not amount or deadline <= now then return 0 end
         end
-        for _, prefix in ipairs({'pending:', 'bounded:', 'retained:'}) do
+        for _, prefix in ipairs({'pending:', 'bounded:'}) do
             if redis.call('HEXISTS', key, prefix .. id) == 1 then return 0 end
         end
+        local retained = redis.call('HGET', key, 'retained:' .. id)
+        if key == project_key then
+            local aa = parse(anchor)
+            local ra = parse(retained)
+            if aa ~= 0 or ra ~= 0 or not amount or deadline <= now
+                or redis.call('TTL', key) ~= -1
+                or redis.call('EXISTS', key .. ':settled:' .. id) == 1
+                or retained ~= ARGV[offset + 4] then return 0 end
+        elseif retained then return 0 end
         local marker = redis.call('HGET', key, 'unbounded:' .. id)
         local _, expected_deadline = parse(ARGV[offset + 2])
-        if key ~= flow_key and not value and not marker
+        if key ~= flow_key and key ~= project_key and not value and not marker
             and expected_deadline and expected_deadline <= now then
             -- Expired related observations may disappear after authorization
             -- or before crash replay. Never recreate them or their counters.
@@ -207,10 +231,10 @@ async def retain_writeoff(store, target, document, decision_id):
                 if amount ~= tonumber(estimate) or marker then return 0 end
             else
                 if value ~= ARGV[offset + 2] or marker ~= ARGV[offset + 3]
-                    or (key == flow_key and anchor ~= ARGV[offset + 1]) then return 0 end
+                    or ((key == flow_key or key == project_key) and anchor ~= ARGV[offset + 1]) then return 0 end
             end
             local retention = redis.call('TTL', key)
-            if retention <= 0 then return 0 end
+            if key ~= project_key and retention <= 0 then return 0 end
             ttl = math.max(ttl, retention)
             deadlines[i] = string.match(value, '^[^:]+:([^:]+)$')
         end
@@ -222,7 +246,8 @@ async def retain_writeoff(store, target, document, decision_id):
             redis.call('HDEL', KEYS[i], 'unbounded:' .. id)
         end
     end
-    redis.call('SET', proof, decision, 'EX', ttl)
+    if project_key ~= '' then redis.call('SET', proof, decision)
+    else redis.call('SET', proof, decision, 'EX', ttl) end
     return 1
     """
     keys = sorted(document["meters_before"])
@@ -230,7 +255,22 @@ async def retain_writeoff(store, target, document, decision_id):
         raise BudgetWriteoffError("writeoff_scope_conflict")
     rid = document["request_id"]
     before = document["meters_before"]
-    expected = [value for key in keys for value in (before[key].get("__initialized__", ""), before[key][rid], before[key]["unbounded:" + rid])]
+    project_key = document.get("project_scope_key", "")
+    if project_key:
+        from src.budget.project_budget import project_target
+
+        if project_key != project_target(target.org_id, document.get("project_id")).key() or project_key not in keys:
+            raise BudgetWriteoffError("writeoff_project_scope_conflict")
+    expected = [
+        value
+        for key in keys
+        for value in (
+            before[key].get("__initialized__", ""),
+            before[key][rid],
+            before[key]["unbounded:" + rid],
+            before[key].get("retained:" + rid, ""),
+        )
+    ]
     return bool(
         await (await store._get_client()).eval(
             script,
@@ -242,6 +282,7 @@ async def retain_writeoff(store, target, document, decision_id):
             decision_id,
             store._clock(),
             target.key(),
+            project_key,
             *expected,
         )
     )

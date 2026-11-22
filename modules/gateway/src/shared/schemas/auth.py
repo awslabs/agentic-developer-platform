@@ -222,6 +222,7 @@ class TokenContext(BaseModel):
     # a persona or service principal onto their own usage rows.
     _persona_usage_attribution: "PersonaUsageAttribution | None" = PrivateAttr(default=None)
     _budget_observation_scope: str | None = PrivateAttr(default=None)
+    _budget_observation_bounded: bool = PrivateAttr(default=False)
     _budget_enforcement_enabled: bool = PrivateAttr(default=True)
     _budget_provider_started: bool = PrivateAttr(default=False)
     _budget_request_timestamp: datetime = PrivateAttr(default_factory=lambda: datetime.now(UTC))

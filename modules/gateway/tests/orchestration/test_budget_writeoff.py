@@ -429,3 +429,98 @@ async def test_provider_identity_change_invalidates_upstream_error_preview(candi
     with pytest.raises(w.BudgetWriteoffError, match="preview_changed"):
         await accept(b)
     assert b.gap.resolved_at is None
+
+
+async def project_observation(b):
+    from src.budget.project_budget import project_target
+
+    b.usage.project_id = "original-project"
+    # A current relationship cannot relabel a historical request's costs.
+    b.s.flow.project_id = "different-project"
+    target = project_target(b.actor.org_id, b.usage.project_id)
+    await b.s.store.initialize_project_meter(target, Decimal(7))
+    assert await b.s.store.observe(b.rid, [target])
+    await b.s.session.flush()
+    return target
+
+
+async def test_owner_estimate_reconciles_captured_project_without_measured_debit(candidate):
+    b = candidate
+    target = await project_observation(b)
+    before = await b.s.client.hgetall(target.key())
+    report = await preview(b)
+    assert report["scope"] == "flow_delivery_and_project" and report["project_scope_key"] == target.key()
+    assert await b.s.client.hgetall(target.key()) == before
+    assert (await accept(b))["created"]
+    after = await b.s.client.hgetall(target.key())
+    expected = {**before, b.rid: "10:" + before[b.rid].split(":")[1]}
+    expected.pop("unbounded:" + b.rid)
+    assert after == expected and await b.s.client.ttl(target.key()) == -1
+    assert (await b.s.store.snapshot(target)).total_usd == 17
+    assert await b.s.session.get(BudgetSettlementReceipt, (b.actor.org_id, b.rid)) is None
+    assert b.usage.cost_usd == 0
+    assert not (await accept(b))["created"]
+    assert await b.s.client.hgetall(target.key()) == after
+
+
+async def test_changed_project_after_authorization_cannot_partially_update_flow(candidate, monkeypatch):
+    b = candidate
+    target = await project_observation(b)
+    await preview(b)
+    flow_before = await b.s.client.hgetall(b.s.target.key())
+    original = w.retain_writeoff
+
+    async def race(store, flow_target, data, decision):
+        await b.s.client.hset(target.key(), b.rid, "4:9999999999999")
+        return await original(store, flow_target, data, decision)
+
+    monkeypatch.setattr(w, "retain_writeoff", race)
+    with pytest.raises(w.BudgetWriteoffError, match="meter_changed"):
+        await accept(b)
+    assert await b.s.client.hgetall(b.s.target.key()) == flow_before
+    assert b.gap.resolved_at is None
+
+
+@pytest.mark.parametrize("change", ["missing", "foreign", "retained", "expiring", "settled"])
+async def test_unavailable_captured_project_cannot_authorize_flow_only_estimate(candidate, change):
+    from src.budget.project_budget import project_target
+
+    b = candidate
+    target = await project_observation(b)
+    if change == "missing":
+        await b.s.client.delete(target.key())
+    elif change == "foreign":
+        await b.s.client.rename(target.key(), project_target("other-tenant", b.usage.project_id).key())
+    elif change == "retained":
+        await b.s.client.hdel(target.key(), "retained:" + b.rid)
+    elif change == "expiring":
+        await b.s.client.expire(target.key(), 120)
+    else:
+        await b.s.client.set(target.key() + ":settled:" + b.rid, "0")
+    before = await b.s.client.hgetall(b.s.target.key())
+    with pytest.raises(w.BudgetWriteoffError, match="live_unbounded_observation_required"):
+        await preview(b)
+    assert await b.s.client.hgetall(b.s.target.key()) == before
+    assert b.gap.resolved_at is None
+    assert not await b.s.session.scalar(select(OrchestrationDecision).where(OrchestrationDecision.kind == w.AUTHORIZED))
+
+
+async def test_project_and_flow_estimates_replay_after_sql_interruption(candidate, monkeypatch):
+    b = candidate
+    target = await project_observation(b)
+    await preview(b)
+    original = w.retain_writeoff
+
+    async def interrupt(*args):
+        assert await original(*args)
+        raise RuntimeError("lost response after Redis")
+
+    monkeypatch.setattr(w, "retain_writeoff", interrupt)
+    with pytest.raises(RuntimeError):
+        await accept(b)
+    await b.s.session.rollback()
+    await b.s.session.refresh(b.s.flow)
+    monkeypatch.setattr(w, "retain_writeoff", original)
+    assert (await accept(b))["created"]
+    assert (await b.s.store.snapshot(target)).total_usd == 17
+    assert not (await accept(b))["created"]

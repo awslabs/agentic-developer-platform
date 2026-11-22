@@ -35,6 +35,28 @@ from src.shared.logging import get_logger
 logger = get_logger(__name__)
 
 
+async def _accounting_quote(body, path, *, enforce):
+    """Keep pricing evidence when caps are off, without requiring a new cap gate."""
+    try:
+        return await quote_request(body, path)
+    except QuoteRefusedError:
+        if enforce:
+            raise
+        logger.info("Off-mode request has no verified provider ceiling; retaining unknown exposure")
+        return None
+
+
+async def _validate_accounting_quote(quote, body, path, *, enforce):
+    if quote is not None:
+        try:
+            await revalidate_quote(quote, body, path)
+        except QuoteRefusedError:
+            if enforce:
+                raise
+            return None
+    return quote
+
+
 class ModelPolicyRefusedError(Exception):
     def __init__(self, decision):
         self.decision = decision
@@ -190,7 +212,7 @@ class AgentModelIdentityMiddleware:
                     if not frame.get("more_body", False):
                         break
                 body = b"".join(chunks)
-                quote = await quote_request(body, scope["path"]) if policy._budget_enforcement_enabled else None
+                quote = await _accounting_quote(body, scope["path"], enforce=policy._budget_enforcement_enabled)
                 # Upload time cannot extend a run or preserve an obsolete policy.
                 async with get_session_factory()() as session:
                     assignment = await authenticate_report_assignment(session, credential)
@@ -203,12 +225,9 @@ class AgentModelIdentityMiddleware:
 
                         if not verified_limits_increased(policy_snapshot, policy):
                             raise BootstrapRefusedError("model policy changed during upload")
-                if not policy._budget_enforcement_enabled:
-                    quote = None
-                # If OFF became ON during upload, admission refuses the missing
-                # quote; retry starts with fresh pricing and identity checks.
-                if quote is not None:
-                    await revalidate_quote(quote, body, scope["path"])
+                # If caps were re-enabled without a verified quote, budget
+                # admission still refuses; off-mode observation grants no credit.
+                quote = await _validate_accounting_quote(quote, body, scope["path"], enforce=policy._budget_enforcement_enabled)
 
                 _bind_report_context(context, assignment, principal, node, flow)
                 context._policy_flow_target = meter_target(org_id=assignment.org_id, flow_id=assignment.flow_id, policy=policy)
@@ -344,7 +363,7 @@ class AgentModelIdentityMiddleware:
                         break
                 body = b"".join(chunks)
                 try:
-                    quote = await quote_request(body, scope["path"]) if inputs.policy._budget_enforcement_enabled else None
+                    quote = await _accounting_quote(body, scope["path"], enforce=inputs.policy._budget_enforcement_enabled)
                 except QuoteRefusedError as exc:
                     # A refusal is a value, not a cost. There is no estimate, no
                     # default model price and no client token count to fall back
@@ -401,14 +420,15 @@ class AgentModelIdentityMiddleware:
                 # rate generation that rolled over, or any divergence between the
                 # quoted and forwarded bytes, requotes instead of spending.
                 try:
-                    if quote is not None:
-                        await revalidate_quote(quote, body, scope["path"])
+                    quote = await _validate_accounting_quote(quote, body, scope["path"], enforce=inputs.policy._budget_enforcement_enabled)
                 except QuoteRefusedError as exc:
                     logger.info(
                         "Bounded provider quote no longer binds this request",
                         extra={"reason": exc.refusal.reason, "capability": exc.refusal.capability, "principal": caller.invocation_id},
                     )
                     raise BootstrapRefusedError("bounded provider quote unavailable") from None
+                context._policy_quote = quote
+                context._policy_estimated_cost = quote.total_usd if quote else None
                 # Client IDs are trace hints, not spend idempotency keys. Every
                 # separate upstream submission gets its own reservation id.
                 context._policy_request_id = scope.setdefault("state", {}).get("request_id") or str(uuid4())
