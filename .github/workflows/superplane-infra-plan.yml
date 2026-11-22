@@ -41,6 +41,7 @@ on:
     branches: [main]
     paths:
       - 'modules/domain-apps/superplane/infra/control-plane/**'
+      - 'modules/domain-apps/superplane/infra/release-builders/**'
       - 'modules/domain-apps/superplane/infra/cluster-connectivity/**'
       - 'modules/domain-apps/superplane/infra/installer-access/**'
       - 'modules/domain-apps/superplane/infra/bootstrap-registrar-cleanup/**'
@@ -111,6 +112,8 @@ jobs:
         include:
           - name: control-plane
             dir: modules/domain-apps/superplane/infra/control-plane
+          - name: release-builders
+            dir: modules/domain-apps/superplane/infra/release-builders
           - name: cluster-connectivity
             dir: modules/domain-apps/superplane/infra/cluster-connectivity
           - name: workspaces

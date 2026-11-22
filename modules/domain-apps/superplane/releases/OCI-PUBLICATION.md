@@ -2,7 +2,7 @@
 
 `publish_oci.py` publishes already reviewed linux/amd64 OCI bytes with Skopeo's
 `--preserve-digests`. It supports Python 3.12 maintenance bases mirrored separately
-into the existing API and paid-worker repositories, and the qualified SkyPilot
+into the existing API, executor and paid-worker repositories, and the qualified SkyPilot
 image into its existing repository. It creates no repositories or IAM grants.
 The consumer build roles need only their existing repository access.
 
@@ -41,7 +41,8 @@ python3 modules/domain-apps/superplane/releases/publish_oci.py \
   --receipt "$API_BASE_RECEIPT" --publish
 ```
 
-Repeat with `--repository adp-superplane-paid-worker` and a separate receipt.
+Repeat with `--repository adp-superplane-paid-worker` or
+`--repository adp-superplane-executor` and a separate receipt.
 Both repositories then contain the identical platform digest. Omitting
 `--publish` performs local preparation only; it neither checks AWS nor claims
 publication. Immutable tags are `python-base-<full platform hash>`.

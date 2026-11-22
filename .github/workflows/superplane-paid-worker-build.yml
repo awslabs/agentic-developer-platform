@@ -67,6 +67,7 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@v7
+        id: checkout
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -100,7 +101,7 @@ jobs:
             --environment "$BUILD_ENVIRONMENT" --source-sha "$GITHUB_SHA" \
             --python-image "$PYTHON_IMAGE" --receipt "$RUNNER_TEMP/paid-worker-build.json"
       - name: Retain original dispatch reconciliation receipt
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         uses: ./.github/actions/upload-ci-evidence-s3
         with:
           name: superplane-paid-worker-build-receipt

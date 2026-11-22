@@ -55,7 +55,7 @@ jobs:
       AWS_REGION: ${{ inputs.region || vars.ADP_DEPLOY_REGION }}
       PROJECT_NAME: ${{ inputs.project_name || vars.ADP_SUPERPLANE_EXECUTOR_PROJECT }}
       STATE_BUCKET: ${{ inputs.state_bucket || vars.ADP_STATE_BUCKET }}
-      PYTHON_IMAGE: ${{ inputs.python_image || vars.ADP_SUPERPLANE_PYTHON_IMAGE }}
+      PYTHON_IMAGE: ${{ inputs.python_image || vars.ADP_SUPERPLANE_EXECUTOR_PYTHON_IMAGE || vars.ADP_SUPERPLANE_PYTHON_IMAGE }}
     steps:
       - name: Refuse an untrusted ref
         run: |
