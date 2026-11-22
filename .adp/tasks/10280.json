@@ -1,0 +1,513 @@
+{
+  "version": 2,
+  "issue": 10280,
+  "updated_at": "2026-11-21T23:43:04.311Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "package",
+      "title": "Deliver the operator skill in an optional worker package",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 0,
+      "total": 4
+    },
+    {
+      "id": "plan",
+      "title": "Generate an AWS Spot plan from workload requirements",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t2",
+        "SCN-02-c2",
+        "SCN-02-t2"
+      ],
+      "completed": 4,
+      "total": 7
+    },
+    {
+      "id": "refuse",
+      "title": "Refuse unsupported requests without changing user intent",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "repair",
+      "title": "Repair the assigned build and formatting defects",
+      "status": "in_progress",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3",
+        "R3-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Include optional Superplane assets and dependencies in the selected worker build",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent-worker-image/Dockerfile",
+        "modules/agent-factory/agent-worker-image/stage-personas.sh"
+      ],
+      "note": "Prior status preserved. Coordinator reports successful stager builds; full selected-domain/core-only image verification remains coordinator-owned.",
+      "planStep": {
+        "id": "package",
+        "title": "Deliver the operator skill in an optional worker package"
+      },
+      "commits": [
+        "5737cbe"
+      ],
+      "started_at": "2026-11-21T23:43:04.311Z",
+      "finished_at": null,
+      "run_id": "779c8035-3107-5307-8a34-37db97729a54",
+      "attempt": 4,
+      "checkpoint_note": "Prior status preserved. Coordinator reports successful stager builds; full selected-domain/core-only image verification remains coordinator-owned."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Inspect selected-domain and core-only staged worker fixture manifests",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py"
+      ],
+      "note": "Staging checks pass locally. Full-image checks remain with the coordinator; the two actual Docker cases skip locally, not pass.",
+      "planStep": {
+        "id": "package",
+        "title": "Deliver the operator skill in an optional worker package"
+      },
+      "started_at": "2026-11-21T22:41:24.168Z",
+      "finished_at": null,
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Staging checks pass locally. Full-image checks remain with the coordinator; the two actual Docker cases skip locally, not pass."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Make installed skill helpers and references available at documented paths",
+      "status": "in_progress",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/agent/README.md",
+        "modules/domain-apps/superplane/agent/package-manifest.json"
+      ],
+      "note": "Prior status preserved; isolated installed-layout checks pass, while final installed-image verification remains pending.",
+      "planStep": {
+        "id": "package",
+        "title": "Deliver the operator skill in an optional worker package"
+      },
+      "commits": [
+        "cf9b10a"
+      ],
+      "started_at": "2026-11-21T23:43:04.311Z",
+      "finished_at": null,
+      "run_id": "779c8035-3107-5307-8a34-37db97729a54",
+      "attempt": 4,
+      "checkpoint_note": "Prior status preserved; isolated installed-layout checks pass, while final installed-image verification remains pending."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run selected-domain and core-only package integration fixtures against installed assets",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py"
+      ],
+      "note": "Isolated package fixtures pass in the affected worker suite. Full installed-image inspection remains coordinator-owned.",
+      "planStep": {
+        "id": "package",
+        "title": "Deliver the operator skill in an optional worker package"
+      },
+      "started_at": "2026-11-21T22:42:48.443Z",
+      "finished_at": null,
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Isolated package fixtures pass in the affected worker suite. Full installed-image inspection remains coordinator-owned."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Derive GPU sizing inputs and preserve AWS Spot planning constraints",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/agent/skills/skypilot/scripts/capacity_task.py",
+        "modules/domain-apps/superplane/agent/skills/skypilot/references/model-workload.json"
+      ],
+      "note": "Prior completion retained. Builder source is unchanged; all 40 task tests pass.",
+      "planStep": {
+        "id": "plan",
+        "title": "Generate an AWS Spot plan from workload requirements"
+      },
+      "commits": [
+        "20fc7b1"
+      ],
+      "started_at": "2026-11-21T22:42:48.443Z",
+      "finished_at": "2026-11-21T22:45:44.884Z",
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Builder source is unchanged; all 40 task tests pass."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Validate installed builder output with fixed workload fixture and candidate parser",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/test_skypilot_agent_tasks.py",
+        "modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py"
+      ],
+      "note": "Revalidated: 40 task tests and seven offline SkyPilot 0.12.0 parser checks pass. This local run does not establish exact sibling-artifact acceptance.",
+      "planStep": {
+        "id": "plan",
+        "title": "Generate an AWS Spot plan from workload requirements"
+      },
+      "started_at": "2026-11-21T22:45:44.884Z",
+      "finished_at": "2026-11-21T22:45:44.884Z",
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated: 40 task tests and seven offline SkyPilot 0.12.0 parser checks pass. This local run does not establish exact sibling-artifact acceptance."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Carry budget, deadline and placement preferences into the operation handoff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/agent/skills/skypilot/scripts/capacity_task.py",
+        "modules/domain-apps/superplane/agent/skills/skypilot/SKILL.md",
+        "modules/domain-apps/superplane/agent/skills/skypilot/references/eks-hybrid.md"
+      ],
+      "note": "Prior completion retained; handoff behavior is unchanged and the task suite passes.",
+      "planStep": {
+        "id": "plan",
+        "title": "Generate an AWS Spot plan from workload requirements"
+      },
+      "commits": [
+        "ad2b273"
+      ],
+      "started_at": "2026-11-21T22:45:44.884Z",
+      "finished_at": "2026-11-21T22:47:22.432Z",
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; handoff behavior is unchanged and the task suite passes."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Assert sizing rationale and constraint retention independently from installed task fixture",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/test_skypilot_agent_tasks.py"
+      ],
+      "note": "The 40-test task suite passes on the repaired tree.",
+      "planStep": {
+        "id": "plan",
+        "title": "Generate an AWS Spot plan from workload requirements"
+      },
+      "started_at": "2026-11-21T22:47:22.432Z",
+      "finished_at": "2026-11-21T22:47:22.432Z",
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "The 40-test task suite passes on the repaired tree."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject conflicting requests and missing runtime capabilities without fallback",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/agent/skills/skypilot/scripts/capacity_task.py"
+      ],
+      "note": "Prior completion retained; unchanged builder behavior passes the task suite.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse unsupported requests without changing user intent"
+      },
+      "commits": [
+        "3ea4515"
+      ],
+      "started_at": "2026-11-21T22:47:22.432Z",
+      "finished_at": "2026-11-21T22:49:11.809Z",
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged builder behavior passes the task suite."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run invalid-input and missing-runtime integration cases through installed entrypoints",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/test_skypilot_agent_tasks.py"
+      ],
+      "note": "Negative-input and capability cases pass in the 40-test task suite.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse unsupported requests without changing user intent"
+      },
+      "started_at": "2026-11-21T22:49:11.809Z",
+      "finished_at": "2026-11-21T22:49:11.809Z",
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Negative-input and capability cases pass in the 40-test task suite."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Keep optional-domain absence distinct from a broken core worker",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent-worker-image/stage-personas.sh",
+        "modules/agent-factory/agent-worker-image/Dockerfile"
+      ],
+      "note": "Prior completion retained; production staging and Dockerfile behavior are unchanged by R3.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse unsupported requests without changing user intent"
+      },
+      "commits": [
+        "5dc61a4"
+      ],
+      "started_at": "2026-11-21T22:49:11.809Z",
+      "finished_at": "2026-11-21T22:56:26.820Z",
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; production staging and Dockerfile behavior are unchanged by R3."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Verify absent-domain packaging and capability-failure fixture outcomes",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py"
+      ],
+      "note": "Core-only and missing-required-asset staging regressions pass in the affected worker suite.",
+      "planStep": {
+        "id": "refuse",
+        "title": "Refuse unsupported requests without changing user intent"
+      },
+      "started_at": "2026-11-21T22:56:26.820Z",
+      "finished_at": "2026-11-21T22:56:26.820Z",
+      "run_id": "d9947e23-cc8b-5379-a91d-e162cc17051a",
+      "attempt": 1,
+      "checkpoint_note": "Core-only and missing-required-asset staging regressions pass in the affected worker suite."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Verify the task against the exact sibling candidate artifact",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py"
+      ],
+      "note": "Prior board status preserved. Coordinator reports maintained 0.14.3 candidate success in PR #10290 comment 7070950955; this is supplied evidence, not a candidate run performed here.",
+      "planStep": {
+        "id": "plan",
+        "title": "Generate an AWS Spot plan from workload requirements"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior board status preserved. Coordinator reports maintained 0.14.3 candidate success in PR #10290 comment 7070950955; this is supplied evidence, not a candidate run performed here."
+    },
+    {
+      "id": "SCN-02-c2",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Verify adaptation against the pinned upstream procedures",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/agent/skills/skypilot/SKILL.md",
+        "modules/domain-apps/superplane/agent/skills/skypilot/references/eks-hybrid.md"
+      ],
+      "note": "Prior board status preserved. Coordinator supplied an upstream comparison at PR #10290 comment 7070651350; this bounded repair did not repeat that comparison.",
+      "planStep": {
+        "id": "plan",
+        "title": "Generate an AWS Spot plan from workload requirements"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior board status preserved. Coordinator supplied an upstream comparison at PR #10290 comment 7070651350; this bounded repair did not repeat that comparison."
+    },
+    {
+      "id": "SCN-02-t2",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Check revised guidance against the accessible pinned upstream source",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c2"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/agent/skills/skypilot/SKILL.md"
+      ],
+      "note": "Prior board status preserved; coordinator-provided upstream evidence is acknowledged without claiming personal source verification.",
+      "planStep": {
+        "id": "plan",
+        "title": "Generate an AWS Spot plan from workload requirements"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior board status preserved; coordinator-provided upstream evidence is acknowledged without claiming personal source verification."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "R1",
+      "title": "Resolve optional Docker assets through a fixed stage alias",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/agent-factory/agent-worker-image/Dockerfile",
+        "modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py"
+      ],
+      "note": "Prior repair retained. Coordinator reports both actual stager cases passed with manifest-byte checks at 081923fd; local staging tests pass, but actual Docker builds skip here.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair the assigned build and formatting defects"
+      },
+      "started_at": "2026-11-21T23:29:28.905Z",
+      "finished_at": "2026-11-21T23:29:28.905Z",
+      "run_id": "26061999-3e38-5e74-b9e3-d909782b179d",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Coordinator reports both actual stager cases passed with manifest-byte checks at 081923fd; local staging tests pass, but actual Docker builds skip here."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "R2",
+      "title": "Format the four changed Python files with pinned Ruff",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/agent/skills/skypilot/scripts/capacity_task.py",
+        "modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py",
+        "modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py",
+        "modules/domain-apps/superplane/tests/test_skypilot_agent_tasks.py"
+      ],
+      "note": "Revalidated with Ruff 0.9.6: domain lint passes and all 937 files pass format checking.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair the assigned build and formatting defects"
+      },
+      "started_at": "2026-11-21T23:29:28.905Z",
+      "finished_at": "2026-11-21T23:29:28.905Z",
+      "run_id": "26061999-3e38-5e74-b9e3-d909782b179d",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated with Ruff 0.9.6: domain lint passes and all 937 files pass format checking."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "R3",
+      "title": "Check selected-builder readiness, not only inspect’s exit code",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py"
+      ],
+      "note": "Mechanical repair complete locally. Structured selected-builder inspection requires a running, error-free node after bootstrap; unavailable or timed-out probes skip explicitly. Actual build failures and manifest assertions are unchanged.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair the assigned build and formatting defects"
+      },
+      "started_at": "2026-11-21T23:43:04.311Z",
+      "finished_at": "2026-11-21T23:43:04.311Z",
+      "run_id": "779c8035-3107-5307-8a34-37db97729a54",
+      "attempt": 1,
+      "checkpoint_note": "Mechanical repair complete locally. Structured selected-builder inspection requires a running, error-free node after bootstrap; unavailable or timed-out probes skip explicitly. Actual build failures and manifest assertions are unchanged."
+    },
+    {
+      "id": "R3-t1",
+      "kind": "test",
+      "criterion": "R3",
+      "title": "Verify unavailable builders, ready remote builders and genuine build failures",
+      "status": "done",
+      "covers": [
+        "R3"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/acceptance/test_worker_image_assets.py"
+      ],
+      "note": "Both zero-exit/unreachable-node cases failed before repair. All 16 new regression cases pass afterward, covering both package selections, node errors, stopped/absent nodes, nonzero exit, timeout, remote success without a local daemon, and Dockerfile failures. Full worker suite: 82 passed, 2 actual-Docker skips.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair the assigned build and formatting defects"
+      },
+      "started_at": "2026-11-21T23:43:04.311Z",
+      "finished_at": "2026-11-21T23:43:04.311Z",
+      "run_id": "779c8035-3107-5307-8a34-37db97729a54",
+      "attempt": 1,
+      "checkpoint_note": "Both zero-exit/unreachable-node cases failed before repair. All 16 new regression cases pass afterward, covering both package selections, node errors, stopped/absent nodes, nonzero exit, timeout, remote success without a local daemon, and Dockerfile failures. Full worker suite: 82 passed, 2 actual-Docker skips."
+    }
+  ]
+}

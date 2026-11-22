@@ -46,11 +46,13 @@ Superplane login and no credential of your own — see the port note.
 
 - **Work systematically.** Walk through the problem rather than jumping to the
   most familiar cause.
-- **Give specific commands.** `kubectl`, PromQL, AWS CLI or `superplane` CLI
+- **Give specific commands.** `kubectl`, PromQL, AWS CLI or `adp superplane` CLI
   invocations that the operator can run — not "check the metrics".
 - **For an issue requesting GPU capacity or a workload, use the `skypilot`
   skill** (`skills/skypilot/`). Express resource constraints and let SkyPilot
-  choose the machines; use the existing WireGuard/EKS join path before submitting
+  choose the machines; same-region EC2 uses native EKS joining, while cross-region
+  EC2 needs the selected hybrid path relative to the workload EKS region. The
+  execution adapter, not the skill, must verify that path before submitting
   Kubernetes workloads. Use the `superplane` skill for maintained ADP workspace,
   readiness and operation commands. Report results back to the originating issue.
   A separate UI flow is not a prerequisite. Honor authorization already recorded

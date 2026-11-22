@@ -7,12 +7,94 @@ install SkyPilot. Domain CI runs this explicitly in a separate pinned venv.
 import copy
 import importlib.util
 import json
+import shutil
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import sky
+
+
+def test_installed_model_request_parses_as_aws_spot(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    repo = Path(__file__).resolve().parents[4]
+    source = tmp_path / "source"
+    shutil.copytree(
+        repo / "modules/agent-factory/rules/personas", source / "agent-factory/personas"
+    )
+    shutil.copytree(
+        repo / "modules/agent-factory/skills", source / "agent-factory/skills"
+    )
+    shutil.copytree(root / "agent", source / "domain-apps/superplane/agent")
+    stage = tmp_path / "stage"
+    subprocess.run(
+        [
+            "bash",
+            str(repo / "modules/agent-factory/agent-worker-image/stage-personas.sh"),
+            str(source),
+            str(stage),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    installed_skill = tmp_path / "app/skills/skypilot"
+    shutil.copytree(stage / "skills/skypilot", installed_skill)
+    script = installed_skill / "scripts/capacity_task.py"
+    fixture = installed_skill / "references/model-workload.json"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(script),
+            "--name",
+            "fixture-spot",
+            "--gpu",
+            "H100:2",
+            "--gpu",
+            "A100-80GB:2",
+            "--nodes",
+            "1",
+            "--disk-gb",
+            "100",
+            "--hold-seconds",
+            "600",
+            "--cloud",
+            "aws",
+            "--region",
+            "us-east-1",
+            "--region",
+            "us-west-2",
+            "--spot",
+            "--model-requirements",
+            str(fixture),
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    raw = json.loads(result.stdout)
+    parsed = sky.Task.from_yaml_config(copy.deepcopy(raw))
+    assert len(parsed.resources) == 4
+    assert parsed.num_nodes == 1
+    assert {
+        (
+            str(resource.cloud).lower(),
+            resource.region,
+            tuple(resource.accelerators.items()),
+            resource.use_spot,
+        )
+        for resource in parsed.resources
+    } == {
+        ("aws", region, ((gpu, 2),), True)
+        for region in ("us-east-1", "us-west-2")
+        for gpu in ("H100", "A100-80GB")
+    }
+    assert all(resource.instance_type is None for resource in parsed.resources)
 
 
 @pytest.mark.parametrize(

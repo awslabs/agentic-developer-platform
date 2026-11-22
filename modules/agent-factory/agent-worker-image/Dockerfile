@@ -4,6 +4,7 @@
 ARG GO_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-arc-runner@sha256:5a51c41fe984154d7618ccce424e4bd5a5aff50b7e98c5a95f55da1475ed4c0b
 ARG CURL_SECURITY_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-dev-agent-context-deepwiki@sha256:782f7587ec1a803231eb0fa38518975842d1748df09a6b20f179af1caedf823b
 ARG PYTHON314_EXPAT_IMAGE=879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-arc-runner@sha256:ed2730994a24bfb93595af2b67b769cec5305e497f6a7bbfffda06443527d79c
+ARG DOMAIN_ASSETS=core-domain-assets
 FROM ${GO_SECURITY_IMAGE} AS go-security
 FROM ${CURL_SECURITY_IMAGE} AS curl-security
 
@@ -142,6 +143,11 @@ RUN ADP_TASK_SDK_SOURCE=/task-sdk ADP_TASK_INCLUDE_CYBER=false npm run build && 
 # -----------------------------------------------------------------------------
 # Stage 4: Stage personas and skills
 # -----------------------------------------------------------------------------
+FROM scratch AS core-domain-assets
+COPY modules/agent-factory/agent-worker-image/empty-domain-assets/.keep /agent/.keep
+
+FROM ${DOMAIN_ASSETS} AS selected-domain-assets
+
 FROM public.ecr.aws/docker/library/debian:trixie-slim AS stager
 
 WORKDIR /stage
@@ -154,8 +160,11 @@ RUN chmod +x /stage/stage-personas.sh
 COPY modules/agent-factory/rules/personas/ /source/agent-factory/personas/
 COPY modules/agent-factory/skills/ /source/agent-factory/skills/
 
+ARG DOMAIN_ASSETS
+COPY --from=selected-domain-assets /agent/ /source/domain-apps/superplane/agent/
+
 # Run the staging script to assemble /stage/personas and /stage/skills
-RUN /stage/stage-personas.sh /source /stage
+RUN REQUIRED_DOMAIN_ASSETS="$DOMAIN_ASSETS" /stage/stage-personas.sh /source /stage
 
 # -----------------------------------------------------------------------------
 # Stage 5: Final runtime image

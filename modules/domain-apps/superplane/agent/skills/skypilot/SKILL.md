@@ -36,6 +36,59 @@ YAML. Source-only work does not authorize live commands.
 
 ## Let SkyPilot select machines
 
+For a model request, record the model parameter count, weight precision, KV
+cache per 1024 context tokens per concurrent request, context length, expected
+concurrency, runtime overhead and each acceptable GPU's usable memory. The
+bundled `references/model-workload.json` is a **synthetic, fixed example**, not
+a measured model profile: 70 billion parameters at 16-bit precision require
+140 GB for weights; 4096 tokens at two concurrent requests and 1 GB of KV
+cache per 1024 tokens per request add 8 GB; 10 GB of runtime overhead yields
+158 GB minimum GPU memory. With an assumed 80 GB usable per H100 or A100-80GB,
+the minimum is two GPUs of either type. These are conservative inputs to
+planning, not a capacity, throughput or price guarantee. Verify real workload
+memory and supported tensor parallelism before approving execution.
+
+When the user selects AWS Spot and allowed regions, repeat AWS and each allowed
+region for **every** acceptable GPU alternative. Never replace an unavailable
+Spot choice with on-demand or another provider. For the synthetic example:
+
+```sh
+python /app/skills/skypilot/scripts/capacity_task.py \
+  --name issue-123-capacity --model-requirements /app/skills/skypilot/references/model-workload.json \
+  --gpu H100:2 --gpu A100-80GB:2 --nodes 1 --disk-gb 100 --hold-seconds 900 \
+  --cloud aws --region us-east-1 --region us-west-2 --spot > capacity.json
+```
+
+The builder rejects GPU alternatives below the calculated minimum. Use
+model-specific validated assumptions rather than silently treating this example
+as sizing for another model. Keep the source assumptions with the plan so the
+execution owner can audit how the count was derived.
+
+When the issue specifies a workspace EKS target, spending limit, deadline and
+retain-or-cleanup preference, write a separate planning handoff; these limits are
+**not** SkyPilot task YAML fields. Add to the command above before redirecting
+stdout: `--handoff-output handoff.json --workspace example-workspace
+--target example-cluster --eks-region us-east-1 --budget-usd 20.00
+--deadline-utc 2030-01-01T00:00:00Z --retention cleanup` (replace all example
+values with the actual authorized operation's inputs). The task remains on
+stdout; `handoff.json` records those exact preferences, model assumptions,
+estimated sizing and a `planned-not-submitted` status. Do not submit that file
+as a SkyPilot task. The owner of #10281 must validate it against the current
+authorization and select an installed execution profile before dispatch.
+If an execution environment is expected, add `--require-runtime` to refuse
+missing SkyPilot or ADP CLI binaries before writing the handoff. Omit that flag
+for source-only/offline planning; a successful plan without this check never
+claims the execution adapter, its credentials or required operation routes are
+available. An installed binary alone does not prove readiness or authorization.
+
+For each offered region, the handoff identifies the **required** placement
+path relative to the workload EKS cluster: same-region EC2 joins natively;
+cross-region EC2 needs the selected hybrid join path. This is a planning
+requirement, not evidence that a hybrid path is installed or an instruction to
+activate it from this skill. The execution adapter owns activation secrecy,
+exact-node checks and cleanup; never embed activation codes or provider secrets
+in the task or handoff.
+
 Express accelerators and resource constraints. Leave the instance type, cloud and
 region unspecified unless the user or workspace policy restricts them. Do not
 rank a manually scraped GPU catalogue or write a replacement allocator.
@@ -57,7 +110,8 @@ python /app/skills/skypilot/scripts/capacity_task.py \
 
 This requests either GPU and leaves cloud/region/machine choice to SkyPilot.
 `--cloud aws --cloud nebius` restricts eligible providers without ranking them.
-`--region` requires exactly one selected cloud. `--cpus` and `--memory-gb` express
+`--region` requires exactly one selected cloud; multiple allowed regions require
+AWS Spot. `--cpus` and `--memory-gb` express
 minimums. The hold command gives the separate join/workload steps a finite window;
 it is not a bill cap, cleanup confirmation or a workload completion signal.
 
@@ -70,9 +124,9 @@ SkyPilot fallback. Do not turn a review into an unbounded retry loop.
 
 ## Join, run and observe
 
-Read [the hybrid sequence](references/eks-hybrid.md) for EKS-targeted requests.
-SkyPilot allocates machines; WireGuard and nodeadm join them to the existing
-workspace EKS; Kubernetes schedules the workload. SkyServe and a command run
+Read [the placement handoff](references/eks-hybrid.md) for EKS-targeted requests.
+The executor selects native EKS joining for same-region EC2 or the authorized
+hybrid path for cross-region EC2; Kubernetes schedules the workload. SkyServe and a command run
 directly on the VM do not prove that a requested EKS workload ran.
 
 Keep the SkyPilot cluster/request identity, original EKS node/Pod IDs and issue/run

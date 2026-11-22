@@ -1,0 +1,9 @@
+{
+  "parameters_b": 70,
+  "weight_bits": 16,
+  "kv_cache_gb_per_1024_tokens": 1,
+  "context_tokens": 4096,
+  "concurrency": 2,
+  "runtime_overhead_gb": 10,
+  "gpu_memory_gb": {"H100": 80, "A100-80GB": 80}
+}

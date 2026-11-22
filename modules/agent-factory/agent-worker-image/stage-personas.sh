@@ -24,6 +24,21 @@ STAGE_ROOT="${2:?Usage: stage-personas.sh <source_root> <stage_root>}"
 
 mkdir -p "${STAGE_ROOT}/personas" "${STAGE_ROOT}/skills" "${STAGE_ROOT}/requirements"
 
+if [ "${REQUIRED_DOMAIN_ASSETS:-core-domain-assets}" != core-domain-assets ]; then
+    for asset in \
+        package-manifest.json \
+        personas/superplane-operator.md \
+        skills/skypilot/SKILL.md \
+        skills/skypilot/scripts/capacity_task.py \
+        skills/skypilot/references/eks-hybrid.md \
+        skills/skypilot/references/model-workload.json; do
+        if [ ! -s "${SOURCE_ROOT}/domain-apps/superplane/agent/${asset}" ]; then
+            echo "[stage] Required Superplane asset missing: ${asset}" >&2
+            exit 1
+        fi
+    done
+fi
+
 # --- Stage core agent-factory personas ---
 # Copy the top-level persona *.md files AND any persona subdirectories (e.g.
 # `codex-distilled/`, issue #2891) recursively, so nested persona filesets reach
