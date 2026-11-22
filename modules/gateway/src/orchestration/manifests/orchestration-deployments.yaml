@@ -270,7 +270,7 @@ entries:
     resource_id: adp-dev-eks-cluster/adp-insights
     workflow:
       path: .github/workflows/insights-deploy.yml
-      definition_revision: 33415b4e3cf167cda04db47f94f6e7dbdcbeec65
+      definition_revision: dbba9958c7e9248ff7bbfef621a960a15ebba017
       correlation_input: adp_correlation
       allowed_inputs:
         environment:
