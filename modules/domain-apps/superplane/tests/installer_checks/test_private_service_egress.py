@@ -217,7 +217,7 @@ def test_actual_probe_refuses_unreviewed_dns_and_preserves_hostname_tls(
     transport = MagicMock()
     tls = MagicMock()
     monkeypatch.setattr(socket, "create_connection", transport)
-    monkeypatch.setattr(ssl, "create_default_context", lambda: tls)
+    monkeypatch.setattr(ssl, "create_default_context", lambda **kwargs: tls)
     if passes:
         exec(native_egress_probe.PROGRAM, {})
         assert tls.wrap_socket.call_args.kwargs["server_hostname"] == host
@@ -225,3 +225,78 @@ def test_actual_probe_refuses_unreviewed_dns_and_preserves_hostname_tls(
         with pytest.raises(AssertionError):
             exec(native_egress_probe.PROGRAM, {})
         transport.assert_not_called()
+
+
+def test_probe_uses_target_ca_only_for_selected_host(monkeypatch):
+    targets = {
+        "https": ["cluster.example.invalid", "public.example.invalid"],
+        "https_ca": {"cluster.example.invalid": "pinned-target-ca"},
+        "database_host": "db",
+        "database_ip": "10.0.1.3",
+        "gateway": ["gateway", 80],
+        "recipe_sha256": "recipe",
+    }
+    monkeypatch.setenv("ADP_NATIVE_NETWORK_PROBE", json.dumps(targets))
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda name, port, **kw: [
+            (
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+                0,
+                "",
+                ("10.0.1.3" if name == "db" else "8.8.8.8", port),
+            )
+        ],
+    )
+    monkeypatch.setattr(socket, "create_connection", MagicMock())
+    contexts = []
+
+    def context(**kwargs):
+        tls = MagicMock()
+        contexts.append((kwargs, tls))
+        return tls
+
+    monkeypatch.setattr(ssl, "create_default_context", context)
+    exec(native_egress_probe.PROGRAM, {})
+    assert [value[0] for value in contexts] == [
+        {"cadata": "pinned-target-ca"},
+        {"cadata": None},
+    ]
+    assert [
+        value[1].wrap_socket.call_args.kwargs["server_hostname"] for value in contexts
+    ] == targets["https"]
+
+
+@pytest.mark.parametrize("fault", [None, "missing", "foreign", "ambiguous", "invalid"])
+def test_workspace_ca_requires_one_exact_profile_target(environment, fault):
+    import base64
+    from installation.controller_profiles import selected_profiles
+
+    profile = next(iter(selected_profiles(environment).values()))
+    # Use a real trust certificate to exercise the TLS parser, without keys.
+    pem = ssl.DER_cert_to_PEM_cert(
+        ssl.create_default_context().get_ca_certs(binary_form=True)[0]
+    )
+    profile["certificate_authority"] = base64.b64encode(pem.encode()).decode()
+    environment["paid_worker"] = {
+        "egress": {"workspace": {"endpoint": profile["endpoint"]}}
+    }
+    if fault == "missing":
+        profile.pop("certificate_authority")
+    elif fault == "foreign":
+        environment["paid_worker"]["egress"]["workspace"]["endpoint"] = (
+            "https://foreign.example.invalid"
+        )
+    elif fault == "ambiguous":
+        selected_profiles(environment)["other"] = dict(
+            profile, certificate_authority="other"
+        )
+    elif fault == "invalid":
+        profile["certificate_authority"] = "bm90LWEtdHJ1c3QtY2VydGlmaWNhdGU="
+    if fault:
+        with pytest.raises(Refusal):
+            native_egress_probe.workspace_ca(environment)
+    else:
+        assert native_egress_probe.workspace_ca(environment) == pem
