@@ -183,6 +183,8 @@ class ScopedRecovery:
         )
 
     async def _prepare(self, lease, calls):
+        if not calls:
+            return await self._prepare_unheld_cancellation(lease)
         if self.finalize is None:
             raise OperationRefused("claim-authorized allocation finalizer unavailable")
         accounting = await self.finalize(lease)
@@ -206,6 +208,64 @@ class ScopedRecovery:
             raise OperationRefused("release requires complete established absence")
         self.prepared[lease.operation_id, lease.fence_token] = accounting
         return accounting.get("may_mark_released") is True
+
+    async def _prepare_unheld_cancellation(self, lease):
+        """Release only a no-call claim; never certify inventory or release money."""
+        from harness_jobs.leases import lock_lease
+        from harness_jobs.identity import payload_digest as request_digest
+
+        async with self.provider.execution_pool.acquire() as connection:
+            async with connection.transaction():
+                if not await lock_lease(connection, lease):
+                    raise OperationRefused("cancellation recovery claim changed")
+                row = await connection.fetchrow(
+                    "SELECT request_payload,plan_digest FROM harness_operations o "
+                    "WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 "
+                    "AND cancel_requested_at IS NOT NULL AND NOT cleanup_required "
+                    "AND NOT EXISTS(SELECT 1 FROM harness_provider_call_intent c "
+                    "WHERE c.operation_id=o.operation_id)",
+                    lease.operation_id,
+                    lease.org_id,
+                    lease.workspace_id,
+                )
+                if row is None:
+                    raise OperationRefused("unheld cancellation is unavailable")
+                request = decode_payload(row["request_payload"])
+                if request_digest(request) != row["plan_digest"]:
+                    raise OperationRefused("cancellation admission digest changed")
+                allocation = request.parameters["allocation_id"]
+                if await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM harness_allocation_resource "
+                    "WHERE org_id=$1 AND workspace_id=$2 AND allocation_id=$3)",
+                    lease.org_id,
+                    lease.workspace_id,
+                    allocation,
+                ):
+                    raise OperationRefused("cancellation retains allocation resources")
+        # The validated admitted plan names capacity; these are the domain-owned
+        # write-ahead records, read through the domain connection only.
+        cluster = (
+            "sp-"
+            + hashlib.sha256(
+                json.dumps([lease.org_id, lease.workspace_id, allocation]).encode()
+            ).hexdigest()[:32]
+        )
+        async with self.provider.domain_pool.acquire() as connection:
+            if await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM controller_provider_requests WHERE "
+                "operation_id=$1 OR (org_id=$2 AND workspace_id=$3 AND cluster_name=$4)) "
+                "OR EXISTS(SELECT 1 FROM controller_capacity WHERE org_id=$2 "
+                "AND workspace_id=$3 AND cluster_name=$4) "
+                "OR EXISTS(SELECT 1 FROM controller_workload_submissions WHERE "
+                "operation_id=$1 OR (org_id=$2 AND workspace_id=$3 AND allocation_id=$5))",
+                lease.operation_id,
+                lease.org_id,
+                lease.workspace_id,
+                cluster,
+                allocation,
+            ):
+                raise OperationRefused("cancellation retains domain effects")
+        return True
 
     async def _settled(self, connection, lease, result):
         if (lease.org_id, lease.workspace_id) != (

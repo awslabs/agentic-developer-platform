@@ -720,3 +720,145 @@ async def test_bounded_cursor_pages_all_eligible_leases_across_restart(system):
     remainder = await restarted._candidates(25)
     assert len(remainder) == 6 and page.isdisjoint(remainder)
     assert page | remainder == ids
+
+
+@pytest.mark.parametrize("effect", [None, "journal", "submission"])
+async def test_cancelled_before_first_provider_call_hands_off_to_native_cancellation(
+    system, effect
+):
+    from harness_jobs.recovery import request_cancellation, settle_unheld_cancellation
+    from unittest.mock import AsyncMock
+
+    pool, admit, server, cloud, _, registry, _ = system
+    operation, _ = await admit("provision")
+    lease = operation.grant.lease
+    actor = replace(
+        operation.grant.principal,
+        subject="recovery-run#1",
+        permissions=frozenset({"workspace:recover"}),
+    )
+    async with pool.acquire() as connection:
+        await connection.execute(
+            "CREATE TABLE controller_workload_submissions(operation_id text, org_id text, workspace_id text, allocation_id text)"
+        )
+        await request_cancellation(
+            connection,
+            operation_id=lease.operation_id,
+            principal=operation.grant.principal,
+        )
+    if effect is not None:
+        async with pool.acquire() as connection:
+            if effect == "journal":
+                await connection.execute(
+                    "INSERT INTO controller_provider_requests(idempotency_key,operation_id,org_id,workspace_id) VALUES('effect',$1,$2,$3)",
+                    lease.operation_id,
+                    lease.org_id,
+                    lease.workspace_id,
+                )
+            else:
+                await connection.execute(
+                    "INSERT INTO controller_workload_submissions VALUES($1,$2,$3,$4)",
+                    lease.operation_id,
+                    lease.org_id,
+                    lease.workspace_id,
+                    operation.request.parameters["allocation_id"],
+                )
+    await expire(pool, lease.operation_id)
+    backend = ObservationBackend(
+        registry, server._after_step.provider, operation, actor
+    )
+    recovery = ScopedRecovery(
+        pools(registry),
+        principal=actor,
+        operation_id=lease.operation_id,
+        observe_claim=backend.observe,
+        finalize=RecoveryFinalizer(pools(registry), backend),
+        ledger=backend,
+    )
+    prepare = recovery._prepare
+
+    async def diagnosed_prepare(claim, calls):
+        from harness_jobs.leases import release_cancelled_recovery
+
+        async with pool.acquire() as connection:
+            assert not await release_cancelled_recovery(
+                connection, claim, principal=replace(actor, subject="different-run")
+            )
+            with pytest.raises(OperationRefused, match="Recovery permission"):
+                await release_cancelled_recovery(
+                    connection, claim, principal=replace(actor, permissions=frozenset())
+                )
+        try:
+            return await prepare(claim, calls)
+        except Exception as error:
+            while error is not None:
+                backend.finalization_errors.append(f"{type(error).__name__}: {error}")
+                error = error.__context__
+            raise
+
+    recovery._prepare = diagnosed_prepare
+    (result,) = await recovery.run()
+    if effect is not None:
+        assert result.action == "deferred"
+        await assert_open(pool, lease.operation_id)
+        assert (
+            backend.inventory_reads == 0 and backend.calls == [] and cloud.launches == 0
+        )
+        return
+    assert result.action == "cancellation_ready", backend.finalization_errors
+    assert result.budget_disposition == "retain"
+    assert backend.inventory_reads == 0
+    assert backend.calls == []
+    async with pool.acquire() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent"
+            )
+            == 0
+        )
+        assert await connection.fetchval(
+            "SELECT holder IS NULL AND closed_at IS NULL FROM harness_operation_leases WHERE operation_id=$1",
+            lease.operation_id,
+        )
+        assert await connection.fetchval(
+            "SELECT cancel_requested_at IS NOT NULL FROM harness_operations WHERE operation_id=$1",
+            lease.operation_id,
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_settlements"
+            )
+            == 0
+        )
+        attempts = await connection.fetchrow(
+            "SELECT attempts,max_attempts FROM harness_operation_leases WHERE operation_id=$1",
+            lease.operation_id,
+        )
+        assert tuple(attempts) == (lease.attempts, lease.max_attempts)
+        assert (
+            await connection.fetchval(
+                "SELECT reservation_state FROM harness_approval_consumption WHERE operation_id=$1",
+                lease.operation_id,
+            )
+            == "confirmed"
+        )
+        ledger = AsyncMock()
+        assert await settle_unheld_cancellation(
+            connection,
+            ledger,
+            operation_id=lease.operation_id,
+            principal=operation.grant.principal,
+            reason="original cancellation",
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT state FROM harness_operations WHERE operation_id=$1",
+                lease.operation_id,
+            )
+            == "cancelled"
+        )
+        assert await connection.fetchval(
+            "SELECT closed_at IS NOT NULL FROM harness_operation_leases WHERE operation_id=$1",
+            lease.operation_id,
+        )
+    assert cloud.launches == 0
