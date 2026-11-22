@@ -9,6 +9,7 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
 from l5_services.models.setup_draft import SetupDraft
 from l5_services.setup_autofill import CAPABILITIES, FIELDS, PERSONA, RUNTIME_GAPS, SCHEMA_VERSION, digest, task_request, values_for
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,6 +28,7 @@ Capability = Literal["investigation", "release_readiness", "release_verification
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     repository_binding_id: str | None = Field(default=None, min_length=1, max_length=36)
+    repository_branch: str | None = Field(default=None, min_length=1, max_length=255)
     environment_binding_id: str = Field(min_length=1, max_length=36)
 
 
@@ -128,9 +130,9 @@ def choose(selection, available, resolved, capability):
     if not env or env["kind"] != "environment":
         raise denied("setup_selection_unavailable", 422)
     if capability == "investigation":
-        if selection.repository_binding_id is not None:
-            raise denied("investigation_uses_environment_selection", 422)
-        return None, env, resolved[env["binding_id"]]
+        if selection.repository_binding_id is not None and (not repo or repo["kind"] != "repository"):
+            raise denied("setup_selection_unavailable", 422)
+        return repo, env, resolved[env["binding_id"]]
     if not repo or repo["kind"] != "repository":
         raise denied("setup_selection_unavailable", 422)
     return repo, env, resolved[repo["binding_id"]]
@@ -162,7 +164,14 @@ async def _task_status(request, backend, draft):
     store = get_store()
     partition = idempotency_partition(tenant=caller.tenant_id, canonical_principal=caller.principal_id, idempotency_key=draft.task["idempotency_key"])
     receipt = await run_in_threadpool(store.repository._read_idempotency, partition)
-    result = {"idempotency_key": draft.task["idempotency_key"], "request": draft.task["request"], "status": "prepared", "task_id": None}
+    result = {
+        "idempotency_key": draft.task["idempotency_key"],
+        "request": draft.task["request"],
+        "status": "prepared",
+        "task_id": None,
+        "discovery_evidence": [e for read in draft.task.get("inspections", []) for e in read["evidence"]],
+        "discovery_reads": [read["query"] for read in draft.task.get("inspections", [])],
+    }
     if receipt:
         if receipt["request_digest"] != payload_digest(draft.task["request"]):
             raise denied("setup_task_request_changed")
@@ -362,6 +371,15 @@ def create_router(backend_dependency):
             from src.l5_setup_incident_evidence import incident_evidence
 
             evidence.extend(await incident_evidence(backend, product_id, project_id, binding))
+            if repository:
+                from src.l5_setup_repository_reader import inspect_repository
+
+                repo_binding, repo_connection = resolved[repository["binding_id"]]
+                evidence.extend(
+                    await inspect_repository(
+                        repo_binding, repo_connection, {"kind": "repository_identity", "branch": body.selection.repository_branch}
+                    )
+                )
         else:
             evidence.extend(await repository_evidence(binding, connection, body.values.get("branch")))
         # Recheck the selected Product and connection after provider reads.
@@ -382,6 +400,7 @@ def create_router(backend_dependency):
             "current_values": values,
             "evidence": evidence,
             "runtime_gaps": RUNTIME_GAPS[capability],
+            **({"discovery": {"version": 1, "source_digest": digest(jsonable_encoder(fence))}} if capability == "investigation" else {}),
         }
         submission = task_request(context, body.instructions)
         if len(json.dumps(submission).encode()) > 42000:

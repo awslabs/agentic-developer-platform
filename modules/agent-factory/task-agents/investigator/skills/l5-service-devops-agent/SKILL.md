@@ -1,6 +1,6 @@
 ---
 name: l5-service-devops-agent
-description: Prepare AWS DevOps Agent incident and release setup in ADP using capability-specific AWS documentation and selected Product evidence. Covers autonomous incident investigation, Code Change Risk Analysis, automatic verification testing, and the retirement of standalone Release testing.
+description: Investigate AWS DevOps Agent setup using the selected Product repository, connected AWS deployment and capability-specific AWS documentation. Prepare evidenced incident or release settings and identify actual setup gaps.
 ---
 
 # AWS DevOps Agent setup
@@ -47,10 +47,18 @@ profile and target URL. A test-profile ID is not a verification environment ID.
 
 ## Task and execution boundaries
 
-The current `agent-task-l5-setup` host supplies a bounded Product packet: repository evidence for releases, or saved DevOps binding and Product-tagged workload/log discovery for incidents. Discovery uses existing ADP owner/connection checks. The host supplies this packet and model access. It exposes no AWS, shell, web research, or setup-write
-tools to this Task. When an observation is absent, identify the exact read or
-adapter needed; do not claim to have performed it. This is a host limitation,
-not a reason to manufacture values or send the user through manual AWS setup.
+For incident setup with `discovery.version=1`, the host exposes
+`l5_setup.inspect`: repository directories/files at the selected commit, live
+Lambda/ECS deployment metadata and alarms on selected workload metrics. Choose
+the reads that resolve the setup question; follow repository references and
+compare code with live evidence. Read the incident procedure for query shapes
+and coverage limits. Credentials stay in Gateway, which checks the original
+prepared request and current Product/connection access on every read.
+
+Older incident Tasks and release Tasks receive a bounded evidence packet only.
+Check the supplied contract before claiming a tool is available. Shell, general
+AWS calls, setup writes and unrestricted web research are not exposed here.
+Identify a missing adapter precisely when it prevents a necessary observation.
 
 Use existing ADP APIs when implementing the missing host adapters. The UI/CLI
 must share that path. Saving a draft, configuring AWS, and starting a native

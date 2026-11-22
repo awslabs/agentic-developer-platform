@@ -1,0 +1,132 @@
+"""Task-bound setup inspection and durable evidence visible to UI and CLI."""
+
+import json
+from copy import deepcopy
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from l5_services.models.setup_draft import SetupDraft
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import update
+from starlette.concurrency import run_in_threadpool
+
+from src.agentauth.routes import require_agent_transport
+from src.agentauth.task_agent_runtime import get_task_agent_runtime
+from src.agentauth.task_runtime_routes import TaskAttemptBody, authenticate_task_attempt, require_body_attempt, task_runtime
+from src.agentauth.task_service_policy import TaskServicePolicyStore
+from src.agentauth.task_tool_routes import authorize_tool
+from src.l5_setup_task_scope import prepared_scope
+from src.shared.database import get_db
+
+router = APIRouter(prefix="/internal/v1/agent/task", dependencies=[Depends(require_agent_transport)])
+
+
+class Inspection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["repository_tree", "repository_file", "deployment", "alarms"]
+    path: str = Field(default="", max_length=512)
+    offset: int = Field(default=0, ge=0, le=262144)
+    target_id: str | None = Field(default=None, max_length=64)
+
+    @model_validator(mode="after")
+    def selected_read(self):
+        if self.kind in {"deployment", "alarms"}:
+            if not self.target_id or self.path or self.offset:
+                raise ValueError("Select one evidenced workload")
+        elif self.target_id is not None:
+            raise ValueError("Repository reads use the selected repository")
+        else:
+            from src.l5_setup_repository_reader import safe_path
+
+            safe_path(self.path, directory=self.kind == "repository_tree")
+        return self
+
+
+class ReadBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["1.0"]
+    attempt: TaskAttemptBody
+    operation_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+    operation: Literal["inspect"]
+    payload: Inspection
+
+
+async def execute_read(scope, query):
+    if query["kind"] in {"deployment", "alarms"}:
+        from src.l5_setup_deployment_reader import inspect_deployment
+
+        return await inspect_deployment(scope, query)
+    from src.l5_setup_repository_reader import inspect_repository
+
+    repo_id = scope.context["selection"].get("repository_binding_id")
+    repository = next((e["value"] for e in scope.context["evidence"] if e["id"] == "repository"), None)
+    if not repo_id or not repository:
+        raise HTTPException(409, detail={"code": "setup_repository_not_selected"})
+    binding, connection = scope.resolved[repo_id]
+    return await inspect_repository(binding, connection, query, revision=repository["head_revision"])
+
+
+@router.post("/l5-setup-read")
+async def inspect_setup(body: ReadBody, request: Request, db=Depends(get_db)):
+    identity = await authenticate_task_attempt(request)
+    require_body_attempt(identity, body.attempt)
+    repo = task_runtime(get_task_agent_runtime()).repository
+    policies = TaskServicePolicyStore(table_name=repo.authority_table_name, client=repo._client)
+
+    async def current():
+        if await authenticate_task_attempt(request) != identity:
+            raise HTTPException(403, "Setup Task identity changed")
+        authorized = await run_in_threadpool(authorize_tool, repo, policies, identity, "l5_setup.inspect")
+        # Reconstruct only the original public request, never its attribution fields.
+        task = authorized["task"]
+        submit = deepcopy(task["input_payload"])
+        scope = await prepared_scope(db, tenant=identity.tenant, principal=identity.canonical_principal, submit=submit)
+        return scope
+
+    scope = await current()
+    query = body.payload.model_dump()
+    prior = next((read for read in scope.draft.task.get("inspections", []) if read["operation_id"] == body.operation_id), None)
+    if prior:
+        if prior["query"] != query:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        return {"evidence": prior["evidence"]}
+    if len(scope.draft.task.get("inspections", [])) >= 8:
+        raise HTTPException(409, detail={"code": "setup_inspection_limit"})
+    try:
+        observed = jsonable_encoder(await execute_read(scope, query))
+    except HTTPException as error:
+        code = error.detail.get("code") if isinstance(error.detail, dict) else None
+        if code not in {"setup_repository_read_unavailable", "setup_workload_read_unavailable"}:
+            raise
+        observed = [{"id": query["kind"], "kind": "access_gap", "value": {"read_kind": query["kind"], "code": code, "complete": False}}]
+    for item in observed:
+        item["id"] = "read:" + body.operation_id + ":" + item["id"]
+    if len(json.dumps(observed, ensure_ascii=False).encode()) > 10000:
+        raise HTTPException(413, detail={"code": "setup_inspection_too_large"})
+    db.expire_all()
+    scope = await current()
+    previous = deepcopy(scope.draft.task)
+    # Serialize concurrent readers and preserve independent form edits.
+    reads = previous.get("inspections", [])
+    prior = next((read for read in reads if read["operation_id"] == body.operation_id), None)
+    if prior:
+        if prior["query"] != query:
+            raise HTTPException(409, detail={"code": "idempotency_conflict"})
+        return {"evidence": prior["evidence"]}
+    if len(reads) >= 8:
+        raise HTTPException(409, detail={"code": "setup_inspection_limit"})
+    changed = await db.execute(
+        update(SetupDraft)
+        .where(
+            SetupDraft.tenant_id == scope.draft.tenant_id,
+            SetupDraft.draft_id == scope.draft.draft_id,
+            SetupDraft.task == previous,
+        )
+        .values(task={**previous, "inspections": [*reads, {"operation_id": body.operation_id, "query": query, "evidence": observed}]})
+    )
+    if changed.rowcount != 1:
+        await db.rollback()
+        raise HTTPException(409, detail={"code": "setup_inspection_changed"})
+    await db.commit()
+    return {"evidence": observed}

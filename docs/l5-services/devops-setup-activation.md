@@ -9,20 +9,30 @@ enablement. The default configuration remains disabled.
 
 After the Product's AWS environment and DevOps workspace have been saved, use
 **Edit DevOps setup → Read resource setup → Set up with ADP Agent**. Select the
-AWS environment from the Product profile and optionally describe which workload
-to use. No repository is required. The card shows the ordinary Task API's live
+AWS environment and optional repository from the Product profile. A single
+repository is preselected; the branch defaults to its native default branch and
+can be changed. Describe which workload to use if needed. The card shows the ordinary Task API's live
 updates, accepts follow-up instructions on that same Task, and reconnects after
 reload. Returned values populate the existing editable workload/access controls;
 edits made while the Task runs are preserved.
 
 CLI/API clients use `GET /setup-drafts/investigation` and
 `POST /setup-drafts/investigation/prepare` under the service prefix below. Prepare
-takes `expected_revision`, `selection.environment_binding_id`, `values` and
+takes `expected_revision`, `selection.environment_binding_id`, optional
+`selection.repository_binding_id` and `selection.repository_branch`, `values` and
 optional `instructions`, with an `Idempotency-Key`. Submit the returned
 `task.request` to `POST /v1/tasks` using `task.idempotency_key`. Read progress and
 the completed `setup-autofill.json` through the ordinary Task API. Reuse the
 prepared request after an uncertain submission; reading the draft reconnects to
 its original Task.
+
+The prepared Task can inspect repository directories and file windows, selected
+Lambda/ECS deployment metadata, and direct alarms on selected workload metrics.
+The agent chooses which files to read and uses the returned observations to
+guide subsequent reads. Every file is bound to the selected immutable commit;
+live AWS reads remain bound to the Product's selected environment and workload.
+Inspection evidence is retained in `task.discovery_evidence` on the draft and
+in ordinary Task artifacts. Permission failures do not establish resource absence.
 
 The host reads the saved binding and Product-scoped workload discovery through
 the existing authorized ADP adapters. Its typed output keeps one workload,
@@ -37,6 +47,13 @@ Automatic alarm/ticket/webhook routing, steering a native investigation and
 applying mitigation actions are separate capabilities; this setup does not
 enable them. The setup Task timeline and the subsequent native investigation's
 run/results are separate, linked by the selected Product and workload.
+
+The read tool is admitted only for the exact request prepared by the Product
+owner. The internal `POST /internal/v1/agent/task/l5-setup-read` endpoint checks
+the current Task attempt, protected grant, human membership, prepared request,
+Product relationship, source revisions and configuration before and after reads.
+It does not confer a human login or authorize configuration writes. Existing
+packet-only Tasks remain readable and release setup retains its current scope.
 
 ## Save, verify and activate
 

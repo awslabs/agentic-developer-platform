@@ -169,6 +169,7 @@ class TaskHost:
         self._pending_turn_id: str | None = None
         self._report_renderer = None
         self._report_context = {"steps": []}
+        self._setup_tools = False
 
     def _binding(self, assignment, runtime_attempt_id: str) -> dict:
         return {
@@ -373,7 +374,7 @@ class TaskHost:
                 raise TaskProtocolError("wrapped model request exceeds 65536-byte bound")
         if len(json.dumps(prepared, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")) > wrapper_limit:
             raise TaskProtocolError("wrapped model request exceeds admitted byte bound")
-        turn = self._turn(assignment, attempt, frame["turn_id"], allow_autonomous="sdk_request" in frame or "responses_request" in frame)
+        turn = self._turn(assignment, attempt, frame["turn_id"], allow_autonomous=self._setup_tools or "sdk_request" in frame or "responses_request" in frame)
         if turn is None:
             raise TaskProtocolError("child requested a model without a committed turn")
         self._pending_turn_id = None
@@ -834,6 +835,7 @@ class TaskHost:
             artifacts = self._input_artifacts(assignment, bootstrap)
             command = self.command_resolver(bootstrap["persona"])
             remote_tools = bootstrap["persona"] == "agent-task-cyber"
+            self._setup_tools = bootstrap["persona"] == "agent-task-l5-setup" and "l5_setup.inspect" in bootstrap.get("tool_grants", [])
             sdk = bootstrap["persona"] in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}
             responses = bootstrap["model_binding"]["transport"] == "openai_responses"
             checkpoint = bootstrap["input"].get("inputs", {}).get("repository_checkpoint")
@@ -922,7 +924,7 @@ class TaskHost:
                         "deadline_at": bootstrap["deadline_at"],
                         **({"harness": bootstrap["harness"]} if "harness" in bootstrap else {})} if responses else {}),
                     **({"repository": repository_context} if repository_context is not None else {}),
-                    **({"tool_grants": bootstrap.get("tool_grants", [])} if remote_tools else {}),
+                    **({"tool_grants": bootstrap.get("tool_grants", [])} if remote_tools or self._setup_tools else {}),
                     "instructions": task_input["instructions"],
                     "inputs": task_input.get("inputs", {}),
                     "acceptance_criteria": task_input.get("acceptance_criteria", []),
@@ -1298,7 +1300,8 @@ class TaskHost:
                                 raise TaskProtocolError("Codex tool claim requires Responses profile")
                             if responses and (frame["type"] != "tool.request" or "model_call" not in frame):
                                 raise TaskProtocolError("Responses tools require a confirmed model-call binding")
-                            if (not remote_tools and not responses) or cyber_job is not None or model_job is not None or deferred_model is not None or deferred_tool is not None:
+                            setup_read = self._setup_tools and frame["type"] == "tool.request" and frame.get("tool") == "l5_setup.inspect"
+                            if (not remote_tools and not responses and not setup_read) or cyber_job is not None or model_job is not None or deferred_model is not None or deferred_tool is not None:
                                 raise TaskProtocolError("cyber operation is not admitted")
                             if report_outage_started is not None:
                                 # Progress is asynchronous in the child protocol. Hold one

@@ -115,3 +115,15 @@ it('incident setup uses only the selected environment, live Task progress and th
   expect(api.saveSetupDraft).not.toHaveBeenCalled();
   expect(screen.queryByRole('button', { name: 'Save release setup' })).not.toBeInTheDocument();
 });
+it('incident research prefills the Product repository and sends the selected branch and instructions', async () => {
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation', fields: [] });
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" incident={{ values: {}, onAutofill: vi.fn() }} />);
+  expect(await screen.findByLabelText(/Repository/)).toHaveValue('repo');
+  await userEvent.type(screen.getByLabelText(/Branch/), 'staging');
+  await userEvent.type(screen.getByLabelText(/Instructions for ADP/), 'Inspect the API deployment');
+  await userEvent.click(screen.getByRole('button', { name: 'Populate setup' }));
+  expect(api.prepareSetupTask).toHaveBeenCalledWith('product', 'project', 'investigation', expect.objectContaining({
+    selection: { repository_binding_id: 'repo', repository_branch: 'staging', environment_binding_id: 'env' },
+    instructions: 'Inspect the API deployment',
+  }), expect.any(String));
+});
