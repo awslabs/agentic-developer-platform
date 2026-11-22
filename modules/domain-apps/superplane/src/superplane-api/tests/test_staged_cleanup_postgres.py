@@ -117,7 +117,7 @@ async def test_staged_snapshot_header_requires_exact_original_evidence(output, k
         graph = header(await retained(c, source, stored))
         graph[key] = "f" * 64 if isinstance(graph[key], str) else graph[key] + 1
         with pytest.raises(OperationRefused):
-            await select(c, source, graph)
+            await select(c, source, graph, operation_connection=c)
         forged = teardown_request(
             decode_payload(source["request_payload"]),
             org_id=source["org_id"],

@@ -507,7 +507,7 @@ async def test_worker_target_requires_current_registration_receipt(
     registry = registry_class(
         **options,
         domain_pool=SimpleNamespace(acquire=registered.connections.connect),
-        execution_pool=None,
+        execution_pool=SimpleNamespace(acquire=registered.connections.connect),
         authority=None,
         instance_file=tmp_path / "unused-instance",
         token_dir=tmp_path / "unused-tokens",

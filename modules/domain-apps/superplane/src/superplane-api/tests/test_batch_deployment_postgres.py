@@ -331,6 +331,7 @@ async def test_batch_registration_rejects_changed_quota_kind_or_command(batch_wo
                 with pytest.raises(OperationRefused):
                     await registration_values(
                         conn,
+                        operation_connection=conn,
                         operation_id=created["operation_id"],
                         org_id=str(c.org_id),
                         workspace_id=str(c.workload_id),

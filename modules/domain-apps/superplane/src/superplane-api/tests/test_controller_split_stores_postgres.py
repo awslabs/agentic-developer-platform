@@ -132,7 +132,7 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
     split_registered,
     lost_commit,
 ):
-    from app.routers.proxy import create_batch, get_batch, preview_batch
+    from app.routers.proxy import create_batch, get_batch, list_batch, preview_batch
     from app.services.deployment_operations import delete, preview_delete
     from app.schemas.proxy import CreateBatchRequest, DeleteDeploymentRequest
     from superplane_executor.deployment_plan import BATCH_FIELDS
@@ -308,7 +308,12 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
                 context.org_id,
                 db,
             )
+        async with context.sessions() as db:
+            listing = await list_batch(
+                context.workload_id, context.api_request, context.org_id, db
+            )
     assert status["operation_id"] == created["operation_id"]
+    assert listing["jobs"][0]["operation_id"] == created["operation_id"]
     stop = DeleteDeploymentRequest(operation_id=uuid.uuid4())
     with context.actor(workspace_id=context.workload_id):
         async with context.sessions() as db:

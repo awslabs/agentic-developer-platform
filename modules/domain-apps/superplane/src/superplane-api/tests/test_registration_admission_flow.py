@@ -365,6 +365,7 @@ async def test_public_registration_preview_approval_admission_replay(
             assert await db.fetchval(f"SELECT count(*) FROM {table}") == 1
         await registration_values(
             db,
+            operation_connection=db,
             operation_id=admitted.json()["operation_id"],
             org_id=str(context.org_id),
             workspace_id=workspace_id,
