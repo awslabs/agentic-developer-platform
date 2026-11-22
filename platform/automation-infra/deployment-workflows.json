@@ -36,6 +36,7 @@
   "gitlab-flow-configuration.yml",
   "gitlab-infra-apply.yml",
   "gitlab-infra-destroy.yml",
+  "insights-deploy.yml",
   "platform-deploy-mgmt-infra-apply.yml",
   "platform-deploy-mgmt-verify.yml",
   "platform-infra-apply.yml",

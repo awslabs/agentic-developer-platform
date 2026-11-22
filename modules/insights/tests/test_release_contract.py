@@ -83,8 +83,8 @@ class ReleaseContractTest(unittest.TestCase):
 
     def test_workflow_has_scoped_dispatch_and_run_bound_artifacts(self):
         workflow = WORKFLOW.read_text()
-        self.assertIn("branches: [main]", workflow)
-        self.assertIn("- 'modules/insights/**'", workflow)
+        self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", workflow)
+        self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
         self.assertIn("options: [dev, prod]", workflow)
         self.assertIn("options: [infra, emitter, worker, distiller, verify]", workflow)
         self.assertIn("rollout status", workflow)

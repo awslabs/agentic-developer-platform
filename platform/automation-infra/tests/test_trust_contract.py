@@ -183,7 +183,10 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 continue
             found += 1
             assert len(matching) == 1, name
-            assert "github.ref == 'refs/heads/main'" in job["if"], name
+            if name == "insights-deploy.yml":
+                assert "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in job["if"]
+            else:
+                assert "github.ref == 'refs/heads/main'" in job["if"], name
             deploy_pool = name in DEPLOY_POOL_WORKFLOWS or job_name in DEPLOY_POOL_JOBS.get(name, [])
             assert job["runs-on"] == ("arc-runner-deploy" if deploy_pool else "arc-runner-org"), name
             if kind == "deployment" and name == "gateway-deploy.yml" and job_name == "deploy-frontend":
@@ -198,6 +201,9 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert job["environment"].startswith("adp-gitlab-deploy-"), name
             elif kind == "deployment" and name == "gitlab-flow-configuration.yml":
                 assert job["environment"].startswith("adp-gitlab-flow-deploy-"), name
+            elif kind == "deployment" and name == "insights-deploy.yml":
+                assert job["environment"] == "adp-insights-deploy-${{ inputs.environment || 'dev' }}"
+                assert steps[matching[0]]["with"]["role_arn"] == "${{ vars.ADP_INSIGHTS_DEPLOY_ROLE_ARN }}"
             elif kind == "deployment" and name == "cyber-windows-image-build.yml":
                 assert job["environment"] == "adp-windows-build-dev", name
             elif kind == "deployment" and name == "agent-worker-image.yml":
@@ -220,7 +226,7 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert "adp-tools-deploy-" in job["environment"], name
             else:
                 assert job["environment"].startswith("adp-deploy-" if kind == "deployment" else "adp-build-"), name
-            assert job["permissions"]["id-token"] == "write", name
+            assert job.get("permissions", workflow.get("permissions", {}))["id-token"] == "write", name
             if name == "gateway-infra-apply.yml":
                 assert kind == "deployment"
                 assert_gateway_reviewed_source(workflow, job, matching[0])
@@ -237,6 +243,11 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert 'git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main' in guard["run"]
                 assert 'test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"' in guard["run"]
                 assert 'test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"' in guard["run"]
+            elif name == "insights-deploy.yml":
+                guard = next(s for s in steps[:matching[0]] if s.get("name") == "Verify reviewed source and workflow definition")
+                assert 'git merge-base --is-ancestor "$ADP_SOURCE_REVISION" "origin/$REPOSITORY_DEFAULT_BRANCH"' in guard["run"]
+                assert 'git show "$ADP_WORKFLOW_REVISION:.github/workflows/insights-deploy.yml" | cmp' in guard["run"]
+                assert '"$EXPECTED_DEFINITION" == "$ADP_WORKFLOW_REVISION"' in guard["run"]
             elif name == "tools-interceptor-deploy.yml":
                 assert any(s.get("name") == "Verify reviewed immutable source" and
                            'git merge-base --is-ancestor "$ADP_SOURCE" "refs/remotes/origin/$DEFAULT_BRANCH"' in s.get("run", "") and
