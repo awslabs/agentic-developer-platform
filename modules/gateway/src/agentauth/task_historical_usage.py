@@ -16,7 +16,7 @@ from decimal import Decimal
 from botocore.exceptions import ClientError
 from sqlalchemy import select
 
-from pricing_policy.policy import PricingDecision, verify_pricing_decision
+from pricing_policy.policy import PricingDecision, canonical_billing_model_id, verify_pricing_decision
 from src.agentauth.task_budget import _restore_target
 from src.chat_logging.schemas import ChatLog, ChatLogRequest, ChatLogResponse, ScrubbingMetadata, UsageInfo
 from src.chat_logging.service import ChatLoggingService
@@ -169,7 +169,9 @@ class HistoricalTaskUsageWriter:
         amount = verify_pricing_decision(decision, request_id=basis["turn_id"], org_id=tenant)
         if decision["confidence"] != "verified" or decision["usage"].get("valid") is not True or amount <= 0:
             raise ValueError("Historical usage requires a verified positive pricing decision")
-        if any(decision["routing"].get(k) != basis["model_id"] for k in ("original_model_id", "billing_model_id")):
+        if decision["routing"].get("original_model_id") != basis["model_id"] or decision["routing"].get(
+            "billing_model_id"
+        ) != canonical_billing_model_id(basis["model_id"]):
             raise ValueError("Historical pricing model differs")
         project = proof["project_run"]
         attribution = (
@@ -259,8 +261,8 @@ class HistoricalTaskUsageWriter:
             "pricing_decision": decision,
             "usage_recovery": recovery,
         }
-        if basis["transport"] != "openai_responses" or event["api_format"] != "openai":
-            raise ValueError("Historical writer requires captured OpenAI Responses usage")
+        if (basis["transport"], event["api_format"]) not in {("openai_responses", "openai"), ("anthropic_messages", "anthropic")}:
+            raise ValueError("Historical writer requires matching captured Responses or Messages usage")
         document = ChatLog(
             **{
                 k: event[k]

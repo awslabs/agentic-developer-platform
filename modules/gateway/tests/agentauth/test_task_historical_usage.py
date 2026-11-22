@@ -14,7 +14,7 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 from sqlalchemy import delete, func, select
 
-from pricing_policy import RoutingEvidence, build_pricing_decision, load_snapshot, normalize_usage
+from pricing_policy import RoutingEvidence, build_pricing_decision, canonical_billing_model_id, load_snapshot, normalize_usage
 from src.agentauth.task_historical_usage import HistoricalTaskUsageWriter
 from src.budget.reservations import ReservationTarget
 from src.chat_logging.s3_writer import ChatLogS3Writer
@@ -137,6 +137,56 @@ async def preview(s):
 
 async def counts(s):
     return [await s.db.scalar(select(func.count()).select_from(table)) for table in (UsageLog, BudgetSettlementReceipt, BudgetUsage, BudgetConfig)]
+
+
+@pytest.mark.asyncio
+async def test_messages_usage_preserves_cache_and_all_output_in_sql_and_s3_once(accounting):
+    s = accounting
+    model = "global.anthropic.claude-opus-5-5"
+    s.grant["model_binding"] = {"model_id": model, "transport": "anthropic_messages"}
+    s.operation["model_id"] = model
+    raw = {
+        "input_tokens": 100,
+        "cache_read_input_tokens": 20,
+        "cache_creation_input_tokens": 30,
+        "cache_creation": {"ephemeral_5m_input_tokens": 10, "ephemeral_1h_input_tokens": 20},
+        "output_tokens": 80,
+        "output_tokens_details": {"thinking_tokens": 50},
+    }
+    snapshot = load_snapshot()
+    s.decision = build_pricing_decision(
+        request_id="turn",
+        org_id="tenant",
+        usage=normalize_usage(raw, api_format="anthropic"),
+        evidence=RoutingEvidence(
+            original_model_id=model,
+            billing_model_id=canonical_billing_model_id(model),
+            forwarded_model_id=model,
+            served_service_tier_raw="standard",
+            geography="global_cris",
+            endpoint_region="us-east-1",
+        ),
+        rows=snapshot.rates,
+        snapshot=snapshot,
+        generation_id=1,
+        pointer_revision=1,
+    ).to_dict()
+    assert s.decision["confidence"] == "verified" and s.decision["decision_version"] == 2
+    plan = await preview(s)
+    assert await counts(s) == [0, 0, 0, 0]
+    assert plan["receipt"]["total_tokens"] == 230
+    await s.writer.write(plan)
+    await s.writer.write(plan)
+    await s.writer.verify(plan)
+    assert await counts(s) == [1, 1, 16, 0]
+    row = await s.db.scalar(select(UsageLog))
+    assert row.input_tokens == 150 and row.output_tokens == 80
+    assert row.cache_read_input_tokens == 20 and row.cache_creation_input_tokens == 30
+    assert row.cost_usd == Decimal(s.decision["ledger_cost_usd"])
+    assert all(r.request_count == 1 and r.total_tokens == 230 for r in (await s.db.scalars(select(BudgetUsage))).all())
+    event = json.loads(s.s3.get_object(Bucket="fixture-usage", Key=plan["s3_key"])["Body"].read())
+    assert event == plan["document"] and event["pricing_decision"] == s.decision
+    assert event["api_format"] == "anthropic" and event["response"]["content"] is None
 
 
 @pytest.mark.asyncio

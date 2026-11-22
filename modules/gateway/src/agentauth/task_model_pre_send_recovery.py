@@ -134,6 +134,18 @@ def _known_flow_receipt(key, tenant):
     )
 
 
+def _project_estimate_receipt(key, tenant):
+    """Identify the durable marker from legacy project-owner-estimates/v1.
+
+    That operator writer appended the reviewed SHA256 to a Project meter and
+    stored the same digest as a persistent string. It is not a request meter or
+    measured settlement. Recognizing it grants no authority over its estimates.
+    """
+    namespace = "budget:resv:{" + tenant + "}:project:"
+    match = re.fullmatch(rf"{_UUID}:run:1970-01-01:owner-estimate:([0-9a-f]{{64}})", key[len(namespace) :]) if key.startswith(namespace) else None
+    return match.group(1) if match else None
+
+
 async def _targets(budget, task, grant, operation):
     """Discover actual persisted request fields, never manufacture Project keys."""
     client = await budget.reservations._get_client()
@@ -146,6 +158,10 @@ async def _targets(budget, task, grant, operation):
         if _known_flow_receipt(key, tenant):
             if kind != "string":
                 raise ValueError("Known flow accounting receipt is not a string")
+            continue
+        if (digest := _project_estimate_receipt(key, tenant)) is not None:
+            if kind != "string" or _text(await client.get(key)) != digest or await client.ttl(key) != -1:
+                raise ValueError("Project owner-estimate receipt differs from its durable digest")
             continue
         if kind not in {"hash", "none"}:
             raise ValueError("Unrecognized reservation key type; expected a meter hash")

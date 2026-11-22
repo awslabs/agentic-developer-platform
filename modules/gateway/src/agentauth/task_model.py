@@ -56,8 +56,6 @@ def _valid_response_block(block, request):
         return False
     if set(block) == {"type", "text"} and block["type"] == "text":
         return isinstance(block["text"], str)
-    if "tools" not in request:
-        return False
     from pydantic import ValidationError
 
     from src.agentauth.task_runtime_routes import ModelThinking, ModelToolUse
@@ -66,10 +64,28 @@ def _valid_response_block(block, request):
         if block.get("type") == "thinking":
             ModelThinking.model_validate(block)
             return True
+        if "tools" not in request:
+            return False
         tool = ModelToolUse.model_validate(block)
     except ValidationError:
         return False
     return tool.name in {item["name"] for item in request["tools"]}
+
+
+def messages_response_content(document, request):
+    """Validate provider blocks, then expose only text to the text Task contract.
+
+    Bedrock can return signed thinking even without a requested tool or thinking
+    mode. It remains opaque SDK state; it must never become progress/report text.
+    Unknown or malformed blocks still fail, and token usage is accounted from
+    the complete provider response by the caller.
+    """
+    content = document.get("content")
+    if not isinstance(content, list) or not content or any(not _valid_response_block(block, request) for block in content):
+        raise TaskStoreError("task provider returned unsupported content")
+    if "tools" not in request:
+        return [block for block in content if block["type"] == "text"]
+    return content
 
 
 async def invoke_task_messages(db, *, identity, binding, target, request, operation_id, before_send=None):
@@ -105,9 +121,7 @@ async def invoke_task_messages(db, *, identity, binding, target, request, operat
         return json.loads(raw), response
 
     document, metadata = await run_in_threadpool(invoke)
-    content = document.get("content")
-    if not isinstance(content, list) or not content or any(not _valid_response_block(block, request) for block in content):
-        raise TaskStoreError("task provider returned unsupported content")
+    content = messages_response_content(document, request)
     usage = document.get("usage", {})
     if any(type(usage.get(field)) is not int or usage[field] < 0 for field in ("input_tokens", "output_tokens")):
         raise TaskStoreError("task provider usage unavailable")

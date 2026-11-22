@@ -120,7 +120,7 @@ def test_signed_thinking_roundtrips_with_sdk_tool_history(text):
     request["messages"][1]["content"].insert(0, block)
     assert SdkRequest.model_validate(request).model_dump(exclude_none=True) == request
     assert _valid_response_block(block, request)
-    assert not _valid_response_block(block, {"messages": []})
+    assert _valid_response_block(block, {"messages": []})
     AnthropicTextQuoteAdapter._reject_unbounded_features(request)
     request["messages"][1]["role"] = "user"
     with pytest.raises(ValidationError):

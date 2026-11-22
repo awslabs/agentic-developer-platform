@@ -80,6 +80,43 @@ async def test_known_flow_receipts_and_unrelated_flow_meter_survive_preview_and_
 
 
 @pytest.mark.asyncio
+async def test_project_owner_estimate_receipt_is_preserved_without_repricing_its_meter(recovery):
+    s = recovery
+    meter = "budget:resv:{" + s.task["scope"]["tenant"] + "}:project:" + _FLOW_ID + ":run:1970-01-01"
+    receipt = meter + ":owner-estimate:" + "a" * 64
+    await s.redis.hset(meter, mapping={"__initialized__": "0:2000000000", "unrelated-request": "710:2000000000"})
+    await s.redis.set(receipt, "a" * 64)
+    before = await redis_contents(s.redis, [meter, receipt])
+    preview = await reconcile_pre_send(**s.args)
+    assert {row["target"]["entity_type"] for row in preview["plan"]["targets"]} == {"run", "project"}
+    assert (await reconcile_pre_send(**s.args, apply=True, expected_snapshot=preview["snapshot"]))["status"] == "complete"
+    assert await redis_contents(s.redis, before) == before
+    assert await s.redis.ttl(receipt) == -1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["wrong_digest", "expiring", "hash", "wrong_scope", "bad_project", "extra_suffix"])
+async def test_malformed_project_owner_estimate_marker_refuses_without_writes(recovery, change):
+    s = recovery
+    key = "budget:resv:{" + s.task["scope"]["tenant"] + "}:project:" + _FLOW_ID + ":run:1970-01-01:owner-estimate:" + "a" * 64
+    if change == "wrong_scope":
+        key = key.replace(":project:", ":team:")
+    elif change == "bad_project":
+        key = key.replace(_FLOW_ID, "not-a-uuid")
+    elif change == "extra_suffix":
+        key += ":extra"
+    if change == "hash":
+        await s.redis.hset(key, "unrelated", "1:2000000000")
+    else:
+        await s.redis.set(key, "b" * 64 if change == "wrong_digest" else "a" * 64, **({"ex": 3600} if change == "expiring" else {}))
+    before = await redis_contents(s.redis)
+    with pytest.raises(ValueError, match="(owner-estimate receipt differs|Unrecognized reservation key type)"):
+        await reconcile_pre_send(**s.args)
+    assert await redis_contents(s.redis) == before
+    assert s.repo._get(task_ops_partition(s.task["task_id"]), "MODEL_RECOVERY#" + s.model.turn_id) is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "suffix, kind",
     [
