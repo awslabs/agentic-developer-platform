@@ -419,6 +419,12 @@ def test_native_activation_repeats_proof_before_worker_enable(
 ):
     from installation import lifecycle_worker
 
+    from installation import activation_write
+
+    monkeypatch.setattr(
+        activation_write, "apply", lambda i, before, after: i.apply(after)
+    )
+
     env, lock = native
     if mode == "native-lifecycle":
         lifecycle_config(env)
@@ -584,6 +590,12 @@ def test_api_admission_waits_for_executable_worker_and_restores_on_failure(
     from datetime import UTC, datetime, timedelta
 
     from installation import adapter_staging, lifecycle_worker
+
+    from installation import activation_write
+
+    monkeypatch.setattr(
+        activation_write, "apply", lambda i, before, after: i.apply(after)
+    )
 
     env, lock = native
     lifecycle_config(env)

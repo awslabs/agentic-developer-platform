@@ -51,6 +51,22 @@ class Cluster:
                     )
             self.objects[key] = doc
             return SimpleNamespace(stdout=json.dumps(doc), returncode=0)
+        if args[0] == "patch":
+            from installation.activation_write import parent
+
+            key = (args[1], args[2])
+            current = copy.deepcopy(self.objects[key])
+            for operation in json.loads(args[-1]):
+                container, field = parent(current, operation["path"])
+                if operation["op"] == "test":
+                    assert container[field] == operation["value"]
+                elif operation["op"] == "remove":
+                    del container[field]
+                else:
+                    assert operation["op"] == "add" or field in container
+                    container[field] = operation["value"]
+            self.objects[key] = current
+            return SimpleNamespace(stdout=json.dumps(current), returncode=0)
         assert args[:2] == ("rollout", "status")
         return SimpleNamespace(stdout="", returncode=0)
 

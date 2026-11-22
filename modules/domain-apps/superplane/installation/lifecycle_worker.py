@@ -438,7 +438,11 @@ def activate(installer):
     from .native_egress_probe import verify_network
 
     verify_network(installer)
-    installer.apply(worker_documents(installer, active=True))
+    from .activation_write import apply
+
+    apply(
+        installer, worker_documents(installer), worker_documents(installer, active=True)
+    )
     installed_snapshot(installer, active=True)
     executable = proof(installer, "executable")
     require(
@@ -449,7 +453,11 @@ def activate(installer):
 
 
 def pause(installer):
-    installer.apply(worker_documents(installer))
+    from .activation_write import apply
+
+    apply(
+        installer, worker_documents(installer, active=True), worker_documents(installer)
+    )
 
 
 def quiescence_job(installer):
