@@ -422,8 +422,14 @@ def activate(installer):
     try:
         if lifecycle_worker.enabled(installer.env):
             stage["native_executable_proof"] = lifecycle_worker.activate(installer)
+        previous_api = copy.deepcopy(api_document(installer))
         project(installer.env, installer.docs, active=True)
-        installer.apply([api_document(installer)])
+        if lifecycle_worker.enabled(installer.env):
+            from .activation_write import apply
+
+            apply(installer, [previous_api], [api_document(installer)])
+        else:
+            installer.apply([api_document(installer)])
         wait_api(installer)
     except Exception:
         # Fence API admission first. Never claim rollback succeeded if either
@@ -441,8 +447,14 @@ def restore_disabled(installer):
     from . import lifecycle_worker
 
     try:
+        previous_api = copy.deepcopy(api_document(installer))
         project(installer.env, installer.docs, active=False)
-        installer.apply([copy.deepcopy(api_document(installer))])
+        if lifecycle_worker.enabled(installer.env):
+            from .activation_write import apply
+
+            apply(installer, [previous_api], [copy.deepcopy(api_document(installer))])
+        else:
+            installer.apply([copy.deepcopy(api_document(installer))])
         wait_api(installer)
         runtime = installer.json(
             installer.kube(
