@@ -5,7 +5,6 @@
   "scanned_source_revision": "1ded5fdd073a6d608b3337a02fe81dbb677a6933",
   "scan_run": 45042207546,
   "scan_attempt": 1,
-  "scan_job": 137268938800,
   "scan_artifact_sha256": "399d1a8944e82c0134bd8f66459c957ad2b7e347ac2a855917663fcf5480390e",
   "input_artifacts": {
     "gate_sha256": "d88a73cc3a58dc6bb5cfb47327d485bdeb13b48ad67a5350d38867cdf67d92c3",
