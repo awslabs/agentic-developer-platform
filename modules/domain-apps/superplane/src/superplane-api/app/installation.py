@@ -134,6 +134,43 @@ async def _read_runtime_tables(engine, result):
         result["lifecycle_registry"] = True
 
 
+async def registration_runtime_checks(composition, org_id):
+    from app.adapters.operation_dispatch import OperationDispatcher
+    from app.operation_activation import (
+        expected_lifecycle_binding,
+        require_admission_enabled,
+    )
+    from app.services.provisioning import get_operation_facade
+
+    checks = dict.fromkeys(("operation_runtime", "producer", "installed_worker"), False)
+    try:
+        require_admission_enabled()
+        mode = settings.superplane_paid_worker_mode
+        if mode not in {"native-controller", "native-lifecycle"}:
+            return checks
+        dispatcher = getattr(composition, "dispatcher", None)
+        facade = get_operation_facade()
+        if (
+            not isinstance(dispatcher, OperationDispatcher)
+            or getattr(facade, "_lifecycle_verify", None) != dispatcher.binding_ready
+        ):
+            return checks
+        dependencies = await runtime_dependencies(composition)
+        checks["operation_runtime"] = all(
+            dependencies.get(name) is True for name in ("operation_store", "authority")
+        )
+        expected = {
+            **expected_lifecycle_binding(), "worker_mode": mode, "state": "executable"
+        }
+        checks["producer"] = await dispatcher.ready(str(org_id))
+        checks["installed_worker"] = await dispatcher.binding_ready(
+            str(org_id), expected
+        )
+    except Exception:
+        return checks
+    return checks
+
+
 async def prepared_lifecycle_binding(composition, dependencies=None) -> bool:
     """Only local configuration and current dependencies; not an installed proof."""
     from app.adapters.operation_dispatch import OperationDispatcher

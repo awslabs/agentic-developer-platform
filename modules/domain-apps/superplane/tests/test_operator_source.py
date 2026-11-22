@@ -334,12 +334,28 @@ def test_workflow_wrappers_keep_source_token_local_and_preserve_paid_cli():
         workflow = yaml.load(
             (root / ".github/workflows" / name).read_text(), Loader=yaml.BaseLoader
         )
-        assert list(workflow["on"]) == ["workflow_dispatch"]
+        expected_triggers = {"workflow_dispatch"}
+        if name == "superplane-paid-worker-build.yml":
+            expected_triggers.add("workflow_call")
+            assert (
+                workflow["on"]["workflow_call"]["inputs"]["coordinated"]["type"]
+                == "boolean"
+            )
+        assert set(workflow["on"]) == expected_triggers
         job = next(iter(workflow["jobs"].values()))
         assert job["environment"] == "adp-build-dev"
-        assert job["if"] == "github.ref == 'refs/heads/main'"
+        assert "github.ref == 'refs/heads/main'" in job["if"]
+        if name == "superplane-paid-worker-build.yml":
+            assert (
+                "github.event_name == 'workflow_dispatch' || inputs.coordinated == true"
+                in job["if"]
+            )
         assert job["permissions"] == {"contents": "read", "id-token": "write"}
-        checkout = job["steps"][0]
+        checkout = next(
+            step
+            for step in job["steps"]
+            if step.get("uses", "").startswith("actions/checkout@")
+        )
         assert checkout["with"] == {"fetch-depth": "0", "persist-credentials": "false"}
         assert any(
             step.get("uses") == "./.github/actions/trusted-build"

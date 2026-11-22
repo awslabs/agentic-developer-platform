@@ -29,6 +29,12 @@ if SHARED_DIGEST=$(aws ecr describe-images --region "$AWS_REGION" \
     --query 'imageDetails[0].imageDigest' --output text 2>"$SHARED_ERROR"); then
   [[ "$SHARED_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Registry returned no valid digest' >&2; exit 1; }
   echo "Reusing $REGISTRY/$SHARED_REPO@$SHARED_DIGEST"
+  if [[ "$SHARED_REPO" == adp-agent-runtime && "${SUPERPLANE_DOMAIN_ASSETS:-false}" == true ]]; then
+    aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$REGISTRY"
+    docker pull "$REGISTRY/$SHARED_REPO@$SHARED_DIGEST"
+    python3 "$SHARED_ROOT/modules/domain-apps/superplane/releases/worker_package.py" \
+      --image "$REGISTRY/$SHARED_REPO@$SHARED_DIGEST" --source-root "$SHARED_ROOT"
+  fi
   exit 0
 elif ! grep -q 'ImageNotFoundException' "$SHARED_ERROR"; then
   cat "$SHARED_ERROR" >&2
@@ -88,8 +94,14 @@ case "$SHARED_REPO" in
     docker run --rm --entrypoint python "$SHARED_IMAGE" -m src.orchestration.evaluation_contract_selfcheck
     ;;
   adp-agent-runtime)
+    if [[ "${SUPERPLANE_DOMAIN_ASSETS:-false}" == true ]]; then
+      SHARED_BUILD_OPTIONS+=(--build-context superplane-assets=modules/domain-apps/superplane --build-arg DOMAIN_ASSETS=superplane-assets)
+    fi
     docker build ${SHARED_BUILD_OPTIONS[@]+"${SHARED_BUILD_OPTIONS[@]}"} -f modules/agent-factory/agent-worker-image/Dockerfile -t "$SHARED_IMAGE" .
     docker run --rm --entrypoint python3 "$SHARED_IMAGE" -m lib.contract_selfcheck
+    if [[ "${SUPERPLANE_DOMAIN_ASSETS:-false}" == true ]]; then
+      python3 modules/domain-apps/superplane/releases/worker_package.py --image "$SHARED_IMAGE" --source-root "$SHARED_ROOT"
+    fi
     ;;
   adp-tools-facade)
     docker build ${SHARED_BUILD_OPTIONS[@]+"${SHARED_BUILD_OPTIONS[@]}"} -f modules/tools/facade/Dockerfile -t "$SHARED_IMAGE" .

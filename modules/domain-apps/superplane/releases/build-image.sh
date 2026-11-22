@@ -19,16 +19,19 @@
 set -euo pipefail
 component="${1:?component required}"
 case "$component" in
-  superplane-api|superplane-controller|superplane-platform-monitor|superplane-executor|superplane-paid-worker) ;;
+  superplane-api|superplane-controller|superplane-platform-monitor|superplane-executor|superplane-paid-worker|skypilot-api) ;;
   *) echo "Unknown Superplane component" >&2; exit 1 ;;
 esac
 [[ "${ORIGIN_REVISION:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid origin revision" >&2; exit 1; }
 expected_source="src/$component"
 case "$component" in
   superplane-executor|superplane-paid-worker) expected_source="executor" ;;
+  skypilot-api) expected_source="images/skypilot" ;;
 esac
 [[ "${SOURCE_PATH:-}" == "$expected_source" ]] || { echo "Invalid source scope" >&2; exit 1; }
-[[ "${ECR_REPO:-}" == "adp-$component" ]] || { echo "Invalid ECR scope" >&2; exit 1; }
+expected_repository="adp-$component"
+[[ "$component" != skypilot-api ]] || expected_repository=adp-superplane-skypilot
+[[ "${ECR_REPO:-}" == "$expected_repository" ]] || { echo "Invalid ECR scope" >&2; exit 1; }
 [[ "${ACCOUNT_ID:-}" =~ ^[0-9]{12}$ ]] || { echo "Invalid target account" >&2; exit 1; }
 [[ "${AWS_REGION:-}" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || { echo "Invalid region" >&2; exit 1; }
 [[ "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid image tag" >&2; exit 1; }
@@ -49,6 +52,10 @@ context="$maintained_root/$SOURCE_PATH"
 build_context="$context"
 build_options=()
 registry_tag="$IMAGE_TAG"
+if [[ "$component" == skypilot-api ]]; then
+  [[ -z "${PYTHON_IMAGE:-}" ]] || { echo "SkyPilot uses its maintained base pins" >&2; exit 1; }
+  build_options+=(--label "com.adp.superplane.skypilot-contract=skypilot-0.14.3-retained-v1")
+fi
 if [[ "$component" == "superplane-executor" || "$component" == "superplane-paid-worker" ]]; then
   [[ "${PYTHON_IMAGE:-}" =~ ^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$ ]] || { echo "Executor requires an explicitly reviewed digest-pinned Python 3.12 image" >&2; exit 1; }
   # The trusted service consumes two maintained shared packages. Its Dockerfile
@@ -88,5 +95,8 @@ docker build \
   --label "com.adp.superplane.origin.repository=${ORIGIN_REPOSITORY:-unset}" \
   --label "com.adp.superplane.origin.revision=$ORIGIN_REVISION" \
   -t "$tag" "$build_context"
+if [[ "$component" == skypilot-api ]]; then
+  python3 "$context/verify_container.py" "$tag"
+fi
 docker push "$tag"
 aws ecr describe-images --repository-name "$ECR_REPO" --image-ids "imageTag=$registry_tag" --region "$AWS_REGION" --query 'imageDetails[0].imageDigest' --output text

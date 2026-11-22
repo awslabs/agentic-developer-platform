@@ -21,6 +21,12 @@ on:
       - 'modules/agent-factory/agent/**'
       - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'modules/domain-apps/superplane/agent/skills/**'
+      - 'modules/domain-apps/superplane/agent/personas/**'
+      - 'modules/domain-apps/superplane/agent/package-manifest.json'
+      - 'modules/domain-apps/superplane/releases/worker_package.py'
+      - 'platform/scripts/publish-shared-image.sh'
+      - 'modules/agent-factory/gateway/scripts/stage-security-bundles.sh'
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
       - 'modules/agent-factory/task-agents/investigator/**'
@@ -51,6 +57,12 @@ on:
       - 'modules/agent-factory/agent/**'
       - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'modules/domain-apps/superplane/agent/skills/**'
+      - 'modules/domain-apps/superplane/agent/personas/**'
+      - 'modules/domain-apps/superplane/agent/package-manifest.json'
+      - 'modules/domain-apps/superplane/releases/worker_package.py'
+      - 'platform/scripts/publish-shared-image.sh'
+      - 'modules/agent-factory/gateway/scripts/stage-security-bundles.sh'
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
       - 'modules/agent-factory/task-agents/investigator/**'
@@ -353,6 +365,7 @@ jobs:
             "name=ACCOUNT_ID,value=${{ env.ACCOUNT_ID }}"
             "name=REGISTRY,value=${{ env.ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com"
             "name=IMAGE_TAG,value=${{ github.sha }}"
+            "name=SUPERPLANE_DOMAIN_ASSETS,value=true"
 
       - name: Export outputs
         id: build_outputs

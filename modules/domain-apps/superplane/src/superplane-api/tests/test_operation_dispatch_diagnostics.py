@@ -9,13 +9,16 @@ points to a log line naming the operation and the reason. Control flow is
 unchanged; these tests also assert that.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-
+from alembic import command
+from alembic.config import Config
 from app.adapters import operation_dispatch
 from app.adapters.operation_dispatch import (
     OperationDispatcher,
@@ -23,6 +26,11 @@ from app.adapters.operation_dispatch import (
 )
 from app.config import settings
 from app.services import provisioning as prov
+
+from tests.test_installation_postgres import (  # noqa: F401
+    installation_postgres_url,
+    isolated_database,
+)
 
 LOGGER = "app.adapters.operation_dispatch"
 
@@ -112,6 +120,34 @@ def dispatch_on(monkeypatch):
 
 def _messages(caplog):
     return [record.getMessage() for record in caplog.records if record.name == LOGGER]
+
+
+async def test_migration_preserves_existing_dispatch_diagnostics(
+    isolated_database, dispatch_on, monkeypatch, caplog  # noqa: F811
+):
+    _, _, url, _, _, _ = isolated_database
+    monkeypatch.setattr(settings, "database_url", url)
+    logger = logging.getLogger(LOGGER)
+    assert not logger.disabled
+    root = logging.getLogger()
+    handlers, level = root.handlers[:], root.level
+    path = Path(__file__).resolve().parents[1]
+    config = Config(str(path / "alembic.ini"))
+    config.set_main_option("script_location", str(path / "alembic"))
+    try:
+        await asyncio.to_thread(command.upgrade, config, "head")
+    finally:
+        root.handlers = handlers
+        root.setLevel(level)
+    assert not logger.disabled
+    connection = _Connection(outbox_rows=[_operation("op-after-migration")])
+    dispatcher = _dispatcher(connection)
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        await dispatcher.drain_once()
+    assert dispatcher.outbox.calls == [()]
+    [line] = [message for message in _messages(caplog) if "not eligible" in message]
+    assert "operation_id=op-after-migration" in line
+    assert "workspace not found for organization" in line
 
 
 # ---------------------------------------------------------------------------

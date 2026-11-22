@@ -273,6 +273,7 @@ async def test_mutation_http_cannot_select_readonly_authority(observations, held
                 while not await observer.scalar(blocked, {"pid": writer_pid}):
                     assert not task.done(), "Mutation HTTP caller bypassed its source fence"
                     await asyncio.sleep(0.01)
+                    await observer.execute(text("SELECT pg_stat_clear_snapshot()"))
             assert h.github.get_installation_repository.await_count == 0
             await writer.rollback()
             async with asyncio.timeout(5):

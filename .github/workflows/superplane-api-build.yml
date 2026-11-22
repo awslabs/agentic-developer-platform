@@ -34,10 +34,21 @@ name: Superplane API Build
 # releases/build-image.sh), which keeps the provenance without pretending it is a version.
 
 on:
-  # Triggered by the lock AND by the maintained source, because after U22 either one can
-  # change what the image contains. Watching only the lock would mean a fix to the
-  # transferred code never produced a new image — the exact gap that makes an ADP-owned
-  # component drift from the image running in a cluster.
+  workflow_call:
+    inputs:
+      component:
+        type: string
+        default: superplane-api
+        required: false
+      coordinated:
+        type: boolean
+        required: true
+      python_image:
+        type: string
+        required: false
+        default: ''
+  # Retain the historical push filter for visibility, but the job runs only on a
+  # coordinated call after domain checks, or an explicit manual dispatch.
   push:
     branches: [main]
     paths:
@@ -80,13 +91,13 @@ env:
   LOCK_IMAGE: superplane-api
 
 concurrency:
-  group: superplane-api-build-${{ github.ref }}
+  group: superplane-api-build-${{ inputs.component || 'superplane-api' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
     name: Build Superplane API Image
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.component != 'skypilot-api' && (github.event_name == 'workflow_dispatch' || inputs.coordinated == true)
     runs-on: arc-runner-org
     environment: adp-build-dev
     permissions:
@@ -95,12 +106,14 @@ jobs:
 
     env:
       PYTHON_IMAGE: ${{ inputs.python_image }}
+      BUILD_COMPONENT: ${{ inputs.component || 'superplane-api' }}
 
     steps:
       - name: Validate optional Python base before build authorization
         shell: bash
         run: |
           set -euo pipefail
+          test "$BUILD_COMPONENT" = superplane-api
           registry_tag="$GITHUB_SHA"
           if [[ -n "$PYTHON_IMAGE" ]]; then
             [[ "$PYTHON_IMAGE" =~ ^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$ ]] || { echo "::error::Python base must be digest-pinned"; exit 1; }
@@ -253,3 +266,64 @@ jobs:
             echo "Update \`images.${LOCK_IMAGE}\` in the release lock to this digest and"
             echo "remove its \`pending_images\` entry, in a reviewed commit."
           } >> "$GITHUB_STEP_SUMMARY"
+
+  build-skypilot:
+    if: github.ref == 'refs/heads/main' && inputs.coordinated == true && inputs.component == 'skypilot-api'
+    runs-on: arc-runner-org
+    environment: adp-build-dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      BUILD_ACCOUNT: ${{ vars.ADP_ACCOUNT_ID }}
+      BUILD_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+      BUILD_PROJECT: ${{ vars.ADP_SUPERPLANE_SKYPILOT_PROJECT }}
+      BUILD_BUCKET: ${{ vars.ADP_STATE_BUCKET }}
+    steps:
+      - name: Require existing scoped SkyPilot builder
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_ACCOUNT" =~ ^[0-9]{12}$ ]]
+          [[ "$BUILD_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]
+          [[ "$BUILD_PROJECT" =~ ^[A-Za-z0-9_-]{1,150}$ ]]
+          [[ "$BUILD_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source belongs to reviewed main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+      - uses: ./.github/actions/trusted-build
+        with:
+          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
+          region: ${{ vars.ADP_DEPLOY_REGION }}
+      - name: Verify configured builder account and project
+        run: |
+          set -euo pipefail
+          test "$(aws sts get-caller-identity --query Account --output text)" = "$BUILD_ACCOUNT"
+          project_arn=$(aws codebuild batch-get-projects --region "$BUILD_REGION" --names "$BUILD_PROJECT" --query 'projects[0].arn' --output text)
+          test "$project_arn" = "arn:aws:codebuild:${BUILD_REGION}:${BUILD_ACCOUNT}:project/${BUILD_PROJECT}"
+      - uses: ./.github/actions/codebuild-run
+        with:
+          project_name: ${{ env.BUILD_PROJECT }}
+          region: ${{ env.BUILD_REGION }}
+          state_bucket: ${{ env.BUILD_BUCKET }}
+          source_revision: ${{ github.sha }}
+          buildspec: modules/domain-apps/superplane/releases/buildspecs/api.yml
+          environment_variables: >-
+            "name=SUPERPLANE_BUILD_COMPONENT,value=skypilot-api"
+            "name=ACCOUNT_ID,value=${{ env.BUILD_ACCOUNT }}"
+            "name=AWS_REGION,value=${{ env.BUILD_REGION }}"
+            "name=REGISTRY,value=${{ env.BUILD_ACCOUNT }}.dkr.ecr.${{ env.BUILD_REGION }}.amazonaws.com"
+            "name=ECR_REPO,value=adp-superplane-skypilot"
+            "name=SOURCE_PATH,value=images/skypilot"
+            "name=SUPERPLANE_SOURCE_DIR,value=modules/domain-apps/superplane/images/skypilot"
+            "name=ORIGIN_REPOSITORY,value=https://github.com/aws-e/adp"
+            "name=ORIGIN_REVISION,value=${{ github.sha }}"
+            "name=IMAGE_TAG,value=${{ github.sha }}"
+            "name=PYTHON_IMAGE,value="

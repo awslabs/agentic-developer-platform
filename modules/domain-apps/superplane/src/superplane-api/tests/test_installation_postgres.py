@@ -71,6 +71,59 @@ async def isolated_database(monkeypatch, installation_postgres_url):
         await admin.dispose()
 
 
+async def test_alembic_migration_preserves_independent_skypilot_schema(
+    isolated_database,
+):
+    admin, engine, url, _, schema, _ = isolated_database
+    sky_schema = "sky_" + schema
+    async with admin.begin() as connection:
+        await connection.execute(text(f'CREATE SCHEMA "{sky_schema}"'))
+        await connection.execute(
+            text(
+                f'CREATE TABLE "{sky_schema}".retained_state (version text, payload text)'
+            )
+        )
+        await connection.execute(
+            text(
+                f"INSERT INTO \"{sky_schema}\".retained_state VALUES ('0.12', 'existing-cluster')"
+            )
+        )
+    try:
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=Path(__file__).resolve().parents[1],
+            env=dict(os.environ, DATABASE_URL=url, SUPERPLANE_DB_SCHEMA=schema),
+            text=True,
+            capture_output=True,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        async with admin.connect() as connection:
+            assert (
+                await connection.execute(
+                    text(f'SELECT version, payload FROM "{sky_schema}".retained_state')
+                )
+            ).one() == ("0.12", "existing-cluster")
+            assert (
+                await connection.execute(
+                    text("SELECT to_regclass(:sky_version), to_regclass(:api_version)"),
+                    {
+                        "sky_version": f"{sky_schema}.alembic_version",
+                        "api_version": f"{schema}.alembic_version",
+                    },
+                )
+            ).one() == (None, f"{schema}.alembic_version")
+        async with engine.connect() as connection:
+            assert (
+                await connection.execute(
+                    text("SELECT version_num FROM alembic_version")
+                )
+            ).scalar_one() == "060_existing_cluster_registration"
+    finally:
+        async with admin.begin() as connection:
+            await connection.execute(text(f'DROP SCHEMA "{sky_schema}" CASCADE'))
+
+
 @pytest.mark.parametrize(
     "initial_head",
     [

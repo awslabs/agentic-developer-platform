@@ -480,6 +480,20 @@ def validate(
             )
             source = sources.get(component, {})
             if component == "skypilot-api":
+                from .image_provenance import SKYPILOT_BUILD_CONTRACT, ImageProvenance
+                from .skypilot_state import validate as validate_state
+
+                validate_state(env)
+                if source.get("build_contract") == SKYPILOT_BUILD_CONTRACT:
+                    require(
+                        env.get("skypilot_request_state")
+                        and source.get("registry")
+                        == f"{env['account_id']}.dkr.ecr.{env['region']}.amazonaws.com"
+                        and source.get("repository") == "adp-superplane-skypilot",
+                        "Candidate SkyPilot needs protected provenance and retained request state",
+                    )
+                    ImageProvenance.from_source(component, source)
+                    continue
                 require(
                     value == base["images"][component]
                     and source.get("registry")

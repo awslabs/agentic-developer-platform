@@ -5,6 +5,66 @@ import re
 
 from .config import require
 
+SKYPILOT_BUILD_CONTRACT = "skypilot-0.14.3-retained-v1"
+
+
+def reused_image_sources(lock, components, commands, module):
+    evidence = {}
+    for name in components:
+        revision = lock["image_sources"][name].get("source_revision")
+        require(
+            isinstance(revision, str) and re.fullmatch(r"[a-f0-9]{40}", revision),
+            "Image needs an exact built revision: " + name,
+        )
+        if revision == lock["source_revision"]:
+            continue
+        require(
+            name != "superplane-executor",
+            "Executor must be built from the exact release revision, including shared contracts",
+        )
+        root = "modules/domain-apps/superplane/"
+        context = "images/skypilot" if name == "skypilot-api" else "src/" + name
+        paths = [root + context, root + "releases/build-image.sh"]
+        if name == "superplane-api":
+            paths.extend(
+                root + path
+                for path in (
+                    "pyproject.toml",
+                    "auth",
+                    "contracts",
+                    "infra/account-factory",
+                    "infra/account-provisioning",
+                    "workspace_bootstrap",
+                    "workspace_provisioning",
+                    "infra/workspaces",
+                    "executor",
+                    "src/superplane-controller/deploy/crds.yaml",
+                )
+            )
+            paths.extend(("modules/harness/jobs", "libs/python/adp-provider-metadata"))
+        trees_by_path = {}
+        for path in paths:
+            trees = [
+                commands.call(
+                    ["git", "-C", str(module), "rev-parse", sha + ":" + path]
+                ).stdout.strip()
+                for sha in (revision, lock["source_revision"])
+            ]
+            require(
+                len(trees[0]) == 40 and trees[0] == trees[1],
+                "Image build input differs from installation source: "
+                + name
+                + ": "
+                + path,
+            )
+            trees_by_path[path] = trees[0]
+        evidence[name] = {
+            "built_revision": revision,
+            "build_context_tree": trees_by_path[root + context],
+            "build_input_trees": trees_by_path,
+        }
+    return evidence
+
 
 @dataclass(frozen=True)
 class ImageProvenance:
@@ -48,6 +108,13 @@ class ImageProvenance:
         require(
             isinstance(labels, dict)
             and labels.get("org.opencontainers.image.revision") == self.source_revision
+            and (
+                self.component != "skypilot-api"
+                or labels.get("com.adp.superplane.skypilot-contract")
+                == SKYPILOT_BUILD_CONTRACT
+                and labels.get("org.opencontainers.image.source")
+                == "modules/domain-apps/superplane/images/skypilot"
+            )
             and (
                 self.python_image is None
                 or labels.get("org.opencontainers.image.base.name") == self.python_image

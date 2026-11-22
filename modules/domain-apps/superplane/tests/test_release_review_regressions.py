@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import _release_path  # noqa: F401
@@ -176,7 +177,7 @@ def test_buildspec_runs_only_the_selected_domain_build(
         stub.chmod(0o755)
     adp_commit = "c" * 40
     env = {
-        "PATH": str(bindir) + ":" + os.defpath,
+        "PATH": str(bindir) + ":" + str(Path(sys.executable).parent) + ":" + os.defpath,
         "BUILD_TRACE": str(trace),
         # Provenance only — the script must not use this to fetch anything.
         "ORIGIN_REPOSITORY": "https://github.com/aws-innovate/AISuperPlane",
@@ -412,6 +413,7 @@ def test_api_workflow_validates_base_before_trusted_build(
         env={
             "PATH": os.defpath,
             "PYTHON_IMAGE": python_image,
+            "BUILD_COMPONENT": "superplane-api",
             "GITHUB_SHA": source,
             "GITHUB_ENV": str(environment_file),
         },

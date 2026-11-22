@@ -1,7 +1,8 @@
 # SkyPilot API security overlay
 
 The Dockerfile starts from the published S03 SkyPilot 0.12.3 image, preserving
-its setuptools repair and provider support. It applies Debian updates, pinned
+its setuptools repair and provider support, then installs the pinned SkyPilot
+0.14.3 runtime and retained-request-state protection. It applies Debian updates, pinned
 compatible Python dependency fixes, official CPython 3.10.22 on the same Trixie
 ABI, and checksum-pinned kubectl 1.35.9 (compatible with EKS 1.35).
 The official Python stage excludes site-packages; existing cp310 provider
@@ -21,13 +22,25 @@ python verify_container.py skypilot-security:candidate
 ```
 
 The test needs PyYAML, Docker, and access to the pinned private base images on
-the host. It starts the actual manifest command with UID 1000, a temporary HOME
-and the manifest's USER, with network
+the host. It starts the actual manifest command with UID 1000, a temporary retained
+HOME volume and the manifest's USER, with network
 access disabled and no cloud credentials. It checks health, retained-request restart, task
 parsing, client/API status round trips, Python native-library imports,
 `pip check`, the maintained offline security-runtime regressions, and kubectl.
 SQLite is used only for this isolated test; deployment
 still requires its existing Postgres secret, cloud identity and acceptance.
+
+Automatic releases require an existing bound ReadWriteOnce or ReadWriteOncePod
+volume declared by `skypilot_request_state: {claim: <existing-pvc>, uid: <pvc-uid>}`
+in private installation configuration. The installer validates the actual PVC
+identity, mounts it at `/home/sky`, and retains it under its external owner. The
+single-writer supervisor checks the PostgreSQL/volume pair, preserves completed
+requests across restart, and marks interrupted requests outcome-unknown without
+replay. Unsupported old stores, missing request artifacts and ownership loss
+refuse startup; automatic release never resets the store or deletes the volume.
+Same-version upgrades verify the existing state before mutation and the exact
+candidate after rollout. Fixtures and offline image checks do not prove live
+deployment or authorize an old-store conversion.
 
 Before an upgrade rehearsal, make a consistent backup of the **existing**
 SkyPilot-owned PostgreSQL database and persisted SkyPilot home/volume, and record

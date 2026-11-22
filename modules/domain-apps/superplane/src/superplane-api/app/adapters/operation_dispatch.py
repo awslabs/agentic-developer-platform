@@ -561,6 +561,7 @@ class OperationDispatcher:
                         if "worker_mode" in expected
                         else {}
                     ),
+                    **({"state": expected["state"]} if "state" in expected else {}),
                 },
             )
             checked_at = datetime.fromisoformat(proof["checked_at"])

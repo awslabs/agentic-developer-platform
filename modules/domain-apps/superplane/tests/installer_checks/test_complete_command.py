@@ -24,6 +24,7 @@ class ExternalTools:
         self.route = None
         self.route_etag = '"route-0"'
         self.route_version = 0
+        self.snapshot_created_at = datetime.now(UTC).isoformat()
         self.lock_object = None
         self.lock_etag = '"owner-etag"'
         self.restarts = {}
@@ -216,7 +217,12 @@ class ExternalTools:
         elif "describe-db-instances" in args:
             result = {
                 "DBInstances": [
-                    {"Endpoint": {"Address": "db.example.test", "Port": 5432}}
+                    {
+                        "Endpoint": {"Address": "db.example.test", "Port": 5432},
+                        "DBInstanceIdentifier": env["database"]["identifier"],
+                        "DbiResourceId": "db-fixture",
+                        "DBInstanceStatus": "available",
+                    }
                 ]
             }
         elif "describe-db-snapshots" in args:
@@ -224,7 +230,10 @@ class ExternalTools:
                 "DBSnapshots": [
                     {
                         "Status": "available",
+                        "DBSnapshotIdentifier": env["database"]["backup_id"],
                         "DBInstanceIdentifier": env["database"]["identifier"],
+                        "DbiResourceId": "db-fixture",
+                        "SnapshotCreateTime": self.snapshot_created_at,
                     }
                 ]
             }

@@ -1,0 +1,1084 @@
+{
+  "version": 2,
+  "issue": 10282,
+  "updated_at": "2026-11-22T06:12:11.478Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "selection",
+      "title": "Automatically select only qualifying dev releases",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1",
+        "AC-01-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "artifacts",
+      "title": "Deploy only a compatible, verifiable release",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "review-R3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "database",
+      "title": "Preserve database state during automatic upgrades",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-c-wire",
+        "AC-03-t-wire"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "rollout",
+      "title": "Roll out scoped components and prove readiness safely",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-c-wire",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4",
+        "AC-04-c-auto",
+        "AC-04-t-auto",
+        "review-R1"
+      ],
+      "completed": 9,
+      "total": 9
+    },
+    {
+      "id": "recovery",
+      "title": "Prevent stale rollouts and recover partial releases",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-t3",
+        "AC-05-c-wire",
+        "AC-05-t-wire",
+        "review-R2"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "scenarios",
+      "title": "Prove the composed release with deterministic scenarios",
+      "status": "done",
+      "taskIds": [
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "review-CI"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "merge-integration",
+      "title": "Preserve release readiness when integrating registration",
+      "status": "done",
+      "taskIds": [
+        "review-base-integration",
+        "review-base-validation"
+      ],
+      "completed": 2,
+      "total": 2
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Select one dev release for relevant main pushes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "selection",
+        "title": "Automatically select only qualifying dev releases"
+      },
+      "commits": [
+        "4741b27"
+      ],
+      "started_at": "2026-11-21T22:40:25.203Z",
+      "finished_at": "2026-11-21T22:42:49.869Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect selected paths to the existing build and delivery lanes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "selection",
+        "title": "Automatically select only qualifying dev releases"
+      },
+      "commits": [
+        "91a7ed8"
+      ],
+      "started_at": "2026-11-21T22:42:49.869Z",
+      "finished_at": "2026-11-21T22:51:34.411Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run workflow scope fixtures for main, assets, and unaffected pushes",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [],
+      "note": "Scope regressions passed in the current 351-test run.",
+      "planStep": {
+        "id": "selection",
+        "title": "Automatically select only qualifying dev releases"
+      },
+      "started_at": "2026-11-21T22:51:34.411Z",
+      "finished_at": "2026-11-21T22:51:34.411Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Scope regressions passed in the current 351-test run."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Reject automatic PR, documentation-only, and non-dev deployments",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Selection regressions passed; prior automation-trust evidence retained.",
+      "planStep": {
+        "id": "selection",
+        "title": "Automatically select only qualifying dev releases"
+      },
+      "started_at": "2026-11-21T22:42:49.869Z",
+      "finished_at": "2026-11-21T22:42:49.869Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Selection regressions passed; prior automation-trust evidence retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Bind changed and retained components to verified source and registry digests",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "artifacts",
+        "title": "Deploy only a compatible, verifiable release"
+      },
+      "commits": [
+        "37b7869"
+      ],
+      "started_at": "2026-11-21T22:51:34.411Z",
+      "finished_at": "2026-11-21T22:56:51.522Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Pass the exact release artifact between builders and consumers",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "artifacts",
+        "title": "Deploy only a compatible, verifiable release"
+      },
+      "commits": [
+        "864c221"
+      ],
+      "started_at": "2026-11-21T22:56:51.522Z",
+      "finished_at": "2026-11-21T23:07:27.405Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run artifact graph fixtures for changed and compatible unchanged components",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; full artifact suite not rerun.",
+      "planStep": {
+        "id": "artifacts",
+        "title": "Deploy only a compatible, verifiable release"
+      },
+      "started_at": "2026-11-21T23:07:27.405Z",
+      "finished_at": "2026-11-21T23:07:27.405Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; full artifact suite not rerun."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject failed builds, wrong source, wrong digest, and incompatible dependencies",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "artifacts",
+        "title": "Deploy only a compatible, verifiable release"
+      },
+      "commits": [
+        "79e35c6"
+      ],
+      "started_at": "2026-11-21T23:07:27.405Z",
+      "finished_at": "2026-11-21T23:09:34.669Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Require protected backup evidence and serialize applicable database migrations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "database",
+        "title": "Preserve database state during automatic upgrades"
+      },
+      "commits": [
+        "3fd3167"
+      ],
+      "started_at": "2026-11-21T23:09:34.669Z",
+      "finished_at": "2026-11-21T23:14:22.309Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run isolated PostgreSQL migration and SkyPilot-upgrade fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior packaged-runtime evidence retained from https://github.com/aws-e/adp/pull/10293#issuecomment-7074650620. Current PostgreSQL integration checks passed; packaged SkyPilot verification was not rerun.",
+      "planStep": {
+        "id": "database",
+        "title": "Preserve database state during automatic upgrades"
+      },
+      "commits": [
+        "3efa988"
+      ],
+      "started_at": "2026-11-21T23:14:22.309Z",
+      "finished_at": "2026-11-22T05:16:07.778Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior packaged-runtime evidence retained from https://github.com/aws-e/adp/pull/10293#issuecomment-7074650620. Current PostgreSQL integration checks passed; packaged SkyPilot verification was not rerun."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Reject absent or wrong-target backup and reconcile failed migration retries",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "database",
+        "title": "Preserve database state during automatic upgrades"
+      },
+      "commits": [
+        "aa4c6a2"
+      ],
+      "started_at": "2026-11-21T23:19:18.921Z",
+      "finished_at": "2026-11-21T23:19:18.921Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Roll out selected components and perform authenticated non-mutating checks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Readiness behavior preserved through conflict resolution and affected regressions.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "commits": [
+        "9495ac5"
+      ],
+      "started_at": "2026-11-21T23:19:18.921Z",
+      "finished_at": "2026-11-21T23:28:44.483Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Readiness behavior preserved through conflict resolution and affected regressions."
+    },
+    {
+      "id": "AC-04-c-wire",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Gate capability exposure on Gateway, CLI, worker, and domain receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "commits": [
+        "5d2384c"
+      ],
+      "started_at": "2026-11-21T23:28:44.483Z",
+      "finished_at": "2026-11-21T23:34:45.486Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run installer-release fixtures for digests, auth, helpers, and target probes",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Affected installer, API readiness and Gateway binding-proof tests passed. Fixture evidence only; no live readiness claim.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "commits": [
+        "b601f68"
+      ],
+      "started_at": "2026-11-22T05:12:20.728Z",
+      "finished_at": "2026-11-22T05:12:20.728Z",
+      "run_id": "cb0c55a3-1c13-584a-b3aa-bf3b16c12a6a",
+      "attempt": 2,
+      "checkpoint_note": "Affected installer, API readiness and Gateway binding-proof tests passed. Fixture evidence only; no live readiness claim."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Fail explicitly on health, skill, or missing-target readiness without workspace or GPU effects",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Current readiness and binding-proof refusal regressions passed; prior broader evidence retained.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "commits": [
+        "ba9542c"
+      ],
+      "started_at": "2026-11-21T23:38:16.551Z",
+      "finished_at": "2026-11-21T23:41:13.717Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Current readiness and binding-proof refusal regressions passed; prior broader evidence retained."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Fence older revisions and persist recoverable release receipts",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; affected fence regressions passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent stale rollouts and recover partial releases"
+      },
+      "commits": [
+        "9482a47"
+      ],
+      "started_at": "2026-11-21T23:41:13.717Z",
+      "finished_at": "2026-11-21T23:48:01.802Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; affected fence regressions passed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run synchronized release-race and replay fixtures against durable receipts",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Release-fence suite passed on the integrated tree.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent stale rollouts and recover partial releases"
+      },
+      "commits": [
+        "ac11ff2"
+      ],
+      "started_at": "2026-11-21T23:48:01.802Z",
+      "finished_at": "2026-11-21T23:51:14.056Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Release-fence suite passed on the integrated tree."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Exercise interruption and rollback without duplicate rollout or database downgrade",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Automatic-release and release-fence suites passed on the integrated tree.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent stale rollouts and recover partial releases"
+      },
+      "commits": [
+        "868095c"
+      ],
+      "started_at": "2026-11-21T23:51:14.056Z",
+      "finished_at": "2026-11-21T23:54:44.771Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Automatic-release and release-fence suites passed on the integrated tree."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Provide deterministic workflow and artifact fixtures for selection and provenance",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the composed release with deterministic scenarios"
+      },
+      "commits": [
+        "4ca9465"
+      ],
+      "started_at": "2026-11-21T23:54:44.771Z",
+      "finished_at": "2026-11-21T23:57:16.755Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run fixed-event workflow-release integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Workflow-scope and automatic-release regressions passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the composed release with deterministic scenarios"
+      },
+      "started_at": "2026-11-21T23:57:16.755Z",
+      "finished_at": "2026-11-21T23:57:16.755Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Workflow-scope and automatic-release regressions passed."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Provide isolated PostgreSQL fixtures for backup and migration reconciliation",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Preserved fixtures and corrected the post-integration expected schema in the SkyPilot-isolation regression.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the composed release with deterministic scenarios"
+      },
+      "commits": [
+        "ed10bc6"
+      ],
+      "started_at": "2026-11-21T23:57:16.755Z",
+      "finished_at": "2026-11-22T00:00:14.135Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Preserved fixtures and corrected the post-integration expected schema in the SkyPilot-isolation regression."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run migration-state integration scenario with preserved data",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Affected disposable-PostgreSQL installation and migration tests passed in the 128-test API run.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the composed release with deterministic scenarios"
+      },
+      "started_at": "2026-11-22T00:00:14.135Z",
+      "finished_at": "2026-11-22T00:00:14.135Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Affected disposable-PostgreSQL installation and migration tests passed in the 128-test API run."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Provide deterministic rollout, failure, and race transports",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the composed release with deterministic scenarios"
+      },
+      "commits": [
+        "2672d91"
+      ],
+      "started_at": "2026-11-22T00:00:14.135Z",
+      "finished_at": "2026-11-22T00:03:19.554Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run composed installer-release recovery scenario with effect assertions",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Automatic-release, release-fence and complete-command suites passed.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the composed release with deterministic scenarios"
+      },
+      "started_at": "2026-11-22T00:03:19.554Z",
+      "finished_at": "2026-11-22T00:03:19.554Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Automatic-release, release-fence and complete-command suites passed."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run installer Git fixtures for retained build inputs and registry provenance",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; dedicated retained-image suite not rerun.",
+      "planStep": {
+        "id": "artifacts",
+        "title": "Deploy only a compatible, verifiable release"
+      },
+      "started_at": "2026-11-21T22:56:51.522Z",
+      "finished_at": "2026-11-21T22:56:51.522Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dedicated retained-image suite not rerun."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run installer migration-lock and RDS backup-transport fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; no cloud or shared database mutation.",
+      "planStep": {
+        "id": "database",
+        "title": "Preserve database state during automatic upgrades"
+      },
+      "started_at": "2026-11-21T23:14:22.309Z",
+      "finished_at": "2026-11-21T23:14:22.309Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no cloud or shared database mutation."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run scoped installer transport fixtures for image, ownership, and paused-worker guards",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Current Gateway proof tests cover both native modes and prepared/executable states; prior broader installer evidence retained.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "started_at": "2026-11-21T23:28:44.483Z",
+      "finished_at": "2026-11-21T23:28:44.483Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Current Gateway proof tests cover both native modes and prepared/executable states; prior broader installer evidence retained."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run delivery-receipt and workflow-gate fixtures for exact and retained revisions",
+      "status": "done",
+      "covers": [
+        "AC-04-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; dedicated delivery-receipt suite not rerun.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "started_at": "2026-11-21T23:34:45.486Z",
+      "finished_at": "2026-11-21T23:34:45.486Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; dedicated delivery-receipt suite not rerun."
+    },
+    {
+      "id": "AC-05-t3",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Exercise lock-held promotion claims, stale-source refusal, and durable stage receipts",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Release-fence regressions passed on the integrated tree.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent stale rollouts and recover partial releases"
+      },
+      "started_at": "2026-11-21T23:48:01.802Z",
+      "finished_at": "2026-11-21T23:48:01.802Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Release-fence regressions passed on the integrated tree."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Connect protected backup and separate applicable migrations to automatic dev coordination",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "database",
+        "title": "Preserve database state during automatic upgrades"
+      },
+      "commits": [
+        "80d5665",
+        "ae874f2",
+        "0286162",
+        "a177777"
+      ],
+      "started_at": "2026-11-22T00:03:19.554Z",
+      "finished_at": "2026-11-22T00:31:24.279Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-03-t-wire",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run workflow ordering and missing-backup refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-03-c-wire"
+      ],
+      "files": [],
+      "note": "Prior completion retained; automatic-release regressions passed.",
+      "planStep": {
+        "id": "database",
+        "title": "Preserve database state during automatic upgrades"
+      },
+      "commits": [
+        "5565a4b",
+        "41e5c94"
+      ],
+      "started_at": "2026-11-22T00:13:06.471Z",
+      "finished_at": "2026-11-22T00:31:24.279Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; automatic-release regressions passed."
+    },
+    {
+      "id": "AC-04-c-auto",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Connect the validated dev artifact and delivery gate to scoped rollout and readiness",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "commits": [
+        "2382a5f",
+        "2cf0c1a",
+        "3ee78ea",
+        "91f2529",
+        "1f57c49"
+      ],
+      "started_at": "2026-11-22T00:31:24.279Z",
+      "finished_at": "2026-11-22T00:40:24.744Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-04-t-auto",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run composed automatic-rollout and authenticated-readiness workflow fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c-auto"
+      ],
+      "files": [],
+      "note": "Automatic-release and affected API/Gateway readiness regressions passed.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "commits": [
+        "5afcc66",
+        "2cf0c1a",
+        "3ee78ea",
+        "91f2529",
+        "1f57c49"
+      ],
+      "started_at": "2026-11-22T00:40:24.744Z",
+      "finished_at": "2026-11-22T00:40:24.744Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Automatic-release and affected API/Gateway readiness regressions passed."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Retain and recheck a durable promotion claim across automatic release mutations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent stale rollouts and recover partial releases"
+      },
+      "commits": [
+        "5dae071"
+      ],
+      "started_at": "2026-11-22T00:40:24.744Z",
+      "finished_at": "2026-11-22T00:52:32.026Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "AC-05-t-wire",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run automatic-release fence and crash-replay integration fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c-wire"
+      ],
+      "files": [],
+      "note": "Automatic-release and release-fence suites passed on the integrated tree.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent stale rollouts and recover partial releases"
+      },
+      "commits": [
+        "a4d57b4",
+        "364deb2"
+      ],
+      "started_at": "2026-11-22T00:52:32.026Z",
+      "finished_at": "2026-11-22T00:52:32.026Z",
+      "run_id": "6714df53-58b3-5e3c-84d5-7de34ae39c10",
+      "attempt": 1,
+      "checkpoint_note": "Automatic-release and release-fence suites passed on the integrated tree."
+    },
+    {
+      "id": "review-R1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Require genuine target-runtime eligibility before finalization",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/installation/runtime_readiness.py",
+        "modules/domain-apps/superplane/installation/release_fence.py",
+        "modules/domain-apps/superplane/installation/runner.py",
+        "modules/domain-apps/superplane/src/superplane-api/app/installation.py",
+        "modules/domain-apps/superplane/src/superplane-api/app/routers/installation.py",
+        "modules/domain-apps/superplane/src/superplane-api/app/adapters/operation_dispatch.py",
+        "modules/gateway/src/internal/domain_operation_binding_proof_routes.py"
+      ],
+      "note": "Preserved executable-readiness repair while integrating registration; affected API, Gateway and fence tests passed.",
+      "planStep": {
+        "id": "rollout",
+        "title": "Roll out scoped components and prove readiness safely"
+      },
+      "started_at": "2026-11-22T05:12:20.728Z",
+      "finished_at": "2026-11-22T05:12:20.728Z",
+      "run_id": "cb0c55a3-1c13-584a-b3aa-bf3b16c12a6a",
+      "attempt": 1,
+      "checkpoint_note": "Preserved executable-readiness repair while integrating registration; affected API, Gateway and fence tests passed."
+    },
+    {
+      "id": "review-R2",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Allow retries to start promotions that never began",
+      "status": "done",
+      "covers": [
+        "AC-05-c-wire",
+        "AC-05-t-wire"
+      ],
+      "files": [
+        ".github/workflows/superplane-k8s-deploy.yml",
+        "modules/domain-apps/superplane/installation/automatic_release.py",
+        "modules/domain-apps/superplane/tests/installer_checks/test_automatic_release.py"
+      ],
+      "note": "Prior repair retained; automatic-release regressions passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Prevent stale rollouts and recover partial releases"
+      },
+      "started_at": "2026-11-22T05:12:20.728Z",
+      "finished_at": "2026-11-22T05:12:20.728Z",
+      "run_id": "cb0c55a3-1c13-584a-b3aa-bf3b16c12a6a",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; automatic-release regressions passed."
+    },
+    {
+      "id": "review-R3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Include required paid-worker images in rebuild selection",
+      "status": "done",
+      "covers": [
+        "AC-01-c-wire",
+        "AC-02-c1"
+      ],
+      "files": [
+        ".github/scripts/superplane_release_scope.py",
+        ".github/scripts/tests/test_superplane_release_scope.py",
+        "modules/domain-apps/superplane/tests/installer_checks/test_release_artifact.py"
+      ],
+      "note": "Prior repair retained; release-scope regressions passed. Dedicated artifact suite not rerun.",
+      "planStep": {
+        "id": "artifacts",
+        "title": "Deploy only a compatible, verifiable release"
+      },
+      "started_at": "2026-11-22T05:12:20.728Z",
+      "finished_at": "2026-11-22T05:12:20.728Z",
+      "run_id": "cb0c55a3-1c13-584a-b3aa-bf3b16c12a6a",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; release-scope regressions passed. Dedicated artifact suite not rerun."
+    },
+    {
+      "id": "review-CI",
+      "kind": "test",
+      "criterion": "Required CI",
+      "title": "Repair assigned logging, observer and import-order failures",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/src/superplane-api/alembic/env.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_operation_dispatch_diagnostics.py",
+        "modules/gateway/tests/products/test_l5_security_observation_locks.py",
+        "modules/domain-apps/superplane/src/superplane-api/app/installation.py",
+        "modules/domain-apps/superplane/src/superplane-api/app/migration_version.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_provider_handles_postgres.py"
+      ],
+      "note": "Prior completion retained. Migration/diagnostics regression and exact API lint commands passed again. Prior coverage and observer evidence were not rerun.",
+      "planStep": {
+        "id": "scenarios",
+        "title": "Prove the composed release with deterministic scenarios"
+      },
+      "started_at": "2026-11-22T05:12:20.728Z",
+      "finished_at": "2026-11-22T05:12:20.728Z",
+      "run_id": "cb0c55a3-1c13-584a-b3aa-bf3b16c12a6a",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Migration/diagnostics regression and exact API lint commands passed again. Prior coverage and observer evidence were not rerun."
+    },
+    {
+      "id": "review-base-integration",
+      "kind": "code",
+      "criterion": "Current-head/base compatibility",
+      "title": "Preserve release readiness while integrating registration",
+      "status": "done",
+      "covers": [
+        "review-R1",
+        "SCN-02-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/src/superplane-api/app/adapters/operation_dispatch.py",
+        "modules/gateway/tests/internal/test_domain_operation_binding_proof.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_installation_postgres.py"
+      ],
+      "note": "Resolved both additive content conflicts and corrected one stale schema assertion to 060. Inspected automatic merges in installation config and installer/PostgreSQL tests. Controller retains staging and publication ownership.",
+      "planStep": {
+        "id": "merge-integration",
+        "title": "Preserve release readiness when integrating registration"
+      },
+      "started_at": "2026-11-22T06:12:11.478Z",
+      "finished_at": "2026-11-22T06:12:11.478Z",
+      "run_id": "086dadd2-dc1a-5872-b4f6-9235168bdb31",
+      "attempt": 1,
+      "checkpoint_note": "Resolved both additive content conflicts and corrected one stale schema assertion to 060. Inspected automatic merges in installation config and installer/PostgreSQL tests. Controller retains staging and publication ownership."
+    },
+    {
+      "id": "review-base-validation",
+      "kind": "test",
+      "criterion": "Current-head/base compatibility",
+      "title": "Verify merged readiness, migration and installer behavior",
+      "status": "done",
+      "covers": [
+        "review-base-integration"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_release_runtime_readiness.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_operation_dispatch_diagnostics.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_installation_postgres.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_registered_dispatch.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_registration_readiness.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_create_operation_migration.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_migrations.py",
+        "modules/gateway/tests/internal/test_domain_operation_binding_proof.py",
+        "modules/domain-apps/superplane/tests/installer_checks/test_complete_command.py",
+        "modules/domain-apps/superplane/tests/installer_checks/test_inputs_and_manifests.py",
+        "modules/domain-apps/superplane/tests/installer_checks/test_automatic_release.py",
+        "modules/domain-apps/superplane/tests/installer_checks/test_release_fence.py",
+        ".github/scripts/tests/test_superplane_ci_scope.py",
+        ".github/scripts/tests/test_superplane_release_scope.py"
+      ],
+      "note": "528 focused tests passed using isolated Python 3.12 environments and CI dependency constraints. API command from its component directory: python -m pytest tests/test_release_runtime_readiness.py tests/test_operation_dispatch_diagnostics.py tests/test_installation_postgres.py tests/test_registered_dispatch.py tests/test_registration_readiness.py tests/test_create_operation_migration.py tests/test_m",
+      "planStep": {
+        "id": "merge-integration",
+        "title": "Preserve release readiness when integrating registration"
+      },
+      "started_at": "2026-11-22T06:12:11.478Z",
+      "finished_at": "2026-11-22T06:12:11.478Z",
+      "run_id": "086dadd2-dc1a-5872-b4f6-9235168bdb31",
+      "attempt": 1,
+      "checkpoint_note": "528 focused tests passed using isolated Python 3.12 environments and CI dependency constraints. API command from its component directory: python -m pytest tests/test_release_runtime_readiness.py tests/test_operation_dispatch_diagnostics.py tests/test_installation_postgres.py tests/test_registered_dispatch.py tests/test_registration_readiness.py tests/test_create_operation_migration.py tests/test_m"
+    }
+  ]
+}

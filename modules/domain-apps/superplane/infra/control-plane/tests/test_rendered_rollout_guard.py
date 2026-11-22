@@ -987,7 +987,7 @@ def test_rendering_accepts_arns_and_digests(tmp_path):
 
 def _workflow_steps() -> list[dict]:
     doc = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    job = next(iter(doc["jobs"].values()))
+    job = doc["jobs"]["deploy"]
     return job["steps"]
 
 
