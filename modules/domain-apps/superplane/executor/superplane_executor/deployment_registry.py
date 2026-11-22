@@ -122,7 +122,10 @@ async def registration_values(
             ):
                 raise ValueError("serving request changed")
         elif (
-            set(document) != BATCH_FIELDS | {"name", "profile_id", "kind"}
+            set(document)
+            != BATCH_FIELDS
+            | {"name", "profile_id", "kind"}
+            | ({"planning", "product_run_id"} if registered else set())
             or document["kind"] != "batch"
             or any(
                 document[key]
