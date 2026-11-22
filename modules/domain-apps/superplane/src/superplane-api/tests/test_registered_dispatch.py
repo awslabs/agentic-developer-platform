@@ -601,3 +601,46 @@ def test_registered_batch_preview_preserves_real_batch_execution(tmp_path):
     )
     assert validated.data["workload"]["kind"] == "batch"
     assert validated.data["workload"]["command"] == ["nvidia-smi"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        None,
+        "aws_account_id",
+        "region",
+        "namespace",
+        "credential_reference_id",
+        "cluster_arn",
+    ],
+)
+def test_native_registration_uses_exact_installed_profile_without_lifecycle(
+    tmp_path, monkeypatch, changed
+):
+    from app.config import settings
+    from app.services.registration_target_policy import require_registered_target_policy
+    from fastapi import HTTPException
+
+    _, _, scope, _, _ = registered_scope(tmp_path)
+    monkeypatch.setattr(
+        settings, "superplane_controller_profiles_file", str(scope["profile_path"])
+    )
+    monkeypatch.setattr(settings, "superplane_lifecycle_config_file", "")
+    binding = {**scope["binding"], "name": "gpu-check"}
+    if changed:
+        binding[changed] = {
+            "aws_account_id": "000000000003",
+            "region": "eu-west-1",
+            "namespace": "different",
+            "credential_reference_id": "different",
+            "cluster_arn": "arn:aws:eks:us-west-2:000000000002:cluster/different",
+        }[changed]
+        with pytest.raises(HTTPException) as error:
+            require_registered_target_policy(
+                "org-a", "adp-a", scope["operation_id"], binding
+            )
+        assert error.value.status_code == 403
+    else:
+        require_registered_target_policy(
+            "org-a", "adp-a", scope["operation_id"], binding
+        )

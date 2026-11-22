@@ -429,3 +429,76 @@ async def test_route_pins_existing_receipt_and_rejects_changed_request_before_ga
     assert replay.status_code == 503
     assert replay.json()["detail"]["code"] == "execution_profile_unavailable"
     assert calls == [("Bearer offline", "original-base")]
+
+
+@pytest.mark.asyncio
+async def test_native_controller_route_uses_profile_scope_and_retains_readiness(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from fastapi import HTTPException, Response
+    from app.config import settings
+    from app.adapters import product_aws_session
+    from app.routers import onboarding
+    from app.schemas.existing_cluster_registration import (
+        ExistingClusterRegistrationRequest,
+    )
+    from app.services import (
+        existing_cluster_target,
+        registration_authority,
+        registration_readiness,
+        registration_target_policy,
+    )
+    from tests.conftest import async_session_test
+
+    monkeypatch.setattr(settings, "superplane_paid_worker_mode", "native-controller")
+    monkeypatch.setattr(settings, "superplane_lifecycle_config_file", "")
+    monkeypatch.setattr(onboarding, "async_session_factory", async_session_test)
+
+    def lifecycle_must_not_be_used(*args):
+        raise AssertionError(
+            "controller registration cannot depend on lifecycle infrastructure"
+        )
+
+    monkeypatch.setattr(onboarding, "policy_for", lifecycle_must_not_be_used)
+    monkeypatch.setattr(
+        registration_authority, "require_registration_authority", AsyncMock()
+    )
+    monkeypatch.setattr(
+        product_aws_session,
+        "product_session",
+        AsyncMock(return_value=("base-project", {"scopes": {"role_arn": "role"}}, {})),
+    )
+    target = AsyncMock(return_value={"namespace_uid": "uid"})
+    monkeypatch.setattr(existing_cluster_target, "inspect_existing_target", target)
+    calls = []
+
+    def profile_scope(org, adp_org, operation, binding):
+        target.assert_awaited_once()
+        calls.append((org, adp_org, operation, binding))
+
+    monkeypatch.setattr(
+        registration_target_policy, "require_registered_target_policy", profile_scope
+    )
+    readiness = AsyncMock(
+        return_value={"available": False, "missing": ["installed_worker"]}
+    )
+    monkeypatch.setattr(
+        registration_readiness, "probe_registration_readiness", readiness
+    )
+    caller = SimpleNamespace(
+        principal=SimpleNamespace(account_type="human"), source_org_id="aws-e"
+    )
+    req = SimpleNamespace(
+        state=SimpleNamespace(caller=caller),
+        app=SimpleNamespace(state=SimpleNamespace()),
+        headers={"authorization": "Bearer fixture"},
+    )
+    body = ExistingClusterRegistrationRequest.model_validate(registration_request())
+    with pytest.raises(HTTPException) as error:
+        await onboarding.register_existing_cluster(body, req, Response(), uuid.uuid4())
+    assert error.value.status_code == 503
+    assert error.value.detail["code"] == "execution_profile_unavailable"
+    assert len(calls) == 1 and calls[0][1] == "aws-e"
+    readiness.assert_awaited_once()
