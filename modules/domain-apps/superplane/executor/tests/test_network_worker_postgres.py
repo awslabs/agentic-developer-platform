@@ -487,6 +487,7 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
             )
         await register_deployment_operation(
             c,
+            operation_connection=c,
             operation_id=operation.grant.lease.operation_id,
             org_id=ws["org_id"],
             workspace_id=ws["id"],

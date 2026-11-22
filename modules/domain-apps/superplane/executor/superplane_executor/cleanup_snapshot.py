@@ -450,9 +450,9 @@ async def retained(connection, source, snapshot):
     return value
 
 
-async def select(connection, source, graph=None):
+async def select(domain_connection, source, graph=None, *, operation_connection):
     """Read-only selection of source-owned evidence; no capture or fencing."""
-    snapshot = await connection.fetchrow(
+    snapshot = await domain_connection.fetchrow(
         "SELECT * FROM controller_cleanup_snapshots WHERE source_operation_id=$1 AND org_id=$2 AND workspace_id=$3",
         source["operation_id"],
         source["org_id"],
@@ -462,7 +462,7 @@ async def select(connection, source, graph=None):
         raise OperationRefused(
             "staged cleanup requires a retained original source snapshot"
         )
-    value = await retained(connection, source, snapshot)
+    value = await retained(operation_connection, source, snapshot)
     expected = header(value)
     if graph is not None and graph != expected:
         raise OperationRefused("cleanup graph differs from its original snapshot")
