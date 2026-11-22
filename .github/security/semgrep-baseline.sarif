@@ -4611,6 +4611,1708 @@
           }
         }
       ]
+    },
+    {
+      "tool": {
+        "driver": {
+          "name": "Semgrep",
+          "semanticVersion": "1.80.0"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "tmp.gitlab.bandit.B603",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".github/scripts/superplane_ci_scope.py"
+                },
+                "region": {
+                  "startLine": 183
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The executable/subcommand/options are fixed git diff argv with no shell. PR base/head must each fullmatch 40 lowercase hex characters before joining as a revision range; a fixed -- terminates revision arguments. The CI runner/repository are the trusted execution boundary.",
+              "sources": {
+                ".github/scripts/superplane_ci_scope.py": "ec239352753a0c97066e0f6ad643650b35940bdafc11aa821d9df3fa34dece05"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B603",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".github/scripts/superplane_release_scope.py"
+                },
+                "region": {
+                  "startLine": 133
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The executable/subcommand/options are fixed git diff argv with no shell. Both revision arguments must fullmatch 40 lowercase hex characters (predecessor also nonzero) and a fixed -- ends revision arguments. No caller text becomes shell syntax or an option.",
+              "sources": {
+                ".github/scripts/superplane_release_scope.py": "25b4ffd144de1570241b3cd6814fbc7088c50408be502be55b8e888c994612c1"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B603",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "platform/scripts/deploy-checkpoints.py"
+                },
+                "region": {
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The call is fixed git -C <operator root> diff HEAD -- with literal pathspecs, passed as an argv list with no shell. The only variable occupies the -C pathname argument. The RC2-to-candidate delta only adds product-profile to PHASES; this subprocess is unchanged. Exact file re-review is required because full-file hashing intentionally invalidated its older disposition.",
+              "sources": {
+                "platform/scripts/deploy-checkpoints.py": "77028d1b4e47b9fae525028957e2a2d4305edc7b14c7052f14c322fccf58f7e4"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B606",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/installation/skypilot_bootstrap.py"
+                },
+                "region": {
+                  "startLine": 133
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "This installation-owned process launcher intentionally replaces itself using sys.executable and fixed -m sky.server.server. Forwarded sys.argv entries follow the selected module as individual module arguments; no shell parsing or input-selected executable is introduced. The deployment manifest supplies the command/startup arguments; this is not a request-data execution sink.",
+              "sources": {
+                "modules/domain-apps/superplane/installation/skypilot_bootstrap.py": "cda39b75cc4015f1d12736bad0c28569ab470cec1f0da60cb2337c94284d429d",
+                "modules/domain-apps/superplane/installation/manifests.py": "209e3d68ded441884f58f97b311b91e3e2d179c1c65291fb78347549ca3d95c8"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/agent-context/agent_context/api/assets_router.py"
+                },
+                "region": {
+                  "startLine": 337
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "list_assets initializes conditions from a literal and appends only fixed predicates for scope, asset type and status. Caller values enter the separate params mapping; the joined WHERE text contains no caller string.",
+              "sources": {
+                "modules/agent-context/agent_context/api/assets_router.py": "76f8e026ad85c09ed7a658bb454d8309b1a901a4d54216c370f8155a748abd40"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/agent-context/door/acl.py"
+                },
+                "region": {
+                  "startLine": 669
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "_get_allowed_repos_scoped composes a fixed repositories query and an optional fixed run-bound wrapper. All principal identifiers and lists are passed separately through psycopg placeholders.",
+              "sources": {
+                "modules/agent-context/door/acl.py": "35120a31d3991bc4cec6a8902185ca9221466e35bc02372a0c9d0049cb17f5ac"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/agent-context/door/structural_backend.py"
+                },
+                "region": {
+                  "startLine": 69
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "read_product_structure chooses attempt_column, current_join and revision_clause solely between literal strings according to archive mode. Tenant, Product, asset, revision and attempt values use the separate placeholder tuple.",
+              "sources": {
+                "modules/agent-context/door/structural_backend.py": "ca550ba870c89a29de1806f78919773824b6b7a198a760da3f47e45e12b5f9e7"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/agent-context/images/ingestion/db.py"
+                },
+                "region": {
+                  "startLine": 282
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "update_repo_sbom_status builds updates only from fixed column assignments and NOW(); status, SHA and repo_id remain positional bound parameters.",
+              "sources": {
+                "modules/agent-context/images/ingestion/db.py": "8cf6ca5a3b931e1f8c1c8d4776db0d48ee93a516fe97232cb3b350bf8499d1f3"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/executor/superplane_executor/deployment_registry.py"
+                },
+                "region": {
+                  "startLine": 210
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "registration_values returns an explicit literal-key dictionary. register_deployment_operation joins those fixed keys, generates numbered placeholders from the dictionary length and passes all dictionary values separately.",
+              "sources": {
+                "modules/domain-apps/superplane/executor/superplane_executor/deployment_registry.py": "7a7444870e2bf5436868de728c37fc273eab992f72cf8612bfbcbdeb8b08f1bd"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/images/skypilot/protect_request_state.py"
+                },
+                "region": {
+                  "startLine": 194
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "TABLE is the module literal adp_skypilot_startup. The INSERT binds store_id, version, claim and token using named parameters; none forms SQL text.",
+              "sources": {
+                "modules/domain-apps/superplane/images/skypilot/protect_request_state.py": "dc399f2a2e5dda5b6ed8ac43547878f1e9079237152b02254a63e1d5bf564af3"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/images/skypilot/protect_request_state.py"
+                },
+                "region": {
+                  "startLine": 205
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "TABLE is the module literal adp_skypilot_startup. The UPDATE binds token with a named parameter.",
+              "sources": {
+                "modules/domain-apps/superplane/images/skypilot/protect_request_state.py": "dc399f2a2e5dda5b6ed8ac43547878f1e9079237152b02254a63e1d5bf564af3"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/images/skypilot/protect_request_state.py"
+                },
+                "region": {
+                  "startLine": 90
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "TABLE is the module literal adp_skypilot_startup. This SELECT contains no input-derived identifier or value.",
+              "sources": {
+                "modules/domain-apps/superplane/images/skypilot/protect_request_state.py": "dc399f2a2e5dda5b6ed8ac43547878f1e9079237152b02254a63e1d5bf564af3"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/src/superplane-api/app/installation.py"
+                },
+                "region": {
+                  "startLine": 126
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "_read_runtime_tables iterates three locally spelled table/column pairs. This LIMIT 0 query has no external identifier or value.",
+              "sources": {
+                "modules/domain-apps/superplane/src/superplane-api/app/installation.py": "932d6943ff129110f7d47b190a5ddba11d6b883060418c5bad721cf4b04b0d33"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/src/superplane-api/app/installation.py"
+                },
+                "region": {
+                  "startLine": 312
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "database_check obtains schema exclusively through schema_boundary.schema_name before interpolating it as a double-quoted identifier. The dependency fullmatches [a-z][a-z0-9_]{0,62} and excludes reserved schemas; quotes, punctuation and SQL syntax cannot pass. This disposition requires both source hashes.",
+              "sources": {
+                "modules/domain-apps/superplane/src/superplane-api/app/installation.py": "932d6943ff129110f7d47b190a5ddba11d6b883060418c5bad721cf4b04b0d33",
+                "modules/domain-apps/superplane/src/superplane-api/app/schema_boundary.py": "b86b586d3b959e6203ab45ae3f7b91883e95697e278fc7ab622e8046e8292b0d"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/src/superplane-api/app/services/partial_apply_preparation.py"
+                },
+                "region": {
+                  "startLine": 185
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The local values dictionary has explicit literal keys. INSERT column text and numbered placeholders derive only from those keys/count; all operational values are passed separately.",
+              "sources": {
+                "modules/domain-apps/superplane/src/superplane-api/app/services/partial_apply_preparation.py": "ee08a1c7d7560c91c19427a978fac19d50a377f2c8988b73c64d9f64f7bd2c03"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/workspace_provisioning/artifacts.py"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "record_artifact initializes values with fixed literal keys and extends it with three spelled keyword keys. INSERT columns derive from those fixed keys; artifact_id and values are numbered parameters.",
+              "sources": {
+                "modules/domain-apps/superplane/workspace_provisioning/artifacts.py": "a056ff02a55840eede54ffcefe1df30e3d3134302f25f7f987294f74dfddcfc2"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/workspace_provisioning/control_registry.py"
+                },
+                "region": {
+                  "startLine": 219
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "registration_values returns an explicit literal-key dictionary. register_control_operation joins those fixed keys and binds every value separately via numbered placeholders.",
+              "sources": {
+                "modules/domain-apps/superplane/workspace_provisioning/control_registry.py": "b0e5c04de4f47c58763a5135d6c8153e572ebc040ade13d3d9bfa4dc59d84bc2"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/workspace_provisioning/effects.py"
+                },
+                "region": {
+                  "startLine": 152
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "append initializes values with fixed literal keys and adds only the literal event_digest column. All event/descriptor/result content is passed as numbered parameters.",
+              "sources": {
+                "modules/domain-apps/superplane/workspace_provisioning/effects.py": "f94f6041240ff0606b535dd0cfa005df037ade19adcc045b383ba8931b4bb0d2"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/workspace_provisioning/recovery_account_creation.py"
+                },
+                "region": {
+                  "startLine": 252
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The account handoff values dictionary has fixed literal keys, including serialized metadata as a value. Only those keys/count construct the INSERT; artifact_id and all values are separately bound.",
+              "sources": {
+                "modules/domain-apps/superplane/workspace_provisioning/recovery_account_creation.py": "028ce4ce172332375fc0fb0a7b54bb32543db988dc829ed81d46c9b318641248"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/domain-apps/superplane/workspace_provisioning/retirement_access_artifact.py"
+                },
+                "region": {
+                  "startLine": 214
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "record_access_artifact uses a literal-key dictionary plus three spelled keyword additions. Caller metadata stays in bound values; INSERT columns and numbered placeholders derive only from fixed keys/count.",
+              "sources": {
+                "modules/domain-apps/superplane/workspace_provisioning/retirement_access_artifact.py": "f8c6edc987d82a35337b4462d6b0c130696bce820d7de1b9b234929dcdd316f4"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/026_channel_tenant_map_installation_id.py"
+                },
+                "region": {
+                  "startLine": 205
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "uuid_expr is selected between two fixed dialect-specific SQL expressions. Installation, org and source data are named bind parameters; no external expression is interpolated.",
+              "sources": {
+                "modules/gateway/alembic/versions/026_channel_tenant_map_installation_id.py": "621f83dd99bb024708f4c4c630de65aae54ef9b6650395907be2727635cb8872"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py"
+                },
+                "region": {
+                  "startLine": 101
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "CAP_TABLE is the migration-local constant person_budget_configs. SELECT DISTINCT interpolates only this literal table name.",
+              "sources": {
+                "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py": "ab1f3334a6d4c752b280e6af9c87a290554e856f03ebceff1f70152386b7a342"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py"
+                },
+                "region": {
+                  "startLine": 112
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "IDENTITY_TABLE is the migration-local constant user_identities. User and provider values use named bound parameters.",
+              "sources": {
+                "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py": "ab1f3334a6d4c752b280e6af9c87a290554e856f03ebceff1f70152386b7a342"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py"
+                },
+                "region": {
+                  "startLine": 155
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "IDENTITY_TABLE is the migration-local constant user_identities. Provider and provider-user identifiers use named bound parameters.",
+              "sources": {
+                "modules/gateway/alembic/versions/043_person_anchor_namespace_rekey.py": "ab1f3334a6d4c752b280e6af9c87a290554e856f03ebceff1f70152386b7a342"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/048_team_integrity_gate.py"
+                },
+                "region": {
+                  "startLine": 87
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "audit derives cases/from_sql/predicate/columns/order exclusively from migration-local literal dictionaries and fixed choices. detail_limit is range checked and separately bound.",
+              "sources": {
+                "modules/gateway/alembic/versions/048_team_integrity_gate.py": "20209258dfbff4798c401ec3953d3f167c4cd643f4d5a4c60bb07c44637dd2a3"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/053_orchestration_flow_slug_unique.py"
+                },
+                "region": {
+                  "startLine": 68
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "TABLE is the migration-local constant orchestration_flows. The duplicate-group query interpolates only that literal.",
+              "sources": {
+                "modules/gateway/alembic/versions/053_orchestration_flow_slug_unique.py": "f0443b1e1af2a311fe708658ffa1bb641d03e1f71ab4f6a10708b21cc28c841d"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/056_persona_model_prefs.py"
+                },
+                "region": {
+                  "startLine": 210
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "SETTINGS_TABLE is the migration-local constant persona_model_policy_settings. The seeded compatibility class/posture are also literals.",
+              "sources": {
+                "modules/gateway/alembic/versions/056_persona_model_prefs.py": "777e5d5843512ed95bd0ba1726f1a211332c32baa54c3f86a5fc0f63436f6c7e"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/102_crew_owner_generation.py"
+                },
+                "region": {
+                  "startLine": 26
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "upgrade iterates two literal table/tenant/generation triples. The SELECT interpolates only those migration-local names.",
+              "sources": {
+                "modules/gateway/alembic/versions/102_crew_owner_generation.py": "9dbaaf68e8b4feb0b3c8bdca75575fd8600d98f3d37ae2232a37e54471280d52"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/102_crew_owner_generation.py"
+                },
+                "region": {
+                  "startLine": 31
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The reported INSERT text is a static triple-quoted literal. Row contents are passed through a separate named-parameter mapping; no SQL text interpolation occurs at this sink.",
+              "sources": {
+                "modules/gateway/alembic/versions/102_crew_owner_generation.py": "9dbaaf68e8b4feb0b3c8bdca75575fd8600d98f3d37ae2232a37e54471280d52"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/128_native_epic_issue_links.py"
+                },
+                "region": {
+                  "startLine": 21
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "TABLE is the migration-local constant orchestration_amendment_issue_bindings. The duplicate check interpolates only that literal.",
+              "sources": {
+                "modules/gateway/alembic/versions/128_native_epic_issue_links.py": "6849183f3e27b1a3f888414896a12499f2a9163de7c72b128670214789430f04"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/143_flow_read_revisions.py"
+                },
+                "region": {
+                  "startLine": 30
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "flow_key, new_rows and old_rows are fixed SQL expressions. The loop selects literal operation names and combinations of these expressions when creating trigger functions; no external string enters the flagged SQL.",
+              "sources": {
+                "modules/gateway/alembic/versions/143_flow_read_revisions.py": "000d70d3c520d0a135f94fb2ca3b860e9e767cfefb31e51a391a4451efe2b8a2"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/187_gitlab_flow_identity.py"
+                },
+                "region": {
+                  "startLine": 55
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "TABLES is a migration-local tuple of six literal table names. The downgrade guard interpolates only members of that fixed tuple.",
+              "sources": {
+                "modules/gateway/alembic/versions/187_gitlab_flow_identity.py": "62fa2d88e3557f41afadb5e0458669de13c04a6c1fdc2e7a4f22b65ebebaaecb"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/195_managed_gitlab_sources.py"
+                },
+                "region": {
+                  "startLine": 43
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "TABLE is the migration-local constant product_source_bindings. The rollback guard interpolates only that literal.",
+              "sources": {
+                "modules/gateway/alembic/versions/195_managed_gitlab_sources.py": "e18c97b5f1cf42be8d58a02c45a668e81cba7b0649ced67082f44e51b6bd3b5e"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/202_credential_receipt_labels.py"
+                },
+                "region": {
+                  "startLine": 33
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "_OWNERS is the migration-local tuple team_id/domain_app_id. The duplicate check interpolates only those fixed column names.",
+              "sources": {
+                "modules/gateway/alembic/versions/202_credential_receipt_labels.py": "32ad8dc6372916269ab5b440be079a2a3c901075c96f3735642bf7ab9143da70"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/alembic/versions/203_native_gitlab_collection_delegation.py"
+                },
+                "region": {
+                  "startLine": 34
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "TABLE is the migration-local constant credential_service_delegations. The rollback guard interpolates only that literal.",
+              "sources": {
+                "modules/gateway/alembic/versions/203_native_gitlab_collection_delegation.py": "a6256266d59bae6bfd0b81fb5dc44e95b4629abacb2b99c141a70270a933825d"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/scripts/identity_snapshot_exporter.py"
+                },
+                "region": {
+                  "startLine": 303
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "discover_tenants calls _table with four literal projection names. _table uses the same-file constant SCHEMA_NAME=s11_inventory, which has no runtime reassignment in this file.",
+              "sources": {
+                "modules/gateway/scripts/identity_snapshot_exporter.py": "23784ca688a3682e61a4f5eec6e2e6910967ec5645910c21bea6c8b7a0a886b0"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/guide_routes.py"
+                },
+                "region": {
+                  "startLine": 53
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "read_guides adds only fixed filter, cursor, ordering and lock fragments. Source/role/objective/guide/cursor/tenant/Product values are passed separately through named parameters.",
+              "sources": {
+                "modules/gateway/src/knowledge/guide_routes.py": "e4dfc618b85af08c9543d32d8707497027cc2c1895e6dbd76e676d603bf67a8e"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/index_request_routes.py"
+                },
+                "region": {
+                  "startLine": 113
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "require_sources selects one of two fixed predicates according to configured source kind. Tenant, Product and source identifiers are named bound parameters.",
+              "sources": {
+                "modules/gateway/src/knowledge/index_request_routes.py": "34ddb48c812fc815579610f78221d8ade94661b71e8fe2bf659f53d2fbdca5bf"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_explain.py"
+                },
+                "region": {
+                  "startLine": 208
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "_service_claims appends either the fixed FOR SHARE clause or an empty string. Tenant and Product values are named bound parameters.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_explain.py": "727d1b27af6fbb070c76fc5cf97b21c2a38242ba2f23a685640bffbf979b5182"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_explain.py"
+                },
+                "region": {
+                  "startLine": 85
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "_source_records appends either the fixed FOR SHARE OF p, asset clause or an empty string. Tenant, Product and asset list use named bound parameters.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_explain.py": "727d1b27af6fbb070c76fc5cf97b21c2a38242ba2f23a685640bffbf979b5182"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/product_storage_routes.py"
+                },
+                "region": {
+                  "startLine": 226
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "upload_record appends either the fixed FOR UPDATE clause or an empty string. Upload, tenant and Product identifiers are named bound parameters.",
+              "sources": {
+                "modules/gateway/src/knowledge/product_storage_routes.py": "1179be76d9f0fcb0c5005675678b82adb0dc4b90c12604df8d505e1f31961e0c"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/routes.py"
+                },
+                "region": {
+                  "startLine": 505
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "list_assets derives conditions solely from fixed predicates and joins them. Search/type/status/principal/tenant/Product values are placed in the separate parameter mapping, not SQL text.",
+              "sources": {
+                "modules/gateway/src/knowledge/routes.py": "0ae740db3751885b4e4ab8795cbf3266c9850d72a8caf21085a8aa9273f9da1d"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.bandit.B608",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/src/knowledge/understanding_corrections.py"
+                },
+                "region": {
+                  "startLine": 13
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "current_item appends either the fixed FOR UPDATE OF asset,p clause or an empty string. Tenant, Product and item identifiers are named bound parameters.",
+              "sources": {
+                "modules/gateway/src/knowledge/understanding_corrections.py": "df611c4dfe7515df909280cf1b1f8623127a0505c8b8ced6f7034d97086ff501"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.gosec.G202-1",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+                },
+                "region": {
+                  "startLine": 566
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "persist selects rawTable/domainTable only from five literal switch cases and returns ErrMapping for all other keys. The SQL concatenates only these fixed table names. Identity/native bytes/key and other item contents are separately bound PostgreSQL parameters.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "38c508314eb2af87939f11b19510651b6a575f45021dadcaa149dc94ef97eb01"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.gosec.G202-1",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+                },
+                "region": {
+                  "startLine": 569
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "persist selects rawTable/domainTable only from five literal switch cases and returns ErrMapping for all other keys. The SQL concatenates only these fixed table names. Identity/native bytes/key and other item contents are separately bound PostgreSQL parameters.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "38c508314eb2af87939f11b19510651b6a575f45021dadcaa149dc94ef97eb01"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.gosec.G202-1",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+                },
+                "region": {
+                  "startLine": 576
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "persist selects rawTable/domainTable only from five literal switch cases and returns ErrMapping for all other keys. The SQL concatenates only these fixed table names. Identity/native bytes/key and other item contents are separately bound PostgreSQL parameters.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "38c508314eb2af87939f11b19510651b6a575f45021dadcaa149dc94ef97eb01"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.gosec.G202-1",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+                },
+                "region": {
+                  "startLine": 588
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "persist selects rawTable/domainTable only from five literal switch cases and returns ErrMapping for all other keys. The SQL concatenates only these fixed table names. Identity/native bytes/key and other item contents are separately bound PostgreSQL parameters.",
+              "sources": {
+                "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go": "38c508314eb2af87939f11b19510651b6a575f45021dadcaa149dc94ef97eb01"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.gosec.G204-1",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/source-control/gitlab/runners/ci/main.go"
+                },
+                "region": {
+                  "startLine": 144
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "adp-ci is an explicit local CLI wrapper: run/aws require -- command argv, and the executable comes from the invoking job operator as the intended command. exec.Command does not invoke a shell. Remote context is validated and supplies environment data, not argv; aws mode removes ambient AWS variables before installing exchange-backed configuration. This is intentional command execution at an executable-job boundary, not command injection through application data.",
+              "sources": {
+                "modules/source-control/gitlab/runners/ci/main.go": "da478b9203c710ebdf9fb1dcbe9a8b9fa2bf1bf3d0acd238f09878750b760ce4"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "demos/domain-mri/public/app.js"
+                },
+                "region": {
+                  "startLine": 26
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The public HTML loads this file as a browser module; it uses document and browser DOM events. api is called with relative /api/runs paths. The flagged fetch executes in the client browser, not a backend, and does not implement server-side URL fetching.",
+              "sources": {
+                "demos/domain-mri/public/app.js": "7f14bdc258fb6f96a13dbb9b5d1a675e0dbd67bc8e6ce85c1817483fd019e46c",
+                "demos/domain-mri/public/index.html": "bd111a7568fb52434ab6ea69280f39c261ebacc6fdc591e4eed00a74c24d15b7"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/agent-factory/agent/src/utils/comment-authority.ts"
+                },
+                "region": {
+                  "startLine": 45
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The server-side fetch origin is the literal https://api.github.com. Owner/repo/login occupy path segments via encodeURIComponent, login is regex constrained, and redirect:error prevents redirect-origin changes. None of these inputs controls scheme, authority or port.",
+              "sources": {
+                "modules/agent-factory/agent/src/utils/comment-authority.ts": "7aa8efca81abcce31db1219f866411756dad89db715add6154265ef44dacaa59"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/frontend/src/pages/DomainMRI.tsx"
+                },
+                "region": {
+                  "startLine": 27
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The fetcher is created inside React useEffect and attached to a shadow DOM browser UI. It prepends the deployment-controlled API base to fixed Task API relative paths and refuses redirects. This sink is a browser API request, not server-side URL fetching; its base configuration and caller paths are dependency-bound.",
+              "sources": {
+                "modules/gateway/frontend/src/pages/DomainMRI.tsx": "a8d34a6cf11b8556f32804e6a532b06b16480975f73b38af0f04be15d49b1097",
+                "modules/gateway/frontend/src/config/runtime.ts": "35aac2ab0452f881d48e61cc2ca775ad88b721f3c74ff558cd5c16f4badbbae8",
+                "modules/gateway/frontend/src/pages/domain-mri/mount.js": "ba406550faf94a67e9e27ff007823ef5a25574c13187fc50aa9612cd2be19479",
+                "modules/gateway/frontend/src/pages/domain-mri/task-client.js": "86743cfdc3a5cfe6e555db322ab931ed1e6bdd182d4ca30c3ac5de7d5d5eaf73"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/frontend/src/services/activity.ts"
+                },
+                "region": {
+                  "startLine": 188
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "This frontend transcript fetch uses the deployment API base with fixed relative route components; invocation/Product/project IDs are encodeURIComponent encoded and query values use URLSearchParams. It refuses redirects. It executes in the browser and is not a server-side URL-fetching sink; supporting route/config builders are dependency-bound.",
+              "sources": {
+                "modules/gateway/frontend/src/services/activity.ts": "2b5e3d7f8623d13edc8de5e296f6aa5affa6fcb9fa9fc8fddc5357d7f5e93102",
+                "modules/gateway/frontend/src/config/runtime.ts": "35aac2ab0452f881d48e61cc2ca775ad88b721f3c74ff558cd5c16f4badbbae8",
+                "modules/gateway/frontend/src/contexts/ActivityScopeContext.tsx": "1ec6107188068036e39fad7fc58fbea502524de8990425789b87119bfefc1644",
+                "modules/gateway/frontend/src/services/api.ts": "af1dab3cb1fa11c67876e9ea58dd6abc4885972b0d76ccde643da6dfa4b18369"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "modules/gateway/frontend/src/services/activity.ts"
+                },
+                "region": {
+                  "startLine": 214
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "This frontend transcript fetch uses the deployment API base with fixed relative route components; invocation/Product/project IDs are encodeURIComponent encoded and query values use URLSearchParams. It refuses redirects. It executes in the browser and is not a server-side URL-fetching sink; supporting route/config builders are dependency-bound.",
+              "sources": {
+                "modules/gateway/frontend/src/services/activity.ts": "2b5e3d7f8623d13edc8de5e296f6aa5affa6fcb9fa9fc8fddc5357d7f5e93102",
+                "modules/gateway/frontend/src/config/runtime.ts": "35aac2ab0452f881d48e61cc2ca775ad88b721f3c74ff558cd5c16f4badbbae8",
+                "modules/gateway/frontend/src/contexts/ActivityScopeContext.tsx": "1ec6107188068036e39fad7fc58fbea502524de8990425789b87119bfefc1644",
+                "modules/gateway/frontend/src/services/api.ts": "af1dab3cb1fa11c67876e9ea58dd6abc4885972b0d76ccde643da6dfa4b18369"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".github/scripts/superplane_ci_scope.py"
+                },
+                "region": {
+                  "startLine": 183
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The executable/subcommand/options are fixed git diff argv with no shell. PR base/head must each fullmatch 40 lowercase hex characters before joining as a revision range; a fixed -- terminates revision arguments. The CI runner/repository are the trusted execution boundary.",
+              "sources": {
+                ".github/scripts/superplane_ci_scope.py": "ec239352753a0c97066e0f6ad643650b35940bdafc11aa821d9df3fa34dece05"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": ".github/scripts/superplane_release_scope.py"
+                },
+                "region": {
+                  "startLine": 133
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The executable/subcommand/options are fixed git diff argv with no shell. Both revision arguments must fullmatch 40 lowercase hex characters (predecessor also nonzero) and a fixed -- ends revision arguments. No caller text becomes shell syntax or an option.",
+              "sources": {
+                ".github/scripts/superplane_release_scope.py": "25b4ffd144de1570241b3cd6814fbc7088c50408be502be55b8e888c994612c1"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        },
+        {
+          "ruleId": "tmp.gitlab.python_exec_rule-subprocess-call-array",
+          "message": {
+            "text": "Reviewed occurrence; valid only while every bound source remains unchanged."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "platform/scripts/deploy-checkpoints.py"
+                },
+                "region": {
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "properties": {
+            "review": {
+              "justification": "The call is fixed git -C <operator root> diff HEAD -- with literal pathspecs, passed as an argv list with no shell. The only variable occupies the -C pathname argument. The RC2-to-candidate delta only adds product-profile to PHASES; this subprocess is unchanged. Exact file re-review is required because full-file hashing intentionally invalidated its older disposition.",
+              "sources": {
+                "platform/scripts/deploy-checkpoints.py": "77028d1b4e47b9fae525028957e2a2d4305edc7b14c7052f14c322fccf58f7e4"
+              },
+              "evidence": [
+                "docs/security/reviews/2026-11-22-semgrep-source-review.json"
+              ],
+              "reviewed_revision": "7849f997e5ca881e9da3e6516534920010b4424f"
+            }
+          }
+        }
+      ]
     }
   ]
 }
