@@ -642,11 +642,6 @@ class Plan:
                             "vpc_name": region["vpc_name"],
                             "security_group_name": region["security_group"],
                             "disk_encrypted": True,
-                            **(
-                                {"ssh_user": "ec2-user"}
-                                if self.spot_only and self.node_bootstrap is None
-                                else {}
-                            ),
                         }
                     },
                 }
@@ -665,6 +660,12 @@ class Plan:
                 separators=(",", ":"),
             )
             for candidate in task["resources"]["any_of"]:
+                if self.spot_only and self.node_bootstrap is None:
+                    # SkyPilot 0.12 drops AWS overrides during Resources.copy.
+                    # Provider supplies the one selected region's four AWS
+                    # fields on the supported launch API instead. Cloud-init
+                    # creates SkyPilot's default SSH user on the vendor image.
+                    candidate.pop("_cluster_config_overrides")
                 binding = next(
                     b for b in data["regions"] if b["region"] == candidate["region"]
                 )

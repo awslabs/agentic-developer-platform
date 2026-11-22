@@ -15,6 +15,26 @@ from harness_jobs.store import OperationStore
 from .plan import Plan
 
 
+def launch_overrides(plan):
+    """Keep single-region AWS binding on the API surface SkyPilot preserves."""
+    binding = plan.data
+    if binding["version"] == 4:
+        if not (plan.spot_only and plan.node_bootstrap is None):
+            return None
+        regions = binding["regions"]
+        if len(regions) != 1 or regions[0]["region"] != plan.cluster_region:
+            raise OperationRefused("native SkyPilot launch requires the cluster region")
+        binding = regions[0]
+    return {
+        "aws": {
+            "remote_identity": binding["instance_profile"],
+            "vpc_name": binding["vpc_name"],
+            "security_group_name": binding["security_group"],
+            "disk_encrypted": True,
+        }
+    }
+
+
 def require_native_eks_image(image, kubernetes_version):
     """The simple bootstrap runs only the vendor's pinned native GPU image."""
     if (
@@ -585,20 +605,9 @@ class Provider:
                     "idle_minutes_to_autostop": 0,
                     "env_vars": plan.request_environment,
                 }
-                if plan.data["version"] != 4:
-                    # A single-region plan's identity/network binding is set once,
-                    # server-wide. A multi-region plan instead carries its own
-                    # binding per approved region inside the task's own `any_of`
-                    # entries (built in `Plan.task`), since a single server-wide
-                    # override cannot differ per candidate region.
-                    launch_body["override_skypilot_config"] = {
-                        "aws": {
-                            "remote_identity": plan.data["instance_profile"],
-                            "vpc_name": plan.data["vpc_name"],
-                            "security_group_name": plan.data["security_group"],
-                            "disk_encrypted": True,
-                        }
-                    }
+                overrides = launch_overrides(plan)
+                if overrides is not None:
+                    launch_body["override_skypilot_config"] = overrides
                 request_id = await self.sky.submit("/launch", launch_body)
                 await self.remember(call, plan, request_id)
                 reference = json.dumps(

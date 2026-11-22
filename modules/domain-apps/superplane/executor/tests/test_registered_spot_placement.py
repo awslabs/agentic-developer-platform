@@ -62,6 +62,8 @@ def plan(regions, *, spot_only):
 
 
 def test_registered_same_region_uses_spot_and_native_join():
+    from superplane_executor.provider import launch_overrides
+
     selected = plan(["us-west-2"], spot_only=True)
     selected.require_supported_join()
     assert selected.join_path("us-west-2") == "native"
@@ -70,6 +72,26 @@ def test_registered_same_region_uses_spot_and_native_join():
     assert task["resources"]["labels"]["superplane-spot-only"] == "true"
     assert task["resources"]["any_of"][0]["use_spot"] is True
     assert task["resources"]["any_of"][0]["labels"]["superplane-spot-only"] == "true"
+    assert all(
+        "_cluster_config_overrides" not in choice
+        for choice in task["resources"]["any_of"]
+    )
+    assert launch_overrides(selected) == {
+        "aws": {
+            "remote_identity": "approved",
+            "vpc_name": "approved",
+            "security_group_name": "approved",
+            "disk_encrypted": True,
+        }
+    }
+
+
+@pytest.mark.parametrize("regions", [["us-east-1"], ["us-west-2", "us-east-1"]])
+def test_native_launch_never_applies_one_regions_network_to_remote_candidates(regions):
+    from superplane_executor.provider import launch_overrides
+
+    with pytest.raises(OperationRefused, match="cluster region"):
+        launch_overrides(plan(regions, spot_only=True))
 
 
 def test_expired_registered_workload_deadline_refuses_provision_but_allows_teardown():

@@ -507,7 +507,7 @@ def test_explicit_same_region_skypilot_bootstrap_needs_no_ssm_descriptor(tmp_pat
     assert "sudo nodeadm init" in task["setup"]
     assert task["resources"]["use_spot"] is True
     assert all(
-        choice["_cluster_config_overrides"]["aws"]["ssh_user"] == "ec2-user"
+        "_cluster_config_overrides" not in choice
         for choice in task["resources"]["any_of"]
     )
     for mode in (None, "anything-else"):
