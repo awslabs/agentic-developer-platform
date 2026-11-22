@@ -8,6 +8,7 @@ so an interrupted launch still leaves discoverable volumes and interfaces.
 import json
 import os
 import re
+import time
 
 import yaml
 
@@ -21,6 +22,28 @@ NATIVE_RSYNC_BOOTCMD = [
     "install",
     "rsync",
 ]
+
+
+def install_process_scan_retry():
+    """Retry transient procfs exec/UID races without hiding inaccessible children."""
+    import psutil
+    from psutil import _pslinux
+
+    original = _pslinux.ppid_map
+    if getattr(original, "_superplane_scan_retry", False):
+        return
+
+    def ppid_map():
+        for attempt in range(11):
+            try:
+                return original()
+            except (PermissionError, psutil.AccessDenied):
+                if attempt == 10:
+                    raise
+                time.sleep(0.05)
+
+    ppid_map._superplane_scan_retry = True
+    _pslinux.ppid_map = ppid_map
 
 
 def prepare_native_file_transfer(client, parameters):
@@ -329,6 +352,7 @@ def verify_selected_binding(client, parameters):
 def install():
     from botocore.client import BaseClient
 
+    install_process_scan_retry()
     original = BaseClient._make_api_call
     if getattr(original, "_superplane_guard", False):
         return
