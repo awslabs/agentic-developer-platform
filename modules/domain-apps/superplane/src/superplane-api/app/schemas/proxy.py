@@ -102,6 +102,8 @@ class CreateBatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation_id: uuid.UUID
     profile_id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,62}$")
+    planning: dict[str, Any] | None = None
+    product_run_id: str | None = Field(default=None, min_length=1, max_length=255)
     approval_id: uuid.UUID | None = None
     plan_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,50}$")

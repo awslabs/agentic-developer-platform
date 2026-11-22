@@ -145,9 +145,12 @@ async def review_and_create(context):
     return result, preview
 
 
-@pytest.mark.parametrize("fault", [None, "run", "approval", "workspace"])
+@pytest.mark.parametrize(
+    "fault", [None, "run", "approval", "workspace", "workload", "kind"]
+)
+@pytest.mark.parametrize("workload_kind", ["serving", "batch"])
 async def test_protected_issue_http_admission_preserves_real_approval_and_dispatch(
-    registered, fault
+    registered, fault, workload_kind
 ):
     import hashlib
     import httpx
@@ -159,6 +162,33 @@ async def test_protected_issue_http_admission_preserves_real_approval_and_dispat
     from app.routers.proxy import router
 
     context = registered
+    original_policy = context.policy_path.read_text()
+    if workload_kind == "batch" or fault == "kind":
+        from app.schemas.proxy import CreateBatchRequest
+        from superplane_executor.deployment_plan import BATCH_FIELDS
+
+        policy = json.loads(context.policy_path.read_text())
+        plan = policy["tenants"][str(context.org_id)]["registered_profiles"][
+            "approved-model"
+        ]["plan"]
+        plan["model_options"] = {}
+        plan["serving_auth_contract"] = None
+        plan["workload"].update(
+            kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+        )
+        context.policy_path.write_text(json.dumps(policy))
+        if workload_kind == "batch":
+            original = context.registered_body
+            context.registered_body = CreateBatchRequest(
+                operation_id=original.operation_id,
+                profile_id=original.profile_id,
+                name="gpu-check",
+                planning=original.planning,
+                product_run_id=original.product_run_id,
+                batch_options={key: plan["workload"][key] for key in BATCH_FIELDS},
+            )
+            if fault == "kind":
+                context.policy_path.write_text(original_policy)
     application = FastAPI(dependencies=[Depends(enforce_domain_authorization)])
     application.include_router(router)
     application.state.domain_policy = DomainTokenPolicy(
@@ -200,7 +230,8 @@ async def test_protected_issue_http_admission_preserves_real_approval_and_dispat
             yield session
 
     application.dependency_overrides[get_session] = database_session
-    base = f"/workspaces/{context.workload_id}/deployments"
+    collection = "batch-jobs" if workload_kind == "batch" else "deployments"
+    base = f"/workspaces/{context.workload_id}/{collection}"
     body = context.registered_body.model_dump(mode="json", exclude_none=True)
     headers = {"X-Adp-Run-Credential": "run-proof", "X-Adp-Workload-Token": "pod-proof"}
     async with httpx.AsyncClient(
@@ -210,10 +241,13 @@ async def test_protected_issue_http_admission_preserves_real_approval_and_dispat
         if fault == "run":
             body["product_run_id"] = "unrelated-run"
         preview = await client.post(base + "/preview", json=body, headers=headers)
-        if fault == "run":
-            assert preview.status_code == 403
+        if fault in {"run", "kind"}:
+            assert preview.status_code == (403 if fault == "run" else 409), preview.text
         else:
             assert preview.status_code == 200, preview.text
+            assert (
+                preview.json()["controller_plan"]["workload"]["kind"] == workload_kind
+            )
             assert (
                 admissions[-1]["request_sha256"]
                 == hashlib.sha256(
@@ -227,6 +261,11 @@ async def test_protected_issue_http_admission_preserves_real_approval_and_dispat
             body["plan_revision"] = preview.json()["revision"]
             if fault == "approval":
                 body.pop("approval_id")
+            if fault == "workload":
+                if workload_kind == "batch":
+                    body["batch_options"]["command"] = ["unapproved-command"]
+                else:
+                    body["model_name"] = "unapproved/model"
             if fault == "workspace":
                 async with context.connections.connect() as connection:
                     await connection.execute(
@@ -246,6 +285,14 @@ async def test_protected_issue_http_admission_preserves_real_approval_and_dispat
             assert await connection.fetchval(
                 "SELECT count(*) FROM harness_operations"
             ) == (0 if fault else 1)
+            if not fault:
+                assert (
+                    await connection.fetchval(
+                        "SELECT workload_kind FROM deployments WHERE operation_id=$1",
+                        context.registered_body.operation_id,
+                    )
+                    == workload_kind
+                )
 
 
 async def test_registered_plan_reserves_one_governed_operation_on_replay(registered):
@@ -505,6 +552,20 @@ async def test_registered_cleanup_removes_only_original_workload_objects(
         intent = await db.get(Deployment, created.deployment_id)
         registered.preview = stored_preview(intent)
     async for runtime in worker_runtime.__wrapped__(registered, tmp_path):
+        # This fixture simulates the provider, including its selected Product
+        # session. Retain the real operation preflight and avoid ambient AWS.
+        from superplane_executor import provider_session
+
+        async def selected_session(authority, operation, region, **kwargs):
+            await authority.preflight(operation)
+            identity = runtime.cloud.get_caller_identity()
+            runtime.cloud._superplane_role_arn = (
+                f"arn:aws:iam::{identity['Account']}:role/"
+                + identity["Arn"].split("/")[1]
+            )
+            return runtime.cloud
+
+        monkeypatch.setattr(provider_session, "session_for", selected_session)
         source = await runtime.publish(created)
         lease = source.operation.grant.lease
         target = registered.preview.deployment_target

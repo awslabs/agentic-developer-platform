@@ -14,7 +14,8 @@ from app.models.workspace import Workspace
 
 async def candidate(request, db):
     matched = re.fullmatch(
-        r"/workspaces/([0-9a-f-]{36})/deployments(/preview)?", request.url.path
+        r"/workspaces/([0-9a-f-]{36})/(?:deployments|batch-jobs)(/preview)?",
+        request.url.path,
     )
     if (
         matched is None

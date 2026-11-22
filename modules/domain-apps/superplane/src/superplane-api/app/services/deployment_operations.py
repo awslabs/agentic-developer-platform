@@ -54,6 +54,11 @@ def request_document(body):
             "profile_id": body.profile_id,
             "kind": "batch",
             **body.batch_options.model_dump(),
+            **(
+                {"planning": body.planning, "product_run_id": body.product_run_id}
+                if body.planning is not None
+                else {}
+            ),
         }
     return {
         "name": body.name,
@@ -78,10 +83,6 @@ async def preview_create(db, org_id, workspace_id, body):
             "select an installed controller deployment profile"
         )
     if getattr(body, "planning", None) is not None:
-        if isinstance(body, CreateBatchRequest):
-            raise ProvisioningRefused(
-                "registered planning requires a serving deployment"
-            )
         from app.services.registered_dispatch import preview_registered
 
         return await preview_registered(db, org_id, workspace_id, body)

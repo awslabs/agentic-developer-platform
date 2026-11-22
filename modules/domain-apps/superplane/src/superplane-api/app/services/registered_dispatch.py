@@ -486,7 +486,7 @@ async def preview_registered(db, org_id, workspace_id, body):
         raise RegisteredDispatchRefused("registered deployment authority unavailable")
     row, receipt = await registered_destination(db, org_id, workspace_id)
     if (
-        body.expected_namespace is not None
+        getattr(body, "expected_namespace", None) is not None
         and body.expected_namespace != receipt["namespace"]
     ):
         raise RegisteredDispatchRefused(
@@ -506,7 +506,19 @@ async def preview_registered(db, org_id, workspace_id, body):
         raise RegisteredDispatchRefused(
             "registered installed execution profile unavailable"
         ) from None
-    from superplane_executor.deployment_plan import MODEL_FIELDS
+    from superplane_executor.deployment_plan import BATCH_FIELDS, MODEL_FIELDS
+    from app.schemas.proxy import CreateBatchRequest
+
+    batch = isinstance(body, CreateBatchRequest)
+    workload = profile["plan"]["workload"]
+    if workload["kind"] != ("batch" if batch else "serving") or (
+        batch
+        and body.batch_options.model_dump()
+        != {key: workload[key] for key in BATCH_FIELDS}
+    ):
+        raise RegisteredDispatchRefused(
+            "registered workload differs from the installed profile"
+        )
 
     return approved_preview(
         body.planning,
@@ -527,7 +539,9 @@ async def preview_registered(db, org_id, workspace_id, body):
             "provider_account_id": binding["aws_account_id"],
         },
         name=body.name,
-        model_options={key: getattr(body, key) for key in MODEL_FIELDS},
+        model_options={}
+        if batch
+        else {key: getattr(body, key) for key in MODEL_FIELDS},
     )
 
 
