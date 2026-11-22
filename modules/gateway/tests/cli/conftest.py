@@ -32,9 +32,33 @@ def path_without_aws(tmp_path):
     directory = tmp_path / "no-aws-bin"
     directory.mkdir()
     for name in (
-        "bash", "sh", "env", "curl", "jq", "python3", "dirname", "basename",
-        "readlink", "mkdir", "rmdir", "chmod", "mktemp", "mv", "cp", "rm", "cat",
-        "date", "sleep", "sed", "head", "tail", "tr", "cut", "uname", "stat", "ps",
+        "bash",
+        "sh",
+        "env",
+        "curl",
+        "jq",
+        "python3",
+        "dirname",
+        "basename",
+        "readlink",
+        "mkdir",
+        "rmdir",
+        "chmod",
+        "mktemp",
+        "mv",
+        "cp",
+        "rm",
+        "cat",
+        "date",
+        "sleep",
+        "sed",
+        "head",
+        "tail",
+        "tr",
+        "cut",
+        "uname",
+        "stat",
+        "ps",
     ):
         executable = shutil.which(name)
         assert executable, f"Test requires {name}"

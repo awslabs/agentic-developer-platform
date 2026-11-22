@@ -20,8 +20,7 @@ def test_old_python_refused_before_install_or_setup_writes(cli_dir, tmp_path, pa
     # Execute the actual version expression with an older interpreter version,
     # rather than merely making every Python invocation fail.
     python.write_text(
-        "#!/bin/sh\nexec " + shlex.quote(sys.executable)
-        + " -c 'import sys; sys.version_info = (3, 10, 0); exec(sys.argv[1])' \"$2\"\n"
+        "#!/bin/sh\nexec " + shlex.quote(sys.executable) + " -c 'import sys; sys.version_info = (3, 10, 0); exec(sys.argv[1])' \"$2\"\n"
     )
     python.chmod(0o755)
     home = tmp_path / "fresh-home"
@@ -34,7 +33,10 @@ def test_old_python_refused_before_install_or_setup_writes(cli_dir, tmp_path, pa
     }
     result = subprocess.run(
         ["sh" if script_name == "install.sh" else "bash", str(cli_dir / script_name), *arguments[script_name]],
-        env={**os.environ, "HOME": str(home), "PATH": path_without_aws}, capture_output=True, text=True, timeout=10,
+        env={**os.environ, "HOME": str(home), "PATH": path_without_aws},
+        capture_output=True,
+        text=True,
+        timeout=10,
     )
     assert result.returncode != 0
     assert "Python 3.11 or newer is required" in result.stderr
@@ -48,9 +50,11 @@ def test_installer_and_version_work_with_no_aws_cli(cli_dir, tmp_path, path_with
     prefix = home / ".adp/bin"
     env = {**os.environ, "HOME": str(home), "PATH": path_without_aws}
     result = subprocess.run(
-        ["sh", str(cli_dir / "install.sh"), "--prefix", str(prefix),
-         "--gateway-url", "https://gw.example.com/api", "--no-path-edit"],
-        env=env, capture_output=True, text=True, timeout=30,
+        ["sh", str(cli_dir / "install.sh"), "--prefix", str(prefix), "--gateway-url", "https://gw.example.com/api", "--no-path-edit"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
     )
     assert result.returncode == 0, result.stderr
     version = subprocess.run([str(prefix / "adp"), "version"], env=env, capture_output=True, text=True, timeout=10)
@@ -89,7 +93,10 @@ def test_first_admin_setup_reaches_native_login_without_session_or_tenant(adp_sc
     (config / "config.json").write_text(json.dumps({"gateway_url": "http://127.0.0.1:1/api"}))
     master, slave = pty.openpty()
     process = subprocess.Popen(
-        ["bash", str(adp_script), "admin", "setup"], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        ["bash", str(adp_script), "admin", "setup"],
+        stdin=slave,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         env={**os.environ, "HOME": str(adp_home), "PATH": path_without_aws},
     )
     os.close(slave)
@@ -132,7 +139,9 @@ def test_ordinary_admin_commands_still_require_session_and_tenant(adp_script, ad
     result = subprocess.run(
         ["bash", str(adp_script), "admin", "org", "list", "--json"],
         env={**os.environ, "HOME": str(adp_home), "PATH": path_without_aws},
-        capture_output=True, text=True, timeout=10,
+        capture_output=True,
+        text=True,
+        timeout=10,
     )
     assert result.returncode != 0
     assert json.loads(result.stdout)["error"]["code"] == "authentication_required"

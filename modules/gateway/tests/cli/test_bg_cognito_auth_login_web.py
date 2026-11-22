@@ -339,7 +339,10 @@ class TestRefreshViaGateway:
 
 
 def test_browser_login_cached_token_and_gateway_refresh_without_aws(
-    run_adp, adp_home, mock_cli_gateway, path_without_aws,
+    run_adp,
+    adp_home,
+    mock_cli_gateway,
+    path_without_aws,
 ):
     """The public CLI must work on a fresh host with AWS CLI genuinely absent."""
     CliLoginHandler.poll_statuses = [200]
@@ -372,14 +375,17 @@ def test_native_administrator_login_without_aws(adp_script, adp_home, mock_cli_g
         ["bash", str(adp_script), "admin", "login", "--credentials-stdin", "--json"],
         input=json.dumps({"username": "fixture-admin", "password": "fixture-password"}),
         env={**os.environ, "HOME": str(adp_home), "PATH": path_without_aws},
-        capture_output=True, text=True, timeout=10,
+        capture_output=True,
+        text=True,
+        timeout=10,
     )
     assert result.returncode == 0, result.stderr + result.stdout
     assert json.loads(result.stdout)["status"] == "verified"
     assert json.loads((config / "config.json").read_text())["refresh_via"] == "gateway"
     assert json.loads((config / "tokens.json").read_text())["access_token"] == TOKENS["access_token"]
     assert [request["path"] for request in CliLoginHandler.requests] == [
-        "/api/auth/cli/password", "/api/auth/cli/admin-session",
+        "/api/auth/cli/password",
+        "/api/auth/cli/admin-session",
     ]
     assert CliLoginHandler.requests[-1]["authorization"] == f"Bearer {TOKENS['access_token']}"
     assert "fixture-password" not in result.stdout + result.stderr
@@ -388,14 +394,23 @@ def test_native_administrator_login_without_aws(adp_script, adp_home, mock_cli_g
 
 @pytest.mark.parametrize("command", ["login", "import", "refresh", "token"])
 def test_direct_cognito_requires_aws_with_actionable_error(
-    command, run_bg_cognito_auth, cognito_home, path_without_aws,
+    command,
+    run_bg_cognito_auth,
+    cognito_home,
+    path_without_aws,
 ):
     config_dir = cognito_home / ".bedrock-gateway"
     config_dir.mkdir()
-    (config_dir / "config.json").write_text(json.dumps({
-        "gateway_url": "https://gw.example.com/api", "client_id": "fixture-client",
-        "user_pool_id": "fixture-pool", "region": "us-east-1",
-    }))
+    (config_dir / "config.json").write_text(
+        json.dumps(
+            {
+                "gateway_url": "https://gw.example.com/api",
+                "client_id": "fixture-client",
+                "user_pool_id": "fixture-pool",
+                "region": "us-east-1",
+            }
+        )
+    )
     token_data = json.dumps({"access_token": "expired", "refresh_token": "fixture-refresh", "expires_at": 0})
     (config_dir / "tokens.json").write_text(token_data)
     result = run_bg_cognito_auth([command], extra_env={"PATH": path_without_aws})
