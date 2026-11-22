@@ -178,3 +178,32 @@ def test_existing_promotion_fence_can_refuse_activation(runtime, monkeypatch):
     with pytest.raises(Refusal, match="release changed"):
         write.apply(i, before, after)
     assert not calls
+
+
+def test_api_server_defaults_survive_without_false_configuration_drift(runtime):
+    i, before, after, state, calls = runtime
+    container = state[write.identity(before[0])]["spec"]["template"]["spec"][
+        "containers"
+    ][0]
+    container.update(
+        terminationMessagePath="/dev/termination-log",
+        terminationMessagePolicy="File",
+        imagePullPolicy="IfNotPresent",
+    )
+    write.apply(i, before, after)
+    observed = state[write.identity(before[0])]["spec"]["template"]["spec"][
+        "containers"
+    ][0]
+    assert observed["terminationMessagePath"] == "/dev/termination-log"
+    assert observed["imagePullPolicy"] == "IfNotPresent"
+
+
+def test_nondefault_container_setting_is_not_hidden(runtime):
+    i, before, after, state, calls = runtime
+    container = state[write.identity(before[0])]["spec"]["template"]["spec"][
+        "containers"
+    ][0]
+    container["imagePullPolicy"] = "Never"
+    with pytest.raises(Refusal, match="reviewed states"):
+        write.apply(i, before, after)
+    assert not calls

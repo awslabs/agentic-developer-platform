@@ -27,7 +27,29 @@ def canonical(doc):
         doc["metadata"].pop(key, None)
     doc.pop("status", None)
     if doc["kind"] == "Deployment":
-        for container in doc["spec"]["template"]["spec"]["containers"]:
+        pod = doc["spec"]["template"]["spec"]
+        for container in pod["containers"]:
+            defaults = {
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File",
+                "resources": {},
+            }
+            image = container.get("image", "")
+            defaults["imagePullPolicy"] = (
+                "Always"
+                if "@" not in image
+                and (":" not in image.rsplit("/", 1)[-1] or image.endswith(":latest"))
+                else "IfNotPresent"
+            )
+            for key, default in defaults.items():
+                if container.get(key) == default:
+                    container.pop(key, None)
+            for port in container.get("ports", []):
+                if port.get("protocol") == "TCP":
+                    port.pop("protocol")
+            for mount in container.get("volumeMounts", []):
+                if mount.get("readOnly") is False:
+                    mount.pop("readOnly")
             if "env" in container:
                 entries = container["env"]
                 require(
@@ -36,6 +58,10 @@ def canonical(doc):
                     "Activation environment order is not independent",
                 )
                 container["env"] = sorted(entries, key=lambda value: value["name"])
+        for volume in pod.get("volumes", []):
+            for kind in ("secret", "configMap", "projected"):
+                if volume.get(kind, {}).get("defaultMode") == 420:
+                    volume[kind].pop("defaultMode")
     return doc
 
 
