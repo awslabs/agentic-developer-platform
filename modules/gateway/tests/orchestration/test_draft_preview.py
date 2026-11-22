@@ -696,8 +696,33 @@ async def test_recorded_interview_compiles_to_bounded_preview(tmp_path, app_with
     if readiness:
         intent_path = tmp_path / "intent.md"
         intent = json.loads(intent_path.read_text().split("```json\n", 1)[1].split("\n```", 1)[0])
-        intent["policy"] = {"allowed_actions": ["develop", "review", "repair", "merge", "deploy"]}
-        intent["waves"][2].update(actions=["deploy"], effects=["external_spend"], readiness_gate={"title": "Owner confirms deployment readiness"})
+        intent["policy"] = {
+            "allowed_actions": ["develop", "review", "repair", "merge", "deploy", "operate"],
+            "environment_connection_ids": ["example-connection"],
+        }
+        intent["waves"][2].update(
+            actions=["deploy", "operate"], effects=["external_spend"], readiness_gate={"title": "Owner confirms deployment readiness"}
+        )
+        intent["node_contracts"] = {
+            "story-three": {
+                "executor": {"schema_version": 1, "kind": "agent", "role": "operate", "persona": "operations"},
+                "required_inputs": [
+                    {"name": "build", "source": "node:story-two"},
+                    {"name": "environment", "source": "environment_connection:example-connection"},
+                    {"name": "workflow", "source": "deployment_workflow:deploy.yml"},
+                ],
+                "evidence_expectations": ["runtime_verified:component"],
+                "operational_release_binding": {
+                    "repository": "example/component",
+                    "target": "example-target",
+                    "component": "component",
+                    "workflows": ["deploy.yml"],
+                    "default_branch": "main",
+                    "predecessors": [{"address": "story-two", "receipt_kind": "verified_merge"}],
+                    "build_prerequisites": ["story-two"],
+                },
+            }
+        }
         intent_path.write_text("```json\n" + json.dumps(intent) + "\n```\n")
     writer = root / "modules/agent-factory/skills/adp-flow/scripts/plan_writer.py"
     subprocess.run([sys.executable, str(writer), str(tmp_path), str(facts_path)], check=True)
@@ -711,7 +736,17 @@ async def test_recorded_interview_compiles_to_bounded_preview(tmp_path, app_with
     assert response.json()["would_register"] is True, response.json()
     assert response.json()["execution_is_unbounded"] is False
     assert response.json()["violations"] == []
-    assert not any(node.get("required_inputs") for node in response.json()["nodes"])
+    if readiness:
+        operation = next(node for node in response.json()["nodes"] if node["address"].endswith("/story-three"))
+        assert operation["executor"]["role"] == "operate"
+        authored_operation = next(node for node in document["nodes"] if node["address"] == operation["address"])
+        assert {item["source"] for item in authored_operation["required_inputs"]} == {
+            "node:" + next(node["address"] for node in document["nodes"] if node["address"].endswith("/story-two")),
+            "environment_connection:example-connection",
+            "deployment_workflow:deploy.yml",
+        }
+    else:
+        assert not any(node.get("required_inputs") for node in response.json()["nodes"])
     assert all(node["issue_ref"] for node in document["nodes"] if node["kind"] == "eval")
     assert {node["repository_identity"] for node in document["nodes"] if node["kind"] == "story"} == {"example/home", "example/component"}
     if readiness:

@@ -432,7 +432,7 @@ step emits the same wave structure in the form the **orchestration engine** read
 so that on approval the plan can be executed by machine instead of hand-tracked
 (issue #4528).
 
-Emit exactly one file:
+Emit exactly one machine proposal file:
 
 `aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json`
 
@@ -440,6 +440,26 @@ Write the wave structure you just derived in Step 7a directly as JSON — do **n
 parse it back out of `wave-map.md`. The markdown is a rendering for humans; this
 file is the machine form of the same decision, and both come from the wave
 assignment you already hold.
+
+Before writing nodes, read `modules/agent-factory/skills/_shared/prerequisites.md`
+(or `/app/skills/_shared/prerequisites.md` in a hosted worker). Extract prerequisites
+from the story and repository facts during the existing planning stage. Preserve
+`executor`, `required_inputs`, `criteria`, `evidence_expectations` and
+`operational_release_binding` directly on each applicable node. Use full node
+addresses for future build producers; do not require their future receipts now.
+Read the shared Product profile and Project bindings first; use compatible saved
+defaults before asking the owner. Save the verified inputs described in the guide
+to `authoring-facts.json` beside the proposal. Use named candidate environments
+for any unresolved choice, not questions asking the owner to re-enter saved IDs.
+Operations need explicit executors and named inputs. Deployment needs the complete
+workflow, environment, revision/release and evidence contract in that guide.
+A human readiness gate is separate from these mechanical requirements. Resolve
+missing facts or split independent code from blocked live work before submitting
+the proposal; do not invent credentials or treat a structural preview as a live
+readiness check.
+
+The story in the example below is development work. Set the operations contract
+explicitly for operational work; do not copy the developer executor into it.
 
 **Shape** (the `LoopProposal` contract, defined in
 `modules/gateway/src/orchestration/proposal.py` — that module is authoritative):
@@ -450,6 +470,7 @@ assignment you already hold.
   "title": "<the intent's title>",
   "org_id": "",
   "product_id": "<Product id from the intent's verified Product reference>",
+  "project_id": "<ADP Project id from the verified run context>",
   "spec_revision": "issue-<N>-r1",
   "intent_ref": "<N>",
   "description": "<the intent issue's plain-terms opening, one or two sentences, <=500 chars>",
@@ -475,6 +496,8 @@ assignment you already hold.
   "nodes": [
     {"address": "<flow_slug>/epic-<EPIC>/wave-<K>/<node-ref>",
      "kind": "story", "title": "<story title>", "issue_ref": "<story issue number>",
+     "executor": {"schema_version": 1, "kind": "agent", "role": "develop", "persona": "agent-codex-developer"},
+     "required_inputs": [],
      "repository_identity": "<owner>/<repository>",
      "provider_repository_id": 12345,
      "repository_connection": {"provider": "github", "installation_id": 67890}},
@@ -535,10 +558,28 @@ binding rather than silently producing an unbound Product plan. Never infer a
 Product, repository id, or installation id from the issue number or examples.
 The policy's `repository_ids` must contain the bound repository identity.
 
+Before validation, fill missing facts with the shared resolver (use
+`/app/skills/_shared/` in a hosted worker):
+
+```bash
+python3 modules/agent-factory/skills/_shared/prerequisite_defaults.py \
+  aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json \
+  aidlc/spaces/issue-<N>/construction/loop-proposal/authoring-facts.json \
+  --output aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json \
+  --report aidlc/spaces/issue-<N>/construction/loop-proposal/prerequisite-defaults.json
+```
+
+Review its applied values, unresolved candidates and policy suggestions. Include
+the selected defaults and their sources in the existing plan review. These facts
+and the report are companion authoring artifacts, not additional proposals; keep
+private environment identities out of public repositories. Refresh discovery and
+resolve only remaining choices before running the checker. Repeat default
+resolution after materialization if prerequisites changed, then revalidate.
+
 Before committing, run `python3 modules/agent-factory/skills/_shared/check_proposal.py
 aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json` (use the staged
 `/app/skills/_shared/` path in a hosted worker). A missing policy or omitted eval
-address is a failure even when the engine's structural validator accepts it.
+address or incomplete node prerequisites is a failure even when the engine's structural validator accepts it.
 
 When preview access is available, POST the authored document to
 `/orchestration/flows/drafts/preview` with its *top-level* `org_id` set in the
@@ -895,6 +936,8 @@ Re-validate it with its own checker instead, and refuse on a non-zero exit:
 
 ```bash
 python3 .github/scripts/validate_loop_proposal.py --authored \
+  aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
+python3 modules/agent-factory/skills/_shared/check_proposal.py \
   aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
 ```
 
