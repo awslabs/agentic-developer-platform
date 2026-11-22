@@ -26,11 +26,6 @@ def require_registered_target_policy(org_id, adp_org_id, operation_id, binding):
     try:
         profile_id = observed["profiles"][0]
         profile = installed_profile(path, org_id, adp_org_id, profile_id, binding)
-        regions = profile["plan"].get("regions", [])
-        if binding["region"] not in {
-            row["region"] if isinstance(row, dict) else row for row in regions
-        }:
-            raise ValueError("target region is outside installed profile")
         validate_registration_profile(
             org_id, operation_id, binding, profile_id, profile
         )
