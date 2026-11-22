@@ -343,3 +343,112 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
     assert (await dispatcher.drain_once()).delivered == 1
     async with context.operation_connections.connect() as connection:
         assert await connection.fetchval("SELECT count(*) FROM harness_operations") == 2
+
+
+@pytest.mark.parametrize("held", [False, True])
+async def test_registered_batch_cancellation_preserves_separate_budget_authority(
+    split_registered, monkeypatch, held
+):
+    from app.routers.proxy import create_batch, preview_batch, cancel_batch
+    from app.schemas.proxy import CreateBatchRequest, CancelWorkloadRequest
+    from app.services import workload_cancellation
+    from app.services.quota import count_workspace_deployment_gpus
+    from superplane_executor.deployment_plan import BATCH_FIELDS
+
+    context = split_registered
+    monkeypatch.setattr(
+        workload_cancellation, "async_session_factory", context.sessions
+    )
+    context.composition.ledger = OperationBudgetLedger(
+        context.domain_connections.connect,
+        operation_connect=context.operation_connections.connect,
+    )
+    policy = json.loads(context.policy_path.read_text())
+    plan = policy["tenants"][str(context.org_id)]["registered_profiles"][
+        "approved-model"
+    ]["plan"]
+    plan["model_options"] = {}
+    plan["serving_auth_contract"] = None
+    plan["workload"].update(
+        kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+    )
+    context.policy_path.write_text(json.dumps(policy))
+    original = context.registered_body
+    body = CreateBatchRequest(
+        operation_id=original.operation_id,
+        profile_id=original.profile_id,
+        name="cancel-gpu-check",
+        planning=original.planning,
+        product_run_id=original.product_run_id,
+        batch_options={key: plan["workload"][key] for key in BATCH_FIELDS},
+    )
+    with context.actor(workspace_id=context.workload_id):
+        async with context.sessions() as db:
+            preview = await preview_batch(context.workload_id, body, context.org_id, db)
+    body.approval_id = await context.approve(preview)
+    body.plan_revision = preview["revision"]
+    with context.actor(workspace_id=context.workload_id):
+        async with context.sessions() as db:
+            created = await create_batch(
+                context.workload_id, body, context.api_request, context.org_id, db
+            )
+    async with context.operation_connections.connect() as operations:
+        with pytest.raises(UndefinedTableError):
+            await operations.fetchval(
+                "SELECT count(*) FROM operation_budget_reservations"
+            )
+        if held:
+            operation = await operations.fetchrow(
+                "SELECT * FROM harness_operations WHERE operation_id=$1",
+                created["operation_id"],
+            )
+            await acquire(
+                operations,
+                operation_id=operation["operation_id"],
+                holder="worker",
+                attempt_id=operation["attempt_id"],
+            )
+    answers = []
+    for _ in range(2):
+        with context.actor(workspace_id=context.workload_id):
+            async with context.sessions() as db:
+                answers.append(
+                    await cancel_batch(
+                        context.workload_id,
+                        created["job_id"],
+                        CancelWorkloadRequest(operation_id=created["operation_id"]),
+                        context.api_request,
+                        context.org_id,
+                        db,
+                    )
+                )
+    assert answers[0] == answers[1]
+    assert answers[0]["cancellation_requested"] is True
+    assert answers[0]["operation_state"] == (
+        created["operation_state"] if held else "cancelled"
+    )
+    assert answers[0]["cleanup_status"] == ("unconfirmed" if held else "not-required")
+    if not held:
+        assert answers[0]["status"] == "CancelledBeforeDispatch"
+    async with context.sessions() as db:
+        assert await count_workspace_deployment_gpus(context.workload_id, db) == (
+            1 if held else 0
+        )
+    async with context.domain_connections.connect() as domain:
+        assert await domain.fetchval(
+            "SELECT state FROM operation_budget_reservations"
+        ) == ("confirmed" if held else "released")
+    async with context.operation_connections.connect() as operations:
+        assert await operations.fetchval("SELECT count(*) FROM harness_operations") == 1
+        assert (
+            await operations.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent"
+            )
+            == 0
+        )
+        assert (
+            await operations.fetchval(
+                "SELECT count(*) FROM harness_allocation_resource"
+            )
+            == 0
+        )

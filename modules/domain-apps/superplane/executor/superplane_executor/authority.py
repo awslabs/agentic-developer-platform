@@ -331,14 +331,17 @@ class GatewayAuthority:
         }
 
     async def preflight(self, operation):
-        if getattr(self, "brokered_provider", False):
-            lifecycle = json.loads(operation.request.parameters["lifecycle_request"])
+        registered = operation.request.parameters.get("product_run_id") is not None
+        if registered or getattr(self, "brokered_provider", False):
+            body = {"operation_id": operation.grant.lease.operation_id}
+            if not registered:
+                lifecycle = json.loads(
+                    operation.request.parameters["lifecycle_request"]
+                )
+                body["region"] = lifecycle["region"]
             result = await self.post(
                 "/internal/v1/controller-execution/provider-preflight",
-                {
-                    "operation_id": operation.grant.lease.operation_id,
-                    "region": lifecycle["region"],
-                },
+                body,
             )
             if result.get("admits_work") is not True:
                 raise OperationRefused("paid provider credential unavailable")
