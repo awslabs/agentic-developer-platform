@@ -1120,7 +1120,17 @@ async def test_strict_ticket_retains_policy_after_flag_disabled(authority, monke
         await authority.approvals.decide(ticket["approval_id"], "allowed-once")
 
 
-@pytest.mark.parametrize("native,runtime", [(False, 3600), (True, 1800), (True, 7200)])
+@pytest.mark.parametrize(
+    "native,runtime",
+    [
+        (None, 3600),
+        ("lifecycle_request", 1800),
+        ("lifecycle_request", 7200),
+        ("controller_plan", 1800),
+        ("controller_plan", 3600),
+        ("controller_plan", 7200),
+    ],
+)
 async def test_new_native_ticket_covers_sts_and_runtime_without_renewing_existing(
     authority, monkeypatch, native, runtime
 ):
@@ -1132,7 +1142,11 @@ async def test_new_native_ticket_covers_sts_and_runtime_without_renewing_existin
     await authority.ask(org, requester, workspace)
     parameters = {"max_runtime_seconds": str(runtime)}
     if native:
-        parameters["lifecycle_request"] = '{"mode":"existing-account-managed"}'
+        parameters[native] = (
+            '{"mode":"existing-account-managed"}'
+            if native == "lifecycle_request"
+            else '{"version":4,"node_count":1}'
+        )
     request = await _request(**parameters)
     before = datetime.now(timezone.utc)
     ticket = await authority.approvals.issue(

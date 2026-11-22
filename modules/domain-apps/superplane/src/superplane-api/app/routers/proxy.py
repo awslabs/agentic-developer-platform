@@ -66,6 +66,21 @@ def _handle_proxy_error(exc):
     return HTTPException(status_code=exc.status_code, detail=exc.message)
 
 
+async def workload_destination(db, org_id, workspace_id):
+    """Read governed workload state against its validated registered target."""
+    workspace = await db.scalar(
+        select(Workspace).where(
+            Workspace.id == workspace_id, Workspace.org_id == org_id
+        )
+    )
+    if workspace is not None and workspace.status == "registered":
+        from app.services.registered_dispatch import registered_destination
+
+        destination, _ = await registered_destination(db, org_id, workspace_id)
+        return destination[0], destination[1]
+    return await get_workspace_cluster(workspace_id, org_id, db)
+
+
 @router.get("/{workspace_id}/nodes", response_model=NodeListResponse)
 async def list_workspace_nodes(
     workspace_id: uuid.UUID,
@@ -137,18 +152,7 @@ async def list_deployments(
     db: AsyncSession = Depends(get_session),
     request: Request = None,
 ):
-    workspace = await db.scalar(
-        select(Workspace).where(
-            Workspace.id == workspace_id, Workspace.org_id == org_id
-        )
-    )
-    if workspace is not None and workspace.status == "registered":
-        from app.services.registered_dispatch import registered_destination
-
-        destination, _ = await registered_destination(db, org_id, workspace_id)
-        workspace = destination[0]
-    else:
-        workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
+    workspace, _ = await workload_destination(db, org_id, workspace_id)
     namespace = resolve_workspace_namespace(workspace)
     records = (
         await db.scalars(
@@ -281,7 +285,7 @@ async def list_batch(
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
 ):
-    workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
+    workspace, _ = await workload_destination(db, org_id, workspace_id)
     namespace = resolve_workspace_namespace(workspace)
     rows = (
         await db.scalars(
@@ -316,7 +320,7 @@ async def get_batch(
     org_id: uuid.UUID = Depends(get_current_org),
     db: AsyncSession = Depends(get_session),
 ):
-    workspace, cluster = await get_workspace_cluster(workspace_id, org_id, db)
+    workspace, cluster = await workload_destination(db, org_id, workspace_id)
     intent = await deployment_operations.intent_for(
         db, org_id, workspace_id, job_id, workload_kind="batch"
     )

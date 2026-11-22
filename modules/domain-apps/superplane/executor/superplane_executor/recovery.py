@@ -114,10 +114,15 @@ class ScopedRecovery:
         operation = await self._paid_operation()
         if operation is None:
             return frozenset()
-        async with self.provider.domain_pool.acquire() as connection:
+        async with (
+            self.provider.domain_pool.acquire() as connection,
+            self.provider.execution_pool.acquire() as operation_connection,
+        ):
             from .deployment_registry import require_deployment_registration
 
-            await require_deployment_registration(connection, operation)
+            await require_deployment_registration(
+                connection, operation, operation_connection=operation_connection
+            )
             target = await connection.fetchrow(
                 "SELECT w.id::text AS workspace_id,w.org_id::text AS domain_org_id,"
                 "w.namespace_name AS namespace,c.id::text AS cluster_id,"

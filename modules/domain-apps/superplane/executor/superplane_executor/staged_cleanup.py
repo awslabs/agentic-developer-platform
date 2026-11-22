@@ -17,16 +17,31 @@ from .recovery_workload import selected_call
 async def context(provider, operation, target, plan, authorize):
     await authorize()
     lease = operation.grant.lease
-    async with provider.execution_pool.acquire() as c:
+    async with (
+        provider.domain_pool.acquire() as domain_connection,
+        provider.execution_pool.acquire() as operation_connection,
+    ):
         source = await source_for(
-            c,
+            domain_connection,
+            operation_connection=operation_connection,
             org_id=lease.org_id,
             workspace_id=lease.workspace_id,
             deployment_id=operation.request.parameters["controller_deployment_id"],
             source_id=operation.request.parameters["controller_source_operation_id"],
         )
-        await validate(c, source, operation.request, require_binding=True)
-        _, snapshot = await select(c, source, plan.cleanup_graph)
+        await validate(
+            domain_connection,
+            source,
+            operation.request,
+            operation_connection=operation_connection,
+            require_binding=True,
+        )
+        _, snapshot = await select(
+            domain_connection,
+            source,
+            plan.cleanup_graph,
+            operation_connection=operation_connection,
+        )
     if (
         snapshot["cluster_id"] != target["cluster_id"]
         or snapshot["cluster_name"] != plan.cluster_name

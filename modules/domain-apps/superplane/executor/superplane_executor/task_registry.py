@@ -39,10 +39,15 @@ class TaskRegistry(AssignmentRegistry):
                 for key in names
             ):
                 raise OperationRefused("paid task lease changed")
-        async with self.domain_pool.acquire() as connection:
+        async with (
+            self.domain_pool.acquire() as connection,
+            self.execution_pool.acquire() as operation_connection,
+        ):
             from .deployment_registry import require_deployment_registration
 
-            await require_deployment_registration(connection, operation)
+            await require_deployment_registration(
+                connection, operation, operation_connection=operation_connection
+            )
             registered_binding = None
             if operation.request.parameters.get("registered_spot") == "true":
                 from .registered_target import require_current

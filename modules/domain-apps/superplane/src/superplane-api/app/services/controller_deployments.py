@@ -408,17 +408,18 @@ async def admit_controller_deployment(
     # The workspace lock covers both registrations and independently committed
     # admissions. A competing stop UUID must not buy an orphan second operation
     # merely because the first caller lost its registration transaction.
-    prior = await raw.fetchrow(
-        "SELECT o.idempotency_key FROM harness_operations o "
-        "WHERE o.org_id=$1 AND o.workspace_id=$2 AND o.action=$3 "
-        "AND o.request_payload::jsonb->'parameters'->>'controller_deployment_id'=$4 "
-        "AND o.idempotency_key<>$5 LIMIT 1",
-        str(org_id),
-        str(workspace_id),
-        request.action,
-        preview.deployment_id,
-        request.idempotency_key,
-    )
+    async with composition.operation_connect() as operation_connection:
+        prior = await operation_connection.fetchrow(
+            "SELECT o.idempotency_key FROM harness_operations o "
+            "WHERE o.org_id=$1 AND o.workspace_id=$2 AND o.action=$3 "
+            "AND o.request_payload::jsonb->'parameters'->>'controller_deployment_id'=$4 "
+            "AND o.idempotency_key<>$5 LIMIT 1",
+            str(org_id),
+            str(workspace_id),
+            request.action,
+            preview.deployment_id,
+            request.idempotency_key,
+        )
     if prior is not None:
         raise ProvisioningRefused(
             "this deployment action already has a paid request; recover its original operation ID"
@@ -442,33 +443,43 @@ async def admit_controller_deployment(
                 validated_graph,
             )
 
-            try:
-                source = await source_for(
+            async with composition.operation_connect() as operation_connection:
+                try:
+                    source = await source_for(
+                        raw,
+                        operation_connection=operation_connection,
+                        org_id=str(org_id),
+                        workspace_id=str(workspace_id),
+                        deployment_id=preview.deployment_id,
+                        source_id=request.parameters["controller_source_operation_id"],
+                    )
+                except OperationRefused:
+                    raise ProvisioningRefused(
+                        "teardown requires the original settled deployment source or fenced cancelled source"
+                    ) from None
+                if source["request_payload"] != intent["controller_request_payload"]:
+                    raise ProvisioningRefused(
+                        "teardown changed its original deployment source"
+                    )
+                await validate(
                     raw,
+                    source,
+                    request,
+                    operation_connection=operation_connection,
+                    approval_id=approval_id,
+                )
+                expected = teardown_request(
+                    decode_payload(source["request_payload"]),
                     org_id=str(org_id),
                     workspace_id=str(workspace_id),
-                    deployment_id=preview.deployment_id,
-                    source_id=request.parameters["controller_source_operation_id"],
+                    request_id=request.idempotency_key,
+                    source_operation_id=request.parameters[
+                        "controller_source_operation_id"
+                    ],
+                    cleanup_graph=await validated_graph(
+                        raw, source, request, operation_connection=operation_connection
+                    ),
                 )
-            except OperationRefused:
-                raise ProvisioningRefused(
-                    "teardown requires the original settled deployment source or fenced cancelled source"
-                ) from None
-            if source["request_payload"] != intent["controller_request_payload"]:
-                raise ProvisioningRefused(
-                    "teardown changed its original deployment source"
-                )
-            await validate(raw, source, request, approval_id=approval_id)
-            expected = teardown_request(
-                decode_payload(source["request_payload"]),
-                org_id=str(org_id),
-                workspace_id=str(workspace_id),
-                request_id=request.idempotency_key,
-                source_operation_id=request.parameters[
-                    "controller_source_operation_id"
-                ],
-                cleanup_graph=await validated_graph(raw, source, request),
-            )
             if expected != request:
                 raise ProvisioningRefused(
                     "teardown changed its original allocation or exact delete plan"
@@ -515,21 +526,26 @@ async def admit_controller_deployment(
             # Lost ledger replies/registration commits recover this same request.
             from superplane_executor.cleanup_binding import bind, source_for
 
-            async with composition.operation_connect() as binding_connection:
-                async with binding_connection.transaction():
-                    fresh_source = await source_for(
-                        binding_connection,
-                        org_id=str(org_id),
-                        workspace_id=str(workspace_id),
-                        deployment_id=preview.deployment_id,
-                        source_id=request.parameters["controller_source_operation_id"],
-                    )
-                    await bind(
-                        binding_connection,
-                        fresh_source,
-                        request,
-                        approval_id=approval_id,
-                    )
+            async with (
+                composition.operation_connect() as operation_connection,
+                composition.domain_connect() as binding_connection,
+                binding_connection.transaction(),
+            ):
+                fresh_source = await source_for(
+                    binding_connection,
+                    operation_connection=operation_connection,
+                    org_id=str(org_id),
+                    workspace_id=str(workspace_id),
+                    deployment_id=preview.deployment_id,
+                    source_id=request.parameters["controller_source_operation_id"],
+                )
+                await bind(
+                    binding_connection,
+                    fresh_source,
+                    request,
+                    operation_connection=operation_connection,
+                    approval_id=approval_id,
+                )
         progress = await facade.open_operation(
             action=request.action,
             workspace_id=str(workspace_id),
@@ -545,13 +561,15 @@ async def admit_controller_deployment(
     connection = await db.connection()
     raw = await connection.get_raw_connection()
     try:
-        await register_deployment_operation(
-            raw.driver_connection,
-            operation_id=operation_id,
-            org_id=str(org_id),
-            workspace_id=str(workspace_id),
-            deployment_id=preview.deployment_id,
-        )
+        async with composition.operation_connect() as operation_connection:
+            await register_deployment_operation(
+                raw.driver_connection,
+                operation_connection=operation_connection,
+                operation_id=operation_id,
+                org_id=str(org_id),
+                workspace_id=str(workspace_id),
+                deployment_id=preview.deployment_id,
+            )
     except OperationRefused as error:
         raise ProvisioningRefused(str(error)) from None
     return {

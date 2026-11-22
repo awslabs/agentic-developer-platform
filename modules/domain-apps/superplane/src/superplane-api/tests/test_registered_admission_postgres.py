@@ -319,6 +319,7 @@ async def test_registered_plan_reserves_one_governed_operation_on_replay(registe
             assert await connection.fetchval(f"SELECT count(*) FROM {table}") == 1
         await registration_values(
             connection,
+            operation_connection=connection,
             operation_id=result.operation_id,
             org_id=str(registered.org_id),
             workspace_id=str(registered.workload_id),
@@ -447,6 +448,7 @@ async def test_registered_namespace_uid_change_refuses_replay_and_registry(regis
         with pytest.raises(OperationRefused, match="destination changed"):
             await registration_values(
                 connection,
+                operation_connection=connection,
                 operation_id=result.operation_id,
                 org_id=str(registered.org_id),
                 workspace_id=str(registered.workload_id),
@@ -505,7 +507,7 @@ async def test_worker_target_requires_current_registration_receipt(
     registry = registry_class(
         **options,
         domain_pool=SimpleNamespace(acquire=registered.connections.connect),
-        execution_pool=None,
+        execution_pool=SimpleNamespace(acquire=registered.connections.connect),
         authority=None,
         instance_file=tmp_path / "unused-instance",
         token_dir=tmp_path / "unused-tokens",

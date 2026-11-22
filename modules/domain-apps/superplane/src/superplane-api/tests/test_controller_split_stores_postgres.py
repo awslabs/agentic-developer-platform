@@ -1,0 +1,345 @@
+"""Controller admission must work with independently authorized database stores."""
+
+import json
+import uuid
+
+import pytest
+from asyncpg import InsufficientPrivilegeError, UndefinedTableError
+from harness_jobs.leases import acquire, close
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.adapters.harness_connection import HarnessConnections
+from app.adapters.operation_budget_ledger import OperationBudgetLedger
+from app.adapters.operation_dispatch import OperationDispatcher
+from app.operation_activation import expected_lifecycle_binding
+from app.services import provisioning
+from tests.test_controller_deployment_postgres import workload as workload
+from tests.test_lifecycle_api_postgres import lifecycle as lifecycle
+from tests.test_operation_budget_ledger_postgres import (
+    installation_postgres_url as installation_postgres_url,
+    ledger as ledger,
+    postgres_available,
+)
+from tests.test_operation_dispatch_postgres import GatewayTransport
+from tests.test_registered_admission_postgres import registered as registered
+
+pytestmark = postgres_available
+
+
+@pytest.fixture
+async def split_registered(registered, installation_postgres_url):  # noqa: F811
+    """Move only harness tables, then exercise real non-owner login connections.
+
+    No connection has both schemas in search_path or access to the other role's
+    tables. Fixtures create initial domain metadata before reducing privileges.
+    """
+    context = registered
+    original_engine = context.sessions.kw["bind"]
+    suffix = uuid.uuid4().hex
+    operation_schema = "controller_operations_" + suffix
+    domain_role, operation_role = "controller_d_" + suffix, "controller_o_" + suffix
+    async with context.connections.connect() as admin:
+        domain_schema = await admin.fetchval("SELECT current_schema()")
+        await admin.execute(f'CREATE ROLE "{domain_role}" LOGIN')
+        await admin.execute(f'CREATE ROLE "{operation_role}" LOGIN')
+        await admin.execute(
+            f'CREATE SCHEMA "{operation_schema}" AUTHORIZATION "{operation_role}"'
+        )
+        tables = await admin.fetch(
+            "SELECT tablename FROM pg_tables WHERE schemaname=$1 AND tablename LIKE 'harness_%'",
+            domain_schema,
+        )
+        assert tables
+        for row in tables:
+            await admin.execute(
+                f'ALTER TABLE "{domain_schema}"."{row["tablename"]}" SET SCHEMA "{operation_schema}"'
+            )
+        for role, schema in (
+            (domain_role, domain_schema),
+            (operation_role, operation_schema),
+        ):
+            await admin.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"')
+            await admin.execute(
+                f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{schema}" TO "{role}"'
+            )
+            await admin.execute(
+                f'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "{schema}" TO "{role}"'
+            )
+    pools = []
+    engine = None
+    try:
+        urls = [
+            make_url(installation_postgres_url)
+            .set(username=role)
+            .render_as_string(hide_password=False)
+            for role in (domain_role, operation_role)
+        ]
+        for url, schema in zip(urls, (domain_schema, operation_schema), strict=True):
+            pool = HarnessConnections(
+                url.replace("postgresql+asyncpg://", "postgresql://", 1),
+                {
+                    "server_settings": {
+                        "search_path": schema,
+                        "statement_timeout": "10000",
+                    },
+                    "ssl": "disable",
+                },
+            )
+            await pool.open()
+            pools.append(pool)
+        domain, operations = pools
+        engine = create_async_engine(
+            urls[0],
+            connect_args={
+                "server_settings": {
+                    "search_path": domain_schema,
+                    "statement_timeout": "10000",
+                }
+            },
+        )
+        context.sessions.configure(bind=engine)
+        context.composition.domain_connect = domain.connect
+        context.composition.operation_connect = operations.connect
+        service = provisioning._facade._service
+        service.connect = operations.connect
+        service.ledger = OperationBudgetLedger(
+            domain.connect, operation_connect=operations.connect
+        )
+        context.domain_connections, context.operation_connections = domain, operations
+        context.store_names = (
+            domain_schema,
+            operation_schema,
+            domain_role,
+            operation_role,
+        )
+        yield context
+    finally:
+        context.sessions.configure(bind=original_engine)
+        if engine:
+            await engine.dispose()
+        for pool in pools:
+            await pool.aclose()
+        async with context.connections.connect() as admin:
+            await admin.execute(f'DROP SCHEMA "{operation_schema}" CASCADE')
+            for role in (domain_role, operation_role):
+                await admin.execute(f'DROP OWNED BY "{role}"')
+                await admin.execute(f'DROP ROLE "{role}"')
+
+
+@pytest.mark.parametrize("lost_commit", [False, True])
+async def test_registered_batch_admission_dispatch_status_and_teardown_use_isolated_stores(
+    split_registered,
+    lost_commit,
+):
+    from app.routers.proxy import create_batch, get_batch, list_batch, preview_batch
+    from app.services.deployment_operations import delete, preview_delete
+    from app.schemas.proxy import CreateBatchRequest, DeleteDeploymentRequest
+    from superplane_executor.deployment_plan import BATCH_FIELDS
+
+    context = split_registered
+    domain_schema, operation_schema, domain_role, operation_role = context.store_names
+    async with (
+        context.domain_connections.connect() as domain,
+        context.operation_connections.connect() as operations,
+    ):
+        assert await domain.fetchval("SELECT current_user") == domain_role
+        assert await operations.fetchval("SELECT current_user") == operation_role
+        for connection, absent, qualified in (
+            (domain, "harness_operations", f'"{operation_schema}".harness_operations'),
+            (operations, "deployments", f'"{domain_schema}".deployments'),
+        ):
+            with pytest.raises(UndefinedTableError):
+                await connection.fetchval(f"SELECT count(*) FROM {absent}")
+            with pytest.raises(InsufficientPrivilegeError):
+                await connection.fetchval(f"SELECT count(*) FROM {qualified}")
+
+    policy = json.loads(context.policy_path.read_text())
+    plan = policy["tenants"][str(context.org_id)]["registered_profiles"][
+        "approved-model"
+    ]["plan"]
+    plan["model_options"] = {}
+    plan["serving_auth_contract"] = None
+    plan["workload"].update(
+        kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+    )
+    context.policy_path.write_text(json.dumps(policy))
+    original = context.registered_body
+    body = CreateBatchRequest(
+        operation_id=original.operation_id,
+        profile_id=original.profile_id,
+        name="gpu-check",
+        planning=original.planning,
+        product_run_id=original.product_run_id,
+        batch_options={key: plan["workload"][key] for key in BATCH_FIELDS},
+    )
+    with context.actor(workspace_id=context.workload_id):
+        async with context.sessions() as db:
+            preview = await preview_batch(context.workload_id, body, context.org_id, db)
+    body.approval_id = await context.approve(preview)
+    body.plan_revision = preview["revision"]
+    if lost_commit:
+        with context.actor(workspace_id=context.workload_id):
+            async with context.sessions() as db:
+                commit = db.commit
+
+                async def lose_registration_commit():
+                    async with context.operation_connections.connect() as connection:
+                        admitted = await connection.fetchval(
+                            "SELECT count(*) FROM harness_operations"
+                        )
+                    if admitted:
+                        raise RuntimeError("lost domain commit")
+                    await commit()
+
+                db.commit = lose_registration_commit
+                with pytest.raises(RuntimeError, match="lost domain commit"):
+                    await create_batch(
+                        context.workload_id,
+                        body,
+                        context.api_request,
+                        context.org_id,
+                        db,
+                    )
+        async with context.operation_connections.connect() as connection:
+            assert (
+                await connection.fetchval("SELECT count(*) FROM harness_operations")
+                == 1
+            )
+        async with context.domain_connections.connect() as connection:
+            assert (
+                await connection.fetchval(
+                    "SELECT count(*) FROM controller_deployment_operations"
+                )
+                == 0
+            )
+    with context.actor(workspace_id=context.workload_id):
+        async with context.sessions() as db:
+            created = await create_batch(
+                context.workload_id, body, context.api_request, context.org_id, db
+            )
+        async with context.sessions() as db:
+            replayed = await create_batch(
+                context.workload_id, body, context.api_request, context.org_id, db
+            )
+    assert replayed["operation_id"] == created["operation_id"]
+    transport = GatewayTransport(expected_lifecycle_binding(), adp_org_id="adp-test")
+    dispatcher = OperationDispatcher(
+        context.operation_connections.connect,
+        transport,
+        domain_connect=context.domain_connections.connect,
+    )
+    async with context.domain_connections.connect() as connection:
+        endpoint = await connection.fetchval("SELECT endpoint FROM clusters")
+        await connection.execute(
+            "UPDATE clusters SET endpoint='https://replacement.invalid'"
+        )
+    assert (await dispatcher.drain_once()).delivered == 0
+    assert transport.calls == []
+    async with context.domain_connections.connect() as connection:
+        await connection.execute("UPDATE clusters SET endpoint=$1", endpoint)
+    assert (await dispatcher.drain_once()).delivered == 1
+    assert (await dispatcher.drain_once()).handled == 0
+    async with context.operation_connections.connect() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness_operations") == 1
+        lease = await acquire(
+            connection,
+            operation_id=created["operation_id"],
+            holder="original#1",
+            attempt_id="original-attempt",
+        )
+        from harness_jobs.execution_rpc import ExecutionGrant
+        from harness_jobs.identity import ResolvedPrincipal
+        from superplane_executor.authority import VerifiedOperation
+        from superplane_executor.deployment_registry import (
+            require_deployment_registration,
+        )
+
+        row = await connection.fetchrow(
+            "SELECT o.job_id,o.plan_digest,o.request_payload,a.reservation_state,a.max_resource_units,a.max_runtime_seconds,a.max_cost_micros FROM harness_operations o JOIN harness_approval_consumption a USING(operation_id) WHERE o.operation_id=$1",
+            created["operation_id"],
+        )
+        operation = VerifiedOperation(
+            ExecutionGrant(
+                ResolvedPrincipal(
+                    lease.org_id,
+                    lease.workspace_id,
+                    lease.holder,
+                    frozenset({"workspace:provision"}),
+                ),
+                lease,
+            ),
+            **dict(row),
+        )
+        async with context.domain_connections.connect() as domain:
+            await require_deployment_registration(
+                domain, operation, operation_connection=connection
+            )
+        await connection.execute(
+            "UPDATE harness_operations SET state='succeeded' WHERE operation_id=$1",
+            created["operation_id"],
+        )
+        assert await close(
+            connection,
+            operation_id=created["operation_id"],
+            reason="completed fixture source",
+            fence_token=lease.fence_token,
+            holder=lease.holder,
+        )
+    async with context.domain_connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM operation_budget_reservations"
+            )
+            == 1
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM controller_deployment_operations"
+            )
+            == 1
+        )
+    with context.actor(workspace_id=context.workload_id):
+        async with context.sessions() as db:
+            status = await get_batch(
+                context.workload_id,
+                created["job_id"],
+                context.api_request,
+                context.org_id,
+                db,
+            )
+        async with context.sessions() as db:
+            listing = await list_batch(
+                context.workload_id, context.api_request, context.org_id, db
+            )
+    assert status["operation_id"] == created["operation_id"]
+    assert listing["jobs"][0]["operation_id"] == created["operation_id"]
+    stop = DeleteDeploymentRequest(operation_id=uuid.uuid4())
+    with context.actor(workspace_id=context.workload_id):
+        async with context.sessions() as db:
+            teardown = await preview_delete(
+                context.api_request,
+                db,
+                context.org_id,
+                context.workload_id,
+                created["job_id"],
+                stop,
+                workload_kind="batch",
+            )
+    review = teardown.public(str(context.workload_id))
+    stop.approval_id = await context.approve(review)
+    stop.plan_revision = review["revision"]
+    with context.actor(workspace_id=context.workload_id):
+        async with context.sessions() as db:
+            await delete(
+                context.api_request,
+                db,
+                context.org_id,
+                context.workload_id,
+                created["job_id"],
+                stop,
+                workload_kind="batch",
+            )
+    assert (await dispatcher.drain_once()).delivered == 1
+    async with context.operation_connections.connect() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM harness_operations") == 2

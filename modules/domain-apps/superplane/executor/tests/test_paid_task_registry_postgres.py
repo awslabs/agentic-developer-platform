@@ -33,7 +33,7 @@ async def test_task_target_status_guard_accepts_only_explicit_registered_spot(
         plan_digest=payload_digest(request),
     )
 
-    async def verified_registration(_connection, _operation):
+    async def verified_registration(_connection, _operation, *, operation_connection):
         return None
 
     monkeypatch.setattr(

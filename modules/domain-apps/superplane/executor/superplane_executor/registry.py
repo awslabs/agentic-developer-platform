@@ -68,10 +68,15 @@ class AssignmentRegistry:
         lease = operation.grant.lease
         # Shared admission retains the domain UUID; ADP run tenancy is mapped by Gateway.
         # Never reinterpret the original admitted tenant as a Gateway run tenant.
-        async with self.domain_pool.acquire() as connection:
+        async with (
+            self.domain_pool.acquire() as connection,
+            self.execution_pool.acquire() as operation_connection,
+        ):
             from .deployment_registry import require_deployment_registration
 
-            await require_deployment_registration(connection, operation)
+            await require_deployment_registration(
+                connection, operation, operation_connection=operation_connection
+            )
             row = await connection.fetchrow(
                 """
                 SELECT w.id::text AS workspace_id, w.org_id::text AS domain_org_id,

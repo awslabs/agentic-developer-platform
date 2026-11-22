@@ -134,6 +134,7 @@ async def workload(lifecycle, monkeypatch, tmp_path, request):  # noqa: F811
 
     context.composition = SimpleNamespace(
         operation_connect=context.connections.connect,
+        domain_connect=context.connections.connect,
         dispatcher=SimpleNamespace(ready=ready),
     )
     with context.actor(workspace_id=workspace_id):
@@ -306,6 +307,7 @@ async def test_registration_recheck_refuses_retargeted_or_unpaid_workload(
         with pytest.raises(OperationRefused):
             await registration_values(
                 connection,
+                operation_connection=connection,
                 operation_id=result["operation_id"],
                 org_id=str(workload.org_id),
                 workspace_id=str(workload.workload_id),
@@ -701,6 +703,15 @@ async def worker_runtime(workload, tmp_path):
     from tests.controller_provider_support import Cloud, Kubernetes
 
     pool = SimpleNamespace(acquire=workload.connections.connect)
+    from app.adapters.harness_connection import HarnessConnections
+
+    # Production uses independent domain and operation pools. Sharing the small
+    # API fixture pool deadlocks nested journal/lease/authority checks.
+    domain_connections = HarnessConnections(
+        workload.connections._dsn, workload.connections._connect_args
+    )
+    await domain_connections.open()
+    domain_pool = SimpleNamespace(acquire=domain_connections.connect)
     from app.models.controller_workload_submission import ControllerWorkloadSubmission
     from app.models.controller_cleanup_snapshot import ControllerCleanupSnapshot
 
@@ -966,7 +977,7 @@ async def worker_runtime(workload, tmp_path):
         provider = Provider(
             sky=sky,
             workspace=kube,
-            domain_pool=pool,
+            domain_pool=domain_pool,
             execution_pool=pool,
             session=cloud,
         )
@@ -974,7 +985,7 @@ async def worker_runtime(workload, tmp_path):
             original=operation,
             write_private=write_private,
             assignment_file=directory / "assignment.json",
-            domain_pool=pool,
+            domain_pool=domain_pool,
             execution_pool=pool,
             authority=Authority(),
             instance_file=directory / "unused-instance",
@@ -1057,6 +1068,7 @@ async def worker_runtime(workload, tmp_path):
         )
     finally:
         await http.aclose()
+        await domain_connections.aclose()
 
 
 async def approved_teardown(workload, created):
