@@ -446,3 +446,201 @@ async def test_handoff_uses_authenticated_actor_and_approval_backed_facade(tmp_p
     scope["principal"] = ResolvedPrincipal("org-a", "workspace-a", "human-a")
     with pytest.raises(RegisteredDispatchRefused):
         approved_request(handoff, **scope)
+
+
+def test_explicit_same_region_skypilot_bootstrap_needs_no_ssm_descriptor(tmp_path):
+    from superplane_executor.deployment_plan import validate_request
+    from dataclasses import replace
+    from harness_jobs.identity import OperationRefused
+
+    _, handoff, scope, target, _ = registered_scope(tmp_path)
+    plan = scope["profile"]["plan"]
+    plan.pop("node_bootstrap")
+    plan.pop("network")
+    plan["bootstrap_mode"] = "skypilot-native"
+    plan["regions"] = plan["regions"][:1]
+    handoff["operation"].update(
+        allowed_regions=["us-west-2"], join_path_by_region={"us-west-2": "native"}
+    )
+    handoff["task"]["resources"]["any_of"] = [
+        choice
+        for choice in handoff["task"]["resources"]["any_of"]
+        if choice["region"] == "us-west-2"
+    ]
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"gpu": scope["profile"]})
+    )
+    preview = approved_preview(
+        handoff,
+        target=target,
+        name="model-server",
+        model_options=plan["model_options"],
+        **scope,
+    )
+    parsed = validate_request(
+        preview.request,
+        preview.deployment_target,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+    )
+    assert parsed.node_bootstrap is None and parsed.network is None
+    assert preview.request.parameters["registered_bootstrap"] == "skypilot-native"
+    operation = SimpleNamespace(
+        request=preview.request,
+        grant=SimpleNamespace(
+            lease=SimpleNamespace(
+                org_id=scope["principal"].org_id,
+                workspace_id=scope["principal"].workspace_id,
+                runtime_deadline=scope["now"] + timedelta(minutes=15),
+            )
+        ),
+    )
+    # Keep the historical approved deadline independent of wall-clock test time.
+    from unittest.mock import patch
+
+    with patch.object(
+        type(parsed),
+        "operation_deadline",
+        return_value=scope["now"] + timedelta(minutes=15),
+    ):
+        task = json.loads(parsed.task(operation))
+    assert "sudo nodeadm init" in task["setup"]
+    assert task["resources"]["use_spot"] is True
+    assert all(
+        "_cluster_config_overrides" not in choice
+        for choice in task["resources"]["any_of"]
+    )
+    for mode in (None, "anything-else"):
+        parameters = dict(preview.request.parameters)
+        if mode is None:
+            parameters.pop("registered_bootstrap")
+        else:
+            parameters["registered_bootstrap"] = mode
+        with pytest.raises(OperationRefused):
+            validate_request(
+                replace(preview.request, parameters=parameters),
+                preview.deployment_target,
+                org_id=scope["principal"].org_id,
+                workspace_id=scope["principal"].workspace_id,
+            )
+
+
+@pytest.mark.parametrize("fault", ["implicit", "remote", "mixed"])
+def test_native_skypilot_registration_refuses_implicit_remote_or_mixed_bootstrap(
+    tmp_path, fault
+):
+    from app.services.registered_dispatch import execution_profile
+
+    _, _, scope, target, _ = registered_scope(tmp_path)
+    plan = scope["profile"]["plan"]
+    if fault != "mixed":
+        plan.pop("node_bootstrap")
+    if fault != "implicit":
+        plan["bootstrap_mode"] = "skypilot-native"
+    if fault != "remote":
+        plan["regions"] = plan["regions"][:1]
+    with pytest.raises(ValueError):
+        execution_profile(scope["profile"], scope["binding"], target["cluster_id"])
+
+
+def test_registration_validates_actual_batch_profile_without_serving_options(tmp_path):
+    from app.services.registered_dispatch import validate_registration_profile
+    from app.services.registered_profiles import valid_profile
+
+    _, _, scope, _, _ = registered_scope(tmp_path)
+    profile = scope["profile"]
+    plan = profile["plan"]
+    plan["model_options"] = {}
+    plan["serving_auth_contract"] = None
+    plan["workload"].update(
+        kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+    )
+    assert valid_profile(profile)
+    validate_registration_profile(
+        "org-a",
+        scope["operation_id"],
+        {**scope["binding"], "name": "gpu-check"},
+        "gpu",
+        profile,
+    )
+    plan["model_options"] = {"model_name": "unrequested/model"}
+    assert not valid_profile(profile)
+    from harness_jobs.identity import OperationRefused
+
+    with pytest.raises(OperationRefused):
+        validate_registration_profile(
+            "org-a",
+            scope["operation_id"],
+            {**scope["binding"], "name": "gpu-check"},
+            "gpu",
+            profile,
+        )
+
+
+def test_registered_batch_preview_preserves_real_batch_execution(tmp_path):
+    from superplane_executor.deployment_plan import validate_request
+
+    _, handoff, scope, target, _ = registered_scope(tmp_path)
+    plan = scope["profile"]["plan"]
+    plan["model_options"] = {}
+    plan["serving_auth_contract"] = None
+    plan["workload"].update(
+        kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+    )
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"gpu": scope["profile"]})
+    )
+    preview = approved_preview(
+        handoff, target=target, name="gpu-check", model_options={}, **scope
+    )
+    validated = validate_request(
+        preview.request,
+        preview.deployment_target,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+    )
+    assert validated.data["workload"]["kind"] == "batch"
+    assert validated.data["workload"]["command"] == ["nvidia-smi"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        None,
+        "aws_account_id",
+        "region",
+        "namespace",
+        "credential_reference_id",
+        "cluster_arn",
+    ],
+)
+def test_native_registration_uses_exact_installed_profile_without_lifecycle(
+    tmp_path, monkeypatch, changed
+):
+    from app.config import settings
+    from app.services.registration_target_policy import require_registered_target_policy
+    from fastapi import HTTPException
+
+    _, _, scope, _, _ = registered_scope(tmp_path)
+    monkeypatch.setattr(
+        settings, "superplane_controller_profiles_file", str(scope["profile_path"])
+    )
+    monkeypatch.setattr(settings, "superplane_lifecycle_config_file", "")
+    binding = {**scope["binding"], "name": "gpu-check"}
+    if changed:
+        binding[changed] = {
+            "aws_account_id": "000000000003",
+            "region": "eu-west-1",
+            "namespace": "different",
+            "credential_reference_id": "different",
+            "cluster_arn": "arn:aws:eks:us-west-2:000000000002:cluster/different",
+        }[changed]
+        with pytest.raises(HTTPException) as error:
+            require_registered_target_policy(
+                "org-a", "adp-a", scope["operation_id"], binding
+            )
+        assert error.value.status_code == 403
+    else:
+        require_registered_target_policy(
+            "org-a", "adp-a", scope["operation_id"], binding
+        )

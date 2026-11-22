@@ -469,3 +469,39 @@ def test_actual_run_instances_enforces_complete_regional_binding(monkeypatch, mu
         with pytest.raises(ValueError):
             client.run_instances(**values)
         assert calls == []
+
+
+@pytest.mark.parametrize(
+    "contents,writable,accepted",
+    [
+        (b"", False, True),
+        (b"[default]\naws_access_key_id=test", False, False),
+        (b"", True, False),
+    ],
+)
+def test_provider_regular_config_contains_no_credentials(
+    monkeypatch, tmp_path, contents, writable, accepted
+):
+    from installation import skypilot_bootstrap as bootstrap
+
+    config = tmp_path / "empty-aws-config"
+    config.write_bytes(contents)
+    monkeypatch.setattr(bootstrap, "Path", lambda _: config)
+    monkeypatch.setattr(bootstrap.os, "access", lambda *_: writable)
+    monkeypatch.setenv("AWS_CONFIG_FILE", bootstrap.EMPTY_AWS_CONFIG)
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", bootstrap.EMPTY_AWS_CONFIG)
+    if accepted:
+        bootstrap.validate_credential_files()
+    else:
+        with pytest.raises(RuntimeError, match="empty and read-only"):
+            bootstrap.validate_credential_files()
+
+
+def test_provider_config_rejects_mixed_or_alternate_paths(monkeypatch):
+    from installation import skypilot_bootstrap as bootstrap
+
+    monkeypatch.setenv("AWS_CONFIG_FILE", bootstrap.EMPTY_AWS_CONFIG)
+    for value in ("/dev/null", "/tmp/empty-aws-config"):
+        monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", value)
+        with pytest.raises(RuntimeError, match="must be disabled"):
+            bootstrap.validate_credential_files()

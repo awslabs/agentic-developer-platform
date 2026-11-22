@@ -14,6 +14,7 @@ from .config import (
     digest,
     identity,
     image,
+    skypilot_ssh_peers,
 )
 
 
@@ -51,6 +52,7 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
     control_plane_only = control_plane_mode(env, control_plane_only)
     ns, sky_ns = env["namespace"], env["skypilot_namespace"]
     owner = identity(env)
+    ssh_peers = skypilot_ssh_peers(env)
     release = digest(lock)
     labels = {
         LABEL: owner,
@@ -445,6 +447,10 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 # SKYPILOT_DB_CONNECTION_URI environment variable below.
                 config.pop("db", None)
                 doc["data"]["config.yaml"] = "{}\n"
+                # Upstream SkyPilot requires a regular config file; /dev/null
+                # fails its isfile check before web-identity authentication.
+                # Empty read-only configuration leaves IRSA as the sole source.
+                doc["data"]["empty-aws-config"] = ""
                 doc["data"]["desired-config.yaml"] = yaml.safe_dump(config)
                 doc["data"]["sitecustomize.py"] = (
                     MODULE / "installation/skypilot_runtime.py"
@@ -488,8 +494,14 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                     {"name": "USER", "value": "skypilot"},
                     {"name": "PYTHONPATH", "value": "/skypilot-bootstrap"},
                     {"name": "SUPERPLANE_SKYPILOT_GOVERNED", "value": "true"},
-                    {"name": "AWS_CONFIG_FILE", "value": "/dev/null"},
-                    {"name": "AWS_SHARED_CREDENTIALS_FILE", "value": "/dev/null"},
+                    {
+                        "name": "AWS_CONFIG_FILE",
+                        "value": "/skypilot-bootstrap/empty-aws-config",
+                    },
+                    {
+                        "name": "AWS_SHARED_CREDENTIALS_FILE",
+                        "value": "/skypilot-bootstrap/empty-aws-config",
+                    },
                     {"name": "AWS_EC2_METADATA_DISABLED", "value": "true"},
                     {"name": "IS_SKYPILOT_SERVER", "value": "true"},
                     {"name": "PGSSLMODE", "value": "verify-full"},
@@ -651,6 +663,16 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                         {"from": peers, "ports": [{"port": port, "protocol": "TCP"}]}
                     ],
                     "egress": [
+                        *(
+                            [
+                                {
+                                    "to": ssh_peers,
+                                    "ports": [{"port": 22, "protocol": "TCP"}],
+                                }
+                            ]
+                            if name == "skypilot-api" and ssh_peers
+                            else []
+                        ),
                         dns_egress(env),
                         {
                             "to": peers[:2],
@@ -710,6 +732,15 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 doc["metadata"]["annotations"] = {
                     "eks.amazonaws.com/role-arn": env["execution"]["provider_role_arn"]
                 }
+    if env.get("paid_worker", {}).get("mode") == "native-controller":
+        for doc in docs:
+            if (
+                doc["kind"] == "ServiceAccount"
+                and doc["metadata"]["name"] == "skypilot-api"
+            ):
+                doc["metadata"].setdefault("annotations", {})[
+                    "eks.amazonaws.com/role-arn"
+                ] = env["paid_worker"]["provider_role_arn"]
     for deployment_doc in [d for d in docs if d["kind"] == "Deployment"]:
         name = deployment_doc["metadata"]["name"]
         docs.append(

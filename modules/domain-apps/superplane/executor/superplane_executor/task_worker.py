@@ -270,6 +270,7 @@ async def controller_task(
             workspace=Workspace(
                 required("SUPERPLANE_WORKSPACE_CREDENTIALS_DIR"),
                 required("SUPERPLANE_MANAGEMENT_API_SERVER"),
+                authority=transport,
             ),
             domain_pool=domain_pool,
             execution_pool=execution_pool,

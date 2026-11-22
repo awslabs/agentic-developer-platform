@@ -2030,7 +2030,10 @@ class Installer:
                     == worker_paused,
                     "Scoped paid worker rollout must remain paused",
                 )
-                if self.env["paid_worker"]["mode"] == "native-lifecycle":
+                if self.env["paid_worker"]["mode"] in {
+                    "native-lifecycle",
+                    "native-controller",
+                }:
                     binding = next(
                         doc
                         for doc in self.docs
@@ -2641,7 +2644,8 @@ class Installer:
                 runtime.get("mode")
                 == (
                     "full"
-                    if self.env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+                    if self.env.get("paid_worker", {}).get("mode")
+                    in {"native-lifecycle", "native-controller"}
                     else "management"
                 )
                 and runtime.get("release_id") == self.release
@@ -2991,16 +2995,13 @@ class Installer:
                     self.phase(
                         "adapter-stage-verification", lambda: verify(self, token)
                     )
-                    if (
-                        not self.control_plane_only
-                        or self.env.get("paid_worker", {}).get("mode")
-                        == "native-lifecycle"
+                    if not self.control_plane_only or lifecycle_worker.enabled(
+                        self.env
                     ):
                         self.phase("adapter-activation", lambda: activate(self))
                 self.phase("private-verification", self.private_services)
                 if self.env.get("api_adapters") and (
-                    not self.control_plane_only
-                    or self.env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+                    not self.control_plane_only or lifecycle_worker.enabled(self.env)
                 ):
                     from .adapter_staging import verify_active
 

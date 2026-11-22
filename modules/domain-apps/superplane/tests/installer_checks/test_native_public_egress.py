@@ -176,3 +176,52 @@ def test_live_probe_uses_reviewed_worker_placement_and_no_credentials(native):
     ]
     installer.wait_job.assert_called_once_with(job)
     assert result["recipe_sha256"] == proof["recipe_sha256"]
+
+
+def test_controller_public_transport_adds_only_selected_workspace_and_skypilot(native):
+    env, lock = native
+    env["paid_worker"]["egress"] = {
+        "mode": "public-https",
+        "database": {"cidr": "10.0.1.3/32", "port": 5432},
+        "workspace": {
+            "endpoint": "https://target.example.test",
+            "ipv4_addresses": ["10.0.2.4"],
+        },
+    }
+    paid_worker.validate(env, lock)
+    rules = native_egress.rules(env)
+    assert {
+        "to": [{"ipBlock": {"cidr": "10.0.2.4/32"}}],
+        "ports": [{"protocol": "TCP", "port": 443}],
+    } in rules
+    assert {
+        "to": [
+            {
+                "namespaceSelector": {
+                    "matchLabels": {
+                        "kubernetes.io/metadata.name": env["skypilot_namespace"]
+                    }
+                },
+                "podSelector": {
+                    "matchLabels": {"app.kubernetes.io/name": "skypilot-api"}
+                },
+            }
+        ],
+        "ports": [{"protocol": "TCP", "port": 46581}],
+    } in rules
+    for invalid in (
+        "169.254.169.254",
+        "0.0.0.0",
+        "10.0.0.0/8",
+        "127.0.0.1",
+        "203.0.113.1",
+    ):
+        env["paid_worker"]["egress"]["workspace"]["ipv4_addresses"] = [invalid]
+        with pytest.raises(Refusal):
+            native_egress.rules(env)
+    env["paid_worker"]["egress"]["workspace"]["ipv4_addresses"] = ["10.0.2.4"]
+    env["paid_worker"]["egress"]["workspace"]["endpoint"] = env["paid_worker"][
+        "management_api_server"
+    ]
+    with pytest.raises(Refusal):
+        native_egress.rules(env)

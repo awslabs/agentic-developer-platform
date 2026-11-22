@@ -98,6 +98,44 @@ def cluster_dns_address(env: dict):
         ) from None
 
 
+def skypilot_ssh_peers(env: dict) -> list[dict]:
+    """Explicit SSH destinations for SkyPilot's native node bootstrap."""
+    values = env.get("skypilot_ssh_cidrs", [])
+    require(isinstance(values, list), "skypilot_ssh_cidrs must be a list")
+    blocked = [
+        ipaddress.ip_network(cidr)
+        for cidr in (
+            "169.254.0.0/16",
+            "127.0.0.0/8",
+            "0.0.0.0/8",
+            "224.0.0.0/4",
+            "240.0.0.0/4",
+        )
+    ]
+    peers = []
+    for value in values:
+        try:
+            require(
+                isinstance(value, str), "skypilot_ssh_cidrs must contain IPv4 CIDRs"
+            )
+            network = ipaddress.ip_network(value, strict=True)
+        except ValueError:
+            raise Refusal(
+                "skypilot_ssh_cidrs must contain canonical IPv4 CIDRs"
+            ) from None
+        require(network.version == 4, "skypilot_ssh_cidrs must contain IPv4 CIDRs")
+        require(
+            not any(network.subnet_of(item) for item in blocked),
+            "skypilot_ssh_cidrs contains a prohibited destination",
+        )
+        block = {"cidr": str(network)}
+        excluded = [str(item) for item in blocked if item.subnet_of(network)]
+        if excluded:
+            block["except"] = excluded
+        peers.append({"ipBlock": block})
+    return peers
+
+
 def verify_cluster_dns(env: dict, cluster: dict) -> str | None:
     """Discover the native resolver; older explicit inputs remain assertions."""
     requested = cluster_dns_address(env)
@@ -220,6 +258,7 @@ def validate(
         "image_build_ownership",
         "gateway_namespace",
         "cluster_dns_ip",
+        "skypilot_ssh_cidrs",
         "execution",
         "controller_profiles",
         "credential_controller",
@@ -251,6 +290,7 @@ def validate(
     validate_lifecycle_observation(env)
     deployment_identity(env)
     cluster_dns_address(env)
+    skypilot_ssh_peers(env)
     from .api_adapters import validate as validate_api_adapters
 
     require(

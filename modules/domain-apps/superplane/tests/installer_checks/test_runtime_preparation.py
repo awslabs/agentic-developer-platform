@@ -142,6 +142,7 @@ def contract_input(native):
             "queue_arn",
             "workspace_credentials_secret",
             "provider_secret",
+            "provider_role_arn",
         }
     }
     worker.update(

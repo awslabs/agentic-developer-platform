@@ -1,4 +1,4 @@
-"""Inert native projection and explicit unavailable activation boundary."""
+"""Paused native projections and live-proof activation boundaries."""
 
 import copy
 from types import SimpleNamespace
@@ -36,6 +36,10 @@ def native(environment, release):
             "api_id": "abcdefghij",
             "region": region,
             "stage": "dev",
+            "operation_database_secret_ref": {
+                "name": "api-operation-database",
+                "key": "dsn",
+            },
         },
         "verification": {
             "workspace_id": environment["workspace_id"],
@@ -55,7 +59,8 @@ def native(environment, release):
         "database_secret": "paid-database",
         "workspace_credentials_secret": "paid-workspaces",
         "provider_secret": "paid-provider",
-        "operation_schema": environment["database"]["schema"],
+        "provider_role_arn": "arn:aws:iam::000000000002:role/example",
+        "operation_schema": "superplane_operations",
         "skypilot_url": f"http://skypilot-api.{environment['skypilot_namespace']}.svc.cluster.local:46580",
         "management_api_server": "https://management.example.test",
         "node_selector": {"kubernetes.io/arch": "amd64"},
@@ -264,20 +269,16 @@ def test_valid_native_installer_plan_remains_preparation_only(native, tmp_path):
     )
     assert report["activation_available"] is False
     assert report["shared_binding_verified"] is False
-    with pytest.raises(Refusal, match=paid_worker.UNAVAILABLE):
-        installer.preflight()
+    paid_worker.require_activation_available(env)
     commands.call.assert_not_called()
 
 
-def test_preflight_refuses_missing_shared_contract_before_tools(native):
+def test_native_modes_require_valid_configuration_before_external_work(native):
     env, _ = native
-    installer = SimpleNamespace(
-        env=env,
-        phase=Mock(side_effect=AssertionError("must refuse before external phases")),
-    )
-    with pytest.raises(Refusal, match=paid_worker.UNAVAILABLE):
-        Installer.preflight(installer)
-    installer.phase.assert_not_called()
+    paid_worker.require_activation_available(env)
+    env["paid_worker"]["operation_schema"] = env["database"]["schema"]
+    with pytest.raises(Refusal, match="separate domain and operation schemas"):
+        paid_worker.require_activation_available(env)
 
 
 @pytest.mark.parametrize(
@@ -296,11 +297,11 @@ def test_verified_caller_receipt_cannot_bypass_worker_activation_gate(native):
     env, _ = native
     installer = SimpleNamespace(
         env=env,
-        receipt={"adapter_stage": {"state": "verified-disabled"}},
+        receipt={"adapter_stage": {"state": "unverified"}},
         apply=Mock(),
         save=Mock(),
     )
-    with pytest.raises(Refusal, match=paid_worker.UNAVAILABLE):
+    with pytest.raises(Refusal, match="fresh unchanged verification"):
         adapter_staging.activate(installer)
     installer.apply.assert_not_called()
     installer.save.assert_not_called()
@@ -309,6 +310,7 @@ def test_verified_caller_receipt_cannot_bypass_worker_activation_gate(native):
 def lifecycle_config(env):
     env["paid_worker"].pop("workspace_credentials_secret", None)
     env["paid_worker"].pop("provider_secret", None)
+    env["paid_worker"].pop("provider_role_arn", None)
     env["paid_worker"].update(
         mode="native-lifecycle",
         operation_schema="superplane_operations",
@@ -411,11 +413,15 @@ def test_lifecycle_requires_separated_schemas_and_pinned_policy(native, key, val
         paid_worker.validate(env, lock)
 
 
-def test_native_activation_repeats_proof_before_worker_enable(native, monkeypatch):
+@pytest.mark.parametrize("mode", ["native-lifecycle", "native-controller"])
+def test_native_activation_repeats_proof_before_worker_enable(
+    native, monkeypatch, mode
+):
     from installation import lifecycle_worker
 
     env, lock = native
-    lifecycle_config(env)
+    if mode == "native-lifecycle":
+        lifecycle_config(env)
     events = []
     installer = SimpleNamespace(
         env=env,
@@ -492,16 +498,20 @@ def test_native_activation_refuses_replaced_preparation_before_mutation(
 
 
 @pytest.mark.parametrize(
-    "change", [None, "stale", "wrong-role", "caller-receipt", "nonquiescent"]
+    "change",
+    [None, "stale", "wrong-role", "caller-receipt", "nonquiescent", "wrong-mode"],
 )
-def test_live_proof_requires_current_exact_protected_response(native, change):
+@pytest.mark.parametrize("mode", ["native-lifecycle", "native-controller"])
+def test_live_proof_requires_current_exact_protected_response(native, change, mode):
     from datetime import UTC, datetime, timedelta
 
     from installation import lifecycle_worker
 
     env, lock = native
-    lifecycle_config(env)
+    if mode == "native-lifecycle":
+        lifecycle_config(env)
     report = {
+        "worker_mode": mode,
         **lifecycle_worker.expected_binding(env, lock),
         "version": 1,
         "binding_sha256": "a" * 64,
@@ -514,6 +524,10 @@ def test_live_proof_requires_current_exact_protected_response(native, change):
         "adp_org_id": env["adp_org_id"],
         "domain_schema": env["database"]["schema"],
     }
+    if change == "wrong-mode":
+        report["worker_mode"] = (
+            "native-controller" if mode == "native-lifecycle" else "native-lifecycle"
+        )
     if change == "stale":
         report["checked_at"] = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
     if change == "wrong-role":
@@ -795,3 +809,38 @@ def test_native_controller_retains_real_workload_secret_contract(native):
     del env["paid_worker"]["provider_secret"]
     with pytest.raises(Refusal):
         paid_worker.validate(env, lock)
+
+
+def test_controller_api_uses_shared_operation_schema_without_lifecycle_storage(native):
+    from installation import api_adapters, lifecycle_worker
+    import json
+
+    env, lock = native
+    docs = [
+        {
+            "kind": "Deployment",
+            "metadata": {
+                "name": "superplane-api",
+                "namespace": env["namespace"],
+                "labels": {LABEL: "owned"},
+            },
+            "spec": {"template": {"spec": {"containers": [{"env": []}]}}},
+        }
+    ]
+    api_adapters.project(env, docs)
+    lifecycle_worker.project_api(env, lock, docs)
+    pod = docs[0]["spec"]["template"]["spec"]
+    values = {v["name"]: v for v in pod["containers"][0]["env"]}
+    assert values["SUPERPLANE_PAID_WORKER_MODE"]["value"] == "native-controller"
+    assert values["SUPERPLANE_OPERATION_DB_SCHEMA"]["value"] == "superplane_operations"
+    assert values["CURRENT_IDENTITY_ENFORCED"]["value"] == "true"
+    assert values["SUPERPLANE_OPERATION_DISPATCH_ENABLED"]["value"] == "false"
+    assert (
+        values["SUPERPLANE_OPERATION_DATABASE_URL"]["valueFrom"]["secretKeyRef"]["name"]
+        == "api-operation-database"
+    )
+    assert "SUPERPLANE_LIFECYCLE_CONFIG_FILE" not in values
+    assert {v["name"] for v in pod["volumes"]} == {"paid-worker-binding"}
+    assert json.loads(
+        docs[1]["data"]["binding.json"]
+    ) == lifecycle_worker.expected_binding(env, lock)

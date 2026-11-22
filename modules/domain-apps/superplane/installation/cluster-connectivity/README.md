@@ -253,3 +253,34 @@ pods and repeated no-change planning before this is treated as a proven recipe.
 
 References: [Lattice resource configurations](https://docs.aws.amazon.com/vpc-lattice/latest/ug/resource-configuration.html),
 [resource endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-resources.html).
+
+### Optional registered batch execution access
+
+Registration's observation grant remains read-only. To enable batch execution,
+render and review the separate app-owned RBAC using the Product role's existing
+EKS registration group, then apply it with the target cluster operator:
+
+```bash
+python execution_rbac.py --namespace models \
+  --group adp-superplane-registration-00000000000000000000 > batch-access.json
+kubectl --kubeconfig "$TARGET_OWNER_KUBECONFIG" diff -f batch-access.json
+kubectl --kubeconfig "$TARGET_OWNER_KUBECONFIG" apply -f batch-access.json
+```
+
+This permits Jobs in the selected namespace and their Pod/log reads. Node
+inventory, cordon and removal require cluster-scoped node permissions; the
+executor independently fences changes by the recorded node UID and resource
+version. Cleanup lists Pods across namespaces to refuse removal of nodes holding
+unrelated workloads, and reads system DaemonSet ownership. Kubernetes RBAC cannot
+limit these node permissions by labels. No Secret, RBAC, Pod exec or system
+workload mutation permission is included. This does not grant serving-workload
+access or create the AWS role/access entry. Verify the selected cluster and
+namespace identities against the registration before applying.
+
+For the stock EKS NVIDIA AMI and the qualified `g4dn.xlarge` profile, the optional
+`../../k8s/registered-gpu-device-plugin.yaml` supplies GPU device discovery. Apply
+it to the target cluster with the existing owner. Its DaemonSet selects only
+Linux/amd64 `g4dn.xlarge` nodes carrying `superplane.ai/capacity`; it leaves
+HyperPod's existing device plugin unchanged. It needs no Kubernetes API token.
+A zero-node DaemonSet is only installed configuration: verify its Pod's actual
+owner UID, Ready status, and the node's `nvidia.com/gpu` allocation after launch.

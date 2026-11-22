@@ -55,6 +55,22 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
     cleanup=False,
 ):
     pool, admit, server, cloud, _kube, _registry, _ = system
+    # This test's provider transport is explicitly simulated. Registered
+    # inventory now uses the same Product-session selector as its other calls.
+    from superplane_executor import provider_session
+
+    async def selected_session(authority, operation, region, **kwargs):
+        await authority.preflight(operation)
+        identity = cloud.get_caller_identity()
+        cloud._superplane_role_arn = (
+            "arn:aws:iam::"
+            + identity["Account"]
+            + ":role/"
+            + identity["Arn"].split("/")[1]
+        )
+        return cloud
+
+    monkeypatch.setattr(provider_session, "session_for", selected_session)
     observed_ids = []
     delayed = False
     describe_instances = cloud.describe_instances

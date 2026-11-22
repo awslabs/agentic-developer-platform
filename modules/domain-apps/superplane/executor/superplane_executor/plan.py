@@ -442,8 +442,19 @@ class Plan:
                     or not regions
                     or request.parameters.get("registered_regions")
                     != json.dumps(regions, separators=(",", ":"))
-                    or network is None
-                    or node_bootstrap is None
+                    or not (
+                        (
+                            request.parameters.get("registered_bootstrap")
+                            == "skypilot-native"
+                            and node_bootstrap is None
+                            and regions == [data["cluster_arn"].split(":")[3]]
+                        )
+                        or (
+                            "registered_bootstrap" not in request.parameters
+                            and node_bootstrap is not None
+                            and network is not None
+                        )
+                    )
                 ):
                     raise ValueError(
                         "registered Spot plan requires an exact regional bootstrap"
@@ -649,6 +660,12 @@ class Plan:
                 separators=(",", ":"),
             )
             for candidate in task["resources"]["any_of"]:
+                if self.spot_only and self.node_bootstrap is None:
+                    # SkyPilot 0.12 drops AWS overrides during Resources.copy.
+                    # Provider supplies the one selected region's four AWS
+                    # fields on the supported launch API instead. Cloud-init
+                    # creates SkyPilot's default SSH user on the vendor image.
+                    candidate.pop("_cluster_config_overrides")
                 binding = next(
                     b for b in data["regions"] if b["region"] == candidate["region"]
                 )

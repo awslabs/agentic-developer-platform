@@ -121,6 +121,15 @@ def spot_launch_permission(session, probe):
             },
             MinCount=1,
             MaxCount=1,
+            TagSpecifications=[
+                {
+                    "ResourceType": kind,
+                    "Tags": [
+                        {"Key": "superplane-capacity", "Value": "sp-registration-probe"}
+                    ],
+                }
+                for kind in ("instance", "volume", "network-interface")
+            ],
             DryRun=True,
         )
     except ClientError as exc:

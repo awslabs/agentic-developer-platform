@@ -111,6 +111,15 @@ def test_spot_permission_requires_exact_dry_run_response():
             },
             "MinCount": 1,
             "MaxCount": 1,
+            "TagSpecifications": [
+                {
+                    "ResourceType": kind,
+                    "Tags": [
+                        {"Key": "superplane-capacity", "Value": "sp-registration-probe"}
+                    ],
+                }
+                for kind in ("instance", "volume", "network-interface")
+            ],
             "DryRun": True,
         }
         if state["code"]:

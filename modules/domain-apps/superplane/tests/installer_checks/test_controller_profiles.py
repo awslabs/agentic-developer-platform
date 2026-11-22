@@ -443,3 +443,14 @@ def test_network_probe_profile_requires_reviewed_service_and_image(
             policy(environment)
     else:
         assert json.loads(policy(environment)) == environment["controller_profiles"]
+
+
+def test_registered_batch_profile_requires_empty_model_options(environment):
+    tenant = _with_registered_profile(environment)
+    plan = tenant["registered_profiles"]["approved-spot"]["plan"]
+    plan["workload"]["kind"] = "batch"
+    plan["model_options"] = {}
+    validate_profiles(environment, control_plane_only=False)
+    plan["model_options"] = {"model_name": "unrequested/model"}
+    with pytest.raises(Refusal):
+        validate_profiles(environment, control_plane_only=False)

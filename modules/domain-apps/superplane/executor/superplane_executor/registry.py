@@ -128,6 +128,7 @@ class AssignmentRegistry:
                     ):
                         raise OperationRefused("registered execution target changed")
                     row["namespace_uid"] = binding["namespace_uid"]
+                    row["registered_binding"] = binding
                 shared = row.pop("shared_cluster_id")
                 if shared is not None:
                     from .member_target import credential_target

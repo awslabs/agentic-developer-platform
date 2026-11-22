@@ -142,7 +142,17 @@ def live_identity(value, kind, name, env):
     )
 
 
-def plan(env, lock, before, *, request_id, workspace_id, policy_json, configmap_name):
+def plan(
+    env,
+    lock,
+    before,
+    *,
+    request_id,
+    workspace_id,
+    policy_json,
+    configmap_name,
+    target_account=None,
+):
     """Return a closed replacement plan without changing inputs or external state."""
     require(
         all(
@@ -195,19 +205,54 @@ def plan(env, lock, before, *, request_id, workspace_id, policy_json, configmap_
     previous = decode_json(old["data"]["lifecycle.json"].encode())
     candidate = decode_json(policy_json.encode())
     org = env["org_id"]
-    require(
-        workspace_id not in previous.get("workspace_policies", {}).get(org, {}),
-        "Workspace already has a scoped policy",
-    )
-    added = candidate.get("workspace_policies", {}).get(org, {}).get(workspace_id)
     expected = copy.deepcopy(previous)
-    expected.setdefault("workspace_policies", {}).setdefault(org, {})[workspace_id] = (
-        added
-    )
-    require(
-        isinstance(added, dict) and candidate == expected,
-        "Only one new scoped policy may be added",
-    )
+    if target_account is None:
+        require(
+            workspace_id not in previous.get("workspace_policies", {}).get(org, {}),
+            "Workspace already has a scoped policy",
+        )
+        added = candidate.get("workspace_policies", {}).get(org, {}).get(workspace_id)
+        expected.setdefault("workspace_policies", {}).setdefault(org, {})[
+            workspace_id
+        ] = added
+        require(
+            isinstance(added, dict) and candidate == expected,
+            "Only one new scoped policy may be added",
+        )
+    else:
+        require(
+            isinstance(target_account, str)
+            and re.fullmatch(r"[0-9]{12}", target_account),
+            "Target account must be an exact AWS account ID",
+        )
+        tenant = expected["tenants"][org]
+        require(
+            target_account not in tenant["permitted_target_accounts"]
+            and target_account not in tenant["credential_references"],
+            "Target account already has an installed policy",
+        )
+        reference = (
+            candidate.get("tenants", {})
+            .get(org, {})
+            .get("credential_references", {})
+            .get(target_account)
+        )
+        require(
+            isinstance(reference, dict)
+            and reference.get("credential_service") == "aws"
+            and isinstance(reference.get("credential_id"), str)
+            and re.fullmatch(
+                r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                reference["credential_id"],
+            ),
+            "Target account requires an exact Product AWS credential reference",
+        )
+        tenant["permitted_target_accounts"].append(target_account)
+        tenant["credential_references"][target_account] = reference
+        require(
+            candidate == expected,
+            "Only one target account and its credential reference may be added",
+        )
     next_env = copy.deepcopy(env)
     next_env["paid_worker"].update(
         lifecycle_policy_configmap=configmap_name,
@@ -285,6 +330,7 @@ def plan(env, lock, before, *, request_id, workspace_id, policy_json, configmap_
         "data": {"lifecycle.json": policy_json},
     }
     return {
+        **({"target_account": target_account} if target_account is not None else {}),
         "kind": "workspace-policy-extension-v1",
         "request_id": request_id,
         "workspace_id": workspace_id,
@@ -407,6 +453,7 @@ def closed_plan(installer, value, approved_sha256):
             value["before"],
             request_id=value["request_id"],
             workspace_id=value["workspace_id"],
+            target_account=value.get("target_account"),
             policy_json=value["new_configmap"]["data"]["lifecycle.json"],
             configmap_name=value["new_configmap"]["metadata"]["name"],
         ),

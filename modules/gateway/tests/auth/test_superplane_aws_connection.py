@@ -196,7 +196,10 @@ def test_template_keeps_product_trust_and_scoped_network_permissions():
     template = yaml.safe_load(TEMPLATE.read_text())
     role = template["Resources"]["ProductRole"]["Properties"]
     assert "ManagedPolicyArns" not in role
-    trust = role["AssumeRolePolicyDocument"]["Statement"][0]["Condition"]["StringEquals"]
+    conditional = role["AssumeRolePolicyDocument"]["Fn::If"]
+    assert conditional[0] == "SkyPilotEnabled"
+    assert template["Parameters"]["SkyPilotOidcIssuer"]["Default"] == ""
+    trust = conditional[2]["Statement"][0]["Condition"]["StringEquals"]
     assert trust == {
         "aws:PrincipalArn": {"Ref": "GatewayRolePrincipal"},
         "sts:ExternalId": {"Ref": "ExternalId"},
@@ -231,3 +234,27 @@ def test_changed_target_invalidates_verified_session(shared, monkeypatch):
     in_db(app, change_target)
     response = client.post(f"/auth/credentials/aws/product/product-a/connections/{credential_id}/session", json={})
     assert response.status_code != 200
+
+
+def test_optional_skypilot_trust_is_one_exact_service_account():
+    import json
+
+    template = yaml.safe_load(TEMPLATE.read_text())
+    policy = template["Resources"]["ProductRole"]["Properties"]["AssumeRolePolicyDocument"]["Fn::If"]
+    expanded = json.loads(policy[1]["Fn::Sub"])
+    assert len(expanded["Statement"]) == 3
+    sky = expanded["Statement"][-1]
+    assert sky == {
+        "Effect": "Allow",
+        "Action": "sts:AssumeRoleWithWebIdentity",
+        "Principal": {"Federated": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/${SkyPilotOidcIssuer}"},
+        "Condition": {
+            "StringEquals": {
+                "${SkyPilotOidcIssuer}:aud": "sts.amazonaws.com",
+                "${SkyPilotOidcIssuer}:sub": "system:serviceaccount:${SkyPilotNamespace}:skypilot-api",
+            }
+        },
+    }
+    # Gateway ExternalId and Product tagging are still required on the original path.
+    assert expanded["Statement"][0]["Condition"]["StringEquals"]["sts:ExternalId"] == "${ExternalId}"
+    assert expanded["Statement"][1]["Action"] == "sts:TagSession"

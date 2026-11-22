@@ -22,7 +22,7 @@ class Cluster:
     def __init__(self, docs):
         self.objects = {}
         for doc in docs:
-            if doc["kind"] not in {"Deployment", "ScaledJob"}:
+            if doc["kind"] not in {"Deployment", "ScaledJob", "ConfigMap"}:
                 continue
             current = copy.deepcopy(doc)
             current["metadata"].update(uid="installed-object", resourceVersion="1")

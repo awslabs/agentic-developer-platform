@@ -65,11 +65,12 @@ def binding():
     plan.cluster_region = "us-east-1"
     plan.cloud_cluster_name = "approved-allocation"
     operation = SimpleNamespace(
+        request=SimpleNamespace(parameters={}),
         grant=SimpleNamespace(
             lease=SimpleNamespace(
                 workspace_id="workspace-a", operation_id="original-operation"
             )
-        )
+        ),
     )
     target = {"cluster_arn": "arn:aws:eks:us-east-1:123456789012:cluster/fixed"}
     node = {

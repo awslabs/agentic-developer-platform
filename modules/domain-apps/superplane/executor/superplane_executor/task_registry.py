@@ -74,6 +74,7 @@ class TaskRegistry(AssignmentRegistry):
         target = dict(row)
         if registered_binding is not None:
             target["namespace_uid"] = registered_binding["namespace_uid"]
+            target["registered_binding"] = registered_binding
         if target.pop("shared_cluster_id") is not None:
             # Paid execution requires Node observation unavailable to shared
             # namespace credentials. Refuse before issuing an assignment or

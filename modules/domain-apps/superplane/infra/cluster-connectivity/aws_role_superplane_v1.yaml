@@ -8,14 +8,19 @@ Parameters:
   ExternalId:
     Type: String
     NoEcho: true
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
   GatewayRolePrincipal:
     Type: String
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
   GatewayAccountId:
     Type: String
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
   ProductId:
     Type: String
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
   TenantId:
     Type: String
+    AllowedPattern: '[A-Za-z0-9_+=,.@:/-]+'
   ClusterName:
     Type: String
     AllowedPattern: '[A-Za-z0-9][A-Za-z0-9_-]{0,99}'
@@ -26,6 +31,15 @@ Parameters:
   ConnectionName:
     Type: String
     AllowedPattern: '[a-z][a-z0-9-]{1,38}[a-z0-9]'
+  SkyPilotOidcIssuer:
+    Type: String
+    Default: ''
+    AllowedPattern: (^$|^oidc\.eks\.[a-z0-9-]+\.amazonaws\.com/id/[A-F0-9]{32}$)
+    Description: Optional existing OIDC issuer trusted only for the installed SkyPilot service account; omit https://.
+  SkyPilotNamespace:
+    Type: String
+    Default: skypilot
+    AllowedPattern: '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?'
 Resources:
   ProductRole:
     Type: AWS::IAM::Role
@@ -33,36 +47,86 @@ Resources:
       RoleName:
         Fn::Sub: ADP-Agent-${Nickname}
       AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-        - Effect: Allow
-          Principal:
-            AWS:
-              Fn::Sub: arn:${AWS::Partition}:iam::${GatewayAccountId}:root
-          Action: sts:AssumeRole
-          Condition:
-            StringEquals:
-              aws:PrincipalArn:
-                Ref: GatewayRolePrincipal
-              sts:ExternalId:
-                Ref: ExternalId
-              aws:RequestTag/adp:tenant_id:
-                Ref: TenantId
-              aws:RequestTag/adp:product_id:
-                Ref: ProductId
-        - Effect: Allow
-          Principal:
-            AWS:
-              Fn::Sub: arn:${AWS::Partition}:iam::${GatewayAccountId}:root
-          Action: sts:TagSession
-          Condition:
-            StringEquals:
-              aws:PrincipalArn:
-                Ref: GatewayRolePrincipal
-              aws:RequestTag/adp:tenant_id:
-                Ref: TenantId
-              aws:RequestTag/adp:product_id:
-                Ref: ProductId
+        Fn::If:
+        - SkyPilotEnabled
+        - Fn::Sub: |
+            {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "AWS": "arn:${AWS::Partition}:iam::${GatewayAccountId}:root"
+                  },
+                  "Action": "sts:AssumeRole",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:PrincipalArn": "${GatewayRolePrincipal}",
+                      "sts:ExternalId": "${ExternalId}",
+                      "aws:RequestTag/adp:tenant_id": "${TenantId}",
+                      "aws:RequestTag/adp:product_id": "${ProductId}"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "AWS": "arn:${AWS::Partition}:iam::${GatewayAccountId}:root"
+                  },
+                  "Action": "sts:TagSession",
+                  "Condition": {
+                    "StringEquals": {
+                      "aws:PrincipalArn": "${GatewayRolePrincipal}",
+                      "aws:RequestTag/adp:tenant_id": "${TenantId}",
+                      "aws:RequestTag/adp:product_id": "${ProductId}"
+                    }
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Principal": {
+                    "Federated": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/${SkyPilotOidcIssuer}"
+                  },
+                  "Action": "sts:AssumeRoleWithWebIdentity",
+                  "Condition": {
+                    "StringEquals": {
+                      "${SkyPilotOidcIssuer}:aud": "sts.amazonaws.com",
+                      "${SkyPilotOidcIssuer}:sub": "system:serviceaccount:${SkyPilotNamespace}:skypilot-api"
+                    }
+                  }
+                }
+              ]
+            }
+        - Version: '2012-10-17'
+          Statement:
+          - Effect: Allow
+            Principal:
+              AWS:
+                Fn::Sub: arn:${AWS::Partition}:iam::${GatewayAccountId}:root
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:PrincipalArn:
+                  Ref: GatewayRolePrincipal
+                sts:ExternalId:
+                  Ref: ExternalId
+                aws:RequestTag/adp:tenant_id:
+                  Ref: TenantId
+                aws:RequestTag/adp:product_id:
+                  Ref: ProductId
+          - Effect: Allow
+            Principal:
+              AWS:
+                Fn::Sub: arn:${AWS::Partition}:iam::${GatewayAccountId}:root
+            Action: sts:TagSession
+            Condition:
+              StringEquals:
+                aws:PrincipalArn:
+                  Ref: GatewayRolePrincipal
+                aws:RequestTag/adp:tenant_id:
+                  Ref: TenantId
+                aws:RequestTag/adp:product_id:
+                  Ref: ProductId
       Policies:
       - PolicyName: SuperplaneTargetConnectivity
         PolicyDocument:
@@ -266,3 +330,9 @@ Outputs:
       Fn::GetAtt:
       - ProductRole
       - Arn
+Conditions:
+  SkyPilotEnabled:
+    Fn::Not:
+    - Fn::Equals:
+      - Ref: SkyPilotOidcIssuer
+      - ''
