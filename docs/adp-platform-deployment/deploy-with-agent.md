@@ -93,8 +93,9 @@ resetting an existing installation to fresh-account defaults.
 
 ### Reinstall after teardown
 
-A teardown can retain the backend, GitHub credentials and their encryption key,
-and optionally a VPC for independent resources. Reinstallation therefore requires
+A teardown retains the backend and its bucket policy at the original Terraform
+state address, GitHub credentials and their encryption key, and optionally a VPC
+for independent resources. Reinstallation therefore requires
 checking the teardown retention record, current AWS resources and each module's
 Terraform state before provisioning. Preserve unrelated resources and the
 existing credential values. Resources still in state can be reused; retained

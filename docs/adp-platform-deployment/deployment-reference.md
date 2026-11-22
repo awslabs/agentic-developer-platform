@@ -1385,7 +1385,7 @@ credentials retain their separate cleanup policy.
 # Dry-run first (recommended) — shows what exists, what would be destroyed
 ./platform/scripts/undeploy.sh --dry-run
 
-# Include state backend destruction
+# Request backend destruction (requires every backend state to be empty)
 ./platform/scripts/undeploy.sh --bootstrap
 ```
 
@@ -1417,6 +1417,14 @@ recovery; do not upload it to public issues. Re-run the same command after resol
 a failure: live state is re-read and plans are rebuilt, rather than trusting a
 previous "complete" flag. A stale `running.lock` may be removed only after checking
 that the recorded process has exited.
+
+The backend bucket policy is retained at its original Terraform state address
+when its bucket exactly matches this run's backend. This preserves backend
+protections such as the HTTPS-only requirement through teardown and reinstall;
+unrelated bucket policies and application-only lifecycle rules remain eligible
+for deletion. A retained policy is still a tracked resource, so `--bootstrap`
+refuses backend destruction until its separate removal is authorized and every
+backend state is empty. Do not remove its state binding to bypass that gate.
 
 Use `--retain-vpc` when independent resources occupy the ADP VPC. The VPC and default
 security group remain in Terraform state; the script does not delete unfamiliar
