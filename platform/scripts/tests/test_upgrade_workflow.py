@@ -1,6 +1,5 @@
 """Execute scope and finalization shell paths with isolated service doubles."""
 import importlib.util
-import json
 import os
 from pathlib import Path
 import re
@@ -268,7 +267,7 @@ terraform_update_apply() { echo "terraform $1"; }
         self.assertFalse(network.collector_allowed(policy))
 
     def finalize(self, audit_fail=False, ci_mode=False, deferred=False, engine_fail=False,
-                 worker_migration=False, admission_fail=False):
+                 worker_migration=False, admission_fail=False, profile_fail=False):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index("if deploy_phase_begin finalize; then")
         block = source[start:source.index("# Summary\n", start)]
@@ -284,6 +283,7 @@ python3() {
   if [ "$1" = -c ]; then command python3 "$@"; return; fi
   echo "python $*" >> "$CALLS"
   if [[ "$1" = */sync-gateway-engine.py ]] && [ "$ENGINE_FAIL" = true ]; then return 1; fi
+  if [[ "$1" = */activate-product-profile.py ]] && [ "$PROFILE_FAIL" = true ]; then return 1; fi
   if [ "${2:-}" = audit ] && [ "$AUDIT_FAIL" = true ]; then return 1; fi
 }
 terraform_update_apply() {
@@ -308,8 +308,9 @@ curl() { echo '{"status":"healthy"}'; }
                        CAPACITY_BUNDLE=f"{tmp}/bundle", CAPACITY_LOCK_DIR=f"{tmp}/lock",
                        UPDATE_MODE="true", DEPLOY_GATEWAY="true", DEPLOY_FACTORY="true", SKIP_FRONTEND="false", UPGRADE_RUN_DIR=tmp,
                        GATEWAY_UPDATE_VAR_FILE="/tmp/gateway.tfvars.json", IMAGE_TAG="a" * 40,
+                       SOURCE_SHA="a" * 40, DEPLOY_CHECKPOINT_FILE=f"{tmp}/checkpoint.json",
                        GATEWAY_IMAGE="customer-gateway@sha256:" + "b" * 64, ACCOUNT_ID="925091290508",
-                       ENGINE_FAIL=str(engine_fail).lower(),
+                       ENGINE_FAIL=str(engine_fail).lower(), PROFILE_FAIL=str(profile_fail).lower(),
                        WORKER_MIGRATION=str(worker_migration).lower(), ADMISSION_FAIL=str(admission_fail).lower(),
                        ENVIRONMENT="test", AWS_REGION="us-east-1", CALLS=str(calls), AUDIT_FAIL=str(audit_fail).lower(),
                        CI_MODE=str(ci_mode).lower(), ADP_BEDROCK_VERIFY_DEFERRED=str(deferred).lower())
@@ -323,12 +324,14 @@ curl() { echo '{"status":"healthy"}'; }
         self.assertEqual(calls[1:4], ["terraform platform check=false", "terraform gateway-final check=false", "terraform gateway-final check=true"])
         self.assertIn("sync-gateway-engine.py --verify-only --image customer-gateway@sha256:", calls[4])
         self.assertIn("deploy-frontend.sh", calls[5])
-        self.assertIn("upgrade-state.py verify", calls[6])
-        self.assertIn("--require-module agent-factory", calls[6])
-        self.assertEqual(calls[7], "capacity verify")
-        self.assertIn("render-gateway-capacity.py --environment test --verify-applied", calls[8])
-        self.assertEqual(calls[9], "capacity release")
-        self.assertIn("enable-bedrock-models.sh --verify", calls[10])
+        self.assertIn("activate-product-profile.py", calls[6])
+        self.assertIn("--source " + "a" * 40, calls[6])
+        self.assertIn("upgrade-state.py verify", calls[7])
+        self.assertIn("--require-module agent-factory", calls[7])
+        self.assertEqual(calls[8], "capacity verify")
+        self.assertIn("render-gateway-capacity.py --environment test --verify-applied", calls[9])
+        self.assertEqual(calls[10], "capacity release")
+        self.assertIn("enable-bedrock-models.sh --verify", calls[11])
 
     def test_final_engine_mismatch_prevents_frontend_and_success(self):
         result, calls = self.finalize(engine_fail=True)
@@ -341,6 +344,7 @@ curl() { echo '{"status":"healthy"}'; }
         admitted = calls.index('migration admit')
         complete = calls.index('migration complete')
         self.assertTrue(any('deploy-frontend.sh' in line for line in calls[:admitted]))
+        self.assertIn('activate-product-profile.py', calls[admitted - 1])
         self.assertIn('deploy-webhook-ingress.sh', calls[admitted + 1])
         self.assertIn('--update --skip-image --skip-lambda', calls[admitted + 1])
         self.assertEqual(calls[complete + 1], 'terraform gateway-final check=false')
@@ -350,6 +354,12 @@ curl() { echo '{"status":"healthy"}'; }
         result, calls = self.finalize(worker_migration=True, admission_fail=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls[-1], 'migration admit')
+
+    def test_failed_product_checkpoint_prevents_worker_admission_and_success(self):
+        result, calls = self.finalize(worker_migration=True, profile_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('activate-product-profile.py', calls[-1])
+        self.assertFalse(any('migration admit' in line or 'upgrade-state.py verify' in line for line in calls))
 
     def test_default_model_invocations_skip_ci_and_wrapper_deferred_checks(self):
         for ci_mode, deferred in ((True, False), (False, True)):

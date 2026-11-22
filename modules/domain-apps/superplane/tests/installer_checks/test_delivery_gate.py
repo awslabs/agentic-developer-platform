@@ -372,6 +372,16 @@ def test_workflow_requires_delivery_gate_before_future_rollout():
     assert "github.ref == 'refs/heads/main'" in gate["if"]
     assert gate["permissions"]["actions"] == "read"
     assert gate["environment"] == "adp-skypilot-deploy-dev"
+    assert "DOCKER_CONFIG" not in gate["env"]
+    delivery = next(
+        step
+        for step in gate["steps"]
+        if step.get("name") == "Read protected target and exact delivery receipts"
+    )
+    assert (
+        delivery["env"]["DOCKER_CONFIG"]
+        == "${{ runner.temp }}/superplane-package-docker"
+    )
     artifact = next(
         step
         for step in gate["steps"]

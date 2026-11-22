@@ -297,7 +297,6 @@ jobs:
     outputs:
       artifact_id: ${{ steps.delivery-upload.outputs.artifact-id }}
     env:
-      DOCKER_CONFIG: ${{ runner.temp }}/superplane-package-docker
       GH_TOKEN: ${{ github.token }}
       RELEASE_ACCOUNT: ${{ vars.ADP_ACCOUNT_ID }}
       RELEASE_REGION: ${{ vars.ADP_DEPLOY_REGION }}
@@ -331,6 +330,8 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/superplane-dev-release/
       - name: Read protected target and exact delivery receipts
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/superplane-package-docker
         run: |
           set -euo pipefail
           [[ "$RELEASE_ACCOUNT" =~ ^[0-9]{12}$ ]]
