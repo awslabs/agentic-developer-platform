@@ -286,6 +286,12 @@ function SignInStep() {
         </p>
         <CodeSnippet>{'adp admin login\nadp admin setup'}</CodeSnippet>
         <p>
+          Without a Bedrock routing rule for your organization, the Bedrock setup step stays
+          pending. Model calls can still use the platform default. Run{' '}
+          <code className={CODE}>adp bedrock status</code> to inspect your route, then send a
+          prompt with Claude Code or Codex to verify model access.
+        </p>
+        <p>
           Other users should use the sign-in method enabled by their administrator.
         </p>
       </details>

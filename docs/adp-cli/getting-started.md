@@ -102,6 +102,12 @@ Use `--org` to select the organization for provider setup. ADP administrator pri
 GitHub organization-owner privileges. Use a download handoff or an existing
 GitHub App when someone else controls those systems.
 
+Without a Bedrock routing rule for the organization, the Bedrock setup step
+stays pending. Model calls can still use the platform default. Run
+`adp bedrock status` to inspect your route, then send a prompt with your
+configured Claude Code or Codex tool to verify model access. See
+[Bedrock routing](aws-and-bedrock.md#check-the-result) for what status verifies.
+
 For automation, use `--credentials-file /private/admin.json` or
 `--credentials-stdin`; see [protected inputs](scripting-and-troubleshooting.md#protected-inputs).
 
