@@ -72,8 +72,19 @@ def render(worker, receipt, owner, attempt):
         {"name": VARIABLE, "value": json.dumps(selector, sort_keys=True)}
     )
     mounts = [v for v in primary["volumeMounts"] if v["name"] == "state"]
-    require(len(mounts) == 1, "Original lifecycle state must remain mounted")
-    mounts[0]["readOnly"] = True
+    if receipt.get("observer_kind") == "cancelled-registered-controller":
+        modes = [
+            entry.get("value")
+            for entry in primary["env"]
+            if entry["name"] == "SUPERPLANE_PAID_WORKER_MODE"
+        ]
+        require(
+            modes == ["native-controller"] and not mounts,
+            "Cancelled controller observer requires the original native-controller worker",
+        )
+    else:
+        require(len(mounts) == 1, "Original lifecycle state must remain mounted")
+        mounts[0]["readOnly"] = True
     labels = dict(spec["template"]["metadata"]["labels"])
     labels.pop("scaledjob.keda.sh/name", None)
     labels.update({LABEL: owner, OBSERVER_LABEL: attempt})

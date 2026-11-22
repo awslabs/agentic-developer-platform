@@ -572,7 +572,7 @@ async def test_named_tenant_and_principal_grant_cases(case, client, monkeypatch)
         })
         monkeypatch.setattr(app.state, "domain_policy", DomainTokenPolicy(
             allowed_client_ids=["test-client"], expected_issuer="https://issuer.example",
-        ))
+        ), raising=False)
         monkeypatch.setattr(settings, "current_identity_enforced", True)
 
         class IdentityProducer:

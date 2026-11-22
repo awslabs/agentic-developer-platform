@@ -54,6 +54,48 @@ def lifecycle_admission(original):
         )
 
 
+def cancelled_controller_admission(original):
+    """Only the unchanged cancelled registered workload may use this observer."""
+    try:
+        request = decode_payload(original["request_payload"])
+        parameters = request.parameters
+        valid = (
+            original["action"] == request.action == "provision"
+            and original["cancel_requested_at"] is not None
+            and not original["cleanup_required"]
+            and parameters.get("controller_deployment_id")
+            and parameters.get("registered_profile_id")
+            and parameters.get("product_run_id")
+            and re.fullmatch(
+                r"[a-f0-9]{64}", parameters.get("registered_binding_sha256", "")
+            )
+            and "lifecycle_phase" not in parameters
+            and "runtime_config_sha256" not in parameters
+            and payload_digest(request) == original["plan_digest"]
+        )
+    except (KeyError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise ApprovalDenied(
+            "observer requires an original cancelled registered controller admission"
+        )
+
+
+async def publish_cancelled_controller(
+    dispatcher, original, *, expected_version, expected_fence
+):
+    cancelled_controller_admission(original)
+    result = await _publish(
+        dispatcher,
+        original,
+        expected_version=expected_version,
+        expected_fence=expected_fence,
+        phases=None,
+        cancelled_controller=True,
+    )
+    return {**result, "observer_kind": "cancelled-registered-controller"}
+
+
 async def publish_lifecycle(
     dispatcher,
     original,
@@ -92,6 +134,7 @@ async def _publish(
     expected_fence,
     phases,
     observation_continuation=None,
+    cancelled_controller=False,
 ):
     if dispatcher is None or dispatcher.enabled or dispatch_enabled():
         raise ApprovalDenied("bounded observer requires paused paid dispatch")
@@ -118,7 +161,11 @@ async def _publish(
         or lease["holder"] is None
         or min(lease["expires_at"], lease["runtime_deadline"]) > datetime.now(UTC)
         or row["cleanup_required"]
-        or row["cancel_requested_at"] is not None
+        or (
+            (row["cancel_requested_at"] is None)
+            if cancelled_controller
+            else (row["cancel_requested_at"] is not None)
+        )
         or any(
             row[k] != original[k] for k in (*FIELDS, "plan_digest", "request_payload")
         )
@@ -127,10 +174,29 @@ async def _publish(
     request = decode_payload(row["request_payload"])
     if (
         request.action != "provision"
-        or request.parameters.get("lifecycle_phase") not in phases
+        or (
+            not cancelled_controller
+            and request.parameters.get("lifecycle_phase") not in phases
+        )
         or payload_digest(request) != row["plan_digest"]
     ):
         raise ApprovalDenied("observer requires the original admitted phase")
+    if cancelled_controller:
+        cancelled_controller_admission(row)
+        async with dispatcher.connect() as connection:
+            effects = await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=$1) "
+                "OR EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$2 "
+                "AND workspace_id=$3 AND allocation_id=$4)",
+                row["operation_id"],
+                row["org_id"],
+                row["workspace_id"],
+                request.parameters["allocation_id"],
+            )
+        if effects:
+            raise ApprovalDenied(
+                "cancelled observer requires no provider calls or allocation resources"
+            )
     if phases == LIFECYCLE_PHASES:
         lifecycle_admission(row)
     registration = await dispatcher._domain_registration(row)
