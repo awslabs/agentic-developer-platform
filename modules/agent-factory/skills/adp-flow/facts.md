@@ -68,3 +68,34 @@ An empty live registry result is rechecked twice, fifteen seconds apart, when
 Product automation confirms repositories in the selected ADP Project. A still
 unready registration stops publication with a synchronization message; the
 skill never treats old automation metadata as current execution authority.
+
+## Product defaults for prerequisites
+
+Before asking for deployment details, read authenticated
+`GET /v1/products/{product_id}/profile` and save the response as `product_profile`.
+This is the shared Product profile, not the project-scoped `adp product show`
+response. Preserve its `product_id`, `revision`, `resources` (including binding
+Project IDs and health), and `environments` (including `deployment_target`).
+Keep `facts.project_id` set to the selected ADP Project.
+
+Add each verified repository's `default_branch` under `repositories`. Save the
+effective engine deployment manifest for each repository under
+`deployment_manifests[repository]`, retaining its `schema_version` and `entries`.
+Use the gateway's packaged manifest for the legacy adapter or the manifest derived
+from the node's reviewed generic `delivery_contract`; never invent or substitute
+an unregistered workflow. The resolver joins the named Product environment to an
+enabled manifest `entry_id` using `deployment_target`. It derives workflow and
+connection IDs from that entry, not the profile resource's display name.
+
+If the existing interview already selected an environment ID or class, record
+`node_environment_selections`, for example `{"story-deploy": "development"}`.
+No selection is needed for a unique compatible non-production environment.
+Multiple matches return named choices. Explicit target/workflow/branch values
+remain authoritative; incompatible saved facts are reported for reconciliation.
+
+The writer automatically applies these defaults before validation and records
+sources in `policy-intent.json` and `README.md`. Missing policy scope produces a
+concrete suggested connection entry for the existing scope review, not an
+automatic grant. See `_shared/prerequisites.md` for the common procedure used by
+both authoring paths. These snapshots are authoring evidence, not proof that
+live access will remain available at dispatch.

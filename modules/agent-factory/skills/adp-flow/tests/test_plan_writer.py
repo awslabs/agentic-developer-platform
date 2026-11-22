@@ -231,6 +231,12 @@ def test_readiness_gate_precedes_all_affected_stories(published_plan, actions, e
     intent = WRITER.load_intent(directory / "intent.md")
     intent["policy"] = {"allowed_actions": actions}
     intent["waves"][0].update(actions=actions, effects=effects, readiness_gate={"title": "Owner checks readiness"})
+    if set(actions) & {"deploy", "operate"}:
+        if "deploy" in actions:
+            intent["policy"]["allowed_actions"] = ["deploy", "operate"]
+            intent["waves"][0]["actions"] = ["deploy", "operate"]
+        intent["policy"]["environment_connection_ids"] = ["example-connection"]
+        intent["node_contracts"] = {"story-one": pinned_deployment()}
     (directory / "intent.md").write_text("```json\n" + json.dumps(intent) + "\n```\n")
     document = WRITER.write_plan(directory, facts_path)
     gate = next(node for node in document["nodes"] if node["kind"] == "gate")
@@ -250,3 +256,88 @@ def test_undeclared_actions_or_invalid_effects_are_refused(published_plan, field
     with pytest.raises(ValueError, match="wave w1"):
         WRITER.write_plan(directory, facts_path)
     assert not (directory / "proposal.authored.json").exists()
+
+
+def pinned_deployment():
+    return {
+        "executor": {"schema_version": 1, "kind": "agent", "role": "operate", "persona": "agent-codex-operations"},
+        "evidence_expectations": ["runtime_verified:component"],
+        "required_inputs": [
+            {"name": "environment", "source": "environment_connection:example-connection"},
+            {"name": "workflow", "source": "deployment_workflow:deploy.yml"},
+            {"name": "source", "source": "deployment_source_revision:" + "a" * 40},
+            {"name": "definition", "source": "deployment_definition_revision:" + "b" * 40},
+            {"name": "branch", "source": "deployment_branch:main"},
+        ],
+    }
+
+
+def release_plan(published_plan):
+    directory, facts_path, facts = published_plan
+    intent = WRITER.load_intent(directory / "intent.md")
+    ledger = json.loads((directory / "story-mapping.json").read_text())
+    intent["story_repositories"]["release"] = "example/code"
+    intent["policy"] = {"allowed_actions": ["develop", "merge", "operate", "deploy"],
+                        "environment_connection_ids": ["example-connection"]}
+    intent["waves"].append({"ref": "w2", "title": "Release", "description": "Deploy the build",
+                            "stories": ["release"], "evaluation": "evaluate-release",
+                            "actions": ["deploy", "operate"], "readiness_gate": {"title": "Owner confirms readiness"}})
+    ledger["issues"]["release"] = {"repository": "example/code", "number": 103, "title": "Deploy"}
+    ledger["issues"]["evaluate-release"] = {"repository": "example/home", "number": 104, "title": "Evaluate release",
+                                             "url": "https://github.com/example/home/issues/104"}
+    release = pinned_deployment()
+    release["required_inputs"] = release["required_inputs"][:2] + [{"name": "build", "source": "node:story-one"}]
+    release["criteria"] = ["release-ready"]
+    release["operational_release_binding"] = {
+        "repository": "example/code", "target": "example-target", "component": "component",
+        "default_branch": "main", "workflows": ["deploy.yml"],
+        "predecessors": [{"address": "story-one", "receipt_kind": "verified_merge"}],
+        "build_prerequisites": ["story-one"], "definition_predecessor": "story-one",
+    }
+    intent["node_contracts"] = {"release": release}
+    return intent, ledger, facts
+
+
+def test_release_contract_survives_authoring_and_resolves_future_build(published_plan):
+    from copy import deepcopy
+
+    intent, ledger, facts = release_plan(published_plan)
+    original = deepcopy(intent)
+    proposal, _, _ = WRITER.build_plan(intent, ledger, facts)
+    build = next(n for n in proposal["nodes"] if n.get("issue_ref") == "101")
+    release = next(n for n in proposal["nodes"] if n.get("issue_ref") == "103")
+    assert intent == original
+    assert release["executor"]["role"] == "operate"
+    assert "delivery_mode" not in release
+    assert release["criteria"] == ["release-ready"]
+    assert release["evidence_expectations"] == ["runtime_verified:component"]
+    assert release["required_inputs"][-1]["source"] == "node:" + build["address"]
+    binding = release["operational_release_binding"]
+    assert binding["predecessors"][0]["address"] == build["address"]
+    assert binding["build_prerequisites"] == [build["address"]]
+    assert binding["definition_predecessor"] == build["address"]
+    assert build["delivery_mode"] == "code_only"
+
+
+@pytest.mark.parametrize("failure", ["missing_contract", "missing_workflow", "missing_target", "unknown_alias", "cycle", "unknown_field"])
+def test_bad_prerequisites_refused_before_any_plan_files(published_plan, failure):
+    directory, facts_path, _ = published_plan
+    intent, ledger, _ = release_plan(published_plan)
+    release = intent["node_contracts"]["release"]
+    if failure == "missing_contract":
+        intent.pop("node_contracts")
+    elif failure == "missing_workflow":
+        release["required_inputs"] = [item for item in release["required_inputs"] if item["name"] != "workflow"]
+    elif failure == "missing_target":
+        del release["operational_release_binding"]["target"]
+    elif failure == "unknown_alias":
+        release["required_inputs"][-1]["source"] = "node:missing"
+    elif failure == "cycle":
+        intent["node_contracts"]["story-one"] = {"required_inputs": [{"name": "future", "source": "node:release"}]}
+    else:
+        release["required_input"] = []
+    (directory / "intent.md").write_text("```json\n" + json.dumps(intent) + "\n```\n")
+    (directory / "story-mapping.json").write_text(json.dumps(ledger))
+    with pytest.raises(ValueError):
+        WRITER.write_plan(directory, facts_path)
+    assert not any((directory / name).exists() for name in ("proposal.authored.json", "policy-intent.json", "README.md"))
