@@ -71,7 +71,12 @@ case "$1 $2" in
   "eks update-kubeconfig") exit 0 ;;
   "secretsmanager get-secret-value")
     echo '{"SecretString":"offline-scope-test-signing-key"}' ;;
-  "ssm get-parameters") echo '{"Parameters":[],"InvalidParameters":[]}' ;;
+  "ssm get-parameters")
+    case "$*" in
+      *product-profile-enabled*)
+        echo '{"Parameters":[],"InvalidParameters":["/adp/dev/gateway/product-profile-enabled"]}' ;;
+      *) echo '{"Parameters":[],"InvalidParameters":[]}' ;;
+    esac ;;
   "ssm get-parameter")
     case "$*" in
       *gateway/tool-adapter-config*|*gateway/platform-operator-role-arns*|*gateway/l5-consumer-targets*)
@@ -251,6 +256,7 @@ def harness(tmp_path):
         "render-model-root-config.py",
         "resolve-ecr-image.py",
         "load-profile-connector-settings.sh",
+        "product_profile_inputs.py",
     ):
         _write_exec(root / "platform" / "scripts" / name, (_DEPLOY_ALL.parent / name).read_text())
 
@@ -259,6 +265,21 @@ def harness(tmp_path):
     _write_exec(
         root / "modules/gateway/scripts/sync-gateway-engine.py",
         '#!/usr/bin/env python3\nprint("STUB-ENGINE-ALIGNMENT")\n',
+    )
+    # Product activation's image/schema/served-client checks have dedicated
+    # contracts. Keep this scope harness offline while checking its phase order.
+    _write_exec(
+        root / "platform/scripts/activate-product-profile.py",
+        """#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+checkpoint = Path(sys.argv[sys.argv.index("--checkpoint") + 1])
+state = json.loads(checkpoint.read_text())
+assert all(state["phases"][phase] == "complete" for phase in ("gateway", "frontend"))
+assert state["notes"]["product-profile-selection"] in ("true", "false")
+print("STUB-PRODUCT-ACTIVATION")
+""",
     )
     # L5 runtime selection and serving readback have dedicated deployment tests.
     # This scope harness has no installed L5 resources or real Kubernetes objects.
@@ -807,7 +828,11 @@ class TestChatRolloutMode:
         # The decision is in the checkpoint journal.
         journal = next((Path(harness.root) / ".adp-deploy-checkpoints").glob("*.json"))
         notes = json.loads(journal.read_text())["notes"]
-        assert notes == {"chat-mode": "delegated", "chat-exception": "#6937-evidence-7"}
+        assert notes == {
+            "chat-mode": "delegated",
+            "chat-exception": "#6937-evidence-7",
+            "product-profile-selection": "false",
+        }
 
     def test_delegated_refuses_before_the_chat_build_when_model_probing_is_off_under_enforced(self, harness):
         """Under chat_model_policy_posture=enforced every turn without probe evidence is 503 probing_disabled (#7967)."""
@@ -889,7 +914,10 @@ class TestChatRolloutMode:
         assert "STUB-DEPLOY-CHAT-SCALEDJOB" not in section
         assert "legacy credentialed chat worker" in out and "remain" in out
         journal = next((Path(harness.root) / ".adp-deploy-checkpoints").glob("*.json"))
-        assert json.loads(journal.read_text())["notes"] == {"chat-mode": "keep-legacy"}
+        assert json.loads(journal.read_text())["notes"] == {
+            "chat-mode": "keep-legacy",
+            "product-profile-selection": "false",
+        }
 
 
 @pytest.mark.parametrize("flags", [(), ("--gateway-only",)])
