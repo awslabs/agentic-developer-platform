@@ -71,6 +71,24 @@ def test_intersection_permission_returns_only_scoped_snapshot(authority):
     assert "run_credential" not in str(result)
 
 
+def test_prepared_setup_tool_still_requires_the_protected_grant_and_live_persona_policy(authority):
+    a = authority
+    a.task.update(
+        persona="agent-task-l5-setup", input_payload={"inputs": {"l5_setup": {"discovery": {"version": 1}}}}, tool_grants=["l5_setup.inspect"]
+    )
+    a.grant["tool_grants"] = ["l5_setup.inspect"]
+    a.task["grant_digest"] = _protected_grant_digest(a.grant)
+    a.policy.update(allowed_personas=["agent-task-l5-setup"], allowed_tools=[])
+    assert check(a, "l5_setup.inspect")["task"]["persona"] == "agent-task-l5-setup"
+    a.task["tool_grants"] = []
+    with pytest.raises(HTTPException):
+        check(a, "l5_setup.inspect")
+    a.task["tool_grants"] = ["l5_setup.inspect"]
+    a.policy["status"] = "revoked"
+    with pytest.raises(HTTPException):
+        check(a, "l5_setup.inspect")
+
+
 @pytest.mark.parametrize("layer", ["live", "frozen", "persona", "identity", "deadline", "status"])
 def test_each_authority_layer_is_required(authority, layer):
     if layer == "live":

@@ -63,7 +63,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
       setDraft(result); setValues(result.values); edited.current = new Set();
       setSnapshot(null); setNotes([]); setSources({});
       const repos = result.options.filter(o => o.kind === 'repository'), envs = result.options.filter(o => o.kind === 'environment');
-      setSelection(result.selection || { repository_binding_id: isIncident ? null : repos.length === 1 ? repos[0].binding_id : '',
+      setSelection(result.selection || { repository_binding_id: repos.length === 1 ? repos[0].binding_id : isIncident ? null : '',
         environment_binding_id: envs.length === 1 ? envs[0].binding_id : '' });
       setError('');
     }).catch(err => { if (!controller.signal.aborted) setError(explain(err)); });
@@ -86,10 +86,17 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
         if (current.task_id !== taskId) throw new Error('Setup Task identity changed.');
         setSnapshot(current);
         if (current.status === 'completed' && applied.current !== taskId) {
-          const document = await downloadSetupDocument(task!, current, draft!.fields, controller.signal);
+          let resultTask = task!;
+          if (task!.request.inputs.l5_setup.discovery?.version === 1) {
+            const refreshed = await readSetupDraft(productId, projectId, capability, controller.signal);
+            if (refreshed.task?.task_id !== taskId) throw new Error('The current setup Task changed. Reload its latest result.');
+            resultTask = refreshed.task;
+          }
+          const document = await downloadSetupDocument(resultTask, current, draft!.fields, controller.signal);
           if (controller.signal.aborted) return;
           const expected = task!.request.inputs.l5_setup.selection;
           if (expected.repository_binding_id !== selectionRef.current.repository_binding_id
+            || (expected.repository_branch || '') !== (selectionRef.current.repository_branch || '')
             || expected.environment_binding_id !== selectionRef.current.environment_binding_id
             || (valuesRef.current.branch || '') !== (task!.request.inputs.l5_setup.current_values?.branch || '') && edited.current.has('branch')) {
             setMessage('The Task finished for the previous selection. Your current fields were kept.');
@@ -189,11 +196,14 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   return <>
     {error && <p role="alert">{error}</p>}
     {!draft ? <button type="button" onClick={() => setReload(n => n + 1)}>{isIncident ? 'Load incident setup' : 'Load release setup'}</button> : <>
-      <p className="product-muted">{isIncident ? 'Select the Product AWS environment. ADP Agent will fill the workload and log settings below.' : 'Select a repository and AWS environment, then populate the fields or enter them yourself.'}</p>
+      <p className="product-muted">{isIncident ? 'ADP Agent inspects the selected repository and AWS workload to prepare your setup. You can edit the resulting fields.' : 'Select a repository and AWS environment, then populate the fields or enter them yourself.'}</p>
       <div className="l5-setup-fields">
-        {!isIncident && <label>Repository <select value={selection.repository_binding_id || ''} onChange={e => setSelection(s => ({ ...s, repository_binding_id: e.target.value }))}>
-          <option value="">Select a Product repository</option>{draft.options.filter(o => o.kind === 'repository').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.provider}</option>)}
+        {(!isIncident || draft.options.some(o => o.kind === 'repository')) && <label>Repository{isIncident ? ' (optional)' : ''} <select value={selection.repository_binding_id || ''} onChange={e => setSelection(s => ({ ...s, repository_binding_id: e.target.value || (isIncident ? null : '') }))}>
+          <option value="">{isIncident ? 'Inspect AWS resources only' : 'Select a Product repository'}</option>{draft.options.filter(o => o.kind === 'repository').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.provider}</option>)}
         </select><small>From Product profile</small></label>}
+        {isIncident && selection.repository_binding_id && <label>Branch <input value={selection.repository_branch || ''}
+          placeholder="Repository default branch" onChange={e => setSelection(s => ({ ...s, repository_branch: e.target.value || null }))} />
+          <small>Leave blank to inspect the repository's default branch.</small></label>}
         <label>AWS environment <select value={selection.environment_binding_id} onChange={e => setSelection(s => ({ ...s, environment_binding_id: e.target.value }))}>
           <option value="">Select a Product environment</option>{draft.options.filter(o => o.kind === 'environment').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.account_id} · {o.region}</option>)}
         </select><small>From Product profile</small></label>

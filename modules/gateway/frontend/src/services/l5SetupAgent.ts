@@ -5,14 +5,15 @@ import { deploymentSetting } from '@/config/runtime';
 export type ReleaseCapability = 'release_readiness' | 'release_verification';
 export type SetupCapability = ReleaseCapability | 'investigation';
 export type SetupValues = Record<string, string | string[]>;
-export interface SetupSelection { repository_binding_id?: string | null; environment_binding_id: string }
+export interface SetupSelection { repository_binding_id?: string | null; repository_branch?: string | null; environment_binding_id: string }
 export interface SetupOption {
   binding_id: string; kind: string; provider: string; label: string; native_id: string; namespace: string;
   revision: number; status: string; account_id?: string; region?: string;
 }
 export interface SetupTask {
+  discovery_reads?: { kind: string; target_id?: string | null; path?: string }[];
   idempotency_key: string; request: { inputs: { l5_setup: {
-    context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; evidence: { id: string; kind?: string; value?: Record<string, unknown> }[];
+    context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; evidence: { id: string; kind?: string; value?: Record<string, unknown> }[];
   } }; [key: string]: unknown }; status: string; task_id: string | null;
 }
 export interface SetupDraft {
@@ -78,6 +79,11 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
   }
   if (context.capability === 'investigation' && Object.keys(doc.values).length && !context.evidence.some(e =>
     e.kind === 'investigation_target' && Object.entries(doc.values).every(([key, v]) => e.value?.[key] === v && doc.sources[key] === e.id))) return fail();
+  if (context.discovery?.version === 1) {
+    const reads = task.discovery_reads || [];
+    if (context.evidence.some(e => e.kind === 'repository') && !reads.some(r => r.kind === 'repository_file')) return fail();
+    if (Object.keys(doc.values).length && !['deployment', 'alarms'].every(kind => reads.some(r => r.kind === kind && r.target_id === doc.sources.resource_arn))) return fail();
+  }
   if (doc.values.base_revision && doc.values.base_revision === doc.values.head_revision) return fail();
   return doc;
 }

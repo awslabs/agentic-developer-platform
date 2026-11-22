@@ -53,11 +53,12 @@ async function runChild(options: {
   /** Extra environment for the child. Deliberately minimal by default. */
   env?: Record<string, string>;
   timeoutMs?: number;
+  setup?: boolean;
 }): Promise<{ frames: Observed[]; stderr: string; exitCode: number; startedAt: number }> {
   const startedAt = Date.now();
   const child: ChildProcessWithoutNullStreams = spawn(
     process.execPath,
-    [ENTRYPOINT, '--embedded'],
+    [ENTRYPOINT, '--embedded', ...(options.setup ? ['--l5-setup'] : [])],
     {
       // No AWS, GitHub, gateway or customer credential is passed. PATH only, so
       // the run is genuinely credential-free rather than inheriting the suite's
@@ -139,6 +140,34 @@ function confirmModel(frame: Record<string, unknown>, send: (f: unknown) => void
 }
 
 describe('embedded run over the real process protocol', () => {
+  test('setup inspections cross real stdio and return before the next model decision', async () => {
+    const values = { binding_id: 'space', workload_kind: 'lambda', resource_arn: 'function', telemetry_arn: 'logs', reader_mode: 'managed' };
+    const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'setup-stdio', capability: 'investigation',
+      discovery: { version: 1 }, current_values: {}, evidence: [{ id: 'saved', kind: 'investigation_target', value: values }] };
+    let turns = 0;
+    const result = await runChild({ setup: true,
+      start: startFrame({ inputs: { l5_setup: context }, tool_grants: ['l5_setup.inspect'] }),
+      env: { NODE_OPTIONS: `--require=${NETWORK_DENY_HOOK}` },
+      respond(frame, send) {
+        if (frame.type === 'model.request') {
+          turns++;
+          confirmModel(frame, send, JSON.stringify(turns === 1 ? { inspect: [
+            { kind: 'deployment', target_id: 'saved' }, { kind: 'alarms', target_id: 'saved' },
+          ] } : { schema_version: context.schema_version, context_id: context.context_id, capability: context.capability,
+            values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'saved'])), notes: ['Deployment observed; no alarm in the checked metrics.'] }));
+        } else if (frame.type === 'tool.request') {
+          const payload = frame.payload as Record<string, unknown>;
+          send({ protocol_version: 1, type: 'tool.result', task_id: frame.task_id, request_id: frame.request_id,
+            tool: 'l5_setup.inspect', operation_status: 'confirmed', result: { evidence: [{ id: `read:${frame.request_id}`, kind: payload.kind, value: { exists: true } }] },
+            artifact: { artifact_id: 'art_' + randomUUID(), content_type: 'application/json', content_sha256: 'a'.repeat(64), byte_length: 100 } });
+        }
+      },
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(result.frames.filter(f => f.frame.type === 'tool.request').length, 2);
+    assert.equal(turns, 2);
+    assert.equal(result.frames.at(-1)?.frame.type, 'result');
+  });
   test('completes a useful task with no credentials and observed network denial', async () => {
     const { frames, stderr, exitCode } = await runChild({
       start: startFrame(),

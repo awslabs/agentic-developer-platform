@@ -348,6 +348,27 @@ def test_generic_tool_registry_refuses_unapproved_gateway_tool(monkeypatch):
     posted.assert_not_called()
 
 
+def test_setup_inspection_uses_fixed_attempt_bound_route_and_publishes_evidence(monkeypatch):
+    from lib import task_tool_artifacts
+
+    monkeypatch.setenv(client.CONTROL_ENDPOINT_ENV, 'https://gateway.example/internal/v1/agent')
+    run = client.TaskRunClient()
+    observed = {'evidence': [{'id': 'read-one', 'kind': 'deployment', 'value': {'exists': True}}]}
+    posted = Mock(return_value=observed)
+    published = Mock(return_value={'artifact_id': 'art_fixture'})
+    monkeypatch.setattr(run, '_post', posted)
+    monkeypatch.setattr(task_tool_artifacts, 'publish_tool_result', published)
+    body = {'schema_version': '1.0', 'attempt': {'run': {'task_id': 'task-test'}},
+            'operation_id': '00000000-0000-4000-8000-000000000099', 'operation': 'inspect',
+            'payload': {'kind': 'deployment', 'target_id': 'saved_workload'}}
+    result = run.tool('l5_setup.inspect', body)
+    posted.assert_called_once_with('l5-setup-read', body, run_bound=True)
+    published.assert_called_once_with(run, attempt=body['attempt'], result=observed)
+    assert result['result'] == observed
+    assert result['artifact'] == {'artifact_id': 'art_fixture'}
+    assert result['operation_status'] == 'confirmed'
+
+
 def test_gateway_facade_dispatch_preserves_result_and_human_receipt(transport, monkeypatch):
     from lib import task_tool_artifacts
 

@@ -74,6 +74,7 @@ function nowTimestamp(): string {
  * nothing between a request and its reply.
  */
 class StdioHost implements HostBridge {
+  private readonly pendingSetup = new Map<string, { resolve: (value: { evidence: Array<{ id: string; kind: string; value: unknown }>; artifact_id?: string }) => void; reject: (error: Error) => void }>();
   private readonly admittedTurns = new Map<string, string>();
 
   private readonly pendingModel = new Map<
@@ -142,9 +143,30 @@ class StdioHost implements HostBridge {
     });
   }
 
+  async inspectSetup(payload: Record<string, unknown>): Promise<{ evidence: Array<{ id: string; kind: string; value: unknown }>; artifact_id?: string }> {
+    if (!process.argv.includes('--l5-setup') || !this.start.tool_grants?.includes('l5_setup.inspect')) throw new ProtocolViolation('Setup inspection is not admitted');
+    const id = newId();
+    return await new Promise((resolve, reject) => {
+      this.pendingSetup.set(id, { resolve, reject });
+      this.write({ protocol_version: 1, type: 'tool.request', request_id: id, task_id: this.start.task_id, tool: 'l5_setup.inspect', payload });
+    });
+  }
+
   /** Route a host frame to whatever is waiting for it. */
   accept(frame: HostFrame): void {
     switch (frame.type) {
+      case 'tool.result': {
+        const pending = this.pendingSetup.get(frame.request_id);
+        if (!pending) throw new ProtocolViolation('Setup tool result has no matching request');
+        if (frame.operation_status === 'pending') return;
+        this.pendingSetup.delete(frame.request_id);
+        const evidence = frame.result.evidence;
+        if (frame.operation_status !== 'confirmed' || !Array.isArray(evidence) || evidence.length > 5
+          || evidence.some(e => !e || typeof e.id !== 'string' || typeof e.kind !== 'string' || !e.value)) {
+          pending.reject(new Error('Setup inspection could not be confirmed.'));
+        } else pending.resolve({ evidence, artifact_id: frame.artifact!.artifact_id });
+        return;
+      }
       case 'model.result': {
         const pending = this.pendingModel.get(frame.turn_id);
         if (pending === undefined) {
@@ -216,6 +238,7 @@ class StdioHost implements HostBridge {
         this.control.cancel(frame.reason, frame.command_id);
         const cancellation = this.control.cancellation();
         if (cancellation !== null) {
+          for (const [id, pending] of this.pendingSetup) { this.pendingSetup.delete(id); pending.reject(cancellation); }
           for (const [turnId, pending] of this.pendingModel) {
             this.pendingModel.delete(turnId);
             pending.reject(cancellation);

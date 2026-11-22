@@ -225,13 +225,19 @@ async def test_incident_task_uses_environment_without_repository_and_reconnects(
     assert response.status_code == 200, response.text
     task = response.json()["task"]
     assert task["request"]["inputs"]["l5_setup"]["capability"] == "investigation"
-    assert task["request"]["inputs"]["l5_setup"]["selection"] == {"environment_binding_id": "env", "repository_binding_id": None}
+    assert task["request"]["inputs"]["l5_setup"]["selection"] == {
+        "environment_binding_id": "env",
+        "repository_binding_id": None,
+        "repository_branch": None,
+    }
     form.evidence.assert_not_awaited()
     incident.assert_awaited_once()
     replay = await test_client.post(path + "/prepare", json=body, headers={"Idempotency-Key": "incident_setup_prepare_01"})
     assert replay.json()["task"] == task
     assert incident.await_count == 1
-    wrong = await test_client.put(path, json={**form.body, "expected_revision": 1})
+    wrong = await test_client.put(
+        path, json={**form.body, "expected_revision": 1, "selection": {"environment_binding_id": "env", "repository_binding_id": "foreign"}}
+    )
     assert wrong.status_code == 422
     assert (await test_client.get(path)).json()["task"] == task
 

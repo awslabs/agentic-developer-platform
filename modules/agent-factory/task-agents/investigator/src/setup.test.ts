@@ -17,6 +17,42 @@ function start(): StartFrame {
 function host(): HostBridge {
   return { async progress() {}, async model() { return { status: 'confirmed', text: JSON.stringify(document) }; }, async askCaller() { return null; } };
 }
+test('incident agent chooses reads and uses their returned evidence in its next decision', async () => {
+  const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
+  const selected = { ...context, capability: 'investigation', discovery: { version: 1 }, evidence: [
+    { id: 'repository', kind: 'repository', value: { head_revision: 'a'.repeat(40) } },
+    { id: 'saved', kind: 'investigation_target', value: values },
+  ] };
+  const expected = { ...document, capability: 'investigation', values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'saved'])),
+    notes: ['The deployed service has one running task. Its alarm lookup was denied; monitoring setup is still unverified.'] };
+  const bridge = host(), queries: unknown[] = [], progress: string[] = [];
+  let modelCalls = 0;
+  bridge.progress = async message => { progress.push(message); };
+  bridge.inspectSetup = async query => {
+    queries.push(query);
+    return { evidence: [{ id: `read:${queries.length}`, kind: query.kind === 'alarms' ? 'access_gap' : String(query.kind),
+      value: query.kind === 'alarms' ? { provider_code: 'AccessDenied' } : { runningCount: 1 } }] };
+  };
+  bridge.model = async request => {
+    modelCalls++;
+    if (modelCalls === 1) return { status: 'confirmed', text: JSON.stringify({ inspect: [
+      { kind: 'repository_file', path: 'infra/service.tf', offset: 0 }, { kind: 'deployment', target_id: 'saved' }, { kind: 'alarms', target_id: 'saved' },
+    ] }) };
+    assert.ok(JSON.stringify(request.messages).includes('AccessDenied'));
+    assert.ok(JSON.stringify(request.messages).includes('runningCount'));
+    return { status: 'confirmed', text: JSON.stringify(expected) };
+  };
+  const result = await populateSetup({ ...start(), tool_grants: ['l5_setup.inspect'], inputs: { l5_setup: selected } }, bridge, new TaskControlAdapter());
+  assert.equal(queries.length, 3);
+  assert.equal(result.turnsRequested, 2);
+  assert.equal(selected.evidence.length, 2); // Original request remains immutable.
+  assert.deepEqual(JSON.parse(result.report.documents![0]!.content), expected);
+  assert.ok(progress.some(p => p.includes('infra/service.tf')));
+  assert.ok(progress.some(p => p.includes('connected AWS account')));
+});
+test('discovery task cannot silently fall back to copying supplied fields without its tool', async () => {
+  await assert.rejects(populateSetup({ ...start(), inputs: { l5_setup: { ...context, discovery: { version: 1 } } } }, host(), new TaskControlAdapter()), /inspection tool/);
+});
 test('setup emits progress and returns a normal report with typed values and missing evidence', async () => {
   const stages: string[] = [], bridge = host();
   bridge.progress = async (_, stage) => { stages.push(stage); };

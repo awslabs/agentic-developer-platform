@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
-import { downloadSetupDocument, type SetupTask } from '@/services/l5SetupAgent';
+import { downloadSetupDocument, parseSetupDocument, type SetupTask } from '@/services/l5SetupAgent';
 vi.mock('@/services/auth', () => ({ getAccessToken: () => 'fixture-token' }));
 vi.mock('@/config/runtime', () => ({ deploymentSetting: () => '/api' }));
 afterEach(() => vi.unstubAllGlobals());
@@ -11,6 +11,18 @@ const document = { schema_version: 'l5.setup-autofill.v1', context_id: 'ctx', ca
   values: { branch: 'main' }, sources: { branch: 'repository' }, notes: [] };
 const snapshot = { task_id: task.task_id!, status: 'completed', input_request: null, error: null,
   result: { artifact_ids: ['art_20000000-0000-4000-8000-000000000000'] } };
+it('requires retained reads of the returned workload before accepting discovery output', () => {
+  const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
+  const context = { ...task.request.inputs.l5_setup, capability: 'investigation' as const, discovery: { version: 1 }, evidence: [
+    { id: 'repository', kind: 'repository' }, { id: 'selected', kind: 'investigation_target', value: values },
+  ] };
+  const selected = { ...task, request: { inputs: { l5_setup: context } } };
+  const output = { ...document, capability: 'investigation', values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'selected'])) };
+  const parse = (discovery_reads: SetupTask['discovery_reads']) => parseSetupDocument(output, { ...selected, discovery_reads }, Object.keys(values));
+  expect(() => parse(undefined)).toThrow();
+  expect(() => parse([{ kind: 'repository_file' }, { kind: 'deployment', target_id: 'other' }, { kind: 'alarms', target_id: 'other' }])).toThrow();
+  expect(parse([{ kind: 'repository_file' }, { kind: 'deployment', target_id: 'selected' }, { kind: 'alarms', target_id: 'selected' }])).toEqual(output);
+});
 it('reads the ordinary host report envelope through the authenticated artifact route and verifies bytes', async () => {
   vi.stubGlobal('crypto', webcrypto);
   const bytes = new TextEncoder().encode(JSON.stringify({ summary: 'Setup populated', documents: [
