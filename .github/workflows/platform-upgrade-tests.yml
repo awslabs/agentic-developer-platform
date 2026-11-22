@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - 'platform/scripts/deploy-all.sh'
+      - 'platform/scripts/product_profile_inputs.py'
+      - 'platform/scripts/activate-product-profile.py'
+      - 'platform/scripts/tests/test_product_profile_install.py'
+      - 'modules/gateway/infra/product-profile.tf'
       - 'platform/scripts/deploy-prerequisites.sh'
       - 'platform/infra/modules/eks/**'
       - 'platform/infra/modules/networking/**'
@@ -100,6 +104,10 @@ on:
     branches: [main]
     paths:
       - 'platform/scripts/deploy-all.sh'
+      - 'platform/scripts/product_profile_inputs.py'
+      - 'platform/scripts/activate-product-profile.py'
+      - 'platform/scripts/tests/test_product_profile_install.py'
+      - 'modules/gateway/infra/product-profile.tf'
       - 'platform/scripts/deploy-prerequisites.sh'
       - 'platform/infra/modules/eks/**'
       - 'platform/infra/modules/networking/**'
@@ -299,6 +307,7 @@ jobs:
         working-directory: modules/gateway/infra
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_product_profile_install.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v
       - run: python -m pytest platform/scripts/tests/test_gateway_writer_release.py platform/scripts/tests/test_gateway_deploy_efficiency.py -q
       - run: python -m pytest platform/scripts/tests/test_gateway_deployment_apply.py platform/scripts/tests/test_gateway_deployment_apply_wire.py -q
