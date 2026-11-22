@@ -84,6 +84,7 @@ import {
   Tabs,
   TabsList,
 } from '@/components/ui';
+import { DevBoxPolicyPanel } from '@/components/devbox/DevBoxPolicyPanel';
 import { DepartmentList } from '@/components/org/DepartmentList';
 import { ServiceIdentityList } from '@/components/org/ServiceIdentityList';
 import { MemberList, type OrgMember } from '@/components/org/MemberList';
@@ -173,7 +174,7 @@ function isNotInThisOrg(error: unknown): boolean {
 }
 
 export default function Organizations() {
-  const { canViewOrganizations, canUpdateOrganizations, isPlatformAdmin } = usePermissions();
+  const { canViewOrganizations, canUpdateOrganizations, canViewBudgets, canUpdateBudgets, isPlatformAdmin } = usePermissions();
 
   const [orgs, setOrgs] = useState<Organization[]>([]);
   const [isLoadingOrgs, setIsLoadingOrgs] = useState(true);
@@ -209,7 +210,7 @@ export default function Organizations() {
   // Members tab state (#4847). `activeTab` mirrors the `Tabs` primitive's own
   // selection for ONE purpose: gating the member reads so opening an org does not
   // fetch a roster nobody is looking at. `TabPanel` still decides what renders.
-  const [activeTab, setActiveTab] = useState<'structure' | 'members'>('structure');
+  const [activeTab, setActiveTab] = useState<'structure' | 'members' | 'dev-box'>('structure');
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [orgTeams, setOrgTeams] = useState<Team[]>([]);
   const [membershipsByUserId, setMembershipsByUserId] = useState<Record<string, TeamMembership[]>>(
@@ -948,11 +949,12 @@ export default function Organizations() {
               opening an org should not fetch a roster nobody is looking at. */}
           <Tabs
             defaultValue="structure"
-            onChange={(value) => setActiveTab(value as 'structure' | 'members')}
+            onChange={(value) => setActiveTab(value as 'structure' | 'members' | 'dev-box')}
           >
             <TabsList>
               <Tab value="structure">Structure</Tab>
               <Tab value="members">Members</Tab>
+              {canViewBudgets() && <Tab value="dev-box">Dev Box</Tab>}
             </TabsList>
 
             <TabPanel value="structure" className="space-y-4">
@@ -1081,6 +1083,12 @@ export default function Organizations() {
                 </div>
               )}
             </TabPanel>
+
+            {canViewBudgets() && (
+              <TabPanel value="dev-box" className="space-y-4">
+                <DevBoxPolicyPanel orgId={selectedOrg.id} canManage={canUpdateBudgets()} />
+              </TabPanel>
+            )}
           </Tabs>
         </div>
       )}

@@ -357,6 +357,13 @@
     "classification": "durable-operation"
   },
   {
+    "method": "PUT",
+    "path": "/admin/organizations/{org_id}/dev-box-policy",
+    "module": "src.admin.routes",
+    "endpoint": "update_dev_box_policy",
+    "classification": "durable-operation"
+  },
+  {
     "method": "DELETE",
     "path": "/admin/organizations/{org_id}/hierarchy/{kind}/{key}",
     "module": "src.admin.hierarchy",
