@@ -452,3 +452,73 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
             )
             == 0
         )
+
+    if held:
+        from datetime import UTC, datetime, timedelta
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.config import settings
+        from app.services.lifecycle_observation import LifecycleObservationService
+        from app.services.operation_approvals import ApprovalDenied
+        from harness_jobs.identity import OperationRefused
+
+        monkeypatch.setattr(settings, "superplane_operation_dispatch_enabled", False)
+        async with context.operation_connections.connect() as operations:
+            await operations.execute(
+                "UPDATE harness_operations SET state='running' WHERE operation_id=$1",
+                created["operation_id"],
+            )
+            await operations.execute(
+                "UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 hour' WHERE operation_id=$1",
+                created["operation_id"],
+            )
+            selected = await operations.fetchrow(
+                "SELECT version,fence_token FROM harness_operations JOIN harness_operation_leases USING(operation_id) WHERE operation_id=$1",
+                created["operation_id"],
+            )
+
+        async def post(route, body):
+            assert route == "/dispatch" and body["mode"] == "recovery"
+            return {
+                **body, "version": 1, "domain_org_id": body["org_id"],
+                "adp_org_id": "adp-test", "status": "pending",
+                "invocation_id": "observer", "principal": "observer#1",
+                "not_after": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+            }
+
+        transport = SimpleNamespace(post=AsyncMock(side_effect=post))
+        context.composition.dispatcher = OperationDispatcher(
+            context.operation_connections.connect, transport,
+            domain_connect=context.domain_connections.connect, enabled=False,
+        )
+        service = LifecycleObservationService(context.sessions, context.composition)
+        async def snapshot():
+            result = {}
+            for name, pool, tables in (
+                ("domain", context.domain_connections, ("operation_budget_reservations", "controller_deployment_operations")),
+                ("operations", context.operation_connections, ("harness_operations", "harness_operation_leases", "harness_provider_call_intent")),
+            ):
+                async with pool.connect() as connection:
+                    for table in tables:
+                        result[name, table] = [dict(row) for row in await connection.fetch("SELECT * FROM " + table + " ORDER BY 1")]
+            return result
+
+        before = await snapshot()
+        with context.actor(workspace_id=context.workload_id):
+            result = await service.observe(
+                str(context.workload_id), created["operation_id"],
+                expected_version=selected["version"], expected_fence=selected["fence_token"],
+            )
+        assert result["observer_kind"] == "cancelled-registered-controller"
+        assert await snapshot() == before
+        transport.post.assert_awaited_once()
+        transport.post.reset_mock()
+        async with context.domain_connections.connect() as domain:
+            await domain.execute("UPDATE clusters SET endpoint='https://changed.invalid'")
+        with context.actor(workspace_id=context.workload_id), pytest.raises((ApprovalDenied, OperationRefused)):
+            await service.observe(
+                str(context.workload_id), created["operation_id"],
+                expected_version=selected["version"], expected_fence=selected["fence_token"],
+            )
+        transport.post.assert_not_awaited()
+        assert await snapshot() == before

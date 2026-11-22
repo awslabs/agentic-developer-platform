@@ -61,6 +61,7 @@ async def seed(monkeypatch, *, permission=ORGANIZATION_ADMINISTER, grant=True):
             allowed_client_ids=["adp-client"],
             expected_issuer="https://issuer.example",
         ),
+        raising=False,
     )
     return org, claims, {"Authorization": "Bearer verified-access-token"}
 

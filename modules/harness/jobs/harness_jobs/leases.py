@@ -764,6 +764,36 @@ async def release(connection: Connection, lease: ExecutionLease) -> bool:
         return _rows_affected(tag) > 0
 
 
+async def release_cancelled_recovery(connection, lease, *, principal) -> bool:
+    """Hand an unused cancelled claim to cancellation; never reopen execution."""
+    from .recovery_grant import RecoveryGrant, lock_recovery_grant
+
+    if principal is None:
+        return False
+    async with connection.transaction():
+        if not await lock_recovery_grant(connection, RecoveryGrant(principal, lease)):
+            return False
+        safe = await connection.fetchval(
+            "SELECT cancel_requested_at IS NOT NULL AND NOT cleanup_required "
+            "AND NOT EXISTS(SELECT 1 FROM harness_provider_call_intent c "
+            "WHERE c.operation_id=o.operation_id) "
+            "FROM harness_operations o WHERE operation_id=$1",
+            lease.operation_id,
+        )
+        if not safe:
+            return False
+        tag = await connection.execute(
+            "UPDATE harness_operation_leases SET holder=NULL, expires_at=NULL, "
+            "acquired_at=NULL, runtime_deadline=NULL, attempt_id=NULL, "
+            "updated_at=now() "
+            "WHERE operation_id=$1 AND holder=$2 AND fence_token=$3",
+            lease.operation_id,
+            lease.holder,
+            lease.fence_token,
+        )
+        return _rows_affected(tag) > 0
+
+
 async def close(
     connection: Connection,
     *,

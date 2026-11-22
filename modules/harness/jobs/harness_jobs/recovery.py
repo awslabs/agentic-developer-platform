@@ -833,8 +833,18 @@ async def _recover_one(
     kinds = {d.value for _, d in dispositions}
     budget = next(iter(kinds)) if len(kinds) == 1 else "mixed" if kinds else "release"
     cleanup_complete = False
+    settle_empty = False
+    if not calls and prepare_settlement is not None:
+        empty_operation = await connection.fetchrow(
+            "SELECT cancel_requested_at IS NOT NULL AS cancelled, cleanup_required "
+            "FROM harness_operations WHERE operation_id=$1",
+            operation_id,
+        )
+        settle_empty = (
+            empty_operation["cancelled"] and not empty_operation["cleanup_required"]
+        )
     if (
-        calls
+        (calls or settle_empty)
         and prepare_settlement is not None
         and not any(c.stage is CallStage.INTENDED for c in calls)
     ):
@@ -864,6 +874,21 @@ async def _recover_one(
             operation_id,
         )
         cancelled = operation["cancelled"]
+        if (
+            not calls
+            and cancelled
+            and prepare_settlement is not None
+            and not settle_empty
+        ):
+            # Cancellation may arrive after the preparation decision. Defer to a
+            # fresh claim rather than proceeding without its cancellation proof.
+            return SweepResult(
+                operation_id,
+                "deferred",
+                "allocation finalization pending",
+                "retain",
+                dispositions,
+            )
         if cancelled and any(
             d is not BudgetDisposition.RELEASE for _, d in dispositions
         ):
@@ -897,6 +922,27 @@ async def _recover_one(
             )
         if operation["cleanup_required"] and not cleanup_complete:
             state = OperationState.UNKNOWN
+        elif cancelled and not calls and prepare_settlement is not None:
+            if not cleanup_complete:
+                return SweepResult(
+                    operation_id, "deferred", "cancellation handoff pending", "retain"
+                )
+            # This is not execution retry or inventory settlement. Keep cancellation
+            # and its budget in place; the maintained unheld-cancellation owner can
+            # now fence/classify the original dispatch and settle its reservation.
+            from .leases import release_cancelled_recovery
+
+            await _recovery_audit(connection, lease, "recovery.cancellation_ready")
+            if not await release_cancelled_recovery(
+                connection, lease, principal=recovery_principal
+            ):
+                raise ContractViolation("Recovery claim lost while locked")
+            return SweepResult(
+                operation_id,
+                "cancellation_ready",
+                "claim released for original unheld cancellation",
+                "retain",
+            )
         elif cancelled:
             state = (
                 OperationState.CANCELLED

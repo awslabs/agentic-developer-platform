@@ -437,3 +437,27 @@ def test_known_job_write_intent_refuses_before_any_network_create(
     with pytest.raises(Refusal, match="previous create"):
         native.apply(i, value, digest(value))
     assert not events
+
+
+def test_cancelled_controller_observer_preserves_worker_without_lifecycle_mount():
+    worker, dispatch = inputs()
+    container = worker["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]
+    container["env"] = [{"name": "SUPERPLANE_PAID_WORKER_MODE", "value": "native-controller"}]
+    container["volumeMounts"] = [{"name": "policy", "mountPath": "/run/policy", "readOnly": True}]
+    dispatch["observer_kind"] = "cancelled-registered-controller"
+    before = deepcopy(worker)
+    rendered = render(worker, dispatch, "owner", "a" * 24)["spec"]["template"]["spec"]
+    assert worker == before
+    assert rendered["serviceAccountName"] == "original-worker"
+    actual = rendered["containers"][0]
+    assert actual["image"] == container["image"]
+    assert actual["volumeMounts"] == container["volumeMounts"]
+    assert not actual.get("command") and not actual.get("args")
+    for mode in ([], [{"name": "SUPERPLANE_PAID_WORKER_MODE", "value": "native-lifecycle"}], container["env"] * 2):
+        container["env"] = mode
+        with pytest.raises(Refusal):
+            render(worker, dispatch, "owner", "a" * 24)
+    worker = before
+    dispatch.pop("observer_kind")
+    with pytest.raises(Refusal):
+        render(worker, dispatch, "owner", "a" * 24)
