@@ -66,7 +66,7 @@ def upgrade(args):
         flags.append('--gateway-only')
     if factory_only:
         flags.append('--agent-factory-only')
-    for option in ('chat', 'chat_exception', 'dev_box'):
+    for option in ('chat', 'chat_exception', 'dev_box', 'product_profile'):
         value = getattr(args, option, None)
         if value is not None:
             flags.extend(['--' + option.replace('_', '-'), value])
@@ -105,7 +105,7 @@ def upgrade(args):
     if os.environ.get('ADP_WORKER_MIGRATION_EVIDENCE') and not (source / 'platform/scripts/upgrade-workers.py').is_file():
         raise ValueError('This release does not support scripted worker migration')
     for flag in ('--confirm-destructive', '--allow-known-claude-gap', '--agent-factory-only',
-                 '--chat', '--chat-exception', '--dev-box', '--dev-box-only'):
+                 '--chat', '--chat-exception', '--dev-box', '--dev-box-only', '--product-profile'):
         if flag in flags and flag + ')' not in script.read_text():
             raise ValueError(f'This release does not support {flag}; select a release containing this fix')
     receipt = dict(repository=REPOSITORY, release=args.release, release_id=release['id'],
@@ -168,6 +168,7 @@ def main():
     parser.add_argument('--chat', choices=('retire', 'delegated', 'keep-legacy'))
     parser.add_argument('--chat-exception', help='Qualification/exception record for delegated chat')
     parser.add_argument('--dev-box', choices=('on', 'off'))
+    parser.add_argument('--product-profile', choices=('on', 'off'), help='Select Product profiles; omitted updates preserve the current setting')
     parser.add_argument('--dev-box-only', action='store_true', help='Upgrade platform and the optional Dev Box module')
     parser.add_argument('--env', default=os.environ.get('ENVIRONMENT', 'dev'))
     parser.add_argument('--region', default=os.environ.get('AWS_REGION', 'us-east-1'))

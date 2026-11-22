@@ -70,6 +70,8 @@ CHAT_EXCEPTION="${ADP_CHAT_EXCEPTION:-}"
 # dev-box.tfvars stage_enabled); --dev-box-only runs platform + Dev Box alone.
 DEV_BOX_MODE="${ADP_DEV_BOX:-}"
 DEV_BOX_ONLY=false
+PRODUCT_PROFILE_MODE=""
+GATEWAY_PRODUCT_ARGS=()
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -101,6 +103,7 @@ while [ "$#" -gt 0 ]; do
     --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; shift ;;
     --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; shift ;;
     --dev-box-only) DEV_BOX_ONLY=true; DEV_BOX_MODE=on ;;
+    --product-profile) PRODUCT_PROFILE_MODE="${2:?--product-profile requires on or off}"; shift ;;
     --l5-source-config)
       ADP_L5_SOURCE_SETUP_CONFIG="${2:?--l5-source-config requires a private manifest}"
       export ADP_L5_SOURCE_SETUP_CONFIG; shift ;;
@@ -119,7 +122,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --resume               Resume completed named phases for this source and target"
       echo "  --from PHASE           Rerun PHASE and later phases (requires matching checkpoints)"
       echo "  --allow-known-claude-gap Accept the reviewed pricing gap across accounts"
-      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend verify"
+      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend product-profile verify"
       echo "Target: --env <dev|staging|prod> --region <aws-region> (AWS_PROFILE selects account)"
       echo ""
       echo "Scope:"
@@ -132,6 +135,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --tools-adapters-only  Install adapter foundations using ADP_TOOLS_ADAPTERS_CONFIG"
       echo "                         --ci plans only; runtime deployment remains in the tools workflow"
       echo "  --l5-source-config FILE Install selected Product source roles using operator authority"
+      echo "  --product-profile on|off Select Product profiles (default off for fresh installs; preserved on updates)"
       echo ""
       echo "Skip:"
       echo "  --skip-frontend        Skip frontend build and deploy"
@@ -164,6 +168,18 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 export AWS_DEFAULT_REGION="$AWS_REGION" ADP_REGION="$AWS_REGION"
+case "$PRODUCT_PROFILE_MODE" in
+  on) GATEWAY_PRODUCT_ARGS=(-var product_profile_enabled=true) ;;
+  off) GATEWAY_PRODUCT_ARGS=(-var product_profile_enabled=false) ;;
+  "") ;;
+  *) echo "--product-profile requires on or off" >&2; exit 2 ;;
+esac
+if [ -n "$PRODUCT_PROFILE_MODE" ]; then
+  for excluded in "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+    [ "$excluded" = false ] || { echo "--product-profile requires a Gateway installation or update" >&2; exit 2; }
+  done
+  [ "$PRODUCT_PROFILE_MODE" != on ] || [ "$SKIP_FRONTEND" = false ] || { echo "Product activation requires the matching frontend stage" >&2; exit 2; }
+fi
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'
 step() { echo -e "\n${BLUE}━━━ $1 ━━━${NC}\n"; }
@@ -526,6 +542,20 @@ if [ "$UPDATE_MODE" = true ] && [ "$DEPLOY_GATEWAY" = true ]; then
     "${ADP_GATEWAY_UPDATE_TFVARS:-}" "$ACCOUNT_ID") \
     || fail "Gateway update needs target-specific tfvars"
   ok "Gateway update tfvars: $GATEWAY_UPDATE_VAR_FILE"
+fi
+if [ "$DEPLOY_GATEWAY" = true ] && [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
+  PRODUCT_INPUT_ARGS=()
+  [ "$UPDATE_MODE" = false ] || PRODUCT_INPUT_ARGS+=(--preserved "$UPGRADE_RUN_DIR/gateway.tfvars.json")
+  [ "$RESUME" = false ] || PRODUCT_INPUT_ARGS+=(--resume)
+  PRODUCT_PROFILE_SELECTED=$(python3 "$SCRIPT_DIR/product_profile_inputs.py" \
+    --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+    --var-file "$GATEWAY_UPDATE_VAR_FILE" \
+    --mode "$PRODUCT_PROFILE_MODE" --receipt "$DEPLOY_CHECKPOINT_FILE.product-profile.json" \
+    ${PRODUCT_INPUT_ARGS[@]+"${PRODUCT_INPUT_ARGS[@]}"}) || fail "Cannot preserve Product profile selection"
+  GATEWAY_PRODUCT_ARGS=(-var "product_profile_enabled=$PRODUCT_PROFILE_SELECTED")
+  [ "$PRODUCT_PROFILE_SELECTED" != true ] || [ "$SKIP_FRONTEND" = false ] \
+    || fail "Enabled Product profiles require the matching frontend stage; omit --skip-frontend"
+  deploy_checkpoint note product-profile-selection "$PRODUCT_PROFILE_SELECTED"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1204,6 +1234,7 @@ PYENGINE
   [ "$UPDATE_MODE" = true ] && GATEWAY_ADOPT_VAR_FILE="$GATEWAY_UPDATE_VAR_FILE"
   for pair in \
     "aws_ssm_parameter.feature_chat=/adp/${ENVIRONMENT}/gateway/feature-chat" \
+    "aws_ssm_parameter.product_profile_enabled=/adp/${ENVIRONMENT}/gateway/product-profile-enabled" \
     "aws_ssm_parameter.feature_assistant_ui=/adp/${ENVIRONMENT}/gateway/feature-assistant-ui" \
     "aws_ssm_parameter.feature_crew_dashboard=/adp/${ENVIRONMENT}/gateway/feature-crew-dashboard" \
     "aws_ssm_parameter.crew_proxy_enabled=/adp/${ENVIRONMENT}/gateway/crew-proxy-enabled" \
@@ -1217,7 +1248,8 @@ PYENGINE
     "aws_ssm_parameter.github_user_access_enabled=/adp/${ENVIRONMENT}/gateway/github-user-access-enabled"; do
     tf_adopt_existing "${pair%%=*}" "${pair#*=}" \
       aws ssm get-parameter --name "${pair#*=}" --region "$AWS_REGION" \
-      -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST"
+      -- -var-file="$GATEWAY_ADOPT_VAR_FILE" -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST" \
+      ${GATEWAY_PRODUCT_ARGS[@]+"${GATEWAY_PRODUCT_ARGS[@]}"}
   done
   # Issue #3789: enable_webhook_secrets_kms_grant removed — the CMK now lives in
   # platform infra (applied Step 2) so the gateway grant is unconditional.
@@ -1238,6 +1270,7 @@ PYENGINE
     # so this first pass does not delete routes and recreate the VPC origin.
     gateway_alb_vars true
     terraform apply -var-file="../../../environments/$ENVIRONMENT/modules/gateway.tfvars" \
+      ${GATEWAY_PRODUCT_ARGS[@]+"${GATEWAY_PRODUCT_ARGS[@]}"} \
       "${GATEWAY_ALB_ARGS[@]+"${GATEWAY_ALB_ARGS[@]}"}" \
       -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST" \
       -auto-approve
@@ -1850,6 +1883,9 @@ print(json.dumps(v, separators=(",", ":")))')
   [[ "$L5_FINOPS_ADMISSION_ENABLED" == "true" ]] || L5_FINOPS_ADMISSION_ENABLED="false"
   source "$ROOT_DIR/platform/scripts/load-profile-connector-settings.sh"
   load_profile_connector_settings _get_ssm "$ENVIRONMENT" || fail "Invalid Gateway profile/connector settings"
+  # A matching schema, served CLI and frontend must precede new admissions.
+  # The desired value remains Terraform-owned in SSM for the final checkpoint.
+  BG_PRODUCT_PROFILE_ENABLED=false
   FEATURE_AGENT_MODELS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-models" "$PERSONA_MODEL_MAPPING_ENABLED")
   # Chief-of-Staff surfaces (#7197): same parameters as gateway-deploy.yml; absent => off.
   FEATURE_CHAT_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-chat" "false")
@@ -2095,6 +2131,7 @@ if [ "$DEPLOY_GATEWAY" = true ]; then
     else
       terraform apply \
         -var-file="../../../environments/$ENVIRONMENT/modules/gateway.tfvars" \
+        ${GATEWAY_PRODUCT_ARGS[@]+"${GATEWAY_PRODUCT_ARGS[@]}"} \
         -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" \
         -var "orchestration_tick_image_tag=$IMAGE_TAG" \
         -var "internal_alb_arn=$ALB_ARN" \
@@ -2790,6 +2827,17 @@ else
 fi
 
 deploy_phase_complete
+fi
+
+if deploy_phase_begin product-profile; then
+  if [ "$DEPLOY_GATEWAY" = true ]; then
+    step "Verify matching Product schema and clients before opening selected admissions"
+    python3 "$SCRIPT_DIR/activate-product-profile.py" --root "$ROOT_DIR" \
+      --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+      --source "$SOURCE_SHA" --image "$GATEWAY_IMAGE" --checkpoint "$DEPLOY_CHECKPOINT_FILE" \
+      || fail "Product profile activation is incomplete; inspect its checkpoint"
+  fi
+  deploy_phase_complete
 fi
 
 if [ "$WORKER_MIGRATION" = true ]; then

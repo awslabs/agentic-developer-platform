@@ -60,6 +60,27 @@ class ReleaseTests(unittest.TestCase):
                     release.upgrade(self.args(dev_box_only=True, **values))
             resolve.assert_not_called()
 
+    def test_old_selected_release_refuses_product_mode_before_installation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            source = directory / 'source'
+            scripts = source / 'platform/scripts'
+            scripts.mkdir(parents=True)
+            (scripts / 'deploy-all.sh').write_text('# --update)\n')
+            def run(command, **kwargs):
+                if command[0] == 'aws':
+                    return json.dumps({'Account': '123456789012', 'Arn': 'caller'})
+                if 'rev-parse' in command:
+                    return 'a' * 40
+                return ''
+            with patch.object(release, 'resolve', return_value=({'id': 1}, 'a' * 40)), \
+                 patch.object(release, 'run', side_effect=run), \
+                 patch.object(release.tempfile, 'mkdtemp', return_value=str(directory)), \
+                 patch.object(release.subprocess, 'run') as deploy:
+                with self.assertRaisesRegex(ValueError, 'does not support --product-profile'):
+                    release.upgrade(self.args(product_profile='on'))
+                deploy.assert_not_called()
+
     def test_selected_fresh_release_checks_prerequisites_before_backend_mutation(self):
         # Use the production release checkout, configuration preparation,
         # deploy-all and administrator gate. Double only network services and
@@ -165,7 +186,7 @@ class ReleaseTests(unittest.TestCase):
             (release_scripts / 'bootstrap.sh').write_text('exit 0\n')
             (release_scripts / 'deploy-all.sh').write_text(
                 '# --update) --confirm-destructive) --allow-known-claude-gap) --agent-factory-only)\n'
-                '# --chat) --chat-exception) --dev-box) --dev-box-only)\n'
+                '# --chat) --chat-exception) --dev-box) --dev-box-only) --product-profile)\n'
                 'printf "%s\\0" "$@" > "$FORWARDED_FILE"\n')
             def git(*args):
                 return subprocess.check_output(['git', *args], cwd=origin, text=True).strip()
@@ -203,6 +224,8 @@ class ReleaseTests(unittest.TestCase):
                 (True, ['--dev-box-only'], 'dev-box-only'),
                 (True, ['--agent-factory-only', '--confirm-destructive', '--allow-known-claude-gap', '--dev-box', 'off'], 'agent-factory-only'),
                 (False, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
+                (False, ['--product-profile', 'on'], 'full'),
+                (True, ['--product-profile', 'off'], 'full'),
             ]
             for index, (update, options, scope) in enumerate(cases):
                 with self.subTest(update=update, options=options):
@@ -225,14 +248,14 @@ class ReleaseTests(unittest.TestCase):
                     iterator = iter(observed)
                     for flag in iterator:
                         flag_values[flag] = next(iterator) if flag in {
-                            '--env', '--region', '--chat', '--chat-exception', '--dev-box'} else True
+                            '--env', '--region', '--chat', '--chat-exception', '--dev-box', '--product-profile'} else True
                     expected = {'--env': 'staging', '--region': 'us-west-2'}
                     if update:
                         expected['--update'] = True
                     iterator = iter(options)
                     for flag in iterator:
                         expected[flag] = next(iterator) if flag in {
-                            '--chat', '--chat-exception', '--dev-box'} else True
+                            '--chat', '--chat-exception', '--dev-box', '--product-profile'} else True
                     self.assertEqual(flag_values, expected)
                     mode = 'upgrade' if update else 'install'
                     receipt_path, = case_directory.glob(f'adp-github-release-*/release-{mode}.json')

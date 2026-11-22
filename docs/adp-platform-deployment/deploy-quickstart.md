@@ -173,6 +173,32 @@ skips it). Without the module nothing changes. See the "Dev Box" sections of
   --release v1.2.0 --dev-box off --chat retire
 ```
 
+### Product profiles (optional)
+
+Select Product profile creation in the same install or upgrade invocation:
+
+```bash
+./deploy.sh --aws-profile customer --release v1.2.0 --product-profile on
+```
+
+Fresh installs default to off. Omitted upgrades retain the account's selection;
+`--product-profile off` explicitly disables it. Terraform owns the selection in
+`/adp/<env>/gateway/product-profile-enabled` and adopts an existing parameter.
+Malformed values or unreadable settings stop the installer before applying.
+
+The installer keeps the new backend's Product admissions closed until the
+`product-profile` checkpoint verifies the selected source/image, database schema,
+and served frontend and CLI artifacts. Enabled profiles require the frontend
+stage. Product onboarding, chat and worker activation retain their independent
+gates; enabling profiles does not enable them.
+
+If this checkpoint fails, retain the release checkout and its private
+`.adp-deploy-checkpoints/` receipts. Diagnose the mismatch, then use the same
+checkout, target and original options with `platform/scripts/deploy-all.sh --resume`.
+If frontend publication must be repeated, use `--from frontend` instead. A
+timed-out activation patch requires readback before retrying; the checkpoint can
+verify an already enabled matching Deployment without patching again.
+
 ## 3. Sign in and connect GitHub
 
 Full deployment includes the gateway, frontend, broker, first administrator,

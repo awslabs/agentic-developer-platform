@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 
-PHASES = 'bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend verify'.split()
+PHASES = 'bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend product-profile verify'.split()
 
 
 def fingerprint(root, environment):

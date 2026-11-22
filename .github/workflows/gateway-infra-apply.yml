@@ -210,6 +210,17 @@ jobs:
           terraform show -json | python3 ../../../platform/scripts/native_credential_inputs.py > "$NATIVE_INPUTS"
           echo "ADP_NATIVE_INPUTS=$NATIVE_INPUTS" >> "$GITHUB_ENV"
 
+      - name: Retain Product profile selection
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set -euo pipefail
+          umask 077
+          PROFILE_INPUTS="$RUNNER_TEMP/gateway-profile-inputs.tfvars.json"
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          terraform show -json | python3 ../../../platform/scripts/product_profile_inputs.py --retain-from-stdin \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" > "$PROFILE_INPUTS"
+          echo "ADP_PROFILE_INPUTS=$PROFILE_INPUTS" >> "$GITHUB_ENV"
+
       - name: Retain Product dispatch input
         working-directory: ${{ env.TF_WORKING_DIR }}
         env:
@@ -270,6 +281,7 @@ jobs:
           # failing with ParameterAlreadyExists. A fresh environment has none.
           for pair in \
             "aws_ssm_parameter.feature_chat=/adp/${TF_VAR_environment:-dev}/gateway/feature-chat" \
+            "aws_ssm_parameter.product_profile_enabled=/adp/${TF_VAR_environment:-dev}/gateway/product-profile-enabled" \
             "aws_ssm_parameter.feature_assistant_ui=/adp/${TF_VAR_environment:-dev}/gateway/feature-assistant-ui" \
             "aws_ssm_parameter.feature_crew_dashboard=/adp/${TF_VAR_environment:-dev}/gateway/feature-crew-dashboard" \
             "aws_ssm_parameter.crew_proxy_enabled=/adp/${TF_VAR_environment:-dev}/gateway/crew-proxy-enabled" \
@@ -596,6 +608,7 @@ jobs:
           if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
             -var-file="$ADP_NATIVE_INPUTS" \
+            -var-file="$ADP_PROFILE_INPUTS" \
             "${PIN_ARGS[@]}" \
             -var-file="$ADP_DISPATCH_INPUTS" \
             "${TARGET_ARGS[@]}" \
@@ -734,6 +747,7 @@ jobs:
           if [[ -n "${ADP_ATLASSIAN_PINS:-}" ]]; then PIN_ARGS=(-var-file="$ADP_ATLASSIAN_PINS"); fi
           terraform plan -var-file="../../../${{ env.VAR_FILE }}" \
             -var-file="$ADP_NATIVE_INPUTS" \
+            -var-file="$ADP_PROFILE_INPUTS" \
             "${PIN_ARGS[@]}" \
             -var-file="$ADP_DISPATCH_INPUTS" \
             -detailed-exitcode -no-color 2>&1 | tee /tmp/converge-plan.txt || EXIT_CODE=$?

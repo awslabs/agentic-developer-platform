@@ -33,6 +33,7 @@ set -euo pipefail
 #   --dry-run              Show what would be done without executing
 #   --anthropic-use-case FILE  Organization first-use JSON, used only when needed
 #   --l5-source-config FILE  Explicit Product source installer manifest (operator authority)
+#   --product-profile on|off  Select Product profiles (fresh default: off; updates preserve selection)
 #
 # The script automatically rewrites environments/*.tfvars to match the target
 # region and account. Works with any AWS region (us-east-1, us-west-2, eu-west-1, etc.)
@@ -104,6 +105,9 @@ while [[ $# -gt 0 ]]; do
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--dev-box requires on or off" >&2; exit 2; }
       EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --dev-box-only)  EXTRA_ARGS+=("$1"); shift ;;
+    --product-profile)
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--product-profile requires on or off" >&2; exit 2; }
+      EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --l5-source-config)
       [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--l5-source-config requires a private manifest" >&2; exit 2; }
       ADP_L5_SOURCE_SETUP_CONFIG="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$2")" || exit 2

@@ -24,7 +24,7 @@ output "release_configuration" {
     enable_mantle_passthrough                    = var.enable_mantle_passthrough
     enable_task_api_route                        = var.enable_task_api_route
     enable_codex_validation_route                = var.enable_codex_validation_route
-    codex_validation_lambda_invoke_arn            = var.codex_validation_lambda_invoke_arn
+    codex_validation_lambda_invoke_arn           = var.codex_validation_lambda_invoke_arn
     feature_chat_enabled                         = var.feature_chat_enabled
     feature_assistant_ui_enabled                 = var.feature_assistant_ui_enabled
     github_auth_allow_open_signup                = var.github_auth_allow_open_signup
@@ -44,6 +44,7 @@ output "release_configuration" {
     model_probe_model_allowlist                  = var.model_probe_model_allowlist
     model_probe_evidence_ttl_hours               = var.model_probe_evidence_ttl_hours
     native_credentials_enabled                   = var.native_credentials_enabled
+    product_profile_enabled                      = var.product_profile_enabled
     model_root_bindings                          = var.model_root_bindings
     gitlab_automation_table                      = var.gitlab_automation_table
     chat_model_policy_posture                    = var.chat_model_policy_posture
