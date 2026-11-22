@@ -323,6 +323,12 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',
             'qualification-${{ github.event.inputs.mode }}-${{ github.run_id }}',
         },
+        # Superplane's migration/deployment jobs download these exact handoffs.
+        'superplane-k8s-deploy.yml': {
+            'superplane-dev-release-${{ github.run_id }}-${{ github.run_attempt }}',
+            'superplane-dev-delivery-${{ github.run_id }}-${{ github.run_attempt }}',
+            'superplane-dev-migration-preflight-${{ github.run_id }}-${{ github.run_attempt }}',
+        },
         'smart-endpoint.yml': {
             'smart-endpoint-verify-${{ github.run_id }}-${{ github.run_attempt }}',
         },

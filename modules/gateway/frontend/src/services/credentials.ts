@@ -17,7 +17,17 @@ export function registerProfileCredential(operationId: string, data: {
 // Types
 // ---------------------------------------------------------------------------
 
+export interface SuperplaneAwsTarget {
+  region: string;
+  cluster_name: string;
+  vpc_id: string;
+  cluster_security_group_id: string;
+  connection_name: string;
+}
+
 export interface ConnectStartRequest {
+  purpose?: 'general' | 'superplane';
+  superplane_target?: SuperplaneAwsTarget;
   nickname: string;
   account_id: string;
   role_name?: string;

@@ -136,6 +136,8 @@ else
   ok "Uploaded cfn-templates/aws_role_v2.yaml"
   run "aws s3 cp '${MODULE_ROOT}/src/auth/cfn_templates/aws_role_product_v1.yaml' 's3://${BUCKET}/cfn-templates/aws_role_product_v1.yaml' --content-type text/yaml --region '${AWS_REGION}'"
   ok "Uploaded cfn-templates/aws_role_product_v1.yaml"
+  run "aws s3 cp '${MODULE_ROOT}/../domain-apps/superplane/infra/cluster-connectivity/aws_role_superplane_v1.yaml' 's3://${BUCKET}/cfn-templates/aws_role_superplane_v1.yaml' --content-type text/yaml --region '${AWS_REGION}'"
+  ok "Uploaded cfn-templates/aws_role_superplane_v1.yaml"
   run "aws s3 cp '${CFN_TEMPLATE_DEPLOY}' 's3://${BUCKET}/cfn-templates/aws_role_deploy_v1.yaml' --content-type text/yaml --region '${AWS_REGION}'"
   ok "Uploaded cfn-templates/aws_role_deploy_v1.yaml"
 fi

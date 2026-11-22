@@ -23,7 +23,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,9 +55,10 @@ from .aws_connection_authority import (
     require_assumed_identity,
     verified_connection_evidence,
 )
-from .cfn_template import PRODUCT_TEMPLATE_VERSION, build_launch_url, compute_role_arn, read_role_template
+from .cfn_template import PRODUCT_TEMPLATE_VERSION, SUPERPLANE_TEMPLATE_VERSION, build_launch_url, compute_role_arn, read_role_template
 from .middleware import get_current_user_context
 from .org_id_resolver import resolve_effective_org_id
+from .superplane_aws_connection import SuperplaneTarget, verify_superplane_target
 from .vault_routes import get_secrets_manager
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,8 @@ class ConnectStartRequest(BaseModel):
 
     nickname: str
     account_id: str
+    purpose: Literal["general", "superplane"] = "general"
+    superplane_target: SuperplaneTarget | None = None
     role_name: str = "ADP-Agent-Role"
     permission_tier: Literal["read-only", "deploy"] = "read-only"
     agent_consent: bool = True
@@ -139,6 +142,17 @@ class ConnectStartRequest(BaseModel):
 
     validate_account_id = field_validator("account_id")(_validate_account_id)
     validate_nickname = field_validator("nickname")(_validate_nickname)
+
+    @model_validator(mode="after")
+    def validate_purpose(self):
+        if self.purpose == "superplane":
+            if not self.product_id or not self.superplane_target:
+                raise ValueError("Superplane requires a Product and existing cluster target details")
+            if self.permission_tier != "read-only":
+                raise ValueError("Superplane uses its own scoped policy; do not select a general access tier")
+        elif self.superplane_target is not None:
+            raise ValueError("Target details require the Superplane purpose")
+        return self
 
 
 class ConnectStartResponse(BaseModel):
@@ -289,6 +303,9 @@ async def connect_start(
     elif data.permission_tier != "read-only":
         raise HTTPException(422, detail={"message": "Personal quick-create connections use read-only access."})
 
+    target = data.superplane_target.model_dump() if data.superplane_target else None
+    region = target["region"] if target else "us-east-1"
+
     # Generate a unique external ID for confused-deputy protection
     external_id = str(uuid.uuid4())
 
@@ -305,7 +322,7 @@ async def connect_start(
             "role_arn": role_arn,
             "external_id": external_id,
             "account_id": data.account_id,
-            "default_region": "us-east-1",
+            "default_region": region,
         }
     )
 
@@ -333,7 +350,17 @@ async def connect_start(
             "account_id": data.account_id,
             "role_arn": role_arn,
             "status": "pending",
-            **({"permission_tier": data.permission_tier, "source": "product_role", "setup_nickname": setup_nickname} if data.product_id else {}),
+            **({"purpose": data.purpose} if data.product_id else {}),
+            **({f"superplane_{key}": value for key, value in target.items()} if target else {}),
+            **(
+                {
+                    "permission_tier": "superplane-connectivity" if target else data.permission_tier,
+                    "source": "product_role",
+                    "setup_nickname": setup_nickname,
+                }
+                if data.product_id
+                else {}
+            ),
         },
     )
     db.add(cred)
@@ -352,9 +379,11 @@ async def connect_start(
         account_id=data.account_id,
         user_id=db_user_id,
         role_name=data.role_name,
+        region=region,
+        superplane_target=target,
         **(
             {
-                "template_version": PRODUCT_TEMPLATE_VERSION,
+                "template_version": SUPERPLANE_TEMPLATE_VERSION if target else PRODUCT_TEMPLATE_VERSION,
                 "product_id": data.product_id,
                 "tenant_id": effective_org_id,
                 "permission_tier": data.permission_tier,
@@ -527,6 +556,16 @@ async def connect_verify(
             user_id=db_user_id,
             label=label,
         )
+
+    if scopes.get("purpose") == "superplane":
+        reason = (
+            "superplane_target_mismatch"
+            if secret_data.get("default_region") != scopes.get("superplane_region")
+            else await asyncio.to_thread(verify_superplane_target, assumed, scopes, _account_id)
+        )
+        if reason:
+            logger.warning("Superplane connection check failed credential_id=%s reason=%s", data.credential_id, reason)
+            return ConnectVerifyResponse(status="failed", reason=reason)
 
     try:
         current_version = await asyncio.to_thread(sm.current_version_id, secret_arn)
@@ -757,6 +796,17 @@ async def connect_setup(
             },
         )
 
+    target = None
+    template_version = PRODUCT_TEMPLATE_VERSION if cred.product_id else "v1"
+    if scopes.get("purpose") == "superplane":
+        try:
+            target = SuperplaneTarget.from_scopes(scopes).model_dump()
+        except ValidationError:
+            raise connection_conflict("Saved Superplane target details are invalid.") from None
+        if not cred.product_id or region != target["region"]:
+            raise connection_conflict("Saved Superplane target does not match this connection.")
+        template_version = SUPERPLANE_TEMPLATE_VERSION
+
     launch_url = build_launch_url(
         credential_id=cred.id,
         nickname=scopes.get("setup_nickname", cred.label),
@@ -764,9 +814,10 @@ async def connect_setup(
         account_id=secret_data["account_id"],
         user_id=db_user_id,
         region=region,
+        superplane_target=target,
         **(
             {
-                "template_version": PRODUCT_TEMPLATE_VERSION,
+                "template_version": template_version,
                 "product_id": cred.product_id,
                 "tenant_id": cred.org_id,
                 "permission_tier": scopes.get("permission_tier", "read-only"),
@@ -775,9 +826,7 @@ async def connect_setup(
             else {}
         ),
     )
-    template = (
-        await asyncio.to_thread(read_role_template, PRODUCT_TEMPLATE_VERSION) if cred.product_id else await asyncio.to_thread(read_role_template)
-    )
+    template = await asyncio.to_thread(read_role_template, template_version) if cred.product_id else await asyncio.to_thread(read_role_template)
 
     logger.info("AWS connect setup re-read credential_id=%s user=%s", cred.id, token_context.user_id)
     return ConnectSetupResponse(
@@ -794,6 +843,7 @@ async def connect_setup(
             role_arn=role_arn,
             region=region,
             template=template,
+            purpose=scopes.get("purpose", "general"),
             **({"product_id": cred.product_id} if cred.product_id else {}),
         ),
     )

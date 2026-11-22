@@ -1,0 +1,25 @@
+{
+  "name": "example-cluster-link",
+  "region": "us-east-1",
+  "adp": {
+    "account_id": "111122223333",
+    "cluster": "example-management",
+    "profile": "example-adp-operator",
+    "source_security_group_ids": ["sg-00000000000000000"]
+  },
+  "target": {
+    "account_id": "444455556666",
+    "cluster": "example-superplane",
+    "connection_id": "example-connection",
+    "product_id": "example-product",
+    "project_id": "example-project"
+  },
+  "state": {
+    "bucket": "example-protected-state-bucket",
+    "region": "us-east-1",
+    "account_id": "111122223333",
+    "profile": "example-state-operator",
+    "prefix": "superplane"
+  },
+  "accept_ram_invitation": true
+}

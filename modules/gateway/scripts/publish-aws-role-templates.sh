@@ -14,3 +14,8 @@ for template in aws_role_v1 aws_role_v2 aws_role_deploy_v1 aws_role_product_v1; 
     "s3://${bucket}/cfn-templates/${template}.yaml" \
     --content-type application/x-yaml
 done
+
+aws s3 cp \
+  "${module_root}/../domain-apps/superplane/infra/cluster-connectivity/aws_role_superplane_v1.yaml" \
+  "s3://${bucket}/cfn-templates/aws_role_superplane_v1.yaml" \
+  --content-type application/x-yaml

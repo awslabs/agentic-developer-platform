@@ -26,6 +26,7 @@ export default function ProductAwsAccess({ productId, projectId, revision }: { p
     {error && <p role="alert">{error}</p>}
     {accounts.filter(account => !account.expires_at).map(account => <div key={account.id}>
       <div className="product-profile-resource"><ProviderIcon provider="aws" /><div className="min-w-0 flex-1">
+        {account.scopes?.purpose === 'superplane' && <p className="product-muted">Superplane · {account.scopes.superplane_cluster_name} · {account.scopes.superplane_region}</p>}
         <strong>{account.label}</strong><p className="product-muted">{account.scopes?.status === 'verified' ? 'Connected' : 'Setup required'} · Shared with product team{account.agent_consent ? ' and agents' : ''}</p>
       </div>
         <Button variant="secondary" disabled={account.scopes?.status !== 'verified'} onClick={() => setCli(cli === account.id ? null : account.id)}>Use with AWS CLI</Button>
@@ -35,7 +36,7 @@ export default function ProductAwsAccess({ productId, projectId, revision }: { p
         </details>}
       </div>
       {cli === account.id && <div className="space-y-2"><p>Add this profile to your AWS CLI config. Sign in to ADP first; credentials refresh automatically.</p>
-        <pre className="overflow-auto text-xs">{`[profile product-${account.id.slice(0, 8)}]\ncredential_process = adp aws session ${account.id} --product ${productId} --project ${projectId} --credential-process\nregion = us-east-1`}</pre>
+        <pre className="overflow-auto text-xs">{`[profile product-${account.id.slice(0, 8)}]\ncredential_process = adp aws session ${account.id} --product ${productId} --project ${projectId} --credential-process\nregion = ${account.scopes?.superplane_region ?? 'us-east-1'}`}</pre>
         <code>{`aws sts get-caller-identity --profile product-${account.id.slice(0, 8)}`}</code>
       </div>}
     </div>)}
