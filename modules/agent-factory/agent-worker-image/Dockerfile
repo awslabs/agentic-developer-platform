@@ -118,7 +118,7 @@ RUN npm ci --include=dev
 COPY modules/agent-factory/task-agents/investigator/tsconfig.json ./
 COPY modules/agent-factory/task-agents/investigator/src/ ./src/
 COPY modules/agent-factory/task-agents/investigator/skills/ ./skills/
-RUN npx tsc --project tsconfig.json && npm prune --omit=dev
+RUN npm run build && npm prune --omit=dev
 
 # Shared native Codex SDK harness. Packaged only; persona admission is separate.
 FROM public.ecr.aws/docker/library/node:24-bookworm-slim AS codex-harness-builder
@@ -386,6 +386,7 @@ COPY --chown=agent:agent modules/agent-factory/rules/ /app/codex-harness/rules/
 COPY --chown=agent:agent modules/agent-factory/codex-harness/scripts/report-probe* /app/codex-harness/scripts/
 COPY --from=task-investigator-builder --chown=agent:agent /build/dist/ /app/task-agents/investigator/dist/
 COPY --from=task-investigator-builder --chown=agent:agent /build/package.json /app/task-agents/investigator/package.json
+RUN test -s /app/task-agents/investigator/dist/skills/l5-setup/SKILL.md
 COPY --from=task-cyber-builder --chown=agent:agent /build/dist/ /app/task-agents/cyber/dist/
 COPY --from=task-cyber-builder --chown=agent:agent /build/package.json /app/task-agents/cyber/package.json
 COPY --from=task-cyber-builder --chown=agent:agent /build/node_modules/ /app/task-agents/cyber/node_modules/
