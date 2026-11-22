@@ -1,0 +1,55 @@
+{
+  "scanner": "Trivy 0.76.2",
+  "severity_filter": [
+    "HIGH",
+    "CRITICAL"
+  ],
+  "database": {
+    "Version": 2,
+    "NextUpdate": "2026-11-21T01:04:07.386165093Z",
+    "UpdatedAt": "2026-11-20T01:04:07.386165244Z",
+    "DownloadedAt": "2026-11-20T05:22:39.62231838Z"
+  },
+  "scans": {
+    "scanner-trivy.json": {
+      "sha256": "9888ab42abb36dcfd6c58c4391c6dfdeae4c55a96c8696f4802984f809fd44cc",
+      "targets": [
+        {
+          "target": "syft",
+          "type": "gobinary",
+          "high_critical_count": 0
+        },
+        {
+          "target": "trivy",
+          "type": "gobinary",
+          "high_critical_count": 0
+        }
+      ]
+    },
+    "zoekt-trivy-final.json": {
+      "sha256": "a1b2f3194baf2b75a049c78a2d8fb3425aed34b81adca008ac3f020ea76705db",
+      "targets": [
+        {
+          "target": "zoekt",
+          "type": "gobinary",
+          "high_critical_count": 0
+        },
+        {
+          "target": "zoekt-auth-proxy",
+          "type": "gobinary",
+          "high_critical_count": 0
+        },
+        {
+          "target": "zoekt-git-index",
+          "type": "gobinary",
+          "high_critical_count": 0
+        },
+        {
+          "target": "zoekt-webserver",
+          "type": "gobinary",
+          "high_critical_count": 0
+        }
+      ]
+    }
+  }
+}

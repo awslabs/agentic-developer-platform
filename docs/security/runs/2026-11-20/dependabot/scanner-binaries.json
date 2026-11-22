@@ -1,0 +1,20 @@
+{
+  "syft": {
+    "sha256": "2e37f5cb09a8fcd32eaa862fd2c455d28574314414a22835fed0d7910b9f45aa",
+    "toolchain": "go1.26.11",
+    "dependencies": {
+      "github.com/containerd/containerd/v2": "v2.3.7",
+      "github.com/go-jose/go-jose/v4": "v4.1.6",
+      "golang.org/x/net": "v0.62.0"
+    }
+  },
+  "trivy": {
+    "sha256": "3a650a2400954f9b7b2c1080c70a883743c5b5c932bb0dbc7ffd1809fa78dd7c",
+    "toolchain": "go1.26.11-X:jsonv2",
+    "dependencies": {
+      "github.com/containerd/containerd/v2": "v2.3.7",
+      "github.com/go-jose/go-jose/v4": "v4.1.6",
+      "golang.org/x/net": "v0.62.0"
+    }
+  }
+}

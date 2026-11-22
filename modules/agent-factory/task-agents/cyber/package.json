@@ -17,6 +17,7 @@
     "zod": "4.6.6"
   },
   "overrides": {
-    "@modelcontextprotocol/sdk": ">=1.31.0 <2"
+    "@modelcontextprotocol/sdk": ">=1.31.0 <2",
+    "body-parser": "^2.4.0"
   }
 }
