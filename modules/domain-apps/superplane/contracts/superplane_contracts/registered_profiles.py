@@ -66,7 +66,7 @@ def valid_binding(binding):
         )
         and endpoint.scheme == "https"
         and endpoint.hostname
-        and endpoint.netloc == endpoint.hostname
+        and endpoint.netloc.lower() == endpoint.hostname
         and not endpoint.username
         and not endpoint.password
         and endpoint.path in {"", "/"}

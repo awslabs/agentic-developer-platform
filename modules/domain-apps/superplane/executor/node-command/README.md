@@ -1,13 +1,17 @@
 # Installed native node transport
 
 These are fixed SSM Command documents for the opt-in native bootstrap contract.
+The Contract parameter uses SSM's `minChars=1` and `maxChars=16384` with a
+base64-character allowlist. SSM rejects a counted regex repetition of 16384;
+the separate length fields preserve the same bound using supported syntax.
+See the [SSM parameter schema](https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-syntax-data-elements-parameters.html).
 `bootstrap-document.json` is SuperplaneNativeBootstrapV1, version 1 (SHA256
-`02e65ce48a37bd18b64550493fcbeb1cdbcab7f57e667469e60779989417e7a2`).
+`713251aa8f03460574adb4b714ffad49257647ba9f8f4a5a64d20c7ace2103c5`).
 `probe-document.json` is SuperplaneNodeProbeV1, version 1 (SHA256
-`41756cc3ea53232d1f22bff56ab5de5e07e9e22fd3a9b8ad6ca372723e0842ef`).
+`f2ac395dc4b1d64cf3b4b52a829a4f68dc1f6c58909028d1e08e1e62ad8cd3fe`).
 The cross-region `hybrid-bootstrap-document-v2.json` is
 SuperplaneHybridBootstrapV2, version 1 (SHA256
-`b97fea5c7e6f17092580fef58e356a1953acc859425991fe01482041458c6fd7`).
+`36a0e401175a04a25458adba47c9c58bf7d3359b00e1859ce38465406704136e`).
 The earlier V1 document is not selected: synchronous SSM execution can be
 interrupted when hybrid nodeadm restarts the SSM agent. V2 starts a bounded
 transient systemd unit on the original node and returns after queueing it; the

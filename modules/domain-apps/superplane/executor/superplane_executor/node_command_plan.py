@@ -11,19 +11,19 @@ KINDS = {"run-node-bootstrap": "node-bootstrap", "run-node-probe": "node-api-dns
 DOCUMENTS = {
     "node-bootstrap": (
         "SuperplaneNativeBootstrapV1",
-        "02e65ce48a37bd18b64550493fcbeb1cdbcab7f57e667469e60779989417e7a2",
+        "713251aa8f03460574adb4b714ffad49257647ba9f8f4a5a64d20c7ace2103c5",
         "bootstrap",
         360,
     ),
     "node-api-dns-tls": (
         "SuperplaneNodeProbeV1",
-        "41756cc3ea53232d1f22bff56ab5de5e07e9e22fd3a9b8ad6ca372723e0842ef",
+        "f2ac395dc4b1d64cf3b4b52a829a4f68dc1f6c58909028d1e08e1e62ad8cd3fe",
         "probe",
         120,
     ),
     "hybrid-bootstrap": (
         "SuperplaneHybridBootstrapV2",
-        "b97fea5c7e6f17092580fef58e356a1953acc859425991fe01482041458c6fd7",
+        "36a0e401175a04a25458adba47c9c58bf7d3359b00e1859ce38465406704136e",
         "hybrid-bootstrap",
         360,
     ),

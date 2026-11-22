@@ -468,11 +468,13 @@ async def test_product_session_observation_reads_only_exact_eks_target(monkeypat
         await observe_target("signed-gateway", "paid-operation", binding)
 
 
-def test_namespace_probe_reads_only_bound_uid_with_cluster_ca(monkeypatch):
+@pytest.mark.parametrize("host", ["fixture.example.invalid", "FIXTURE.example.invalid"])
+def test_namespace_probe_reads_only_bound_uid_with_cluster_ca(monkeypatch, host):
     from superplane_bootstrap import closed_cleanup_kube
     from superplane_executor import registered_readiness
 
     binding = target()
+    binding["endpoint"] = "https://" + host
     cluster = {"certificateAuthority": {"data": "pinned-ca"}}
     session = object()
     calls = []
