@@ -1152,7 +1152,7 @@ for (const failure of ["semantic", "ci"] as const) {
         expected_head_sha: state.sha, html_url: state.pr.html_url,
         triggering_comment: "Defer broad policy work outside this PR; still repair real code and CI failures." } }, state.runtime, {
       github: { ...state.github,
-        checks: async () => ({ ready: repairs > 0, total: failure === "semantic" ? 0 : 1,
+        checks: async () => ({ ready: repairs > 0, total: 1,
           failing: failure === "ci" && repairs === 0 ? ["tests: valid input rejected"] : [], pending: [] }),
         commentOnce: async (_number, _marker, body) => { comments.push(body); return true; },
         merge: async (_number, head) => {
@@ -1183,6 +1183,68 @@ for (const failure of ["semantic", "ci"] as const) {
   });
 }
 
+for (const repaired of [false, true]) test(`PR mention waits for discovered final-head CI after ${repaired ? "repair" : "approval"}`, async t => {
+  const state = await fixture(t);
+  let repairs = 0, reviews = 0, observations = 0, waits = 0, merges = 0;
+  const result = await runStandaloneReview({ ...state.envelope, kind: "codex_pr_review",
+    pull_request: { number: 7, issue_number: 42, head_ref: "story", base_ref: "main",
+      expected_head_sha: state.sha, html_url: state.pr.html_url } }, state.runtime, {
+    github: { ...state.github,
+      checks: async head => {
+        assert.equal(head, await state.git("--git-dir", state.remote, "rev-parse", "story"));
+        if (repaired) assert.notEqual(head, state.sha);
+        observations++;
+        if (observations === 1 || observations === 3) {
+          return { ready: false, total: 0, failing: [], pending: [], observations: [] };
+        }
+        const complete = observations >= 4;
+        return { ready: complete, total: 1, failing: [], pending: complete ? [] : ["unit"],
+          observations: [{ name: "unit", status: complete ? "completed" : "queued",
+            conclusion: complete ? "success" : null }] };
+      },
+      commentOnce: async () => true,
+      merge: async () => {
+        assert.ok(observations >= 4, "undiscovered or pending CI must not permit merge");
+        assert.equal(waits, 3);
+        merges++;
+        return "b".repeat(40);
+      },
+    },
+    review: async () => { reviews++; return repaired && !repairs ? blocked : approved; },
+    fix: async () => { repairs++; await writeFile(join(state.workspace, "code.txt"), "fixed behavior\n"); },
+    wait: async () => { waits++; assert.equal(merges, 0); },
+  });
+  assert.equal(result.status, "merged");
+  assert.equal(merges, 1);
+  assert.equal(repairs, repaired ? 1 : 0);
+  assert.equal(reviews, repaired ? 2 : 1, "CI discovery waits retain the completed inspection");
+});
+
+test("PR mention retains its review without merging when CI never appears", async t => {
+  const state = await fixture(t);
+  let clock = 0, reviews = 0;
+  const comments: string[] = [];
+  const result = await runStandaloneReview({ ...state.envelope, kind: "codex_pr_review",
+    pull_request: { number: 7, issue_number: 42, head_ref: "story", base_ref: "main",
+      expected_head_sha: state.sha, html_url: state.pr.html_url } }, state.runtime, {
+    github: { ...state.github,
+      checks: async () => ({ ready: false, total: 0, failing: [], pending: [], observations: [] }),
+      commentOnce: async (_number, _marker, body) => { comments.push(body); return true; },
+      merge: async () => assert.fail("Missing CI is not passing evidence"),
+    },
+    review: async () => { reviews++; return approved; },
+    fix: async () => assert.fail("Missing CI alone requires no source repair"),
+    now: () => clock, deliveryTimeoutMs: 90_000,
+    wait: async ms => { clock += ms; },
+  });
+  assert.equal(result.status, "changes_requested");
+  assert.equal(clock, 90_000);
+  assert.equal(reviews, 1);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0]!, /deadline exceeded.*inspected head retained/i);
+  assert.equal(await state.git("--git-dir", state.remote, "rev-parse", "story"), state.sha);
+});
+
 test("PR mention reports a genuine no-progress blocker without merging", async t => {
   const state = await fixture(t);
   let repairs = 0;
@@ -1191,7 +1253,7 @@ test("PR mention reports a genuine no-progress blocker without merging", async t
     pull_request: { number: 7, issue_number: 42, head_ref: "story", base_ref: "main",
       expected_head_sha: state.sha, html_url: state.pr.html_url } }, state.runtime, {
     github: { ...state.github,
-      checks: async () => ({ ready: true, total: 0, failing: [], pending: [] }),
+      checks: async () => ({ ready: true, total: 1, failing: [], pending: [] }),
       commentOnce: async (_number, _marker, body) => { comments.push(body); return true; },
       merge: async () => { assert.fail("Unresolved review must not merge"); },
     },
@@ -1234,7 +1296,7 @@ test("PR mention preserves an explicit review-only setting", async t => {
       pull_request: { number: 7, issue_number: 42, head_ref: "story", base_ref: "main",
         expected_head_sha: state.sha, html_url: state.pr.html_url } }, state.runtime, {
       github: { ...state.github,
-        checks: async () => ({ ready: false, total: 0, failing: [], pending: [] }),
+        checks: async () => ({ ready: true, total: 1, failing: [], pending: [] }),
         commentOnce: async () => true,
         merge: async () => { assert.fail("Merge was explicitly disabled"); },
       },

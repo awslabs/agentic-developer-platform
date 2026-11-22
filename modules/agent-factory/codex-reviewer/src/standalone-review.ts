@@ -44,7 +44,9 @@ export async function runStandaloneReview(
       const base = await github.getBranch(pr.base.ref);
       const checks = await github.checks(head);
       return { head_sha: pr.head.sha, base_sha: base.commit.sha,
-        state: checks.failing.length ? 'failed' : checks.ready || checks.total === 0 ? 'passed' : 'pending',
+        // GitHub may register a pushed head's checks after publication. An empty
+        // observation is not evidence that the reviewed revision passed CI.
+        state: checks.failing.length ? 'failed' : checks.ready && checks.total > 0 ? 'passed' : 'pending',
         open: pr.state === 'open', merged: pr.merged === true,
         base_repair_required: pr.mergeable === false || pr.mergeable_state === 'dirty',
         reasons: checks.pending, checks: checks.observations ?? [], failures: checks.failing };
