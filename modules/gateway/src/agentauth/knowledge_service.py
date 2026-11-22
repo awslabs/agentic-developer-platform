@@ -34,6 +34,12 @@ from src.shared.models.vault import UserIdentity
 MAX_REQUEST_BYTES = 1024 * 1024
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 SERVICE_TIMEOUT_SECONDS = 30
+
+
+class DoorNotSentError(httpx.ConnectError):
+    """Transport proved the request never left the Gateway."""
+
+
 _PATHS = {("POST", "call"): "/call", ("POST", "mcp/"): "/mcp/", ("GET", "tools"): "/tools"}
 router = APIRouter(prefix="/internal/v1/agent/self", tags=["agent-authority"], dependencies=[Depends(require_agent_transport)])
 
@@ -166,26 +172,33 @@ def door_config(runtime: AgentRuntime | None = None) -> str:
 
 async def forward_door(method: str, url: str, headers: dict[str, str], body: bytes) -> Response:
     # No worker-selected host, path, auth, proxy, cookie, session id or redirects.
-    async with httpx.AsyncClient(timeout=SERVICE_TIMEOUT_SECONDS, follow_redirects=False, trust_env=False) as client:
-        async with client.stream(method, url, headers=headers, content=body) as upstream:
-            if not 200 <= upstream.status_code < 300:
-                raise HTTPException(502, "knowledge service request failed")
-            chunks = []
-            size = 0
-            async for chunk in upstream.aiter_bytes():
-                size += len(chunk)
-                if size > MAX_RESPONSE_BYTES:
-                    raise HTTPException(502, "knowledge response too large")
-                chunks.append(chunk)
-            content_type = upstream.headers.get("content-type", "").split(";", 1)[0]
-            if content_type not in {"application/json", "text/event-stream"} and upstream.status_code != 202:
-                raise HTTPException(502, "knowledge response invalid")
-            return Response(
-                b"".join(chunks),
-                status_code=upstream.status_code,
-                media_type=content_type or None,
-                headers={"Cache-Control": "no-store"},
-            )
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(SERVICE_TIMEOUT_SECONDS, connect=5, pool=5), follow_redirects=False, trust_env=False
+        ) as client:
+            async with client.stream(method, url, headers=headers, content=body) as upstream:
+                if not 200 <= upstream.status_code < 300:
+                    raise HTTPException(502, "knowledge service request failed")
+                chunks = []
+                size = 0
+                async for chunk in upstream.aiter_bytes():
+                    size += len(chunk)
+                    if size > MAX_RESPONSE_BYTES:
+                        raise HTTPException(502, "knowledge response too large")
+                    chunks.append(chunk)
+                content_type = upstream.headers.get("content-type", "").split(";", 1)[0]
+                if content_type not in {"application/json", "text/event-stream"} and upstream.status_code != 202:
+                    raise HTTPException(502, "knowledge response invalid")
+                return Response(
+                    b"".join(chunks),
+                    status_code=upstream.status_code,
+                    media_type=content_type or None,
+                    headers={"Cache-Control": "no-store"},
+                )
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as error:
+        # No redirects or transport retries are enabled. These failures happen
+        # before HTTP request bytes can be sent; read/write timeouts do not.
+        raise DoorNotSentError("Door connection failed before dispatch") from error
 
 
 @router.api_route("/knowledge/{path:path}", methods=["GET", "POST"])

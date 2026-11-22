@@ -65,6 +65,14 @@ spec:
           podSelector:
             matchLabels:
               app: bedrockgateway
+        # Chat runs use a separate authenticated Gateway deployment. This
+        # admits that bridge, never the credential-free sandbox namespace.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: adp-gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: chat-sandbox-gateway
         # Agent workers: the KEDA ScaledJob pods and the warm pool.
         # modules/agent-factory/agent/src/knowledge-layer-config.ts (POST /mcp/),
         # experience-save-hook.ts (POST /call) and

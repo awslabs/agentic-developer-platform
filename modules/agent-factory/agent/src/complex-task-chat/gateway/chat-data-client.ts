@@ -389,11 +389,11 @@ export class ChatDataClient {
   }
 
   async #request(path: string, body: string | undefined, headers: Record<string, string>, binary = false, channel: 'data' | 'model' | 'turn' = 'data',
-    modelStream?: { binding: ModelStreamBinding; onText?: ModelTextListener }, operationSignal?: AbortSignal): Promise<unknown> {
+    modelStream?: { binding: ModelStreamBinding; onText?: ModelTextListener }, operationSignal?: AbortSignal, timeoutMs = this.#timeoutMs): Promise<unknown> {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, ...(this.#signal ? [this.#signal] : []), ...(operationSignal ? [operationSignal] : [])]);
     const timer = setTimeout(() => controller.abort(), channel === 'model' && path === 'invoke' ? 150_000 :
-      path === 'session/next' ? Math.max(this.#timeoutMs, 25_000) : this.#timeoutMs);
+      path === 'session/next' ? Math.max(timeoutMs, 25_000) : timeoutMs);
     try {
       signal.throwIfAborted();
       const boundHeaders = channel === 'data' && path !== 'bootstrap'
@@ -510,7 +510,7 @@ export class ChatDataClient {
    * key. Other denied/conflict/expired/invalid_request never retry, and a second
    * failure after a refresh surfaces as plain `denied`.
    */
-  async #withBinding<Result>(action: (binding: Binding) => Promise<Result>): Promise<Result> {
+  async #withBinding<Result>(action: (binding: Binding) => Promise<Result>, retryUnavailable = true): Promise<Result> {
     let refreshed = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
@@ -527,7 +527,7 @@ export class ChatDataClient {
           // only the cached capability is dropped.
           if (this.#binding) this.#binding = { ...this.#binding, expires_at: 0 };
           refreshed = true;
-        } else if (error.code !== 'unavailable') {
+        } else if (error.code !== 'unavailable' || !retryUnavailable) {
           throw error;
         }
       }
@@ -550,7 +550,11 @@ export class ChatDataClient {
     const snapshot = JSON.stringify(payload);
     return this.#withBinding(binding => this.#request(
       operation, JSON.stringify({ ...JSON.parse(snapshot), run_id: binding.run_id }), { Authorization: `Bearer ${binding.capability}` },
-    ));
+      false, 'data', undefined, undefined,
+      // Search has a 30s server bound plus accounting finalization. Wait for its
+      // result; an uncertain tool response must never launch a second paid call.
+      operation === 'tools/call' && payload.tool === 'knowledge___explain' ? Math.max(this.#timeoutMs, 45_000) : this.#timeoutMs,
+    ), operation !== 'tools/call');
   }
 
   async nextTurn(): Promise<z.infer<typeof acceptedTurnSchema>['turn'] & { session_sequence?: number; system_prompt?: string; prompt_revision?: string }> {

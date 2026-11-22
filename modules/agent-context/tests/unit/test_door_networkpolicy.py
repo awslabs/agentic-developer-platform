@@ -147,8 +147,14 @@ class TestPolicyRestrictsIngress:
             for peer in rule["from"]
             if peer.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") == "adp-gateway"
         ]
-        assert len(peers) == 1
-        assert peers[0]["podSelector"] == {"matchLabels": {"app": "bedrockgateway"}}
+        assert [peer["podSelector"] for peer in peers] == [
+            {"matchLabels": {"app": "bedrockgateway"}},
+            {"matchLabels": {"app.kubernetes.io/name": "chat-sandbox-gateway"}},
+        ]
+        assert all(
+            peer.get("namespaceSelector", {}).get("matchLabels", {}).get("kubernetes.io/metadata.name") != "adp-gateway-agents"
+            for rule in _policy_docs()[0]["spec"]["ingress"] for peer in rule["from"]
+        )
 
 
 class TestBothDeliveryPathsApplyIt:

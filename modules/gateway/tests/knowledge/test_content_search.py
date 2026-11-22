@@ -376,3 +376,16 @@ async def test_scope_limit_preserves_an_actionable_permanent_error(content):
     assert error.value.detail["code"] == "knowledge_scope_limit"
     assert "too many indexed sources" in error.value.detail["message"]
     assert "private implementation detail" not in str(error.value.detail)
+
+
+@pytest.mark.parametrize("unsent", [True, False])
+async def test_connection_proof_releases_only_unsubmitted_search(content, unsent):
+    import httpx
+
+    content[3].side_effect = search.DoorNotSentError("not sent") if unsent else httpx.ReadTimeout("unknown outcome")
+    with pytest.raises(HTTPException) as error:
+        await call(content)
+    assert error.value.status_code == 503
+    admission = search.finalize_search.await_args.args[0]
+    assert admission.dispatched is (not unsent)
+    search.finalize_search.assert_awaited_once()

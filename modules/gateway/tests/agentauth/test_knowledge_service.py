@@ -70,7 +70,18 @@ async def bridge(monkeypatch):
 
     real_client = httpx.AsyncClient
     factory = Mock(side_effect=lambda **kwargs: real_client(transport=httpx.MockTransport(upstream), **kwargs))
-    monkeypatch.setattr(service, "httpx", SimpleNamespace(AsyncClient=factory, HTTPError=httpx.HTTPError))
+    monkeypatch.setattr(
+        service,
+        "httpx",
+        SimpleNamespace(
+            AsyncClient=factory,
+            HTTPError=httpx.HTTPError,
+            Timeout=httpx.Timeout,
+            ConnectError=httpx.ConnectError,
+            ConnectTimeout=httpx.ConnectTimeout,
+            PoolTimeout=httpx.PoolTimeout,
+        ),
+    )
     app = FastAPI()
     app.include_router(service.router)
     app.dependency_overrides[get_agent_runtime] = lambda: runtime
@@ -106,7 +117,7 @@ async def test_caller_cannot_forward_auth_or_another_users_identity(bridge):
     for name in ("x-github-teams", "x-adp-run-credential", "x-adp-workload-token", "cookie", "mcp-session-id", "authorization"):
         assert name not in request.headers
     assert bridge.identities == [(RECORD, GRANT)]
-    assert bridge.factory.call_args.kwargs == {"timeout": 30, "follow_redirects": False, "trust_env": False}
+    assert bridge.factory.call_args.kwargs == {"timeout": httpx.Timeout(30, connect=5, pool=5), "follow_redirects": False, "trust_env": False}
     assert "set-cookie" not in response.headers
     assert response.headers["cache-control"] == "no-store"
     assert KEY not in response.text
@@ -224,3 +235,18 @@ async def test_mcp_notification_and_tools_list_protocol(bridge):
     response = await bridge.client.get(URL.replace("/call", "/tools"), headers=HEADERS)
     assert response.status_code == 200
     assert bridge.upstream[-1].url.path == "/tools"
+
+
+@pytest.mark.parametrize(
+    "error_type,unsent",
+    [(httpx.ConnectError, True), (httpx.ConnectTimeout, True), (httpx.PoolTimeout, True), (httpx.ReadTimeout, False), (httpx.WriteError, False)],
+)
+async def test_only_connection_failures_prove_door_not_sent(monkeypatch, error_type, unsent):
+    real_client = httpx.AsyncClient
+
+    async def fail(request):
+        raise error_type("transport failure", request=request)
+
+    monkeypatch.setattr(service.httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(fail), **kw))
+    with pytest.raises(service.DoorNotSentError if unsent else error_type):
+        await service.forward_door("POST", "http://door.test/call", {}, b"{}")

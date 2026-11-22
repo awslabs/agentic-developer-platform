@@ -40,6 +40,34 @@ describe('chat data transport', () => {
     })]);
   });
 
+  it.each([new TypeError('response lost'), 503])('never repeats a platform tool after an uncertain response: %s', async failure => {
+    fetchMock.mockResolvedValueOnce(json(binding));
+    if (typeof failure === 'number') fetchMock.mockResolvedValue(json({}, failure));
+    else fetchMock.mockRejectedValue(failure);
+    await expect(client.runRequest('tools/call', { tool: 'knowledge___explain', arguments: { question: 'test' }, request_id: 'stable-id' }))
+      .rejects.toMatchObject({ code: 'unavailable' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('waits for the bounded knowledge search without the ordinary 15s cutoff', async () => {
+    jest.useFakeTimers({ now: NOW });
+    try {
+      fetchMock.mockResolvedValueOnce(json(binding));
+      await client.sessionScope();
+      let signal: AbortSignal | undefined;
+      fetchMock.mockImplementationOnce((_url, options) => {
+        signal = options?.signal ?? undefined;
+        return new Promise(resolve => setTimeout(() => resolve(json({ status: 'confirmed' })), 31_000));
+      });
+      const result = client.runRequest('tools/call', { tool: 'knowledge___explain', arguments: { question: 'test' }, request_id: 'stable-id' });
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(signal?.aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(1000);
+      await expect(result).resolves.toEqual({ status: 'confirmed' });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally { jest.useRealTimers(); }
+  });
+
   it('refuses tools for an ephemeral sandbox without a Crew run', async () => {
     fetchMock.mockResolvedValueOnce(json(binding));
     await expect(client.requestTools('GET', '/tools')).rejects.toMatchObject({ code: 'scope_mismatch' });

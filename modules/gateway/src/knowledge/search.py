@@ -17,7 +17,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from src.agentauth.door_identity import sign_door_identity
 from src.agentauth.envelope import EnvelopeError
-from src.agentauth.knowledge_service import door_config, forward_door
+from src.agentauth.knowledge_service import DoorNotSentError, door_config, forward_door
 from src.knowledge.product_access import require_product_access
 from src.knowledge.schemas import AssetResponse
 from src.knowledge.search_billing import SearchBudgetUnavailable, admit_search, finalize_search
@@ -165,15 +165,19 @@ async def search_knowledge(body: KnowledgeSearchRequest, db, gateway_db, current
                 body=payload,
             )
             admission.dispatched = True
-            response = await forward_door(
-                "POST",
-                door_url,
-                {
-                    "x-adp-door-identity": assertion,
-                    "content-type": "application/json",
-                },
-                payload,
-            )
+            try:
+                response = await forward_door(
+                    "POST",
+                    door_url,
+                    {
+                        "x-adp-door-identity": assertion,
+                        "content-type": "application/json",
+                    },
+                    payload,
+                )
+            except DoorNotSentError:
+                admission.dispatched = False
+                raise
             result = json.loads(response.body)
             admission.result = result
             finalized = True
