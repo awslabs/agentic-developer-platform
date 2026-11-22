@@ -84,11 +84,16 @@ def _claim(row, key, excerpt):
 
 
 async def collect(context_db, gateway_db, actor, product_id, items):
-    candidates = [item for item in items if getattr(item, "passage_key", None) and getattr(item, "ingestion_attempt_id", None)]
-    assets = await _assets(context_db, gateway_db, actor, product_id, {item.asset.id for item in candidates})
+    candidates = [
+        (item.asset.id, passage)
+        for item in items
+        for passage in (getattr(item, "passages", None) or [item])
+        if getattr(passage, "passage_key", None) and getattr(passage, "ingestion_attempt_id", None)
+    ]
+    assets = await _assets(context_db, gateway_db, actor, product_id, {asset_id for asset_id, _ in candidates})
     claims = []
-    for item in candidates:
-        row = assets.get(item.asset.id)
+    for asset_id, item in candidates:
+        row = assets.get(asset_id)
         if row is None or row["attempt"] != item.ingestion_attempt_id:
             continue
         claim = _claim(row, item.passage_key, item.excerpt)

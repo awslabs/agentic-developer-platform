@@ -32,3 +32,10 @@ fails closed as unavailable.
 No publication, additional ingestion attempt, billing settlement, IAM grant or
 database migration is created by this read path. Search hits without bounded,
 attempt-qualified keys remain searchable but cannot become passage citations.
+
+Source lists continue to show one row per asset. Internally, search retains each
+unique, authorized matched passage in retrieval order, so a relevant second
+passage from the same source is available to explain and task preparation.
+Every hit is checked against the current attempt and scope before retention;
+answer item/token bounds still apply. This uses the existing search response
+and adds no embedding call or budget admission.

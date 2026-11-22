@@ -268,3 +268,56 @@ async def test_indexed_attempt_is_not_confused_with_published_git_revision(index
     assert {claim["kind"] for claim in result["sections"][0]["claims"]} == {"repository", "indexed_passage"}
     assert result["mixed_revisions"] == []
     await verify(indexed, result)
+
+
+async def test_answer_keeps_second_passage_from_same_source(indexed):
+    first = indexed[2][0]
+    second = {**first, "key": first["key"] + "-second", "chunk_text": "The requested method is explained in this second passage."}
+    indexed[3].return_value = Response(json.dumps({"results": [first, second, second]}), media_type="application/json")
+    result = await answer(indexed, source_filters=[indexed[1][0].id], max_items=3)
+    claims = result["sections"][0]["claims"]
+    assert [claim["text"] for claim in claims] == [first["chunk_text"], second["chunk_text"]]
+    assert len({claim["citation_id"] for claim in claims}) == 2
+    await verify(indexed, result)
+    assert search.admit_search.await_count == search.finalize_search.await_count == indexed[3].await_count == 1
+
+
+@pytest.mark.parametrize("change", ["tenant", "product", "owner", "visibility", "attempt"])
+async def test_additional_passages_recheck_every_hits_scope(indexed, change):
+    first = indexed[2][0]
+    bad = {**first, "key": first["key"] + "-other", "chunk_text": "Must not be exposed"}
+    field, value = {
+        "tenant": ("tenant_id", "foreign"),
+        "product": ("product_id", str(uuid4())),
+        "owner": ("owner_sub", "another"),
+        "visibility": ("visibility", "personal"),
+        "attempt": ("ingestion_attempt_id", str(uuid4())),
+    }[change]
+    bad[field] = value
+    indexed[3].return_value = Response(json.dumps({"results": [first, bad]}), media_type="application/json")
+    result = await answer(indexed)
+    assert [claim["text"] for claim in result["sections"][0]["claims"]] == [first["chunk_text"]]
+
+
+async def test_source_list_keeps_one_row_and_omits_internal_passages(indexed):
+    from tests.knowledge.test_content_search import call
+
+    first = indexed[2][0]
+    second = {**first, "key": first["key"] + "-second", "chunk_text": "Second passage"}
+    indexed[3].return_value = Response(json.dumps({"results": [first, second]}), media_type="application/json")
+    result = await call(indexed)
+    assert len(result.items) == 1
+    assert len(result.items[0].passages) == 2
+    public = result.model_dump()
+    assert public["items"][0]["excerpt"] == first["chunk_text"]
+    assert "passages" not in public["items"][0]
+
+
+async def test_additional_passages_respect_answer_limits(indexed):
+    first = indexed[2][0]
+    second = {**first, "key": first["key"] + "-second", "chunk_text": "Second passage"}
+    indexed[3].return_value = Response(json.dumps({"results": [first, second]}), media_type="application/json")
+    result = await answer(indexed, max_items=1)
+    assert len(result["sections"][0]["claims"]) == 1
+    assert result["truncation"]["truncated"]
+    await verify(indexed, result)
