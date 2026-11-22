@@ -132,6 +132,27 @@ resource "aws_iam_role_policy" "spot" {
         Condition = { StringEquals = { "ec2:CreateAction" = "RunInstances" } }
       },
       {
+        # SkyPilot updates head/state tags by resending the existing tag set.
+        # Keep capacity ownership unchanged and refuse arbitrary new tag keys.
+        Sid      = "TagOwnedSkyPilotHead", Effect = "Allow", Action = "ec2:CreateTags"
+        Resource = "arn:aws:ec2:${var.region}:${var.account_id}:instance/*"
+        Condition = {
+          StringLike = { "ec2:ResourceTag/superplane-capacity" = "sp-*" }
+          StringEquals = {
+            "aws:RequestTag/superplane-capacity" = "$${aws:ResourceTag/superplane-capacity}"
+          }
+          "ForAllValues:StringEquals" = {
+            "aws:TagKeys" = [
+              "Name", "ray-cluster-name", "ray-node-type", "skypilot-cluster-name", "skypilot-user", "skypilot-head-node",
+              "superplane-binding-version", "superplane-profile", "superplane-max-gpus-per-node", "superplane-image",
+              "superplane-capacity", "superplane-approved-regions", "superplane-vpc", "superplane-subnets",
+              "superplane-region", "superplane-account", "superplane-disk-gb", "superplane-spot-only",
+              "superplane-security-group", "superplane-node-count"
+            ]
+          }
+        }
+      },
+      {
         Sid       = "TerminateOwnedCapacity", Effect = "Allow", Action = "ec2:TerminateInstances"
         Resource  = "arn:aws:ec2:${var.region}:${var.account_id}:instance/*"
         Condition = { StringLike = { "ec2:ResourceTag/superplane-capacity" = "sp-*" } }

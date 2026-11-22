@@ -101,4 +101,25 @@ run "scoped_spot_execution" {
     )
     error_message = "SSH must use only selected source hosts and cluster ingress only HTTPS."
   }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role_policy.spot[0].policy).Statement : (
+        statement.Effect == "Allow" && statement.Action == "ec2:CreateTags" &&
+        statement.Resource == "arn:aws:ec2:us-east-1:444455556666:instance/*" &&
+        statement.Condition.StringLike["ec2:ResourceTag/superplane-capacity"] == "sp-*" &&
+        statement.Condition.StringEquals["aws:RequestTag/superplane-capacity"] == "$${aws:ResourceTag/superplane-capacity}" &&
+        toset(statement.Condition["ForAllValues:StringEquals"]["aws:TagKeys"]) == toset([
+          "Name", "ray-cluster-name", "ray-node-type", "skypilot-cluster-name", "skypilot-user", "skypilot-head-node",
+          "superplane-binding-version", "superplane-profile", "superplane-max-gpus-per-node", "superplane-image",
+          "superplane-capacity", "superplane-approved-regions", "superplane-vpc", "superplane-subnets",
+          "superplane-region", "superplane-account", "superplane-disk-gb", "superplane-spot-only",
+          "superplane-security-group", "superplane-node-count"
+        ])
+      ) if statement.Sid == "TagOwnedSkyPilotHead"
+      ]) && length([
+      for statement in jsondecode(aws_iam_role_policy.spot[0].policy).Statement : statement.Sid
+      if statement.Sid == "TagOwnedSkyPilotHead"
+    ]) == 1
+    error_message = "Head tagging must preserve capacity ownership and allow only the reviewed SkyPilot tag keys on selected-account instances."
+  }
 }
