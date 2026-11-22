@@ -8,6 +8,102 @@ so an interrupted launch still leaves discoverable volumes and interfaces.
 import json
 import os
 import re
+import time
+
+import yaml
+
+
+NATIVE_RSYNC_BOOTCMD = [
+    "cloud-init-per",
+    "instance",
+    "superplane-rsync",
+    "dnf",
+    "-y",
+    "install",
+    "rsync",
+]
+
+
+def install_process_scan_retry():
+    """Retry transient procfs exec/UID races without hiding inaccessible children."""
+    import psutil
+    from psutil import _pslinux
+
+    original = _pslinux.ppid_map
+    if getattr(original, "_superplane_scan_retry", False):
+        return
+
+    def ppid_map():
+        for attempt in range(11):
+            try:
+                return original()
+            except (PermissionError, psutil.AccessDenied):
+                if attempt == 10:
+                    raise
+                time.sleep(0.05)
+
+    ppid_map._superplane_scan_retry = True
+    _pslinux.ppid_map = ppid_map
+
+
+def prepare_native_file_transfer(client, parameters):
+    """Install the vendor image's missing rsync before cloud-init creates SSH users."""
+    labels = {
+        tag["Key"]: tag["Value"]
+        for spec in parameters.get("TagSpecifications", [])
+        if spec["ResourceType"] == "instance"
+        for tag in spec.get("Tags", [])
+    }
+    if (
+        labels.get("superplane-spot-only") != "true"
+        or "superplane-approved-regions" not in labels
+    ):
+        return
+    # The caller has already verified the exact account, selected regional AMI,
+    # node profile, network, disk and Spot contract. Only the official native
+    # image needs this preparation; prepared/custom images remain untouched.
+    images = client.describe_images(ImageIds=[parameters["ImageId"]])["Images"]
+    if len(images) != 1 or images[0].get("ImageId") != parameters["ImageId"]:
+        raise ValueError("native bootstrap image identity unavailable")
+    image = images[0]
+    if image.get("OwnerId") != "602401143452" or not re.fullmatch(
+        r"amazon-eks-node-al2023-x86_64-nvidia-[0-9]+\.[0-9]+-v[0-9]{8}",
+        image.get("Name", ""),
+    ):
+        return
+    if image.get("Architecture") != "x86_64" or image.get("State") != "available":
+        raise ValueError("native bootstrap image is not available")
+    raw = parameters.get("UserData")
+    if (
+        not isinstance(raw, str)
+        or not raw.startswith("#cloud-config\n")
+        or len(raw.encode()) > 16384
+    ):
+        raise ValueError("native bootstrap requires bounded SkyPilot cloud-config")
+    try:
+        config = yaml.safe_load(raw)
+    except yaml.YAMLError:
+        raise ValueError("native bootstrap cloud-config is invalid") from None
+    # SkyPilot 0.12 creates its dedicated default SSH user in users-groups,
+    # after bootcmd. A late runcmd/task setup would race internal_file_mounts.
+    if (
+        not isinstance(config, dict)
+        or not isinstance(config.get("users"), list)
+        or len(config["users"]) != 1
+        or not isinstance(config["users"][0], dict)
+        or config["users"][0].get("name") != "ubuntu"
+        or not isinstance(config.get("bootcmd", []), list)
+    ):
+        raise ValueError("native bootstrap SSH user or boot order is unsupported")
+    commands = config.get("bootcmd", [])
+    config["bootcmd"] = [
+        NATIVE_RSYNC_BOOTCMD,
+        *[c for c in commands if c != NATIVE_RSYNC_BOOTCMD],
+    ]
+    rendered = "#cloud-config\n" + yaml.safe_dump(config, sort_keys=False)
+    if len(rendered.encode()) > 16384:
+        raise ValueError("native bootstrap cloud-config exceeds EC2 limit")
+    parameters["UserData"] = rendered
 
 
 def prepare_instances(parameters):
@@ -256,6 +352,7 @@ def verify_selected_binding(client, parameters):
 def install():
     from botocore.client import BaseClient
 
+    install_process_scan_retry()
     original = BaseClient._make_api_call
     if getattr(original, "_superplane_guard", False):
         return
@@ -268,6 +365,7 @@ def install():
                 verify_gpu_limit(client, api_params)
                 verify_region_binding(client, api_params)
                 verify_selected_binding(client, api_params)
+                prepare_native_file_transfer(client, api_params)
             elif operation_name in {
                 "AllocateAddress",
                 "CreateVolume",
