@@ -33,17 +33,20 @@ def transport(monkeypatch, handler):
 
 
 @pytest.mark.asyncio
-async def test_uses_exact_product_connection_and_pinned_base_project(monkeypatch):
+@pytest.mark.parametrize("prefix", ["", "/api", "/api/"])
+async def test_uses_exact_product_connection_and_pinned_base_project(
+    monkeypatch, prefix
+):
     body = request()
     monkeypatch.setattr(
-        settings, "adp_gateway_public_url", "https://gateway.example.invalid"
+        settings, "adp_gateway_public_url", "https://gateway.example.invalid" + prefix
     )
     calls = []
 
     def handle(inbound):
         calls.append(inbound)
         assert inbound.headers["authorization"] == "Bearer test-only-token"
-        if inbound.url.path == "/v1/products":
+        if inbound.url.path == prefix.rstrip("/") + "/v1/products":
             return httpx.Response(
                 200,
                 json={
@@ -93,7 +96,7 @@ async def test_uses_exact_product_connection_and_pinned_base_project(monkeypatch
     assert project == "base-project"
     assert connection["id"] == str(body.credential_reference_id)
     assert session["access_key_id"] == "temporary"
-    assert [call.url.path for call in calls] == [
+    assert [call.url.path.removeprefix(prefix.rstrip("/")) for call in calls] == [
         "/v1/products",
         f"/auth/credentials/aws/product/{body.product_id}/connections",
         f"/auth/credentials/aws/product/{body.product_id}/connections/{body.credential_reference_id}/session",
@@ -108,6 +111,10 @@ async def test_uses_exact_product_connection_and_pinned_base_project(monkeypatch
         "http://gateway.example.invalid",
         "https://user@gateway.example.invalid",
         "https://gateway.example.invalid/redirect",
+        "https://gateway.example.invalid/api/redirect",
+        "https://gateway.example.invalid/api/../redirect",
+        "https://gateway.example.invalid/api?redirect=1",
+        "https://gateway.example.invalid/api#redirect",
         "https://gateway.example.invalid?redirect=1",
     ],
 )

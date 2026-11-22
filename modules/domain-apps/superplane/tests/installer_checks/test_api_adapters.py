@@ -439,3 +439,18 @@ def test_only_exact_original_route_sets_can_be_upgraded(
     else:
         with pytest.raises(Refusal):
             verify_role(adapters, role, [policy], issuer, legacy_routes=legacy)
+
+
+def test_product_gateway_uses_installed_frontend_api_route(adapters, release):
+    docs = render(adapters, release)
+    api = next(
+        doc
+        for doc in docs
+        if doc["kind"] == "Deployment" and doc["metadata"]["name"] == "superplane-api"
+    )
+    env = {
+        item["name"]: item.get("value")
+        for item in api["spec"]["template"]["spec"]["containers"][0]["env"]
+    }
+    assert env["ADP_GATEWAY_PUBLIC_URL"] == adapters["origin"].rstrip("/") + "/api"
+    assert env["ADP_GATEWAY_INTERNAL_URL"] == adapters["api_adapters"]["vault"]["url"]

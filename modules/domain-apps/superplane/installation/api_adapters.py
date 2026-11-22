@@ -157,6 +157,7 @@ def project(env, docs, *, active=False):
     vault, producer = adapters["vault"], adapters["dispatcher"]
     values = {
         "ADP_GATEWAY_INTERNAL_URL": vault["url"],
+        "ADP_GATEWAY_PUBLIC_URL": env["origin"].rstrip("/") + "/api",
         "ADP_GATEWAY_EVIDENCE_AUTH": vault["auth"],
         "SUPERPLANE_OPERATION_GATEWAY_URL": producer["endpoint"],
         "SUPERPLANE_OPERATION_GATEWAY_REGION": producer["region"],

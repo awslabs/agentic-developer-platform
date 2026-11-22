@@ -24,7 +24,7 @@ def trusted_origin(value: str) -> str:
             and parsed.port != 0
             and parsed.username is None
             and parsed.password is None
-            and parsed.path in {"", "/"}
+            and parsed.path in {"", "/", "/api", "/api/"}
             and not parsed.query
             and not parsed.fragment
         )
