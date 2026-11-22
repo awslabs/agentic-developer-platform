@@ -50,6 +50,11 @@ release; the deployment role cannot grant these permissions to itself.
 
 ## Workflow configuration
 
+Deployment uses explicit `workflow_dispatch`, from an admitted flow or an
+authorized operator. Merging module changes runs CI but cannot start an
+infrastructure apply. An unresolved flow target remains blocked until its
+existing admission and release prerequisites are satisfied.
+
 Allow only the default `main` branch in `adp-insights-deploy-dev`, with no added
 reviewer gate. Production remains separate and requires its own approval.
 Verify the deployment runner's existing workflow restriction includes

@@ -1,13 +1,8 @@
 name: Deploy Engineering Insights
 run-name: ADP deployment ${{ inputs.adp_correlation || github.sha }}
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'modules/insights/**'
-      - '!modules/insights/poc/devlake/**'
-      - '!modules/insights/tests/devlake_poc/**'
-      - '.github/workflows/insights-deploy.yml'
+  # Optional infrastructure is released explicitly after admission. A merge
+  # must not apply infrastructure while the flow target remains unresolved.
   workflow_dispatch:
     inputs:
       adp_correlation:
@@ -56,7 +51,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   insights:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name != 'push' || (inputs.environment == '' && inputs.stage == ''))
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: arc-runner-deploy
     environment: adp-insights-deploy-${{ inputs.environment || 'dev' }}
     timeout-minutes: 45
@@ -99,7 +94,6 @@ jobs:
           if [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller ]]; then
             [[ "$ADP_IMAGE" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/adp-${ADP_ENVIRONMENT}-insights-${ADP_STAGE}@sha256:[a-f0-9]{64}$ ]]
           fi
-          if [[ "${{ github.event_name }}" == push ]]; then [[ "$ADP_ENVIRONMENT" == dev && "$ADP_STAGE" == infra ]]; fi
       - name: Establish protected deployment identity
         uses: ./.github/actions/trusted-deployment
         with:

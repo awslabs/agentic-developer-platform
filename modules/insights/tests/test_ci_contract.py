@@ -39,24 +39,11 @@ class InsightsCiContractTest(unittest.TestCase):
         paths = pull_request_paths("gateway-ci.yml")
         self.assertFalse(any(fnmatch.fnmatch("modules/insights/emitter/service.py", path) for path in paths))
 
-    def test_optional_only_changes_do_not_deploy_ordinary_insights(self):
+    def test_deployment_requires_explicit_dispatch_and_never_runs_on_merge(self):
         source = (ROOT / ".github/workflows/insights-deploy.yml").read_text()
-        match = re.search(r"(?m)^  push:\s*\n(?P<body>(?:    .*\n|\n)*)", source)
-        self.assertIsNotNone(match)
-        paths = re.findall(r"(?m)^      - ['\"]([^'\"]+)['\"]", match.group("body"))
-
-        def triggers(path):
-            selected = False
-            for pattern in paths:
-                if fnmatch.fnmatchcase(path, pattern.lstrip("!")):
-                    selected = not pattern.startswith("!")
-            return selected
-
-        self.assertTrue(triggers("modules/insights/platform/main.tf"))
-        self.assertTrue(triggers("modules/insights/emitter/service.py"))
-        self.assertTrue(triggers(".github/workflows/insights-deploy.yml"))
-        self.assertFalse(triggers("modules/insights/poc/devlake/mode.py"))
-        self.assertFalse(triggers("modules/insights/tests/devlake_poc/test_s02_intent.py"))
+        self.assertIsNone(re.search(r"(?m)^  (push|pull_request|workflow_run):", source))
+        self.assertIn("  workflow_dispatch:", source)
+        self.assertIn("if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", source)
 
     def test_schema_design_changes_trigger_insights_ci(self):
         paths = pull_request_paths("insights-ci.yml")
