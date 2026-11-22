@@ -127,7 +127,7 @@ async def test_staged_snapshot_header_requires_exact_original_evidence(output, k
             cleanup_graph=graph,
         )
         with pytest.raises(OperationRefused):
-            await validate(c, source, forged)
+            await validate(c, source, forged, operation_connection=c)
 
 
 async def test_staged_teardown_completes_original_paid_allocation(output):

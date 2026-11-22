@@ -134,6 +134,7 @@ async def workload(lifecycle, monkeypatch, tmp_path, request):  # noqa: F811
 
     context.composition = SimpleNamespace(
         operation_connect=context.connections.connect,
+        domain_connect=context.connections.connect,
         dispatcher=SimpleNamespace(ready=ready),
     )
     with context.actor(workspace_id=workspace_id):
@@ -306,6 +307,7 @@ async def test_registration_recheck_refuses_retargeted_or_unpaid_workload(
         with pytest.raises(OperationRefused):
             await registration_values(
                 connection,
+                operation_connection=connection,
                 operation_id=result["operation_id"],
                 org_id=str(workload.org_id),
                 workspace_id=str(workload.workload_id),

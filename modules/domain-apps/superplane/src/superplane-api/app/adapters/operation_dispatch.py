@@ -511,15 +511,16 @@ class OperationDispatcher:
             return True
         from superplane_executor.deployment_registry import registration_values
 
-        async with self.connect() as connection:
+        async with self.connect() as connection, self.domain_connect() as domain:
             values = await registration_values(
-                connection,
+                domain,
+                operation_connection=connection,
                 operation_id=row["operation_id"],
                 org_id=row["org_id"],
                 workspace_id=row["workspace_id"],
                 deployment_id=deployment_id,
             )
-            registered = await connection.fetchrow(
+            registered = await domain.fetchrow(
                 "SELECT * FROM controller_deployment_operations WHERE operation_id=$1",
                 row["operation_id"],
             )

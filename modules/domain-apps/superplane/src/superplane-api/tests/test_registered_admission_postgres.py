@@ -319,6 +319,7 @@ async def test_registered_plan_reserves_one_governed_operation_on_replay(registe
             assert await connection.fetchval(f"SELECT count(*) FROM {table}") == 1
         await registration_values(
             connection,
+            operation_connection=connection,
             operation_id=result.operation_id,
             org_id=str(registered.org_id),
             workspace_id=str(registered.workload_id),
@@ -447,6 +448,7 @@ async def test_registered_namespace_uid_change_refuses_replay_and_registry(regis
         with pytest.raises(OperationRefused, match="destination changed"):
             await registration_values(
                 connection,
+                operation_connection=connection,
                 operation_id=result.operation_id,
                 org_id=str(registered.org_id),
                 workspace_id=str(registered.workload_id),

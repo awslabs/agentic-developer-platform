@@ -389,11 +389,14 @@ async def preview_delete(
             "workload was cancelled before dispatch; no teardown is required"
         )
     graph = snapshot = None
+    domain = await db.connection()
+    raw = (await domain.get_raw_connection()).driver_connection
     async with owner.operation_connect() as connection:
         from superplane_executor.cleanup_binding import source_for, validate
 
         source = await source_for(
-            connection,
+            raw,
+            operation_connection=connection,
             org_id=str(org_id),
             workspace_id=str(workspace_id),
             deployment_id=str(deployment_id),
@@ -403,7 +406,9 @@ async def preview_delete(
         if body.cleanup_mode == "staged-v1":
             from superplane_executor.cleanup_snapshot import select as select_snapshot
 
-            graph, snapshot = await select_snapshot(connection, source)
+            graph, snapshot = await select_snapshot(
+                raw, source, operation_connection=connection
+            )
         planned = teardown_request(
             original.request,
             org_id=str(org_id),
@@ -412,9 +417,10 @@ async def preview_delete(
             source_operation_id=source["operation_id"],
             cleanup_graph=graph,
         )
-        await validate(connection, source, planned)
+        await validate(raw, source, planned, operation_connection=connection)
         await registration_values(
-            connection,
+            raw,
+            operation_connection=connection,
             operation_id=source["operation_id"],
             org_id=str(org_id),
             workspace_id=str(workspace_id),
