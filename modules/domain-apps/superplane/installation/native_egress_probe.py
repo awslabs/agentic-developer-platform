@@ -141,7 +141,7 @@ def verify_network(installer):
     if not native_egress.enabled(env):
         return None
     worker = env["paid_worker"]
-    rule_set = native_egress.rules(env)
+    rule_set = native_egress.rules(getattr(installer, "network_environment", env))
     private_hosts = verified_private_hosts(installer)
     response = installer.json(
         installer.aws(

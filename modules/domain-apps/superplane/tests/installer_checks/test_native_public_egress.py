@@ -24,8 +24,10 @@ def configure(native):
     return env, lock
 
 
+@pytest.mark.parametrize("resolver", [None, "172.20.0.10"])
 def test_exact_public_policy_is_active_from_render_and_matches_later_activation(
     native,
+    resolver,
 ):
     """Was: the ordinary render saved the reviewed recipe in an annotation only
     and stayed paused (egress == []) until a separate `lifecycle_worker.activate()`
@@ -41,21 +43,27 @@ def test_exact_public_policy_is_active_from_render_and_matches_later_activation(
     a phase nothing reaches. The annotation is kept only for
     `policy_creator_recovery.py`'s existing recipe-identity checks."""
     env, lock = configure(native)
+    network_env = {**env, **({"cluster_dns_ip": resolver} if resolver else {})}
     paid_worker.validate(env, lock)
     docs = [{"metadata": {"labels": {LABEL: "owned"}}}]
-    paid_worker.project(env, lock, docs)
+    paid_worker.project(network_env, lock, docs)
     policy = next(doc for doc in docs[1:] if doc["kind"] == "NetworkPolicy")
     approved = json.loads(
         policy["metadata"]["annotations"]["adp.aws-e.io/activation-egress"]
     )
-    assert policy["spec"]["egress"] == approved == native_egress.rules(env)
-    installer = SimpleNamespace(env=env, lock=lock, docs=docs[1:])
+    assert policy["spec"]["egress"] == approved == native_egress.rules(network_env)
+    installer = SimpleNamespace(
+        env=env, network_environment=network_env, lock=lock, docs=docs[1:]
+    )
     active = next(
         doc
         for doc in lifecycle_worker.worker_documents(installer, active=True)
         if doc["kind"] == "NetworkPolicy"
     )
-    assert active["spec"]["egress"] == approved == native_egress.rules(env)
+    assert active["spec"]["egress"] == approved == native_egress.rules(network_env)
+    if resolver:
+        assert {"ipBlock": {"cidr": resolver + "/32"}} in approved[-1]["to"]
+        assert "cluster_dns_ip" not in env
     internet = approved[0]
     assert internet["ports"] == [{"protocol": "TCP", "port": 443}]
     excludes = [
