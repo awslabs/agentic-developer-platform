@@ -117,6 +117,7 @@ COPY modules/agent-factory/task-agents/investigator/package.json modules/agent-f
 RUN npm ci --include=dev
 COPY modules/agent-factory/task-agents/investigator/tsconfig.json ./
 COPY modules/agent-factory/task-agents/investigator/src/ ./src/
+COPY modules/agent-factory/task-agents/investigator/skills/ ./skills/
 RUN npx tsc --project tsconfig.json && npm prune --omit=dev
 
 # Shared native Codex SDK harness. Packaged only; persona admission is separate.

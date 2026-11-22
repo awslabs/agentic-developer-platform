@@ -1,0 +1,183 @@
+"""Typed, inert release setup drafts. These values never authorize native work."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+CAPABILITIES = ("release_readiness", "release_verification")
+SCHEMA_VERSION = "l5.setup-autofill.v1"
+PERSONA = "agent-task-l5-setup"
+
+
+class SetupValues(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    branch: str | None = Field(default=None, min_length=1, max_length=255)
+    base_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
+    head_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
+    pipeline: str | None = Field(default=None, min_length=1, max_length=512)
+    deployment_target: str | None = Field(default=None, min_length=1, max_length=1024)
+    target_url: str | None = Field(default=None, min_length=1, max_length=2048)
+    test_profile_id: str | None = Field(default=None, min_length=1, max_length=512)
+    test_profile_version: str | None = Field(default=None, min_length=1, max_length=128)
+    credential_reference: str | None = Field(default=None, min_length=1, max_length=512)
+    scenario_paths: list[str] | None = Field(default=None, max_length=20)
+
+    @model_validator(mode="after")
+    def safe_values(self):
+        from urllib.parse import urlsplit
+
+        if self.target_url:
+            parsed = urlsplit(self.target_url)
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or parsed.fragment
+            ):
+                raise ValueError(
+                    "Target must be an HTTPS URL without credentials or a fragment"
+                )
+        for path in self.scenario_paths or []:
+            if (
+                not path
+                or len(path) > 512
+                or path.startswith("/")
+                or ".." in path.split("/")
+            ):
+                raise ValueError("Scenarios must be repository-relative file paths")
+        return self
+
+
+FIELDS = {
+    "release_readiness": (
+        "branch",
+        "base_revision",
+        "head_revision",
+        "pipeline",
+        "deployment_target",
+    ),
+    "release_verification": (
+        "branch",
+        "head_revision",
+        "deployment_target",
+        "target_url",
+        "test_profile_id",
+        "test_profile_version",
+        "credential_reference",
+        "scenario_paths",
+    ),
+}
+RUNTIME_GAPS = {
+    "release_readiness": ["release_readiness_provider_contract_unqualified"],
+    "release_verification": [
+        "verification_executor_unavailable",
+        "test_profile_schema_unqualified",
+        "deployment_evidence_producer_required",
+    ],
+}
+
+
+def values_for(capability: str, values: dict) -> dict:
+    if capability not in CAPABILITIES:
+        raise ValueError("Unsupported setup capability")
+    result = SetupValues.model_validate(values).model_dump(exclude_none=True)
+    if set(result) - set(FIELDS[capability]):
+        raise ValueError("Field belongs to another DevOps capability")
+    if result.get("base_revision") and result.get("base_revision") == result.get(
+        "head_revision"
+    ):
+        raise ValueError("Base and head revisions must differ")
+    return result
+
+
+def digest(value) -> str:
+    return hashlib.sha256(
+        json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode()
+    ).hexdigest()
+
+
+def task_request(context: dict, instructions: str) -> dict:
+    """The ordinary Task API admits this request using the caller's own policy."""
+    return {
+        "schema_version": "1.0",
+        "persona": PERSONA,
+        "product_id": context["product_id"],
+        "project_id": context["project_id"],
+        "instructions": instructions
+        or "Fill missing release setup values from the selected Product evidence.",
+        "inputs": {"l5_setup": context},
+        "external_reference": "l5-setup:" + context["context_id"],
+        "acceptance_criteria": [
+            "Return setup-autofill.json with typed values and evidence references for the selected capability.",
+            "Keep unsupported or unknown values missing; never claim native release execution is ready.",
+            "Populate fields only. Do not save configuration or launch provider work.",
+        ],
+    }
+
+
+class AutofillDocument(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    schema_version: Literal["l5.setup-autofill.v1"]
+    context_id: str = Field(min_length=1, max_length=64)
+    capability: Literal["release_readiness", "release_verification"]
+    values: SetupValues
+    sources: dict[str, str]
+    notes: list[Annotated[str, Field(max_length=1000)]] = Field(max_length=20)
+
+
+def validate_document(document: dict, context: dict) -> dict:
+    parsed = AutofillDocument.model_validate(document)
+    if (
+        parsed.context_id != context["context_id"]
+        or parsed.capability != context["capability"]
+    ):
+        raise ValueError("Autofill result belongs to a different setup selection")
+    values = values_for(parsed.capability, parsed.values.model_dump(exclude_none=True))
+    evidence = {item["id"] for item in context["evidence"]}
+    if set(parsed.sources) != set(values) or any(
+        source not in evidence for source in parsed.sources.values()
+    ):
+        raise ValueError("Autofill values must cite the supplied setup evidence")
+    repository = next(
+        (
+            item.get("value", {})
+            for item in context["evidence"]
+            if item.get("id") == "repository" and item.get("kind") == "repository"
+        ),
+        {},
+    )
+    if any(
+        field in values and values[field] != repository.get(field)
+        for field in ("branch", "head_revision")
+    ):
+        raise ValueError(
+            "Autofill branch and candidate must match the selected repository evidence"
+        )
+    base = values.get("base_revision")
+    if (
+        base
+        and base != context.get("current_values", {}).get("base_revision")
+        and not any(
+            item.get("kind") == "deployment"
+            and item.get("value", {}).get("base_revision") == base
+            for item in context["evidence"]
+        )
+    ):
+        raise ValueError(
+            "The comparison base requires explicit user or deployment evidence"
+        )
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "context_id": parsed.context_id,
+        "capability": parsed.capability,
+        "values": values,
+        "sources": parsed.sources,
+        "notes": parsed.notes,
+    }

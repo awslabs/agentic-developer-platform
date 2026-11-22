@@ -1,0 +1,98 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, expect, it, vi } from 'vitest';
+import DevOpsReleaseSetup from '@/pages/products/services/DevOpsReleaseSetup';
+import * as api from '@/services/l5SetupAgent';
+import { readTaskEvents, type TaskUpdate } from '@/services/taskActivity';
+vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
+vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof api>(),
+  readSetupDraft: vi.fn(), prepareSetupTask: vi.fn(), submitSetupTask: vi.fn(), saveSetupDraft: vi.fn(),
+  readSetupTask: vi.fn(), downloadSetupDocument: vi.fn(), sendSetupInstruction: vi.fn(), cancelSetupTask: vi.fn(),
+}));
+const selection = { repository_binding_id: 'repo', environment_binding_id: 'env' };
+const task: api.SetupTask = { task_id: 'tsk_10000000-0000-4000-8000-000000000000', status: 'running', idempotency_key: 'same-key',
+  request: { inputs: { l5_setup: { context_id: 'one', capability: 'release_readiness', selection, current_values: {}, evidence: [{ id: 'repository' }] } } } };
+const draft: api.SetupDraft = { schema_version: 'l5.setup-autofill.v1', capability: 'release_readiness', revision: 0, values: {},
+  selection: null, options: [
+    { binding_id: 'repo', kind: 'repository', provider: 'github', label: 'example/app', native_id: '35', namespace: '27', revision: 1, status: 'healthy' },
+    { binding_id: 'env', kind: 'environment', provider: 'aws', label: 'Staging', native_id: 'us-east-1', namespace: '123456789012', revision: 1,
+      status: 'healthy', account_id: '123456789012', region: 'us-east-1' },
+  ], profile_revision: 1, task: null, fields: ['branch', 'head_revision', 'pipeline'], runtime_ready: false, runtime_gaps: ['unqualified'] };
+const document: api.SetupDocument = { schema_version: draft.schema_version, context_id: 'one', capability: 'release_readiness',
+  values: { branch: 'main', pipeline: '.github/workflows/release.yml' }, sources: { branch: 'repository', pipeline: 'repository' }, notes: [] };
+const snapshot = { task_id: task.task_id!, status: 'running', input_request: null, result: null, error: null };
+let update: (value: TaskUpdate) => void;
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.readSetupDraft).mockResolvedValue(draft);
+  vi.mocked(api.prepareSetupTask).mockResolvedValue({ ...draft, revision: 1, selection, task: { ...task, status: 'prepared', task_id: null } });
+  vi.mocked(api.submitSetupTask).mockResolvedValue({ task_id: task.task_id!, status: 'running' });
+  vi.mocked(api.readSetupTask).mockResolvedValue(snapshot);
+  vi.mocked(api.downloadSetupDocument).mockResolvedValue(document);
+  vi.mocked(api.saveSetupDraft).mockResolvedValue({ ...draft, revision: 2, selection, task });
+  vi.mocked(readTaskEvents).mockImplementation(async (_id, _cursor, signal, callback) => {
+    update = callback;
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+  });
+});
+const view = () => render(<DevOpsReleaseSetup productId="product" projectId="project" tenantId="tenant" />);
+it('prefills unique profile choices and retains typed user edits when the Task completes', async () => {
+  let finish!: (value: api.SetupTaskSnapshot) => void;
+  vi.mocked(api.readSetupTask).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  view();
+  expect(await screen.findByLabelText(/Repository/)).toHaveValue('repo');
+  expect(screen.getByLabelText(/AWS environment/)).toHaveValue('env');
+  await userEvent.type(screen.getByLabelText(/Instructions for ADP/), 'Use staging');
+  await userEvent.click(screen.getByRole('button', { name: 'Populate setup' }));
+  await waitFor(() => expect(api.readSetupTask).toHaveBeenCalled());
+  await userEvent.type(screen.getByLabelText('Release pipeline', { exact: false }), 'custom.yml');
+  await act(async () => finish({ ...snapshot, status: 'completed', result: { artifact_ids: ['artifact'] } }));
+  await waitFor(() => expect(screen.getByLabelText('Branch', { exact: false })).toHaveValue('main'));
+  expect(screen.getByLabelText('Release pipeline', { exact: false })).toHaveValue('custom.yml');
+  expect(api.submitSetupTask).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole('button', { name: 'Save release setup' }));
+  expect(api.saveSetupDraft).toHaveBeenCalledWith('product', 'project', 'release_readiness', expect.objectContaining({ values: expect.objectContaining({ pipeline: 'custom.yml', branch: 'main' }) }));
+});
+it('reconnects on refresh and keeps live progress while the card is collapsed', async () => {
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, task, selection });
+  view();
+  await waitFor(() => expect(readTaskEvents).toHaveBeenCalled());
+  await userEvent.click(screen.getByText('Set up with ADP Agent'));
+  act(() => update({ kind: 'event', cursor: 'cursor-one', event: { task_id: task.task_id!, sequence: 1, type: 'agent.progress',
+    timestamp: '2026-11-22T12:00:00Z', data: { message: 'Checking release pipeline' } } }));
+  expect(screen.getAllByText('Checking release pipeline')[0]).toBeVisible();
+  expect(api.submitSetupTask).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByText('Set up with ADP Agent'));
+  await userEvent.type(screen.getByLabelText('Send an update'), 'Prefer the canary pipeline');
+  await userEvent.click(screen.getByRole('button', { name: 'Send update' }));
+  expect(api.sendSetupInstruction).toHaveBeenCalledWith(task.task_id, 'Prefer the canary pipeline', expect.any(String), undefined);
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
+  expect(api.cancelSetupTask).toHaveBeenCalledWith(task.task_id, expect.any(String));
+});
+it('uses the original prepared key after a lost submit response', async () => {
+  vi.mocked(api.submitSetupTask).mockRejectedValueOnce(new Error('Response lost')).mockResolvedValueOnce({ task_id: task.task_id!, status: 'running' });
+  view(); await screen.findByLabelText(/Repository/);
+  await userEvent.click(screen.getByRole('button', { name: 'Populate setup' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Response lost');
+  await userEvent.click(screen.getByRole('button', { name: 'Retry Task submission' }));
+  expect(api.prepareSetupTask).toHaveBeenCalledTimes(1);
+  expect(api.submitSetupTask).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.submitSetupTask).mock.calls[0]).toEqual(vi.mocked(api.submitSetupTask).mock.calls[1]);
+});
+it('does not guess among multiple Product repositories and uses one capability per Task', async () => {
+  vi.mocked(api.readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ ...draft, capability,
+    fields: capability === 'release_verification' ? ['target_url', 'test_profile_id'] : draft.fields,
+    options: [...draft.options, { ...draft.options[0], binding_id: 'other', label: 'example/other' }] }));
+  view(); expect(await screen.findByLabelText(/Repository/)).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Populate setup' })).toBeDisabled();
+  await userEvent.selectOptions(screen.getByLabelText('Capability'), 'release_verification');
+  expect(await screen.findByLabelText(/Test endpoint/)).toBeVisible();
+  expect(api.readSetupDraft).toHaveBeenLastCalledWith('product', 'project', 'release_verification', expect.any(AbortSignal));
+});
+it('rejects malformed Task documents and never overwrites intentionally cleared fields', () => {
+  expect(api.mergeSetupAutofill({}, new Set(['branch']), document)).toEqual({ pipeline: '.github/workflows/release.yml' });
+  for (const bad of [{ ...document, context_id: 'other' }, { ...document, ready: true },
+    { ...document, values: { target_url: 'http://example.test' }, sources: { target_url: 'repository' } },
+    { ...document, sources: { branch: 'invented', pipeline: 'repository' } }])
+    expect(() => api.parseSetupDocument(bad, task, draft.fields)).toThrow();
+});

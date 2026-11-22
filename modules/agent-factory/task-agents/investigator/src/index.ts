@@ -407,7 +407,10 @@ async function main(): Promise<number> {
           capabilities: [...IMPLEMENTED_CAPABILITIES],
         });
 
-        void investigate(start, bridge, control)
+        const execute = process.argv.includes('--l5-setup')
+          ? import('./setup.js').then(({ populateSetup }) => populateSetup(start!, bridge, control))
+          : investigate(start, bridge, control);
+        void execute
           .then((outcome) => {
             if (finished) {
               return;

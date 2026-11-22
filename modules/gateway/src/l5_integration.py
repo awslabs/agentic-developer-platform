@@ -70,6 +70,7 @@ from src.l5_readiness import profile_input_gaps, project_readiness
 from src.l5_security_branch import create_router as create_security_branch_router
 from src.l5_security_reuse_authorization import create_router as create_security_reuse_router
 from src.l5_service_identity import worker_id
+from src.l5_setup_autofill import create_router as create_setup_autofill_router
 from src.l5_setup_continuations import create_router as create_setup_continuation_router
 from src.l5_source_preflight import create_router as create_source_preflight_router
 from src.l5_transform_qualification import create_router as create_transform_qualification_router
@@ -3453,6 +3454,7 @@ router.include_router(create_transform_qualification_router(backend))
 router.include_router(create_provider_selection_router(backend))
 router.include_router(create_owner_delegation_router(backend))
 router.include_router(create_setup_continuation_router(backend))
+router.include_router(create_setup_autofill_router(backend))
 router.include_router(create_source_preflight_router(backend))
 
 router.include_router(create_wa_reuse_router(backend))

@@ -48,5 +48,10 @@
     "body": "{\"input\":[{\"content\":[{\"text\":\"Reply OK.\",\"type\":\"input_text\"}],\"role\":\"user\"}],\"max_output_tokens\":64,\"reasoning\":{\"effort\":\"medium\"}}",
     "digest": "fbd06d53ee3a9b2c6ecf8336fcab58e7c026629b7cf83cfa743377f0bc5507e2",
     "transport": "openai_responses"
+  },
+  "agent-task-l5-setup": {
+    "revision": "task-messages-v1",
+    "body": "{\"anthropic_version\":\"bedrock-2023-05-31\",\"max_tokens\":16,\"messages\":[{\"content\":[{\"text\":\"Reply OK.\",\"type\":\"text\"}],\"role\":\"user\"}],\"system\":\"Reply briefly.\"}",
+    "digest": "46e891f50d92e8e113b6017ae643bc668d748eb5dd50fea815613e78ae7b20ae"
   }
 }

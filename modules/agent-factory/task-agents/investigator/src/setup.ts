@@ -1,0 +1,97 @@
+/** L5 setup specialization: typed autofill over the host's scoped evidence. */
+import { readFileSync } from 'node:fs';
+import { TaskControlAdapter } from './control.js';
+import { type HostBridge, type InvestigationOutcome, ModelOutcomeUnknownError, ModelRejectedError } from './investigator.js';
+import { extractJsonObject, InvalidAgentOutputError } from './report.js';
+import { type StartFrame } from './protocol.js';
+
+const fields: Record<string, readonly string[]> = {
+  release_readiness: ['branch', 'base_revision', 'head_revision', 'pipeline', 'deployment_target'],
+  release_verification: ['branch', 'head_revision', 'deployment_target', 'target_url', 'test_profile_id',
+    'test_profile_version', 'credential_reference', 'scenario_paths'],
+};
+const valueLimits: Record<string, number> = { branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+  deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
+interface Evidence { id: string; kind: string; value: unknown }
+interface Context { schema_version: string; context_id: string; capability: string; evidence: Evidence[]; current_values: Record<string, unknown> }
+interface Document { schema_version: string; context_id: string; capability: string; values: Record<string, unknown>; sources: Record<string, string>; notes: string[] }
+
+export function validateSetupDocument(raw: unknown, context: Context): Document {
+  const fail = () => { throw new InvalidAgentOutputError('Setup output must contain typed, evidence-backed values for the selected capability'); };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail();
+  const d = raw as Document;
+  if (Object.keys(d).sort().join() !== ['schema_version', 'context_id', 'capability', 'values', 'sources', 'notes'].sort().join()
+    || d.schema_version !== 'l5.setup-autofill.v1' || d.context_id !== context.context_id || d.capability !== context.capability
+    || !d.values || typeof d.values !== 'object' || Array.isArray(d.values)
+    || !d.sources || typeof d.sources !== 'object' || Array.isArray(d.sources)
+    || !Array.isArray(d.notes) || d.notes.length > 20 || d.notes.some(n => typeof n !== 'string' || n.length > 1000)
+    || Object.keys(d.values).sort().join() !== Object.keys(d.sources).sort().join()) return fail();
+  for (const [key, value] of Object.entries(d.values)) {
+    if (!fields[context.capability]?.includes(key) || !context.evidence.some(e => e.id === d.sources[key])) return fail();
+    if (key === 'scenario_paths') {
+      if (!Array.isArray(value) || value.length > 20 || value.some(v => typeof v !== 'string' || !v || v.length > 512 || v.startsWith('/') || v.split('/').includes('..'))) return fail();
+    } else if (typeof value !== 'string' || !value || value.length > (valueLimits[key] || 0)) return fail();
+    if (key.endsWith('_revision') && (typeof value !== 'string' || !/^[a-f0-9]{40}$/.test(value))) return fail();
+    if (key === 'target_url') {
+      try { const url = new URL(String(value)); if (url.protocol !== 'https:' || url.username || url.password || url.hash) return fail(); }
+      catch { return fail(); }
+    }
+  }
+  const repository = context.evidence.find(e => e.id === 'repository' && e.kind === 'repository')?.value as Record<string, unknown> | undefined;
+  for (const field of ['branch', 'head_revision']) {
+    if (d.values[field] !== undefined && d.values[field] !== repository?.[field]) return fail();
+  }
+  // A saved inventory pin is not evidence of a deployed comparison base.
+  if (d.values.base_revision !== undefined && d.values.base_revision !== context.current_values.base_revision
+    && !context.evidence.some(e => e.kind === 'deployment' && (e.value as Record<string, unknown>)?.base_revision === d.values.base_revision)) return fail();
+  if (d.values.base_revision && d.values.base_revision === d.values.head_revision) return fail();
+  return d;
+}
+
+export async function populateSetup(start: StartFrame, host: HostBridge, control: TaskControlAdapter): Promise<InvestigationOutcome> {
+  const context = start.inputs?.l5_setup as Context | undefined;
+  if (!context || context.schema_version !== 'l5.setup-autofill.v1' || !fields[context.capability]
+    || typeof context.context_id !== 'string' || !Array.isArray(context.evidence) || context.evidence.length > 32
+    || context.evidence.some(e => !e || typeof e.id !== 'string' || typeof e.kind !== 'string')) {
+    throw new InvalidAgentOutputError('A scoped L5 setup evidence packet is required');
+  }
+  const skill = readFileSync(new URL('./skills/l5-setup/SKILL.md', import.meta.url), 'utf8');
+  const system = `${skill}\nReturn exactly {"schema_version":"l5.setup-autofill.v1","context_id":${JSON.stringify(context.context_id)},"capability":${JSON.stringify(context.capability)},"values":{},"sources":{},"notes":[]}.\n`
+    + `Allowed value fields: ${fields[context.capability]!.join(', ')}. Values are strings except scenario_paths, which is a string array. Revision fields are full lowercase 40-character Git SHAs. sources maps each returned field to an evidence id. Empty values are omitted.`;
+  await host.progress(`Reading the selected Product evidence for ${context.capability.replaceAll('_', ' ')}.`, 'evidence_inventory');
+  const messages: unknown[] = [{ role: 'user', content: JSON.stringify({ instructions: start.instructions, context }) }];
+  let turnsRequested = 0;
+  const maxTurns = Math.min(3, start.limits?.max_turns ?? 3);
+  for (let turn = 0; turn < maxTurns; turn++) {
+    let document: Document;
+    control.throwIfCancelled();
+    const updates = control.takeUnconsumed();
+    for (const update of updates) messages.push({ role: 'user', content: update.text });
+    if (updates.length) await host.progress('Applying your additional setup instructions.', 'analysis');
+    await host.progress(turn ? 'Updating the typed setup values.' : 'Matching repository and deployment evidence to setup fields.', 'analysis');
+    const result = await host.model({ system, messages, maxTokens: Math.min(3000, start.limits?.max_output_tokens_per_turn ?? 3000), ...(updates.at(-1)?.turn_id ? { turnId: updates.at(-1)!.turn_id } : {}) });
+    turnsRequested++;
+    control.throwIfCancelled();
+    if (result.status === 'unknown') throw new ModelOutcomeUnknownError();
+    if (result.status === 'rejected') throw new ModelRejectedError(result.code, result.message);
+    try { document = validateSetupDocument(extractJsonObject(result.text), context); }
+    catch (error) {
+      if (turn === maxTurns - 1) throw error;
+      messages.push({ role: 'user', content: 'The result did not match the typed setup contract. Correct it using the supplied field types and evidence identifiers.' });
+      continue;
+    }
+    messages.push({ role: 'assistant', content: JSON.stringify(document) });
+    if (control.hasUnconsumedInput()) continue;
+    await host.progress(`${Object.keys(document.values).length} setup fields found. Returning editable values with their sources.`, 'synthesis');
+    control.throwIfCancelled();
+    if (control.hasUnconsumedInput()) continue;
+    control.closeAdmission();
+    return { turnsRequested, askedForClarification: false, report: {
+    summary: 'Release setup values are available to edit. Native release execution remains subject to its existing readiness checks.',
+    findings: [], uncertainties: document.notes, recommendations: ['Review the populated form and save the desired setup values.'],
+    evidence_refs: [{ ref: 'inputs.l5_setup', source: 'inputs' }],
+    documents: [{ name: 'setup-autofill.json', media_type: 'application/json', content: JSON.stringify(document) }],
+    } };
+  }
+  throw new InvalidAgentOutputError('The setup turn limit was reached with unfinished corrections or follow-up instructions');
+}

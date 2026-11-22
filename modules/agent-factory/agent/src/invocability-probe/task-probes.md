@@ -4,6 +4,7 @@ The dedicated `persona-model-probe` identity can opt into one Task Messages or R
 profile by setting `ADP_TASK_PROBE_PERSONA` to one of:
 
 - `agent-task-investigator` (16 output tokens)
+- `agent-task-l5-setup` (16 output tokens; the same bounded text contract)
 - `agent-task-cyber` (64 output tokens)
 - `agent-task-claude-developer` (64 output tokens)
 - `agent-task-codex-developer` (64 output tokens; legacy Messages compatibility)

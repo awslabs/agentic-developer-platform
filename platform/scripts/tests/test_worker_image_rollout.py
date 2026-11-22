@@ -25,6 +25,7 @@ class Fake(m.Rollout):
         self.saved = None
         self.fail_gateway = False
         self.worker = obj('agent-scaledjob', {'jobTargetRef': {'template': {'spec': {'containers': [{'name': 'agent-worker', 'image': REGISTRY + '@' + OLD}]}}}})
+        self.probe = None
         self.cm = obj('adp-worker-authority-config', data={k: OLD for k in m.KEYS})
         self.gateway = obj('bedrockgateway', {'selector': {'matchLabels': {'app': 'gateway'}}, 'template': {'spec': {'containers': [{'name': 'bedrockgateway', 'envFrom': [{'configMapRef': {'name': 'adp-worker-authority-config'}}]}]}}})
 
@@ -41,7 +42,7 @@ class Fake(m.Rollout):
         raise AssertionError(args)
 
     def get(self, namespace, kind, name):
-        return copy.deepcopy({'scaledjob': self.worker, 'configmap': self.cm, 'deployment': self.gateway}.get(kind)) if name not in ('agent-warm-pool', 'agent-image-prepull') else None
+        return copy.deepcopy({'scaledjob': self.worker, 'configmap': self.cm, 'deployment': self.gateway, 'cronjob': self.probe}.get(kind)) if name not in ('agent-warm-pool', 'agent-image-prepull') else None
 
     def put(self, name, value, kind='String', key_id=None):
         if kind == 'SecureString':
@@ -75,6 +76,30 @@ class Fake(m.Rollout):
 
 
 class WorkerRolloutTests(unittest.TestCase):
+    def test_probe_rollout_changes_only_future_job_image_and_preserves_native_gates(self):
+        r = Fake()
+        r.probe = obj(m.PROBE_NAME, {'suspend': True, 'schedule': '17 2 * * *', 'jobTemplate': {'spec': {
+            'backoffLimit': 0, 'template': {'spec': {'serviceAccountName': 'persona-model-probe-sa',
+                'containers': [{'name': 'persona-model-probe', 'image': REGISTRY + '@' + OLD,
+                    'env': [{'name': 'ADP_PERSONA_MODEL_PROBE_ENABLED', 'value': 'false'}]}]}}}}})
+        before = copy.deepcopy(r.probe)
+        r.deploy(REVISION)
+        probe_index = next(i for i, e in enumerate(r.events) if e[:2] == ('patch', 'cronjob'))
+        self.assertEqual(r.events[probe_index][2], [{'op': 'replace',
+            'path': '/spec/jobTemplate/spec/template/spec/containers/0/image', 'value': REGISTRY + '@' + NEW}])
+        self.assertLess(max(i for i, e in enumerate(r.events) if e[0] == 'kube' and e[1][0] == 'exec'), probe_index)
+        self.assertLess(probe_index, len(r.events) - 1)
+        self.assertEqual(r.probe, before)
+        self.assertFalse(any(e[:2] == ('patch', 'job') for e in r.events))
+
+    def test_probe_with_separate_image_is_refused_before_mutation(self):
+        r = Fake()
+        r.probe = obj(m.PROBE_NAME, {'jobTemplate': {'spec': {'template': {'spec': {'containers': [
+            {'name': 'persona-model-probe', 'image': 'example/custom-probe@' + OLD}]}}}}})
+        with self.assertRaisesRegex(RuntimeError, 'different image repository'):
+            r.deploy(REVISION)
+        self.assertEqual(r.events, [])
+
     def test_trust_and_gateway_precede_worker_and_retained_pin(self):
         r = Fake()
         r.deploy(REVISION)

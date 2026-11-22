@@ -16,6 +16,15 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 KEYS = ('AGENT_WORKER_IMAGE_DIGESTS', 'ADP_TASK_WORKER_IMAGE_DIGESTS')
+PROBE_NAME = 'persona-model-invocability-probe'
+
+
+def pod_template(kind, obj):
+    if kind == 'scaledjob':
+        return '/spec/jobTargetRef/template/spec', obj['spec']['jobTargetRef']['template']['spec']
+    if kind == 'cronjob':
+        return '/spec/jobTemplate/spec/template/spec', obj['spec']['jobTemplate']['spec']['template']['spec']
+    return '/spec/template/spec', obj['spec']['template']['spec']
 
 
 def writer_module():
@@ -72,11 +81,11 @@ class Rollout:
 
     def live_worker_digests(self):
         digests = set()
-        for kind, name in (('scaledjob', 'agent-scaledjob'), ('daemonset', 'agent-image-prepull'), ('deployment', 'agent-warm-pool')):
+        for kind, name in (('scaledjob', 'agent-scaledjob'), ('daemonset', 'agent-image-prepull'), ('deployment', 'agent-warm-pool'), ('cronjob', PROBE_NAME)):
             obj = self.get('adp-agents', kind, name)
             if obj is None:
                 continue
-            spec = obj['spec']['jobTargetRef']['template']['spec'] if kind == 'scaledjob' else obj['spec']['template']['spec']
+            _, spec = pod_template(kind, obj)
             for container in spec.get('containers', []):
                 if '@' in container.get('image', ''):
                     digests.add(container['image'].split('@', 1)[1])
@@ -122,9 +131,10 @@ class Rollout:
                 if kind == 'scaledjob':
                     raise RuntimeError('Worker ScaledJob is missing; install webhook ingress first')
                 return
-            base = '/spec/jobTargetRef/template/spec' if kind == 'scaledjob' else '/spec/template/spec'
-            spec = obj['spec']['jobTargetRef']['template']['spec'] if kind == 'scaledjob' else obj['spec']['template']['spec']
+            base, spec = pod_template(kind, obj)
             index = next(i for i, value in enumerate(spec['containers']) if value['name'] == container)
+            if kind == 'cronjob' and spec['containers'][index]['image'].split('@')[0].split(':')[0] != image.split('@')[0]:
+                raise RuntimeError('Model probe uses a different image repository; refusing overwrite')
             changes = [{'op': 'replace', 'path': f'{base}/containers/{index}/image', 'value': image}]
             if kind == 'scaledjob':
                 # KEDA's default rollout deletes existing jobs. Preserve those jobs.
@@ -186,6 +196,12 @@ class Rollout:
         current = next(c['image'] for c in worker['spec']['jobTargetRef']['template']['spec']['containers'] if c['name'] == 'agent-worker')
         if current.split('@')[0].split(':')[0] != image.split('@')[0]:
             raise RuntimeError('This environment uses a domain worker image; deploy it through its domain workflow')
+        probe = self.get('adp-agents', 'cronjob', PROBE_NAME)
+        if probe is not None:
+            _, probe_spec = pod_template('cronjob', probe)
+            probe_image = next(c['image'] for c in probe_spec['containers'] if c['name'] == 'persona-model-probe')
+            if probe_image.split('@')[0].split(':')[0] != image.split('@')[0]:
+                raise RuntimeError('Model probe uses a different image repository; refusing overwrite')
         cm = self.get('adp-gateway', 'configmap', 'adp-worker-authority-config')
         gateway = self.get('adp-gateway', 'deployment', 'bedrockgateway')
         container = next(c for c in gateway['spec']['template']['spec']['containers'] if c['name'] == 'bedrockgateway')
@@ -218,6 +234,9 @@ class Rollout:
         self.image('daemonset', 'agent-image-prepull', 'prepull', image)
         self.image('deployment', 'agent-warm-pool', 'balloon', image)
         self.image('scaledjob', 'agent-scaledjob', 'agent-worker', image)
+        # The probe embeds the same model contracts as the worker. Keep its
+        # future Jobs aligned, without resuming it or modifying existing Jobs.
+        self.image('cronjob', PROBE_NAME, 'persona-model-probe', image)
         self.put(self.release_name, json.dumps({'revision': revision, 'image': image}))
         print(f'Worker rollout complete: {image}. Existing jobs retain their images.')
 

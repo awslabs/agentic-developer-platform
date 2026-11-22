@@ -1,0 +1,120 @@
+import { apiClient } from './api';
+import { getAccessToken } from './auth';
+import { deploymentSetting } from '@/config/runtime';
+
+export type ReleaseCapability = 'release_readiness' | 'release_verification';
+export type SetupValues = Record<string, string | string[]>;
+export interface SetupSelection { repository_binding_id: string; environment_binding_id: string }
+export interface SetupOption {
+  binding_id: string; kind: string; provider: string; label: string; native_id: string; namespace: string;
+  revision: number; status: string; account_id?: string; region?: string;
+}
+export interface SetupTask {
+  idempotency_key: string; request: { inputs: { l5_setup: {
+    context_id: string; capability: ReleaseCapability; selection: SetupSelection; current_values?: SetupValues; evidence: { id: string }[];
+  } }; [key: string]: unknown }; status: string; task_id: string | null;
+}
+export interface SetupDraft {
+  schema_version: 'l5.setup-autofill.v1'; capability: ReleaseCapability; revision: number; values: SetupValues;
+  selection: SetupSelection | null; options: SetupOption[]; profile_revision: number; task: SetupTask | null;
+  fields: string[]; runtime_ready: boolean; runtime_gaps: string[];
+}
+export interface SetupDocument {
+  schema_version: 'l5.setup-autofill.v1'; context_id: string; capability: ReleaseCapability;
+  values: SetupValues; sources: Record<string, string>; notes: string[];
+}
+export interface SetupTaskSnapshot {
+  task_id: string; status: string; input_request: { input_request_id: string; prompt: string } | null;
+  result: { artifact_ids: string[] } | null; error: { message?: string; code?: string } | null;
+}
+const prefix = (p: string, j: string, c: ReleaseCapability) =>
+  `/v1/products/${encodeURIComponent(p)}/projects/${encodeURIComponent(j)}/services/devops/setup-drafts/${c}`;
+export const readSetupDraft = (p: string, j: string, c: ReleaseCapability, signal?: AbortSignal) =>
+  apiClient.get<SetupDraft>(prefix(p, j, c), signal);
+export const saveSetupDraft = (p: string, j: string, c: ReleaseCapability, body: unknown) =>
+  apiClient.put<SetupDraft>(prefix(p, j, c), body);
+export const prepareSetupTask = (p: string, j: string, c: ReleaseCapability, body: unknown, key: string) =>
+  apiClient.request<SetupDraft>(prefix(p, j, c) + '/prepare', { method: 'POST', body, headers: { 'Idempotency-Key': key } });
+export const submitSetupTask = (task: SetupTask) => apiClient.request<{ task_id: string; status: string }>('/v1/tasks', {
+  method: 'POST', body: task.request, headers: { 'Idempotency-Key': task.idempotency_key },
+});
+export const readSetupTask = (id: string, signal?: AbortSignal) => apiClient.get<SetupTaskSnapshot>(`/v1/tasks/${encodeURIComponent(id)}`, signal);
+export const sendSetupInstruction = (id: string, text: string, commandId: string, replyTo?: string) =>
+  apiClient.post(`/v1/tasks/${encodeURIComponent(id)}/messages`, { schema_version: '1.0', command_id: commandId, text,
+    ...(replyTo ? { reply_to: replyTo } : {}) });
+export const cancelSetupTask = (id: string, commandId: string) => apiClient.post(`/v1/tasks/${encodeURIComponent(id)}/cancel`, {
+  schema_version: '1.0', command_id: commandId, reason: 'Cancelled from the DevOps setup card.',
+});
+export const terminalSetupTask = (status: string) => ['completed', 'failed', 'cancelled'].includes(status);
+
+const setupValueLimits: Record<string, number> = { branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+  deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
+
+export function parseSetupDocument(value: unknown, task: SetupTask, allowedFields: string[]): SetupDocument {
+  const fail = () => { throw new Error('The Task output does not match this setup form.'); };
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
+  const doc = value as SetupDocument, context = task.request.inputs.l5_setup;
+  if (Object.keys(doc).sort().join() !== ['schema_version', 'context_id', 'capability', 'values', 'sources', 'notes'].sort().join()
+    || doc.schema_version !== 'l5.setup-autofill.v1' || doc.context_id !== context.context_id || doc.capability !== context.capability
+    || !doc.values || typeof doc.values !== 'object' || Array.isArray(doc.values)
+    || !doc.sources || typeof doc.sources !== 'object' || Array.isArray(doc.sources)
+    || !Array.isArray(doc.notes) || doc.notes.length > 20 || doc.notes.some(n => typeof n !== 'string' || n.length > 1000)
+    || Object.keys(doc.values).sort().join() !== Object.keys(doc.sources).sort().join()) return fail();
+  for (const [field, v] of Object.entries(doc.values)) {
+    if (!allowedFields.includes(field) || !context.evidence.some(e => e.id === doc.sources[field])) return fail();
+    if (field === 'scenario_paths') {
+      if (!Array.isArray(v) || v.length > 20 || v.some(p => typeof p !== 'string' || !p || p.length > 512 || p.startsWith('/') || p.split('/').includes('..'))) return fail();
+    } else if (typeof v !== 'string' || !v || v.length > (setupValueLimits[field] || 0)) return fail();
+    if (field === 'target_url') {
+      try { const url = new URL(String(v)); if (url.protocol !== 'https:' || url.username || url.password || url.hash) return fail(); } catch { return fail(); }
+    }
+    if (field.endsWith('_revision') && (typeof v !== 'string' || !/^[a-f0-9]{40}$/.test(v))) return fail();
+  }
+  if (doc.values.base_revision && doc.values.base_revision === doc.values.head_revision) return fail();
+  return doc;
+}
+
+export function mergeSetupAutofill(values: SetupValues, edited: ReadonlySet<string>, document: SetupDocument): SetupValues {
+  return { ...values, ...Object.fromEntries(Object.entries(document.values).filter(([key]) => !edited.has(key) && !values[key]?.length)) };
+}
+
+export async function downloadSetupDocument(task: SetupTask, snapshot: SetupTaskSnapshot, fields: string[], signal: AbortSignal): Promise<SetupDocument> {
+  if (snapshot.status !== 'completed' || snapshot.task_id !== task.task_id || !snapshot.result
+    || !Array.isArray(snapshot.result.artifact_ids) || snapshot.result.artifact_ids.length > 8) throw new Error('Setup Task has no completed result.');
+  for (const artifact of snapshot.result.artifact_ids) {
+    if (!/^art_[0-9a-f-]{36}$/.test(artifact)) throw new Error('Invalid Task artifact reference.');
+    const token = getAccessToken();
+    if (!token) throw new Error('Sign in to read the setup result.');
+    // Authenticated browser request to this deployment's Task artifact API.
+    // nosemgrep: tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf
+    const response = await fetch(`${deploymentSetting('VITE_API_URL') || '/api'}/v1/tasks/${encodeURIComponent(task.task_id!)}/artifacts/${encodeURIComponent(artifact)}`,
+      { headers: { Authorization: `Bearer ${token}` }, signal, redirect: 'error', cache: 'no-store' });
+    if (!response.ok) throw new Error(`Setup artifact read failed (${response.status}).`);
+    if (response.headers.get('content-type')?.split(';')[0] !== 'application/json') { await response.body?.cancel(); continue; }
+    if (!response.body) throw new Error('Setup output is unavailable.');
+    const reader = response.body.getReader(), parts: Uint8Array[] = [];
+    let length = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        length += value.byteLength;
+        if (length > 1048576) throw new Error('Setup output exceeds the artifact limit.');
+        parts.push(value);
+      }
+    } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+    const actual = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), x => x.toString(16).padStart(2, '0')).join('');
+    if (actual !== response.headers.get('x-adp-content-sha256')) throw new Error('Setup artifact integrity check failed.');
+    const report = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    if (report?.schema_version === 'l5.setup-autofill.v1') return parseSetupDocument(report, task, fields);
+    const documents = report && typeof report === 'object' ? report.documents : null;
+    if (Array.isArray(documents)) {
+      const selected = documents.filter(d => d?.name === 'setup-autofill.json' && d.media_type === 'application/json');
+      if (selected.length === 1 && typeof selected[0].content === 'string') return parseSetupDocument(JSON.parse(selected[0].content), task, fields);
+    }
+  }
+  throw new Error('The Task completed without typed setup values.');
+}

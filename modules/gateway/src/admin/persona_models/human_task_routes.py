@@ -91,6 +91,7 @@ async def put_policy(
     # authority cannot be created by labelling an investigator as a developer.
     if set(body.allowed_personas) - {
         "agent-task-investigator",
+        "agent-task-l5-setup",
         "agent-task-cyber",
         "agent-task-gpt-developer",
         *CODING_PERSONAS,
