@@ -70,7 +70,7 @@ def binding():
             lease=SimpleNamespace(
                 workspace_id="workspace-a", operation_id="original-operation"
             )
-        )
+        ),
     )
     target = {"cluster_arn": "arn:aws:eks:us-east-1:123456789012:cluster/fixed"}
     node = {
