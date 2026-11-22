@@ -20,6 +20,20 @@ from src.agentauth.chat_turn_result import TurnResult
 from src.orchestration.chat_data_migration import _owns_context_row
 
 
+def _stored_json_number(value):
+    """Restore DynamoDB numbers without stringifying evidence or rounding its values."""
+    if not isinstance(value, Decimal):
+        raise TypeError("stored evidence is not JSON")
+    if not value.is_finite():
+        raise ValueError("stored evidence number is not finite")
+    if value == value.to_integral_value():
+        return int(value)
+    number = float(value)
+    if Decimal(str(number)) != value:
+        raise ValueError("stored evidence number cannot round-trip through JSON")
+    return number
+
+
 class ChatTurnFinalizer(ChatHistoryWriter):
     def finalize(self, body, *, now, persistent=False):
         launch = self.history.capabilities.launches.load(body.run_id)
@@ -175,10 +189,14 @@ class ChatTurnFinalizer(ChatHistoryWriter):
                 expected["reply_granularity"] = candidate["reply_granularity"]
             if "evidence" in candidate:
                 try:
-                    evidence_document = AnswerEvidence.model_validate(candidate["evidence"]).document()
-                except ValidationError:
+                    # A DynamoDB read returns Decimal even for JSON integer fields.
+                    # Decode that storage representation before strict contract validation;
+                    # retain the original candidate for the transaction's equality checks.
+                    stored_evidence = json.loads(json.dumps(candidate["evidence"], default=_stored_json_number, allow_nan=False))
+                    evidence_document = AnswerEvidence.model_validate(stored_evidence).document()
+                except (ValidationError, TypeError, ValueError):
                     raise ChatAuthorizationRefusedError("chat result candidate changed") from None
-                if candidate.get("outcome") != "completed" or evidence_document != candidate["evidence"]:
+                if candidate.get("outcome") != "completed" or evidence_document != stored_evidence:
                     raise ChatAuthorizationRefusedError("chat result candidate changed")
                 expected["evidence"] = candidate["evidence"]
             if candidate != expected or candidate.get("outcome") not in {"completed", "failed"}:
