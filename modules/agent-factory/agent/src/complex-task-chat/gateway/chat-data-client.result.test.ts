@@ -40,6 +40,34 @@ describe('sandbox durable result handoff', () => {
     await expect(client.submitTurnResult(rowResult)).rejects.toMatchObject({ code: 'invalid_response' });
   });
 
+  it('accepts the gateway default for omitted Product claim corrections', async () => {
+    const claim = {
+      text: 'Custom datetimes must use UTC.', citation_id: 'a'.repeat(64),
+      source_id: 'source-a', kind: 'indexed_passage', native_revision: 'revision-a', analyzed_revision: 'revision-a',
+      evidence: [{ ref: 'README.md:19', url: 'https://example.test/docs' }],
+    };
+    const evidence = {
+      status: 'partial' as const, coverage: [], sources: [], has_more: false,
+      product_answer: {
+        sections: [{ claims: [claim] }], coverage: { status: 'partial' as const, missing_sources: [], unavailable_services: [] },
+        mixed_revisions: [], truncation: { truncated: false },
+      },
+    };
+    const normalized = structuredClone(evidence);
+    Object.assign(normalized.product_answer.sections[0].claims[0], { corrections: [] });
+    fetchMock.mockResolvedValue(json({ ...receipt, evidence: normalized }));
+    await expect(client.submitTurnResult({ ...result, evidence })).resolves.toBeUndefined();
+    const sent = JSON.parse(fetchMock.mock.calls[1][1]!.body as string);
+    expect(sent.evidence.product_answer.sections[0].claims[0].corrections).toEqual([]);
+
+    // Normalizing an omitted empty list must not hide a changed correction.
+    Object.assign(normalized.product_answer.sections[0].claims[0], {
+      corrections: [{ revision: 1, effective: 'Changed claim', conflicting_inference: true }],
+    });
+    fetchMock.mockResolvedValue(json({ ...receipt, evidence: normalized }));
+    await expect(client.submitTurnResult({ ...result, evidence })).rejects.toMatchObject({ code: 'invalid_response' });
+  });
+
   it('reports failure without exception text or a fabricated assistant reference', async () => {
     fetchMock.mockResolvedValue(json({ ...receipt, outcome: 'failed', message_id: null }));
     await client.submitTurnResult({ outcome: 'failed' });

@@ -731,7 +731,9 @@ describe('sandbox data wiring through real scoped clients and workspace files', 
           content: expect.stringContaining('explain_turn_limit') },
       ] });
       expect(invokes[2].evidence.product_answer).toEqual(invokes[1].evidence.product_answer);
-      expect(invokes[2].evidence.product_answer.sections[0].claims).toEqual(PRODUCT_ANSWER.sections[0].claims);
+      expect(invokes[2].evidence.product_answer.sections[0].claims).toEqual(
+        PRODUCT_ANSWER.sections[0].claims.map(claim => ({ ...claim, corrections: [] })),
+      );
       expect(history.at(-1)?.content).toBe('Repository one deploys in stages.');
     });
 

@@ -30,9 +30,10 @@ export const productAnswerSchema = z.object({
     source_id: z.string().min(1).max(128), kind: z.string().min(1).max(128),
     native_revision: z.string().min(1).max(128), analyzed_revision: z.string().min(1).max(128),
     evidence: z.array(reference).min(1).max(50),
+    // Match ProductClaim on the Gateway before comparing the durable result receipt.
     corrections: z.array(z.object({
       revision: z.number().int().nonnegative(), effective: z.json(), conflicting_inference: z.boolean(),
-    }).passthrough()).max(20).optional(),
+    }).passthrough()).max(20).default([]),
   }).passthrough()).max(50) }).passthrough()).length(1),
   coverage: z.object({
     status: z.enum(['complete', 'partial']), missing_sources: z.array(z.string().max(128)).max(50).default([]),

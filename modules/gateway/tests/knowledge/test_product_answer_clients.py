@@ -1,6 +1,7 @@
 """Product explain clients use the existing scoped answer contract."""
 
 import asyncio
+import copy
 import json
 import os
 import shutil
@@ -439,7 +440,14 @@ async def test_real_client_parity(api, bridge, database, monkeypatch):
     check(delivered["product_answer"])
     assert generated["reply"] == " ".join(fact[0] for fact in FACTS.values())
     assert "Foreign Product secret" not in generated["reply"]
-    assert client_answers == [client_answers[0]] * 6
+    assert client_answers[:4] == [client_answers[0]] * 4
+    # Chat normalizes the Gateway's empty correction default before the model
+    # and result handoff; every other evidence field must remain identical.
+    chat_answer = copy.deepcopy(client_answers[0])
+    for section in chat_answer["sections"]:
+        for claim in section["claims"]:
+            claim.setdefault("corrections", [])
+    assert client_answers[4:] == [chat_answer] * 2
     assert len(door_calls) == 5
     assert all(call["query"] == "What changed?" for call in door_calls)
     assert all(call["product_id"] == PRODUCT for call in door_calls)
