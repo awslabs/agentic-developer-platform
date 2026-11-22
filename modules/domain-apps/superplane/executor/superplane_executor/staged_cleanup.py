@@ -366,7 +366,10 @@ async def execute(provider, operation, target, plan, call, stage, authorize):
         await cleanup(provider, operation, plan, authorize)
     elif stage not in {"drain", "inventory"}:
         raise OperationRefused("unsupported admitted cleanup stage")
-    async with asyncio.timeout(node_cleanup.remaining(operation, 120)):
+    observation_seconds = (
+        node_cleanup.TERMINATION_WAIT_SECONDS if stage == "down" else 120
+    )
+    async with asyncio.timeout(node_cleanup.remaining(operation, observation_seconds)):
         while not await completed(
             provider,
             operation,
