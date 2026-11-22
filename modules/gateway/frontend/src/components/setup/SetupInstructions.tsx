@@ -289,6 +289,24 @@ function SignInStep() {
           Other users should use the sign-in method enabled by their administrator.
         </p>
       </details>
+      <details className="mt-1">
+        <summary className={SUMMARY}>Belong to more than one organization?</summary>
+        <p className="mt-2">
+          ADP calls an organization a tenant. If your login has more than one, choose an ID
+          from the list before launching a tool:
+        </p>
+        <CodeSnippet>{'adp tenant list\nadp tenant use TENANT_ID\nadp tenant current'}</CodeSnippet>
+        <p>
+          Replace <code className={CODE}>TENANT_ID</code> with an ID from the list. This saves
+          your choice for this login and gateway; it does not grant access to another
+          organization. With one organization, ADP selects it automatically.
+        </p>
+        <p>
+          New <code className={CODE}>adp claude</code> and{' '}
+          <code className={CODE}>adp codex</code> sessions use your selection. Already running
+          sessions keep their original organization.
+        </p>
+      </details>
     </>
   );
 }
@@ -421,11 +439,11 @@ export function SetupInstructions() {
       title: 'Run Claude Code',
       body: (
         <>
-          <CodeSnippet>claude</CodeSnippet>
+          <CodeSnippet>{'adp claude'}</CodeSnippet>
           <p>
-            Claude Code calls <code className={CODE}>adp token</code> automatically via{' '}
-            <code className={CODE}>apiKeyHelper</code> and refreshes on its own — you should not need
-            to run anything by hand again.
+            The launcher uses your selected ADP deployment and organization. Claude Code calls{' '}
+            <code className={CODE}>adp token</code> automatically via{' '}
+            <code className={CODE}>apiKeyHelper</code> and refreshes on its own.
           </p>
           <RawScriptFallback
             baseUrl={baseUrl}
@@ -513,10 +531,9 @@ export function SetupInstructions() {
           <p className="text-gray-500 dark:text-gray-400">
             Want the bare <code className={CODE}>codex</code> command to work too? Run{' '}
             <code className={CODE}>adp daemon install</code> once (macOS) to keep the proxy always
-            up; <code className={CODE}>adp daemon uninstall</code> removes it. For Claude Code there
-            is an <code className={CODE}>adp claude</code> for symmetry, but it is optional — bare{' '}
-            <code className={CODE}>claude</code> already works, because it refreshes its own token
-            per request.
+            up; <code className={CODE}>adp daemon uninstall</code> removes it. With multiple
+            deployments or organizations, use <code className={CODE}>adp codex</code> or{' '}
+            <code className={CODE}>adp claude</code> so each new session uses your selected target.
           </p>
           <p className="text-gray-500 dark:text-gray-400">
             Codex sends <code className={CODE}>ADP_GATEWAY_DUMMY</code> as its bearer token, and the

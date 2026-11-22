@@ -105,6 +105,27 @@ GitHub App when someone else controls those systems.
 For automation, use `--credentials-file /private/admin.json` or
 `--credentials-stdin`; see [protected inputs](scripting-and-troubleshooting.md#protected-inputs).
 
+## Choose an organization when you have more than one
+
+ADP calls an organization a tenant. If your login belongs to more than one,
+select an organization before launching a tool:
+
+```bash
+adp tenant list
+adp tenant use TENANT_ID
+adp tenant current
+```
+
+Replace `TENANT_ID` with an ID from the list. This saves a local default for
+your login and gateway; it does not grant membership or change anyone's role.
+With one organization, ADP selects it automatically. Without a selection,
+multiple memberships produce `tenant_selection_required`.
+
+Launch through `adp claude` or `adp codex` to use the selected organization.
+Existing sessions keep their original organization when you change the default.
+See [tenant selection](tenant.md) for choosing different organizations in
+concurrent terminals.
+
 ## Set up and run your tools
 
 ```bash
@@ -185,8 +206,9 @@ permissions, budgets and Bedrock destinations are controlled by the selected
 ADP deployment. Use `adp bedrock status` to inspect the configured destination.
 
 `adp codex` starts its local authentication proxy when needed. After Claude
-setup, bare `claude` also works. Prefer the ADP launchers when choosing among
-named environments, because they pin the tool to the selected deployment.
+setup, bare `claude` also works with its configured target. Prefer the ADP
+launchers when choosing among deployments or organizations, because each new
+session resolves and retains your selected target.
 
 For an always-running proxy on macOS, `adp daemon install` enables a launchd
 service so bare `codex` can work; `adp daemon uninstall` removes that service.

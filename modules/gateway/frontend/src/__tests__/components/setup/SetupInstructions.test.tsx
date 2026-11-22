@@ -196,17 +196,14 @@ describe('SetupInstructions', () => {
     expect(snippets).not.toMatch(/^adp serve\b/m);
   });
 
-  it('notes that bare codex needs the opt-in daemon, and adp claude is optional', async () => {
-    // The asymmetry is documented, not hidden: Claude Code refreshes its own
-    // token per request, so bare `claude` already works and `adp claude` is a
-    // convenience. A user who thinks otherwise files a bug that is not one.
+  it('keeps the bare Codex option and recommends launchers for target selection', async () => {
     render(<SetupInstructions />);
     await openCodexTab();
     const text = document.body.textContent ?? '';
 
     expect(text).toContain('adp daemon install');
     expect(text).toContain('adp claude');
-    expect(text).toMatch(/optional/i);
+    expect(text).toContain('each new session uses your selected target');
   });
 
   it('does not present a manually exported token as the Codex path', async () => {
