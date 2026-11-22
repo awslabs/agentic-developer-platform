@@ -107,7 +107,7 @@ async def registered_target(binding, operation, *, account, credential_id, regio
             )
             or endpoint.scheme != "https"
             or not endpoint.hostname
-            or endpoint.netloc != endpoint.hostname
+            or endpoint.netloc.lower() != endpoint.hostname
             or endpoint.path not in ("", "/")
             or endpoint.query
             or endpoint.fragment

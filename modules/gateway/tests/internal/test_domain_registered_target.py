@@ -174,3 +174,50 @@ async def test_compute_region_requires_immutable_approved_region_bindings(monkey
         assert failure.value.status_code == 403
     else:
         assert await selector.registered_target(binding, operation, **arguments) == receipt()
+
+
+@pytest.mark.parametrize("region", [None, "us-east-1"])
+@pytest.mark.parametrize(
+    "endpoint, accepted",
+    [
+        ("https://ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com", True),
+        ("https://AbCdEf0123456789.GR7.US-EAST-1.EKS.AMAZONAWS.COM/", True),
+        ("https://user@ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com", False),
+        ("https://user:password@ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com", False),
+        ("https://ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com:443", False),
+        ("https://ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com:8443", False),
+        ("https://ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com/path", False),
+        ("https://ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com?query=value", False),
+        ("https://ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com#fragment", False),
+        ("http://ABCDEF0123456789.gr7.us-east-1.eks.amazonaws.com", False),
+    ],
+)
+async def test_dns_case_preserves_original_receipt_and_authority_restrictions(monkeypatch, region, endpoint, accepted):
+    value = receipt()
+    value["endpoint"] = endpoint
+    row = domain_row()
+    row["endpoint"] = endpoint
+    row["operation_request_json"] = json.dumps(value)
+    row["actual_state_json"]["external_registration"]["binding_digest"] = hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+    class Connection:
+        async def fetchrow(self, *_args):
+            return copy.deepcopy(row)
+
+    @asynccontextmanager
+    async def domain_connect(_binding):
+        yield Connection()
+
+    monkeypatch.setattr(selector, "domain_connect", domain_connect)
+    arguments = (SimpleNamespace(org_id="domain-a", adp_org_id="tenant-a"), {"workspace_id": "workspace-a"})
+    kwargs = dict(account="123456789012", credential_id="credential-a", region=region)
+    if accepted:
+        actual = await selector.registered_target(*arguments, **kwargs)
+        assert actual == value
+        assert actual["endpoint"] == endpoint
+    else:
+        with pytest.raises(HTTPException) as failure:
+            await selector.registered_target(*arguments, **kwargs)
+        assert failure.value.status_code == 403
