@@ -1,11 +1,13 @@
 """An installed worker is not the same thing as a configured binding or a task receipt."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import httpx
 import pytest
+import yaml
 from botocore.exceptions import ClientError
 from fastapi import HTTPException
 
@@ -13,6 +15,27 @@ from src.auth.agent_registry import AgentRegistryService
 from src.internal import domain_operation_binding_proof_routes as proof
 from src.internal.domain_operation_routes import DomainScope
 from src.internal.domain_operation_store import DomainBinding
+
+
+def install_controller_fixture(binding, responses):
+    # Exercise the actual app-owned template, not a lifecycle pod relabelled
+    # as a controller. Those two installations need different dependencies.
+    root = Path(__file__).resolve().parents[4]
+    document = yaml.safe_load((root / "modules/domain-apps/superplane/executor/deploy/paid-worker.yaml").read_text())
+    pod = document["spec"]["jobTargetRef"]["template"]["spec"]
+    pod["serviceAccountName"] = binding.worker_service_account
+    pod["initContainers"][0]["image"] = "example/controller@sha256:" + "b" * 64
+    worker = pod["containers"][0]
+    worker["image"] = "example/paid-worker@sha256:" + "a" * 64
+    worker["env"].append({"name": "SUPERPLANE_PAID_WORKER_MODE", "value": "native-controller"})
+    for volume in pod["volumes"]:
+        if volume["name"] == "database":
+            volume["secret"]["items"] = [{"key": key, "path": key} for key in ("domain-dsn", "execution-dsn", "ca.pem")]
+        if volume["name"] == "provider":
+            volume["secret"]["items"] = [{"key": "skypilot-token", "path": "skypilot-token"}]
+    responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"] = pod
+    responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["metadata"] = document["spec"]["jobTargetRef"]["template"]["metadata"]
+    return pod
 
 
 @pytest.fixture
@@ -107,6 +130,8 @@ def installed(tmp_path):
 async def test_binding_proof_checks_installed_resources_registry_and_queue(installed, monkeypatch, worker_mode, worker_state):
     binding, responses, calls, runtime = installed
     responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]["env"][1]["value"] = worker_mode
+    if worker_mode == "native-controller":
+        install_controller_fixture(binding, responses)
     body = proof.BindingProofRequest(domain="superplane", org_id=binding.org_id, worker_mode=worker_mode, state=worker_state)
     if worker_state == "prepared":
         responses["scaledjobs"]["metadata"]["annotations"] = {"autoscaling.keda.sh/paused": "true"}
@@ -442,3 +467,40 @@ def test_prepared_worker_refuses_invalid_or_unbounded_keda_capacity(installed, m
     job["spec"]["maxReplicaCount"] = maximum
     with pytest.raises(HTTPException):
         proof.installed_worker(binding, runtime, "prepared")
+
+
+@pytest.mark.parametrize("fault", [
+    None, "missing-controller", "credential-mount", "mutable-image",
+    "root-controller", "missing-provider", "missing-workspace-path", "controller-irsa",
+])
+def test_controller_installation_requires_isolated_runtime_dependencies(installed, fault):
+    binding, responses, _, runtime = installed
+    pod = install_controller_fixture(binding, responses)
+    if fault == "missing-controller":
+        pod.pop("initContainers")
+    elif fault == "credential-mount":
+        pod["initContainers"][0]["volumeMounts"].append({"name": "provider", "mountPath": "/run/provider"})
+    elif fault == "mutable-image":
+        pod["initContainers"][0]["image"] = "example/controller:latest"
+    elif fault == "root-controller":
+        pod["initContainers"][0]["securityContext"]["runAsUser"] = 0
+    elif fault == "missing-provider":
+        pod["volumes"] = [value for value in pod["volumes"] if value["name"] != "provider"]
+    elif fault == "missing-workspace-path":
+        pod["containers"][0]["env"] = [value for value in pod["containers"][0]["env"] if value["name"] != "SUPERPLANE_WORKSPACE_CREDENTIALS_DIR"]
+    elif fault == "controller-irsa":
+        responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["metadata"]["annotations"].pop("eks.amazonaws.com/skip-containers")
+    if fault:
+        with pytest.raises(HTTPException) as failure:
+            proof.installed_worker(binding, runtime, worker_mode="native-controller")
+        assert failure.value.status_code == 503
+    else:
+        assert proof.installed_worker(binding, runtime, worker_mode="native-controller")[0] == "sha256:" + "a" * 64
+
+
+def test_lifecycle_shape_cannot_claim_controller_readiness(installed):
+    binding, responses, _, runtime = installed
+    responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]["env"][1]["value"] = "native-controller"
+    with pytest.raises(HTTPException) as failure:
+        proof.installed_worker(binding, runtime, worker_mode="native-controller")
+    assert failure.value.status_code == 503
