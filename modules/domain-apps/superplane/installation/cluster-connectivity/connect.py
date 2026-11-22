@@ -186,6 +186,27 @@ class Connection:
             )
         )
 
+    def verify_state_bucket(self):
+        # Terraform's S3 backend does not support expected_bucket_owner.
+        # Check ownership with S3 before init and again before a saved apply.
+        state = self.c["state"]
+        run(
+            [
+                "aws",
+                "--profile",
+                state["profile"],
+                "--region",
+                state["region"],
+                "s3api",
+                "head-bucket",
+                "--bucket",
+                state["bucket"],
+                "--expected-bucket-owner",
+                state["account_id"],
+            ],
+            env=self.env,
+        )
+
     def discover(self):
         result = {}
         for side in ("adp", "target"):
@@ -240,6 +261,7 @@ class Connection:
         state = self.aws("state", "sts", "get-caller-identity")
         if state["Account"] != self.c["state"]["account_id"]:
             raise Refused("State operator belongs to the wrong account")
+        self.verify_state_bucket()
         write_json(self.root / "discovery.json", result)
         return result
 
@@ -301,7 +323,7 @@ class Connection:
             "key": f"{state.get('prefix', 'superplane').strip('/')}/cluster-connectivity/{pair}/{directory.name}.tfstate",
             "region": state["region"],
             "profile": state["profile"],
-            "expected_bucket_owner": state["account_id"],
+            "allowed_account_ids": [state["account_id"]],
             "encrypt": True,
             "use_lockfile": True,
         }

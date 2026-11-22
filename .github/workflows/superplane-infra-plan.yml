@@ -201,6 +201,15 @@ jobs:
           test -f tests/authority.tftest.hcl
           terraform test -no-color
 
+      - name: Validate and test existing-cluster registration access (no backend)
+        if: matrix.name == 'cluster-connectivity'
+        working-directory: modules/domain-apps/superplane/infra/cluster-connectivity/access
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+          test -f tests/access.tftest.hcl
+          terraform test -no-color
+
       - name: Run every .tftest.hcl and prove none was skipped
         working-directory: ${{ matrix.dir }}
         # The coverage criterion. `terraform test` discovers the files; this step verifies

@@ -163,7 +163,74 @@ No pod is created. Missing permissions/tooling fail verification rather than ski
 These checks exercise Kubernetes API-mediated node access; they do not prove
 WireGuard specifically, long-running watches, inference, or central log forwarding.
 
-Only after verification should the existing registration API/CLI be called.
+### Configure Kubernetes registration access
+
+Registration signs its EKS request with the **Product connection role** obtained
+from Gateway. A 401 from the pod-identity probe above does not establish that the
+Product role works: these are different identities. Use `access.py` to configure
+and test the Product identity. Do not give the API pod a standing administrator
+grant to make that diagnostic pass.
+
+Copy `access.example.json` to the private connection directory. Set the exact
+Product role ARN, a dedicated application namespace, an existing target-account
+operator profile, and whether this script may create the namespace if absent.
+The script confirms the live Product session's role ID against IAM; it never
+substitutes the operator identity for the Product connection. For a local profile
+that assumes a target role, an optional `operator_role_arn` is supported.
+
+If Kubernetes administration uses a different existing identity, set
+`kubernetes_operator_profile` to its AWS CLI profile. This profile signs only the
+operator's Kubernetes requests, without assuming `operator_role_arn`. AWS
+discovery and Terraform still use the target-account operator settings, and
+verification still uses the Product connection. This supports an existing EKS
+access entry for an operator from another account; it creates no administrator
+grant. Changing either profile requires a fresh plan.
+
+The operator needs AWS permission to manage this access entry **and existing
+Kubernetes administrator access** to install the namespace/RBAC definitions.
+Its machine needs TCP 443 connectivity to the private target endpoint; when using
+the Lattice path, include its security group in the reviewed connection inputs.
+The script does not bootstrap administrator privileges, change cluster
+authentication mode or weaken network policy. An IAM administrator is not
+automatically a Kubernetes administrator.
+
+```sh
+python3 access.py plan --config /private/link.json \
+  --access-config /private/access.json --work-dir /private/link-work
+# Review access/reviewed.tfplan and access/rbac.json under link-work.
+python3 access.py apply --config /private/link.json \
+  --access-config /private/access.json --work-dir /private/link-work --yes
+python3 access.py verify --config /private/link.json \
+  --access-config /private/access.json --work-dir /private/link-work
+```
+
+The AWS entry is owned by `../../infra/cluster-connectivity/access/` in a separate
+stable S3 state key per cluster/role. Existing entries outside that state are
+refused, not silently imported. An entry is mapped to a dedicated Kubernetes
+group, with **no EKS administrator policy**. Kubernetes definitions grant only:
+
+- `get` on the exact namespace object;
+- `get/list/watch` on pods and `get` on pod logs within that namespace.
+
+No secrets, pod exec, workload writes, node changes, RBAC writes or other
+namespace access are granted. Runtime execution authority remains with the
+existing recorded operation mechanism; this setup does not enable GPU
+provisioning or claim registration readiness beyond Kubernetes access.
+
+Existing namespaces are never adopted or rewritten. RBAC objects use distinct
+names per namespace, so the same Product role can be reused without replacing a
+previous namespace's grant. Foreign RBAC objects and Terraform updates/deletions
+are refused. Repeated plan/apply uses the same entry and objects. If Kubernetes
+apply fails after the AWS entry is created, retain state and rerun the same
+plan/apply; never create a duplicate entry. IAM propagation may require retrying
+verification after a successful apply.
+
+`verify` gets a fresh Product session through the existing credential process,
+checks the namespace and pod listing, and checks denials for secret reads,
+workload/RBAC creation, namespace listing and system-namespace pods. Temporary
+AWS keys and Kubernetes tokens are not saved in the generated kubeconfigs.
+
+Only after the required connectivity and access verification should the existing registration API/CLI be called.
 This script does not mark a workspace ready or claim full deployment acceptance.
 
 ## Cleanup

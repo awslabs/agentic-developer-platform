@@ -25,7 +25,7 @@ override_data {
   target = data.aws_eks_cluster.target
   values = {
     arn                   = "arn:aws:eks:us-east-1:444455556666:cluster/example-target"
-    endpoint              = "https://cluster.example.com"
+    endpoint              = "https://CLUSTER.example.com"
     status                = "ACTIVE"
     vpc_config            = [{ vpc_id = "vpc-target", endpoint_private_access = true, cluster_security_group_id = "sg-target" }]
     certificate_authority = [{ data = "ZXhhbXBsZQ==" }]
@@ -46,6 +46,10 @@ variables {
 }
 run "private_api_connection" {
   command = plan
+  assert {
+    condition     = aws_vpclattice_resource_configuration.api.custom_domain_name == "cluster.example.com" && aws_vpclattice_resource_configuration.api.resource_configuration_definition[0].dns_resource[0].domain_name == "cluster.example.com" && output.connection.target_endpoint == "https://CLUSTER.example.com"
+    error_message = "Canonicalize Lattice DNS while retaining the original EKS endpoint in registration metadata."
+  }
   assert {
     condition     = aws_vpclattice_resource_gateway.this.resource_config_dns_resolution == "IN_VPC" && aws_vpclattice_resource_configuration.api.protocol == "TCP" && aws_vpclattice_resource_configuration.api.port_ranges == toset(["443"])
     error_message = "The target must resolve EKS privately and expose TCP 443 only."

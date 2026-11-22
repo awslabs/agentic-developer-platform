@@ -30,10 +30,11 @@ provider "aws" {
 locals {
   tags          = { ManagedBy = "superplane-cluster-connectivity", Connection = var.connection_name }
   cross_account = var.adp_account_id != var.target_account_id
-  hostname      = trimprefix(data.aws_eks_cluster.target.endpoint, "https://")
-  adp_vpc       = data.aws_eks_cluster.adp.vpc_config[0].vpc_id
-  target_vpc    = data.aws_eks_cluster.target.vpc_config[0].vpc_id
-  cluster_sg    = data.aws_eks_cluster.target.vpc_config[0].cluster_security_group_id
+  # EKS can return uppercase labels; Lattice canonicalizes DNS names to lowercase.
+  hostname   = lower(trimprefix(data.aws_eks_cluster.target.endpoint, "https://"))
+  adp_vpc    = data.aws_eks_cluster.adp.vpc_config[0].vpc_id
+  target_vpc = data.aws_eks_cluster.target.vpc_config[0].vpc_id
+  cluster_sg = data.aws_eks_cluster.target.vpc_config[0].cluster_security_group_id
 }
 
 data "aws_eks_cluster" "adp" {
@@ -193,7 +194,7 @@ resource "aws_vpc_endpoint" "api" {
   ip_address_type            = "ipv4"
   private_dns_enabled        = true
   dns_options {
-    dns_record_ip_type            = "ipv4"
+    # Resource endpoints reject DnsRecordIpType; ip_address_type is set above.
     private_dns_preference        = "SPECIFIED_DOMAINS_ONLY"
     private_dns_specified_domains = [local.hostname]
   }

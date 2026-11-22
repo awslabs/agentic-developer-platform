@@ -101,6 +101,55 @@ def test_product_connection_uses_existing_credential_process(
     assert connection.target_config.stat().st_mode & 0o077 == 0
 
 
+def test_state_owner_is_checked_by_s3_with_selected_profile(
+    tmp_path, config, monkeypatch
+):
+    connection = connect.Connection(config, tmp_path)
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        raise connect.Refused("S3 refused bucket owner")
+
+    monkeypatch.setattr(connect, "run", run)
+    with pytest.raises(connect.Refused, match="bucket owner"):
+        connection.verify_state_bucket()
+    assert calls == [
+        [
+            "aws",
+            "--profile",
+            config["state"]["profile"],
+            "--region",
+            config["state"]["region"],
+            "s3api",
+            "head-bucket",
+            "--bucket",
+            config["state"]["bucket"],
+            "--expected-bucket-owner",
+            config["state"]["account_id"],
+        ]
+    ]
+
+
+def test_stage_uses_supported_backend_account_guard(tmp_path, config, monkeypatch):
+    connection = connect.Connection(config, tmp_path)
+    found = {
+        side: {
+            "arn": f"arn:aws:eks:us-east-1:{config[side]['account_id']}:cluster/{side}",
+            "vpc_id": "vpc-example",
+            "subnet_ids": ["subnet-example"],
+        }
+        for side in ("adp", "target")
+    }
+    monkeypatch.setattr(connection, "discover", lambda: found)
+    monkeypatch.setattr(connection, "tf", lambda *args, **kwargs: "")
+    directory = connection.stage()
+    backend = json.loads((directory / "backend.json").read_text())
+    assert backend["allowed_account_ids"] == [config["state"]["account_id"]]
+    assert "expected_bucket_owner" not in backend
+    assert backend["encrypt"] and backend["use_lockfile"]
+
+
 @pytest.mark.parametrize(
     "actions", [["delete"], ["create", "delete"], ["delete", "create"]]
 )
