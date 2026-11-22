@@ -461,3 +461,39 @@ def test_cancelled_controller_observer_preserves_worker_without_lifecycle_mount(
     dispatch.pop("observer_kind")
     with pytest.raises(Refusal):
         render(worker, dispatch, "owner", "a" * 24)
+
+
+def test_controller_observer_accepts_native_installed_structure_and_preserves_sidecar():
+    import yaml
+    from installation.config import MODULE
+
+    worker, dispatch = inputs()
+    template = yaml.safe_load((MODULE / "executor/deploy/paid-worker.yaml").read_text())
+    worker["spec"]["jobTargetRef"] = template["spec"]["jobTargetRef"]
+    pod = worker["spec"]["jobTargetRef"]["template"]["spec"]
+    worker["spec"]["jobTargetRef"]["template"]["metadata"]["labels"] = {"app": "worker"}
+    primary = pod["containers"][0]
+    primary["image"] = "worker@sha256:" + "b" * 64
+    primary["env"] = [e for e in primary["env"] if not e["name"].startswith("SUPERPLANE_LIFECYCLE_")]
+    primary["env"].append({"name": "SUPERPLANE_PAID_WORKER_MODE", "value": "native-controller"})
+    primary["volumeMounts"] = [m for m in primary["volumeMounts"] if m["name"] not in {"state", "policy"}]
+    pod["initContainers"][0]["image"] = "controller@sha256:" + "c" * 64
+    dispatch["observer_kind"] = "cancelled-registered-controller"
+    original = deepcopy(worker)
+    rendered = render(worker, dispatch, "owner", "a" * 24)["spec"]["template"]["spec"]
+    assert worker == original
+    assert rendered["initContainers"] == pod["initContainers"]
+    assert rendered["containers"][0]["volumeMounts"] == primary["volumeMounts"]
+    for change in ("command", "mount", "extra", "lifecycle"):
+        changed, receipt = deepcopy(worker), deepcopy(dispatch)
+        sidecar = changed["spec"]["jobTargetRef"]["template"]["spec"]["initContainers"][0]
+        if change == "command":
+            sidecar["command"] = ["shell"]
+        elif change == "mount":
+            sidecar["volumeMounts"].append({"name": "private", "mountPath": "/run/private"})
+        elif change == "extra":
+            changed["spec"]["jobTargetRef"]["template"]["spec"]["initContainers"].append(deepcopy(sidecar))
+        else:
+            receipt.pop("observer_kind")
+        with pytest.raises(Refusal):
+            render(changed, receipt, "owner", "a" * 24)

@@ -12,7 +12,9 @@ from datetime import datetime, timezone
 import json
 import re
 
-from .config import LABEL, digest, require
+import yaml
+
+from .config import LABEL, MODULE, digest, require
 from .runner import atomic
 from .runtime_maintenance import container, objects, paused, payload
 from . import native_egress
@@ -59,9 +61,30 @@ def render(worker, receipt, owner, attempt):
     spec = copy.deepcopy(worker["spec"]["jobTargetRef"])
     pod = spec["template"]["spec"]
     primary = container(pod, "paid-worker")
+    native_controller = (
+        receipt.get("observer_kind") == "cancelled-registered-controller"
+    )
+    sidecars = pod.get("initContainers", [])
+    if native_controller and sidecars:
+        template = yaml.safe_load(
+            (MODULE / "executor/deploy/paid-worker.yaml").read_text()
+        )
+        expected = template["spec"]["jobTargetRef"]["template"]["spec"][
+            "initContainers"
+        ]
+        require(
+            len(sidecars) == 1
+            and re.fullmatch(r".+@sha256:[a-f0-9]{64}", sidecars[0].get("image", "")),
+            "Observer requires the pinned native controller sidecar",
+        )
+        expected[0]["image"] = sidecars[0]["image"]
+        require(
+            sidecars == expected,
+            "Observer must preserve the maintained native controller sidecar",
+        )
     require(
         len(pod["containers"]) == 1
-        and not pod.get("initContainers")
+        and (native_controller or not sidecars)
         and not primary.get("command")
         and not primary.get("args")
         and "@sha256:" in primary["image"]
@@ -72,7 +95,7 @@ def render(worker, receipt, owner, attempt):
         {"name": VARIABLE, "value": json.dumps(selector, sort_keys=True)}
     )
     mounts = [v for v in primary["volumeMounts"] if v["name"] == "state"]
-    if receipt.get("observer_kind") == "cancelled-registered-controller":
+    if native_controller:
         modes = [
             entry.get("value")
             for entry in primary["env"]
