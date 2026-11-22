@@ -1,4 +1,4 @@
-"""Typed, inert release setup drafts. These values never authorize native work."""
+"""Typed, inert DevOps setup drafts. These values never authorize native work."""
 
 from __future__ import annotations
 
@@ -8,13 +8,19 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-CAPABILITIES = ("release_readiness", "release_verification")
+CAPABILITIES = ("investigation", "release_readiness", "release_verification")
 SCHEMA_VERSION = "l5.setup-autofill.v1"
 PERSONA = "agent-task-l5-setup"
 
 
 class SetupValues(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    binding_id: str | None = Field(default=None, min_length=1, max_length=36)
+    workload_kind: Literal["lambda", "ecs"] | None = None
+    resource_arn: str | None = Field(default=None, min_length=1, max_length=2048)
+    telemetry_arn: str | None = Field(default=None, min_length=1, max_length=2048)
+    reader_mode: Literal["managed", "existing"] | None = None
+    role_arn: str | None = Field(default=None, min_length=1, max_length=2048)
     branch: str | None = Field(default=None, min_length=1, max_length=255)
     base_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
     head_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
@@ -54,6 +60,9 @@ class SetupValues(BaseModel):
 
 
 FIELDS = {
+    "investigation": (
+        "binding_id", "workload_kind", "resource_arn", "telemetry_arn", "reader_mode", "role_arn",
+    ),
     "release_readiness": (
         "branch",
         "base_revision",
@@ -73,6 +82,7 @@ FIELDS = {
     ),
 }
 RUNTIME_GAPS = {
+    "investigation": ["resource_verification_and_execution_consent_required"],
     "release_readiness": ["release_readiness_provider_contract_unqualified"],
     "release_verification": [
         "verification_executor_unavailable",
@@ -111,12 +121,12 @@ def task_request(context: dict, instructions: str) -> dict:
         "product_id": context["product_id"],
         "project_id": context["project_id"],
         "instructions": instructions
-        or "Fill missing release setup values from the selected Product evidence.",
+        or "Fill missing setup values from the selected Product evidence for the selected capability.",
         "inputs": {"l5_setup": context},
         "external_reference": "l5-setup:" + context["context_id"],
         "acceptance_criteria": [
             "Return setup-autofill.json with typed values and evidence references for the selected capability.",
-            "Keep unsupported or unknown values missing; never claim native release execution is ready.",
+            "Keep unsupported or unknown values missing; field population does not establish native readiness.",
             "Populate fields only. Do not save configuration or launch provider work.",
         ],
     }
@@ -126,7 +136,7 @@ class AutofillDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: Literal["l5.setup-autofill.v1"]
     context_id: str = Field(min_length=1, max_length=64)
-    capability: Literal["release_readiness", "release_verification"]
+    capability: Literal["investigation", "release_readiness", "release_verification"]
     values: SetupValues
     sources: dict[str, str]
     notes: list[Annotated[str, Field(max_length=1000)]] = Field(max_length=20)
@@ -145,6 +155,16 @@ def validate_document(document: dict, context: dict) -> dict:
         source not in evidence for source in parsed.sources.values()
     ):
         raise ValueError("Autofill values must cite the supplied setup evidence")
+    if parsed.capability == "investigation" and values:
+        required = {"binding_id", "workload_kind", "resource_arn", "telemetry_arn", "reader_mode"}
+        if values.get("reader_mode") == "existing":
+            required.add("role_arn")
+        if not required.issubset(values) or not any(
+            item.get("kind") == "investigation_target"
+            and all(item.get("value", {}).get(key) == value and parsed.sources[key] == item["id"] for key, value in values.items())
+            for item in context["evidence"]
+        ):
+            raise ValueError("Investigation values must match one complete evidenced workload and its logs")
     repository = next(
         (
             item.get("value", {})

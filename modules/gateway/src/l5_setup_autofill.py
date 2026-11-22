@@ -21,12 +21,12 @@ from src.products.models import ProductSourceBinding
 from src.products.routes import projected_profile, scoped_product
 from src.products.source_routes import connection_access
 
-Capability = Literal["release_readiness", "release_verification"]
+Capability = Literal["investigation", "release_readiness", "release_verification"]
 
 
 class Selection(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    repository_binding_id: str = Field(min_length=1, max_length=36)
+    repository_binding_id: str | None = Field(default=None, min_length=1, max_length=36)
     environment_binding_id: str = Field(min_length=1, max_length=36)
 
 
@@ -121,11 +121,17 @@ async def options(backend, product_id, project_id, product, project):
     return profile, available, resolved
 
 
-def choose(selection, available, resolved):
+def choose(selection, available, resolved, capability):
     by_id = {item["binding_id"]: item for item in available}
     repo = by_id.get(selection.repository_binding_id)
     env = by_id.get(selection.environment_binding_id)
-    if not repo or repo["kind"] != "repository" or not env or env["kind"] != "environment":
+    if not env or env["kind"] != "environment":
+        raise denied("setup_selection_unavailable", 422)
+    if capability == "investigation":
+        if selection.repository_binding_id is not None:
+            raise denied("investigation_uses_environment_selection", 422)
+        return None, env, resolved[env["binding_id"]]
+    if not repo or repo["kind"] != "repository":
         raise denied("setup_selection_unavailable", 422)
     return repo, env, resolved[repo["binding_id"]]
 
@@ -293,7 +299,7 @@ def create_router(backend_dependency):
     ):
         member, product, project = await owner(backend, product_id, project_id, service_id, capability)
         profile, available, resolved = await options(backend, product_id, project_id, product, project)
-        choose(body.selection, available, resolved)
+        choose(body.selection, available, resolved, capability)
         current = await backend.db.scalar(query(backend, product_id, project_id, member.id, capability))
         current = await persist(backend, current, member, product_id, project_id, capability, body)
         response.headers["Cache-Control"] = "no-store"
@@ -316,7 +322,7 @@ def create_router(backend_dependency):
         member, product, project = await owner(backend, product_id, project_id, service_id, capability)
         caller = await setup_caller(request, backend)
         profile, available, resolved = await options(backend, product_id, project_id, product, project)
-        repository, environment, (binding, connection) = choose(body.selection, available, resolved)
+        repository, environment, (binding, connection) = choose(body.selection, available, resolved, capability)
         current = await backend.db.scalar(query(backend, product_id, project_id, member.id, capability))
         prior = await task_status(request, backend, current)
         request_digest = digest(body.model_dump())
@@ -342,7 +348,8 @@ def create_router(backend_dependency):
                     "pipelines": [
                         item
                         for item in available
-                        if item["kind"] == "pipeline"
+                        if repository is not None
+                        and item["kind"] == "pipeline"
                         and item.get("repository_id") == repository["native_id"]
                         and item["provider"] == repository["provider"]
                         and item.get("connection_id") == binding.installation_id
@@ -351,12 +358,17 @@ def create_router(backend_dependency):
             }
         ]
         fence = source_fence(resolved, profile)
-        evidence.extend(await repository_evidence(binding, connection, body.values.get("branch")))
+        if capability == "investigation":
+            from src.l5_setup_incident_evidence import incident_evidence
+
+            evidence.extend(await incident_evidence(backend, product_id, project_id, binding))
+        else:
+            evidence.extend(await repository_evidence(binding, connection, body.values.get("branch")))
         # Recheck the selected Product and connection after provider reads.
         backend.db.expire_all()
         member, product, project = await owner(backend, product_id, project_id, service_id, capability)
         profile, available, resolved = await options(backend, product_id, project_id, product, project)
-        choose(body.selection, available, resolved)
+        choose(body.selection, available, resolved, capability)
         if fence != source_fence(resolved, profile):
             raise denied("setup_sources_changed", 412)
         context = {

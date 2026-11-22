@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
-import DevOpsReleaseSetup from '@/pages/products/services/DevOpsReleaseSetup';
+import DevOpsReleaseSetup, { ReleaseForm } from '@/pages/products/services/DevOpsReleaseSetup';
 import * as api from '@/services/l5SetupAgent';
 import { readTaskEvents, type TaskUpdate } from '@/services/taskActivity';
 vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
@@ -95,4 +95,23 @@ it('rejects malformed Task documents and never overwrites intentionally cleared 
     { ...document, values: { target_url: 'http://example.test' }, sources: { target_url: 'repository' } },
     { ...document, sources: { branch: 'invented', pipeline: 'repository' } }])
     expect(() => api.parseSetupDocument(bad, task, draft.fields)).toThrow();
+});
+it('incident setup uses only the selected environment, live Task progress and the existing editable form', async () => {
+  const incidentSelection = { environment_binding_id: 'env', repository_binding_id: null };
+  const incidentDraft: api.SetupDraft = { ...draft, capability: 'investigation', fields: ['binding_id', 'resource_arn', 'telemetry_arn'], options: draft.options.filter(o => o.kind === 'environment') };
+  const incidentTask: api.SetupTask = { ...task, request: { inputs: { l5_setup: { ...task.request.inputs.l5_setup, capability: 'investigation', selection: incidentSelection } } } };
+  const incidentDoc: api.SetupDocument = { ...document, capability: 'investigation', values: { binding_id: 'space', resource_arn: 'service', telemetry_arn: 'logs' }, sources: { binding_id: 'target', resource_arn: 'target', telemetry_arn: 'target' } };
+  vi.mocked(api.readSetupDraft).mockResolvedValue(incidentDraft);
+  vi.mocked(api.prepareSetupTask).mockResolvedValue({ ...incidentDraft, revision: 1, selection: incidentSelection, task: { ...incidentTask, status: 'prepared', task_id: null } });
+  vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status: 'completed', result: { artifact_ids: ['artifact'] } });
+  vi.mocked(api.downloadSetupDocument).mockResolvedValue(incidentDoc);
+  const apply = vi.fn();
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" incident={{ values: {}, onAutofill: apply }} />);
+  expect(await screen.findByLabelText(/AWS environment/)).toHaveValue('env');
+  expect(screen.queryByLabelText(/Repository/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Populate setup' }));
+  await waitFor(() => expect(apply).toHaveBeenCalledWith(incidentDoc, expect.objectContaining({ task_id: task.task_id })));
+  expect(api.prepareSetupTask).toHaveBeenCalledWith('product', 'project', 'investigation', expect.objectContaining({ selection: incidentSelection, values: {} }), expect.any(String));
+  expect(api.saveSetupDraft).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: 'Save release setup' })).not.toBeInTheDocument();
 });

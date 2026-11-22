@@ -48,12 +48,26 @@ hash. The packet explicitly describes its limited coverage; it does not prove
 what is deployed, resolve external configuration includes or inspect AWS state.
 
 The registered persona, `agent-task-l5-setup`, uses the credential-free Task
-host and packaged `l5-setup` skill. It returns `setup-autofill.json` in the
+host, the packaged `l5-setup` contract, and the
+[L5 DevOps Agent skill](../../modules/agent-factory/task-agents/investigator/skills/l5-service-devops-agent/SKILL.md).
+The host loads only the selected capability's AWS-grounded procedure. It returns `setup-autofill.json` in the
 ordinary JSON report artifact, using schema `l5.setup-autofill.v1`. Values and
 source identifiers are typed and tied to the prepared context and capability.
 Unknown values remain absent, with explanatory notes. The browser downloads the
 artifact through the authenticated Task API and verifies its content digest.
 The agent cannot save settings, invoke shell tools or create native jobs.
+
+The capability procedures were checked against AWS documentation on 2026-11-22.
+AWS now calls release readiness **Code Change Risk Analysis**. Its optional
+automatic verification testing builds/tests changes in an AWS-managed review
+environment. The existing ADP `release_verification` fields describe the separate
+standalone **Release testing** capability, which AWS is retiring: the
+[Release testing page](https://docs.aws.amazon.com/devopsagent/latest/userguide/working-with-devops-agent-release-testing.html)
+says December 2, 2026, while the
+[Region table](https://docs.aws.amazon.com/devopsagent/latest/userguide/about-aws-devops-agent-supported-regions.html)
+says December 1. The skill records this conflict and the documented migration
+direction; it does not silently change the selected capability. Native activation
+still requires the corresponding ADP implementation and verified AWS behavior.
 
 ## Deployment and acceptance
 

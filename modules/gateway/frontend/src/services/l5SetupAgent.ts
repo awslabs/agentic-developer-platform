@@ -3,37 +3,38 @@ import { getAccessToken } from './auth';
 import { deploymentSetting } from '@/config/runtime';
 
 export type ReleaseCapability = 'release_readiness' | 'release_verification';
+export type SetupCapability = ReleaseCapability | 'investigation';
 export type SetupValues = Record<string, string | string[]>;
-export interface SetupSelection { repository_binding_id: string; environment_binding_id: string }
+export interface SetupSelection { repository_binding_id?: string | null; environment_binding_id: string }
 export interface SetupOption {
   binding_id: string; kind: string; provider: string; label: string; native_id: string; namespace: string;
   revision: number; status: string; account_id?: string; region?: string;
 }
 export interface SetupTask {
   idempotency_key: string; request: { inputs: { l5_setup: {
-    context_id: string; capability: ReleaseCapability; selection: SetupSelection; current_values?: SetupValues; evidence: { id: string }[];
+    context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; evidence: { id: string; kind?: string; value?: Record<string, unknown> }[];
   } }; [key: string]: unknown }; status: string; task_id: string | null;
 }
 export interface SetupDraft {
-  schema_version: 'l5.setup-autofill.v1'; capability: ReleaseCapability; revision: number; values: SetupValues;
+  schema_version: 'l5.setup-autofill.v1'; capability: SetupCapability; revision: number; values: SetupValues;
   selection: SetupSelection | null; options: SetupOption[]; profile_revision: number; task: SetupTask | null;
   fields: string[]; runtime_ready: boolean; runtime_gaps: string[];
 }
 export interface SetupDocument {
-  schema_version: 'l5.setup-autofill.v1'; context_id: string; capability: ReleaseCapability;
+  schema_version: 'l5.setup-autofill.v1'; context_id: string; capability: SetupCapability;
   values: SetupValues; sources: Record<string, string>; notes: string[];
 }
 export interface SetupTaskSnapshot {
   task_id: string; status: string; input_request: { input_request_id: string; prompt: string } | null;
   result: { artifact_ids: string[] } | null; error: { message?: string; code?: string } | null;
 }
-const prefix = (p: string, j: string, c: ReleaseCapability) =>
+const prefix = (p: string, j: string, c: SetupCapability) =>
   `/v1/products/${encodeURIComponent(p)}/projects/${encodeURIComponent(j)}/services/devops/setup-drafts/${c}`;
-export const readSetupDraft = (p: string, j: string, c: ReleaseCapability, signal?: AbortSignal) =>
+export const readSetupDraft = (p: string, j: string, c: SetupCapability, signal?: AbortSignal) =>
   apiClient.get<SetupDraft>(prefix(p, j, c), signal);
-export const saveSetupDraft = (p: string, j: string, c: ReleaseCapability, body: unknown) =>
+export const saveSetupDraft = (p: string, j: string, c: SetupCapability, body: unknown) =>
   apiClient.put<SetupDraft>(prefix(p, j, c), body);
-export const prepareSetupTask = (p: string, j: string, c: ReleaseCapability, body: unknown, key: string) =>
+export const prepareSetupTask = (p: string, j: string, c: SetupCapability, body: unknown, key: string) =>
   apiClient.request<SetupDraft>(prefix(p, j, c) + '/prepare', { method: 'POST', body, headers: { 'Idempotency-Key': key } });
 export const submitSetupTask = (task: SetupTask) => apiClient.request<{ task_id: string; status: string }>('/v1/tasks', {
   method: 'POST', body: task.request, headers: { 'Idempotency-Key': task.idempotency_key },
@@ -47,7 +48,7 @@ export const cancelSetupTask = (id: string, commandId: string) => apiClient.post
 });
 export const terminalSetupTask = (status: string) => ['completed', 'failed', 'cancelled'].includes(status);
 
-const setupValueLimits: Record<string, number> = { branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+const setupValueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 
 export function parseSetupDocument(value: unknown, task: SetupTask, allowedFields: string[]): SetupDocument {
@@ -70,6 +71,13 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
     }
     if (field.endsWith('_revision') && (typeof v !== 'string' || !/^[a-f0-9]{40}$/.test(v))) return fail();
   }
+  if (context.capability === 'investigation' && Object.keys(doc.values).length) {
+    const required = ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode',
+      ...(doc.values.reader_mode === 'existing' ? ['role_arn'] : [])];
+    if (required.some(key => !doc.values[key])) return fail();
+  }
+  if (context.capability === 'investigation' && Object.keys(doc.values).length && !context.evidence.some(e =>
+    e.kind === 'investigation_target' && Object.entries(doc.values).every(([key, v]) => e.value?.[key] === v && doc.sources[key] === e.id))) return fail();
   if (doc.values.base_revision && doc.values.base_revision === doc.values.head_revision) return fail();
   return doc;
 }

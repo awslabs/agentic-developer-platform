@@ -213,3 +213,49 @@ def test_output_context_and_evidence_ids_are_required():
     for invalid in [{**doc, "context_id": "other"}, {**doc, "sources": {"branch": "invented"}}, {**doc, "ready": True}]:
         with pytest.raises(ValueError):
             validate_document(invalid, ctx)
+
+
+async def test_incident_task_uses_environment_without_repository_and_reconnects(test_client, setup_form, monkeypatch):
+    form = setup_form
+    incident = AsyncMock(return_value=[{"id": "saved_workload", "kind": "investigation_target", "value": {"binding_id": "space"}}])
+    monkeypatch.setattr("src.l5_setup_incident_evidence.incident_evidence", incident)
+    body = {**form.body, "selection": {"environment_binding_id": "env"}}
+    path = form.path + "/investigation"
+    response = await test_client.post(path + "/prepare", json=body, headers={"Idempotency-Key": "incident_setup_prepare_01"})
+    assert response.status_code == 200, response.text
+    task = response.json()["task"]
+    assert task["request"]["inputs"]["l5_setup"]["capability"] == "investigation"
+    assert task["request"]["inputs"]["l5_setup"]["selection"] == {"environment_binding_id": "env", "repository_binding_id": None}
+    form.evidence.assert_not_awaited()
+    incident.assert_awaited_once()
+    replay = await test_client.post(path + "/prepare", json=body, headers={"Idempotency-Key": "incident_setup_prepare_01"})
+    assert replay.json()["task"] == task
+    assert incident.await_count == 1
+    wrong = await test_client.put(path, json={**form.body, "expected_revision": 1})
+    assert wrong.status_code == 422
+    assert (await test_client.get(path)).json()["task"] == task
+
+
+def test_incident_output_cannot_mix_workloads_or_invent_access():
+    first = {"binding_id": "space", "workload_kind": "ecs", "resource_arn": "service-one", "telemetry_arn": "logs-one", "reader_mode": "managed"}
+    second = {**first, "resource_arn": "service-two", "telemetry_arn": "logs-two"}
+    ctx = {
+        "context_id": "context",
+        "capability": "investigation",
+        "evidence": [
+            {"id": "one", "kind": "investigation_target", "value": first},
+            {"id": "two", "kind": "investigation_target", "value": second},
+        ],
+    }
+    doc = {
+        "schema_version": "l5.setup-autofill.v1",
+        "context_id": "context",
+        "capability": "investigation",
+        "values": first,
+        "sources": dict.fromkeys(first, "one"),
+        "notes": [],
+    }
+    assert validate_document(doc, ctx)["values"] == first
+    for invalid in [{**first, "telemetry_arn": "logs-two"}, {**first, "role_arn": "invented"}, {**first, "workload_kind": "eks"}]:
+        with pytest.raises(ValueError):
+            validate_document({**doc, "values": invalid, "sources": dict.fromkeys(invalid, "one")}, ctx)

@@ -6,11 +6,17 @@ import { extractJsonObject, InvalidAgentOutputError } from './report.js';
 import { type StartFrame } from './protocol.js';
 
 const fields: Record<string, readonly string[]> = {
+  investigation: ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode', 'role_arn'],
   release_readiness: ['branch', 'base_revision', 'head_revision', 'pipeline', 'deployment_target'],
   release_verification: ['branch', 'head_revision', 'deployment_target', 'target_url', 'test_profile_id',
     'test_profile_version', 'credential_reference', 'scenario_paths'],
 };
-const valueLimits: Record<string, number> = { branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+const capabilityGuides: Record<string, string> = {
+  investigation: 'incident-response.md',
+  release_readiness: 'release-readiness.md',
+  release_verification: 'release-verification.md',
+};
+const valueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 interface Evidence { id: string; kind: string; value: unknown }
 interface Context { schema_version: string; context_id: string; capability: string; evidence: Evidence[]; current_values: Record<string, unknown> }
@@ -37,6 +43,14 @@ export function validateSetupDocument(raw: unknown, context: Context): Document 
       catch { return fail(); }
     }
   }
+  if (context.capability === 'investigation' && Object.keys(d.values).length) {
+    const required = ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode',
+      ...(d.values.reader_mode === 'existing' ? ['role_arn'] : [])];
+    if (required.some(key => !d.values[key])) return fail();
+  }
+  if (context.capability === 'investigation' && Object.keys(d.values).length && !context.evidence.some(e =>
+    e.kind === 'investigation_target' && Object.entries(d.values).every(([key, value]) =>
+      (e.value as Record<string, unknown>)?.[key] === value && d.sources[key] === e.id))) return fail();
   const repository = context.evidence.find(e => e.id === 'repository' && e.kind === 'repository')?.value as Record<string, unknown> | undefined;
   for (const field of ['branch', 'head_revision']) {
     if (d.values[field] !== undefined && d.values[field] !== repository?.[field]) return fail();
@@ -56,7 +70,9 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
     throw new InvalidAgentOutputError('A scoped L5 setup evidence packet is required');
   }
   const skill = readFileSync(new URL('./skills/l5-setup/SKILL.md', import.meta.url), 'utf8');
-  const system = `${skill}\nReturn exactly {"schema_version":"l5.setup-autofill.v1","context_id":${JSON.stringify(context.context_id)},"capability":${JSON.stringify(context.capability)},"values":{},"sources":{},"notes":[]}.\n`
+  const devopsSkill = readFileSync(new URL('./skills/l5-service-devops-agent/SKILL.md', import.meta.url), 'utf8');
+  const procedure = readFileSync(new URL(`./skills/l5-service-devops-agent/references/${capabilityGuides[context.capability]}`, import.meta.url), 'utf8');
+  const system = `${skill}\n${devopsSkill}\n${procedure}\nReturn exactly {"schema_version":"l5.setup-autofill.v1","context_id":${JSON.stringify(context.context_id)},"capability":${JSON.stringify(context.capability)},"values":{},"sources":{},"notes":[]}.\n`
     + `Allowed value fields: ${fields[context.capability]!.join(', ')}. Values are strings except scenario_paths, which is a string array. Revision fields are full lowercase 40-character Git SHAs. sources maps each returned field to an evidence id. Empty values are omitted.`;
   await host.progress(`Reading the selected Product evidence for ${context.capability.replaceAll('_', ' ')}.`, 'evidence_inventory');
   const messages: unknown[] = [{ role: 'user', content: JSON.stringify({ instructions: start.instructions, context }) }];
@@ -68,7 +84,7 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
     const updates = control.takeUnconsumed();
     for (const update of updates) messages.push({ role: 'user', content: update.text });
     if (updates.length) await host.progress('Applying your additional setup instructions.', 'analysis');
-    await host.progress(turn ? 'Updating the typed setup values.' : 'Matching repository and deployment evidence to setup fields.', 'analysis');
+    await host.progress(turn ? 'Updating the typed setup values.' : 'Matching selected Product evidence to setup fields.', 'analysis');
     const result = await host.model({ system, messages, maxTokens: Math.min(3000, start.limits?.max_output_tokens_per_turn ?? 3000), ...(updates.at(-1)?.turn_id ? { turnId: updates.at(-1)!.turn_id } : {}) });
     turnsRequested++;
     control.throwIfCancelled();
@@ -87,7 +103,7 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
     if (control.hasUnconsumedInput()) continue;
     control.closeAdmission();
     return { turnsRequested, askedForClarification: false, report: {
-    summary: 'Release setup values are available to edit. Native release execution remains subject to its existing readiness checks.',
+    summary: 'Setup values are available to edit. Activation and execution remain subject to the selected capability’s existing checks.',
     findings: [], uncertainties: document.notes, recommendations: ['Review the populated form and save the desired setup values.'],
     evidence_refs: [{ ref: 'inputs.l5_setup', source: 'inputs' }],
     documents: [{ name: 'setup-autofill.json', media_type: 'application/json', content: JSON.stringify(document) }],

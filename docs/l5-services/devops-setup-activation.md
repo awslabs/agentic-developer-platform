@@ -5,6 +5,41 @@ linking of one explicitly selected existing space. Setup consent does not author
 investigation, Product content access, integrations, native UI access, or schedule
 enablement. The default configuration remains disabled.
 
+## Populate incident setup with Task API
+
+After the Product's AWS environment and DevOps workspace have been saved, use
+**Edit DevOps setup → Read resource setup → Set up with ADP Agent**. Select the
+AWS environment from the Product profile and optionally describe which workload
+to use. No repository is required. The card shows the ordinary Task API's live
+updates, accepts follow-up instructions on that same Task, and reconnects after
+reload. Returned values populate the existing editable workload/access controls;
+edits made while the Task runs are preserved.
+
+CLI/API clients use `GET /setup-drafts/investigation` and
+`POST /setup-drafts/investigation/prepare` under the service prefix below. Prepare
+takes `expected_revision`, `selection.environment_binding_id`, `values` and
+optional `instructions`, with an `Idempotency-Key`. Submit the returned
+`task.request` to `POST /v1/tasks` using `task.idempotency_key`. Read progress and
+the completed `setup-autofill.json` through the ordinary Task API. Reuse the
+prepared request after an uncertain submission; reading the draft reconnects to
+its original Task.
+
+The host reads the saved binding and Product-scoped workload discovery through
+the existing authorized ADP adapters. Its typed output keeps one workload,
+CloudWatch log group and reader together with evidence references. The
+[incident-response skill](../../modules/agent-factory/task-agents/investigator/skills/l5-service-devops-agent/references/incident-response.md)
+is grounded in AWS's autonomous incident-response guide. Model output cannot
+grant access or assert readiness. Pass edited values through the normal
+resource-selection, verification, consent and activation APIs before running.
+
+This enables a manual incident entry followed by AWS's autonomous investigation.
+Automatic alarm/ticket/webhook routing, steering a native investigation and
+applying mitigation actions are separate capabilities; this setup does not
+enable them. The setup Task timeline and the subsequent native investigation's
+run/results are separate, linked by the selected Product and workload.
+
+## Save, verify and activate
+
 The Product owner uses the existing service APIs under
 `/v1/products/{product_id}/projects/{project_id}/services/devops`:
 

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ReleaseForm as SetupAgentForm } from './DevOpsReleaseSetup';
+import type { SetupDocument, SetupTask, SetupValues } from '@/services/l5SetupAgent';
 import { getDevOpsBindingOperation, getDevOpsConfiguration, type Versioned } from '@/services/l5Services';
 import { consentScopeMatches, devOpsSetupDraft, expiryValid, listOwnerGrants, sameConsentScope, type ConsentPreview, type OwnerGrant } from '@/services/l5OwnerConsent';
 import { productReceipt } from '@/services/products';
@@ -371,6 +373,35 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     }, 'Workload discovery is unavailable.');
   }
   const changeLimits = () => { setActivation(null); setActivationReviewed(false); };
+  const incidentValues: SetupValues = Object.fromEntries(Object.entries({
+    binding_id: bindingId, ...(lambda ? { workload_kind: workloadKind, resource_arn: lambda, reader_mode: manageRole ? 'managed' : 'existing' } : {}), telemetry_arn: logs, ...(!manageRole && role ? { role_arn: role } : {}),
+  }).filter(([, value]) => value));
+  function populateIncident(document: SetupDocument, setupTask: SetupTask) {
+    const evidence = setupTask.request.inputs.l5_setup.evidence.find(item => item.id === 'incident_setup')?.value;
+    if (evidence?.configuration_hash !== config.hash
+      || !bindings.some(item => item.binding_id === evidence?.binding_id && item.generation === evidence?.binding_generation)
+      || !readBack || pending || verificationRunning || accessDenied) {
+      throw new Error('The setup changed while ADP Agent was running. Read the current setup before using these values.');
+    }
+    const values = document.values;
+    if (!Object.keys(values).length) return false;
+    if (selectionEdited.current) {
+      setMessage('ADP Agent finished. Your edited workload and access settings were kept.');
+      return false;
+    }
+    if (!bindings.some(item => item.binding_id === values.binding_id)
+      || !['ecs', 'lambda'].includes(String(values.workload_kind)) || !values.resource_arn || !values.telemetry_arn
+      || !['managed', 'existing'].includes(String(values.reader_mode))
+      || (values.reader_mode === 'existing' && !values.role_arn)) {
+      throw new Error('The Task did not return a complete workload selection. Review its notes.');
+    }
+    setBindingId(String(values.binding_id)); setWorkloadKind(values.workload_kind as 'ecs' | 'lambda');
+    setLambda(String(values.resource_arn)); setLogs(String(values.telemetry_arn));
+    setManageRole(values.reader_mode === 'managed'); setRole(String(values.role_arn || ''));
+    setWorkloadPreset(false); setPreview(null); setConsentReviewed(false); setResources(null); setPolicy(null);
+    setActivation(null); setActivationReviewed(false);
+    setMessage('Workload and logs filled by ADP Agent from the selected Product. Review the editable values, then verify access.');
+  }
   return <div className="space-y-3">
     {!config.settings.enabled && <p>Verify the workload, activate investigations, then review execution consent in Owner consent.</p>}
     {!setupEligible && !config.settings.enabled && <p>Resource setup requires a saved disabled Investigation draft, one account and environment, a created or adopted space matching that saved selection, and native automation disabled.</p>}
@@ -378,6 +409,8 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     <button type="button" disabled={blocked} onClick={() => void readSetup()}>Read resource setup and recover receipts</button>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
     {readBack && !accessDenied && (!config.settings.enabled || pending) && <>
+      {!pending && <SetupAgentForm productId={productId} projectId={projectId} tenantId={config.scope.tenant_id}
+        capability="investigation" incident={{ values: incidentValues, onAutofill: populateIncident }} />}
       <label className="block">Resource verification binding <select value={bindingId} disabled={blocked || pending} onChange={event => { setBindingId(event.target.value); changeSelection(); }}>
         <option value="">Choose the created or adopted binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>

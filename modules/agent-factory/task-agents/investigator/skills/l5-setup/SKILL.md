@@ -1,12 +1,14 @@
 ---
 name: l5-setup
-description: Populate editable ADP DevOps release setup fields from scoped Product and repository evidence. Covers release readiness and release verification; does not configure or run native services.
+description: Populate editable ADP DevOps setup fields from scoped Product evidence. Covers incident response, release readiness and release verification; does not configure or run native services.
 ---
 
 Return typed setup values for the requested capability. The host supplies a
 Product-scoped evidence packet collected through existing ADP connection APIs.
-Use the selected repository and AWS environment. A repository name or account
+Use the selected AWS environment and, for release capabilities, the selected repository. A repository name or account
 mentioned in source code does not change that selection.
+
+For investigation, return fields from one supplied `investigation_target`. Keep its workload, logs and reader together, citing that candidate’s evidence ID for every field. No repository is required. A saved target still needs current resource verification and execution consent; do not claim that field population enables automatic incident routing.
 
 For release readiness, find the selected branch, exact candidate commit,
 comparison base where evidenced, pipeline and deployment target. A repository's

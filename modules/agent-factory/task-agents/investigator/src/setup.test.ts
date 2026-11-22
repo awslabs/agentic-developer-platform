@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { TaskControlAdapter, isControlCancellation } from './control.js';
 import { loadFixture } from './fixtures.js';
@@ -25,6 +26,47 @@ test('setup emits progress and returns a normal report with typed values and mis
   assert.deepEqual(JSON.parse(result.report.documents![0]!.content), document);
   assert.equal(result.report.documents![0]!.name, 'setup-autofill.json');
 });
+test('incident setup loads its AWS procedure and returns one evidenced workload without repository input', async () => {
+  const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
+  const selected = { ...context, capability: 'investigation', evidence: [{ id: 'saved_workload', kind: 'investigation_target', value: values }] };
+  const expected = { ...document, capability: 'investigation', values, sources: Object.fromEntries(Object.keys(values).map(key => [key, 'saved_workload'])) };
+  const bridge = host();
+  bridge.model = async request => {
+    assert.ok(request.system.includes('production-operations-autonomous-incident-response.html'));
+    assert.ok(request.system.includes('Keep the existing Product’s agent space') || request.system.includes("Keep the existing Product's agent space"));
+    assert.ok(!request.system.includes('# Release verification and migration'));
+    return { status: 'confirmed', text: JSON.stringify(expected) };
+  };
+  const result = await populateSetup({ ...start(), inputs: { l5_setup: selected } }, bridge, new TaskControlAdapter());
+  assert.deepEqual(JSON.parse(result.report.documents![0]!.content), expected);
+  const other = { id: 'other', kind: 'investigation_target', value: { ...values, telemetry_arn: 'logs-two', resource_arn: 'service-two' } };
+  assert.throws(() => validateSetupDocument({ ...expected, values: { ...values, telemetry_arn: 'logs-two' } }, { ...selected, evidence: [...selected.evidence, other] }));
+  assert.throws(() => validateSetupDocument({ ...expected, values: { ...values, role_arn: 'invented-role' }, sources: { ...expected.sources, role_arn: 'saved_workload' } }, selected));
+});
+for (const [capability, guide, otherGuide] of [
+  ['release_readiness', 'release-readiness.md', 'release-verification.md'],
+  ['release_verification', 'release-verification.md', 'release-readiness.md'],
+] as const) {
+  test(`${capability} model receives the packaged AWS skill and only its capability procedure`, async () => {
+    const selected = { ...context, capability };
+    const expected = { ...document, capability };
+    const bridge = host();
+    let prompt = '';
+    bridge.model = async request => {
+      prompt = request.system;
+      return { status: 'confirmed', text: JSON.stringify(expected) };
+    };
+    const result = await populateSetup({ ...start(), inputs: { l5_setup: selected } }, bridge, new TaskControlAdapter());
+    // Compare the runtime-loaded package with canonical source, catching missing
+    // or stale packaged references as well as cross-capability prompt routing.
+    const canonical = (path: string) => readFileSync(new URL(`../skills/l5-service-devops-agent/${path}`, import.meta.url), 'utf8');
+    assert.ok(prompt.includes(canonical('SKILL.md')));
+    assert.ok(prompt.includes(canonical(`references/${guide}`)));
+    assert.ok(!prompt.includes(canonical(`references/${otherGuide}`)));
+    assert.deepEqual(JSON.parse(result.report.documents![0]!.content), expected);
+    assert.equal(result.turnsRequested, 1);
+  });
+}
 test('follow-up during synthesis is consumed by the same Task before completion', async () => {
   const control = new TaskControlAdapter(), bridge = host(), messages: unknown[][] = []; let sent = false;
   bridge.progress = async (_, stage) => {
