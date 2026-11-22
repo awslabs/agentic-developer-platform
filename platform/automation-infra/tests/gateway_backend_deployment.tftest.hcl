@@ -73,18 +73,18 @@ run "gateway_backend_profile_is_bounded" {
         for statement in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement :
         statement.Resource if statement.Effect == "Allow" && statement.Action == "s3:PutObject"
         ]) : resource if strcontains(resource, "/cfn-templates/")]) == toset([
-        for name in ["aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1"] :
+        for name in ["aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1", "aws_role_superplane_v1"] :
         "arn:aws:s3:::adp-test-frontend/cfn-templates/${name}.yaml"
       ]) &&
       toset([for resource in one([
         for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
         statement if try(statement.Sid, "") == "DenyOtherUploads"
         ]).NotResource : resource if strcontains(resource, "/cfn-templates/")]) == toset([
-        for name in ["aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1"] :
+        for name in ["aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1", "aws_role_superplane_v1"] :
         "arn:aws:s3:::adp-test-frontend/cfn-templates/${name}.yaml"
       ])
     )
-    error_message = "The role and its boundary must allow exactly the four published AWS setup templates, including shared Product access, without a template-prefix wildcard."
+    error_message = "The role and its boundary must allow exactly the five published AWS setup templates, including scoped Superplane access, without a template-prefix wildcard."
   }
   assert {
     condition = (
@@ -96,6 +96,20 @@ run "gateway_backend_profile_is_bounded" {
       ]).NotResource == "arn:aws:events:us-east-1:123456789012:rule/bedrockgw-test-pricing-refresh-schedule"
     )
     error_message = "Removing optional statement labels must retain the exact cluster and pricing-schedule restrictions."
+  }
+  assert {
+    condition = (
+      one([for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if statement.Effect == "Deny" && try(statement.Action, "") == "secretsmanager:GetSecretValue"
+      ]).NotResource == local.gateway_backend_secret_arns &&
+      one([for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if statement.Effect == "Deny" && try(toset(statement.Action), toset([])) == toset(["lambda:UpdateFunctionCode", "lambda:InvokeFunction"])
+      ]).NotResource == local.gateway_backend_lambdas &&
+      one([for statement in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement :
+        statement if statement.Effect == "Deny" && try(statement.Action, "") == "ssm:PutParameter"
+      ]).NotResource == local.gateway_backend_ssm_write
+    )
+    error_message = "Omitting optional statement labels must preserve the exact secret, executable and parameter-write restrictions."
   }
   assert {
     condition = alltrue([for policy in [aws_iam_role_policy.gateway_backend[0].policy] :

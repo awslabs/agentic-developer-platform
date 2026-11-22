@@ -111,7 +111,7 @@ locals {
     "internal-plane-alb-arn", "internal-plane-alb-dns", "internal-plane-alb-security-group-ids",
   ] : "arn:aws:ssm:${var.aws_region}:${local.gateway_backend_account}:parameter/adp/${var.environment}/gateway/${name}"]
   gateway_backend_cfn_objects = [for name in [
-    "aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1",
+    "aws_role_v1", "aws_role_v2", "aws_role_deploy_v1", "aws_role_product_v1", "aws_role_superplane_v1",
   ] : "arn:aws:s3:::${local.frontend_bucket}/cfn-templates/${name}.yaml"]
   gateway_backend_queues = [for suffix in [
     "pricing-delivery-failure", "pricing-execution-failure", "pricing-alarm-inbox",
@@ -164,13 +164,15 @@ resource "aws_iam_policy" "gateway_backend_ceiling" {
     { Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_kms_key, Condition = local.gateway_backend_kms_condition },
     { Effect = "Allow", Action = "kms:Decrypt", Resource = local.gateway_backend_parameter_key, Condition = local.gateway_backend_parameter_condition },
     { Sid = "AllowLambdaKeyDescription", Effect = "Allow", Action = "kms:DescribeKey", Resource = local.gateway_backend_lambda_key },
-    { Sid = "DenyOtherSecrets", Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = local.gateway_backend_secret_arns },
-    { Sid = "DenyOtherExecutables", Effect = "Deny", Action = ["lambda:UpdateFunctionCode", "lambda:InvokeFunction"], NotResource = local.gateway_backend_lambdas },
+    # Omit optional labels on these unchanged denials to leave room for the
+    # exact Superplane template object under IAM's 6,144-byte boundary limit.
+    { Effect = "Deny", Action = "secretsmanager:GetSecretValue", NotResource = local.gateway_backend_secret_arns },
+    { Effect = "Deny", Action = ["lambda:UpdateFunctionCode", "lambda:InvokeFunction"], NotResource = local.gateway_backend_lambdas },
     # Both APIs evaluate against the same project, even when polling a build ID.
     # One equivalent statement leaves room for the opt-in L5 object scope.
     { Sid = "DenyOtherBuilds", Effect = "Deny", Action = ["codebuild:StartBuild", "codebuild:BatchGetBuilds"], NotResource = local.gateway_backend_project },
     { Effect = "Deny", Action = "eks:DescribeCluster", NotResource = local.gateway_backend_cluster },
-    { Sid = "DenyOtherParameterWrites", Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.gateway_backend_ssm_write },
+    { Effect = "Deny", Action = "ssm:PutParameter", NotResource = local.gateway_backend_ssm_write },
     { Effect = "Deny", Action = ["events:DisableRule", "events:EnableRule"], NotResource = local.gateway_backend_pricing_rule },
     { Sid = "DenyOtherUploads", Effect = "Deny", Action = "s3:PutObject", NotResource = concat(
       ["arn:aws:s3:::adp-terraform-state-${local.gateway_backend_account}/codebuild/src/${var.name_prefix}-gateway-build/*"],
