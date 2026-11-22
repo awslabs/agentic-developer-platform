@@ -214,12 +214,13 @@ export function ChatMessageRenderer({ message }: ChatMessageRendererProps) {
                           Citation {index + 1}
                         </a>{' '}{claim.text}
                         <div id={citationId} tabIndex={-1} aria-label={`Citation ${index + 1} source`}>
-                          {claim.kind} {claim.source_id} · native revision {claim.native_revision} · analyzed revision {claim.analyzed_revision}
+                          {claim.kind === 'indexed_passage' ? 'Indexed source excerpt' :
+                            `${claim.kind} ${claim.source_id} · native revision ${claim.native_revision} · analyzed revision ${claim.analyzed_revision}`}
                           <ul aria-label={`Citation ${index + 1} references`} className="list-disc pl-4">
                             {claim.evidence.map((ref, refIndex) => {
                               const href = safeEvidenceUrl(ref.url ?? ref.label);
                               return <li key={`${ref.label}-${refIndex}`}>
-                                {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="underline">{ref.label}</a> : ref.label}
+                                {href ? <a href={href} target="_blank" rel="noopener noreferrer" className="underline" title={ref.label}>{claim.kind === 'indexed_passage' ? 'Open source' : ref.label}</a> : ref.label}
                               </li>;
                             })}
                           </ul>

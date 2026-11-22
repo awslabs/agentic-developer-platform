@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
-from src.knowledge import capability_configuration, understanding_corrections
+from src.knowledge import capability_configuration, indexed_passages, understanding_corrections
 from src.knowledge.guide_routes import read_guides
 from src.knowledge.product_access import require_product_access
 from src.knowledge.product_sources import current_grant
@@ -256,7 +256,8 @@ async def _service_claims(gateway_db, actor, product_id, *, lock=False, optional
 
 
 async def _collect_claims(body, context_db, gateway_db, actor, product_id, result, *, lock=False, optional_missing=None):
-    claims = list(await _source_records(context_db, gateway_db, actor, product_id, [item.asset.id for item in result.items], lock=lock))
+    claims = await indexed_passages.collect(context_db, gateway_db, actor, product_id, result.items)
+    claims.extend(await _source_records(context_db, gateway_db, actor, product_id, [item.asset.id for item in result.items], lock=lock))
     if body.source_filters:
         claims = [claim for claim in claims if claim["source_id"] in body.source_filters]
     try:
@@ -365,6 +366,13 @@ def _bound_claims(claims, body, model_token_limit):
 async def verify_answer_current(answer, context_db, gateway_db, actor, product_id, *, allow_optional_unavailable=False):
     """Fence the exact cited claims, without a second search or a second budget admission."""
     await require_product_access(gateway_db, actor, product_id, lock=True)
+    passages = [
+        cited if isinstance(cited, dict) else cited.model_dump(exclude_unset=True)
+        for section in answer.sections
+        for cited in section.claims
+        if (cited.get("kind") if isinstance(cited, dict) else cited.kind) == indexed_passages.KIND
+    ]
+    await indexed_passages.verify(context_db, gateway_db, actor, product_id, passages)
     rows = await context_db.execute(
         text("""SELECT id FROM knowledge_assets WHERE tenant_id=:tenant_id AND product_id=:product_id
             AND status IN ('complete','partial') ORDER BY id LIMIT 1001 FOR SHARE"""),
@@ -387,6 +395,8 @@ async def verify_answer_current(answer, context_db, gateway_db, actor, product_i
     for section in answer.sections:
         for cited in section.claims:
             expected = cited if isinstance(cited, dict) else cited.model_dump(exclude_unset=True)
+            if expected.get("kind") == indexed_passages.KIND:
+                continue
             if not any(
                 all(claim.get(field, [] if field == "corrections" else None) == value for field, value in expected.items()) for claim in current
             ):
@@ -422,6 +432,10 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
     mixed = []
     revisions = {}
     for claim in all_claims:
+        # Passage revisions identify an indexed attempt, not an upstream commit.
+        # Comparing the two namespaces would falsely report mixed revisions.
+        if claim["kind"] == indexed_passages.KIND:
+            continue
         versions = revisions.setdefault(claim["source_id"], set())
         versions.add(str(claim["native_revision"]))
         versions.update(str(revision) for revision in claim.get("conflicting_revisions", []))

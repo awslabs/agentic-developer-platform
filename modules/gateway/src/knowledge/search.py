@@ -52,6 +52,8 @@ class KnowledgeSearchMatch(BaseModel):
     asset: AssetResponse
     excerpt: str
     heading: str
+    passage_key: str | None = None
+    ingestion_attempt_id: str | None = None
 
 
 class KnowledgeSearchResponse(BaseModel):
@@ -235,6 +237,8 @@ async def search_knowledge(body: KnowledgeSearchRequest, db, gateway_db, current
                         asset=AssetResponse(**data),
                         excerpt=str(hit.get("chunk_text") or "")[:1600],
                         heading=str(hit.get("section_heading") or "")[:200],
+                        passage_key=hit.get("key") if isinstance(hit.get("key"), str) and len(hit["key"]) <= 2048 else None,
+                        ingestion_attempt_id=str(row.ingestion_attempt_id),
                     )
                 )
                 seen.add(str(row.id))

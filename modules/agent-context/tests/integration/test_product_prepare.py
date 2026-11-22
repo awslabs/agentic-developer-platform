@@ -826,3 +826,40 @@ async def test_native_citation_change_invalidates_prepared_source(prepared_route
     assert result.status_code == 404, result.text
     assert fixture.gateway_db.operation is None
     search.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_indexed_passage_proof_survives_preparation_and_repeated_reads(prepared_route, monkeypatch):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from src.agentauth.envelope import SIGNING_KEY_ENV
+    from src.knowledge import indexed_passages
+
+    fixture = prepared_route
+    key = Ed25519PrivateKey.generate()
+    monkeypatch.setenv(SIGNING_KEY_ENV, key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode())
+    asset_id = "00000000-0000-0000-0000-000000000021"
+    attempt = "00000000-0000-0000-0000-000000000031"
+    row = {"id": asset_id, "attempt": attempt, "source_ref": "https://example.org/source",
+           "product_source": None, "status": "complete"}
+    live = {asset_id: row}
+    monkeypatch.setattr(indexed_passages, "_assets", AsyncMock(side_effect=lambda *a, **k: live))
+    monkeypatch.setattr(product_prepare_routes.product_explain, "_source_records", AsyncMock(return_value=[]))
+    product_prepare_routes.search_knowledge.return_value = SimpleNamespace(items=[SimpleNamespace(
+        asset=SimpleNamespace(id=asset_id), ingestion_attempt_id=attempt,
+        passage_key=f"{asset_id}:{attempt}:code:README.md:1", excerpt="Run the documented test.",
+    )])
+    base = f"/agent-context/products/{fixture.product_id}"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fixture.app), base_url="http://test") as client:
+        prepared = await client.post(f"{base}/prepare", json={"task_id": "task-one"})
+        assert prepared.status_code == 200, prepared.text
+        package = prepared.json()
+        assert package["content"]["evidence"][0]["passage_signature"]
+        path = f"{base}/prepared/{package['package_id']}"
+        assert (await client.get(path)).status_code == 200
+        assert product_prepare_routes.search_knowledge.await_count == 1
+        live.clear()
+        assert (await client.get(path)).status_code == 404

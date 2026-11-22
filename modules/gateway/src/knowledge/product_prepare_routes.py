@@ -157,6 +157,7 @@ async def prepare_product(
         "citation_id",
         "corrections",
         "native_citation",
+        "passage_signature",
     )
     claims = [{key: claim[key] for key in evidence_fields if key in claim} for claim in claims]
     package = build_package(
