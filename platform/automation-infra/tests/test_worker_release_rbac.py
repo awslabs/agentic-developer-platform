@@ -47,12 +47,28 @@ def test_no_exec_secret_rbac_or_other_workload_permission_expansion():
         {'apiGroups': ['keda.sh'], 'resources': ['scaledjobs'], 'resourceNames': ['agent-scaledjob'], 'verbs': ['get', 'patch']},
         {'apiGroups': ['apps'], 'resources': ['deployments'], 'resourceNames': ['agent-warm-pool'], 'verbs': ['get', 'patch']},
         {'apiGroups': ['apps'], 'resources': ['daemonsets'], 'resourceNames': ['agent-image-prepull'], 'verbs': ['get', 'patch']},
+        {'apiGroups': ['batch'], 'resources': ['cronjobs'], 'resourceNames': ['persona-model-invocability-probe'], 'verbs': ['get', 'patch']},
     ]
     assert len(DOCUMENTS) == 4
     assert all(doc['kind'] in ('Role', 'RoleBinding') for doc in DOCUMENTS)
     for binding in (doc for doc in DOCUMENTS if doc['kind'] == 'RoleBinding'):
         assert binding['subjects'] == [{'kind': 'Group', 'name': 'adp:worker-release'}]
         assert binding['roleRef'] == {'apiGroup': 'rbac.authorization.k8s.io', 'kind': 'Role', 'name': 'adp-worker-release'}
+
+
+def test_probe_release_can_read_and_patch_only_the_existing_named_cronjob():
+    name = 'persona-model-invocability-probe'
+    for verb in ('get', 'patch'):
+        assert allows('adp-agents', verb, 'batch', 'cronjobs', name)
+        assert not allows('adp-agents', verb, 'batch', 'cronjobs', 'another-probe')
+        assert not allows('adp-gateway', verb, 'batch', 'cronjobs', name)
+    for verb in ('list', 'watch', 'create', 'update', 'delete', 'deletecollection'):
+        assert not allows('adp-agents', verb, 'batch', 'cronjobs', name)
+    for group, resource in (('batch', 'jobs'), ('', 'pods'), ('', 'secrets'),
+                            ('', 'serviceaccounts'), ('rbac.authorization.k8s.io', 'roles'),
+                            ('rbac.authorization.k8s.io', 'rolebindings')):
+        for verb in ('get', 'patch', 'create'):
+            assert not allows('adp-agents', verb, group, resource, name)
 
 
 def test_documented_supplement_grants_only_explicit_named_deployment_patch():

@@ -548,8 +548,9 @@ Validate with `dry_run=true` before an intended manifest rollout.
 checks before building. Its deployment job then resolves the full source SHA to
 an ECR digest, adds that digest to gateway trust, rolls and verifies every gateway
 pod, and updates the worker ScaledJob with KEDA's `gradual` strategy. Running jobs
-keep their images and trusted digests. Optional prepull and warm-pool workloads
-also receive the image. The job does not apply webhook Terraform or enable any
+keep their images and trusted digests. Optional prepull, warm-pool and model-probe
+CronJob workloads also receive the image. The probe retains its schedule,
+suspension and limits; existing Jobs are unchanged. The job does not apply webhook Terraform or enable any
 agent authority flags. Domain-owned worker images retain their own release path.
 
 Bootstrap `enable_worker_deployment=true` in this module using the operator's
@@ -564,6 +565,10 @@ it grants neither cluster administration nor IAM mutation. Bootstrap this once
 per deployment target before enabling automatic releases.
 
 Keep this RBAC manifest current when upgrading the rollout script. Writer
+promotion needs `get`/`patch` on only the existing
+`adp-agents/persona-model-invocability-probe` CronJob; it cannot create Jobs or
+read or change other CronJobs. Install the updated named Role before retrying
+a release that reports this CronJob permission missing. Writer
 discovery requires namespace-wide `get`/`list` for Deployments, ReplicaSets and
 Pods in `adp-gateway`, so an unregistered process cannot escape inspection.
 Deployment `patch` remains restricted to `bedrockgateway` and the optional
