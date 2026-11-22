@@ -179,11 +179,20 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
     body.approval_id = await context.approve(preview)
     body.plan_revision = preview["revision"]
     if lost_commit:
-        from unittest.mock import AsyncMock
-
         with context.actor(workspace_id=context.workload_id):
             async with context.sessions() as db:
-                db.commit = AsyncMock(side_effect=RuntimeError("lost domain commit"))
+                commit = db.commit
+
+                async def lose_registration_commit():
+                    async with context.operation_connections.connect() as connection:
+                        admitted = await connection.fetchval(
+                            "SELECT count(*) FROM harness_operations"
+                        )
+                    if admitted:
+                        raise RuntimeError("lost domain commit")
+                    await commit()
+
+                db.commit = lose_registration_commit
                 with pytest.raises(RuntimeError, match="lost domain commit"):
                     await create_batch(
                         context.workload_id,
@@ -239,6 +248,33 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
             holder="original#1",
             attempt_id="original-attempt",
         )
+        from harness_jobs.execution_rpc import ExecutionGrant
+        from harness_jobs.identity import ResolvedPrincipal
+        from superplane_executor.authority import VerifiedOperation
+        from superplane_executor.deployment_registry import (
+            require_deployment_registration,
+        )
+
+        row = await connection.fetchrow(
+            "SELECT o.job_id,o.plan_digest,o.request_payload,a.reservation_state,a.max_resource_units,a.max_runtime_seconds,a.max_cost_micros FROM harness_operations o JOIN harness_approval_consumption a USING(operation_id) WHERE o.operation_id=$1",
+            created["operation_id"],
+        )
+        operation = VerifiedOperation(
+            ExecutionGrant(
+                ResolvedPrincipal(
+                    lease.org_id,
+                    lease.workspace_id,
+                    lease.holder,
+                    frozenset({"workspace:provision"}),
+                ),
+                lease,
+            ),
+            **dict(row),
+        )
+        async with context.domain_connections.connect() as domain:
+            await require_deployment_registration(
+                domain, operation, operation_connection=connection
+            )
         await connection.execute(
             "UPDATE harness_operations SET state='succeeded' WHERE operation_id=$1",
             created["operation_id"],
@@ -267,7 +303,7 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
         async with context.sessions() as db:
             status = await get_batch(
                 context.workload_id,
-                uuid.UUID(created["job_id"]),
+                created["job_id"],
                 context.api_request,
                 context.org_id,
                 db,
@@ -281,7 +317,7 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
                 db,
                 context.org_id,
                 context.workload_id,
-                uuid.UUID(created["job_id"]),
+                created["job_id"],
                 stop,
                 workload_kind="batch",
             )
@@ -295,7 +331,7 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
                 db,
                 context.org_id,
                 context.workload_id,
-                uuid.UUID(created["job_id"]),
+                created["job_id"],
                 stop,
                 workload_kind="batch",
             )
