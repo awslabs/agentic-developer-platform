@@ -11,14 +11,14 @@ const base = '/v1/products/product/projects/project/services/devops';
 const fetchMock = vi.fn();
 const onAccessDenied = vi.fn();
 
-function fixture(origin: 'adp_submitted' | 'native' = 'adp_submitted', description = 'Investigate the timeout change', journal?: Record<string, unknown>[]) {
+function fixture(origin: 'adp_submitted' | 'native' = 'adp_submitted', description = 'Investigate the timeout change', journal?: Record<string, unknown>[], recommendations?: Record<string, unknown>[]) {
   const native = { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'connection', record_type: 'devops_execution',
     record_id: 'execution', record_revision: origin === 'native' ? 'execution' : 'task' };
   const task = { agentSpaceId: 'space', executionId: 'execution', taskId: 'task', status: 'COMPLETED', description };
   const evidence = origin === 'native' ? task : { kind: 'devops_investigation', native_job_ref: native, task,
     execution: { agentSpaceId: 'space', executionId: 'execution', executionStatus: 'STOPPED' },
     journal_records: journal ?? [{ agentSpaceId: 'space', executionId: 'execution', recordId: 'record', content: { summary: 'Configuration changed' } }],
-    operational_recommendations: [{ recommendationId: 'recommendation', taskId: 'task', version: 1, title: 'Restore configuration',
+    operational_recommendations: recommendations ?? [{ recommendationId: 'recommendation', taskId: 'task', version: 1, title: 'Restore configuration',
       content: { summary: 'Restore the previous timeout' }, priority: 'HIGH', status: 'OPEN' }],
     usage_coverage: { status: 'unavailable', reason: 'Native task API does not expose measured task cost' } };
   const bytes = JSON.stringify(evidence);
@@ -125,6 +125,50 @@ describe('retained DevOps investigation report', () => {
     expect(await screen.findByText('Why did requests time out?')).toBeVisible();
     expect(screen.getByText(/request-token/).closest('details')).not.toHaveAttribute('open');
     expect(screen.getByText('Restore the previous timeout')).toBeVisible();
+  });
+
+  it.each(['json', 'object'])('shows the latest typed AWS final result (%s) as the open summary without duplicate observations or an empty recommendations claim', async format => {
+    const narrative = { type: 'investigation_result', text: 'The service is healthy.\n\n## Recommended next actions\n\nReview task redundancy.', internal: 'Not summary text' };
+    const value = fixture('adp_submitted', 'Check service health', [
+      { recordType: 'investigation_result', createdAt: '2026-11-01T00:00:00Z', content: { type: 'investigation_result', text: 'Older conclusion' } },
+      { recordType: 'investigation_result', createdAt: '2026-11-01T00:01:00Z', content: format === 'json' ? JSON.stringify(narrative) : narrative },
+      { recordType: 'message', createdAt: '2026-11-01T00:02:00Z', content: { type: 'investigation_result', text: 'Internal message text' } },
+      { recordType: 'observation', content: { type: 'observation', title: 'Steady service', analysis: 'One task is running.' } },
+    ], []);
+    queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
+    expect(await screen.findByText('The service is healthy.')).toBeVisible();
+    expect(screen.getByText('Investigation summary').closest('details')).toHaveAttribute('open');
+    expect(screen.getByText('Review task redundancy.')).toBeVisible();
+    expect(screen.getByText('Investigation observations (1)')).toBeInTheDocument();
+    expect(screen.queryByText('No operational recommendations were retained in this report.')).not.toBeInTheDocument();
+    for (const text of ['Older conclusion', 'Internal message text', 'Not summary text']) {
+      expect(screen.getByText(new RegExp(text)).closest('details')).not.toHaveAttribute('open');
+    }
+  });
+
+  it.each([
+    'untyped narrative',
+    { type: 'message', text: 'Unexpected message' },
+    { type: 'investigation_result', text: 42 },
+    { type: 'investigation_result', text: ' ' },
+  ])('does not promote a malformed or mismatched final result to the summary: %j', async content => {
+    const value = fixture('adp_submitted', 'Check service health', [{ recordType: 'investigation_result', content }], []);
+    queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
+    expect(await screen.findByText('Check service health')).toBeVisible();
+    expect(screen.queryByText('Investigation summary')).not.toBeInTheDocument();
+    expect(screen.getByText('Investigation observations (0)')).toBeInTheDocument();
+  });
+
+  it('preserves the structured markdown summary when the report also retains a narrative result', async () => {
+    const value = fixture('adp_submitted', 'Check service health', [
+      { recordType: 'investigation_summary_md', content: '## Confirmed cause\n\nThe timeout is too short.' },
+      { recordType: 'investigation_result', content: { type: 'investigation_result', text: 'Narrative also retained' } },
+    ]);
+    queue(responses(value)); render(<DevOpsInvestigationReport {...props(value.result)} />); await read();
+    expect(await screen.findByRole('heading', { name: 'Confirmed cause' })).toBeVisible();
+    expect(screen.getByText(/Narrative also retained/).closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('Investigation observations (0)')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Restore configuration' })).toBeVisible();
   });
 
   it('renders report strings as text without executing provider HTML or turning URLs into links', async () => {

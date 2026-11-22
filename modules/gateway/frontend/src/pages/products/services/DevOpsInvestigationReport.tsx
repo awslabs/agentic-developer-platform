@@ -16,7 +16,18 @@ function decodeContent(value: unknown): unknown {
 function summaryContent(report: DevOpsReport, kind: 'investigation_summary' | 'mitigation_summary') {
   const newest = [...report.journal].sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
   const entry = newest.find(item => item.recordType === `${kind}_md`) ?? newest.find(item => item.recordType === kind);
-  return entry ? decodeContent(entry.content) : null;
+  if (entry) return decodeContent(entry.content);
+  // AWS also returns a final narrative instead of a structured investigation
+  // summary. Only its typed text is summary content; never promote messages.
+  if (kind === 'investigation_summary') {
+    for (const item of newest) {
+      if (item.recordType !== 'investigation_result') continue;
+      const content = decodeContent(item.content);
+      if (document(content) && content.type === 'investigation_result'
+        && typeof content.text === 'string' && content.text.trim()) return content.text;
+    }
+  }
+  return null;
 }
 function observations(report: DevOpsReport) {
   const seen = new Set<string>();
@@ -25,7 +36,7 @@ function observations(report: DevOpsReport) {
     const kind = entry.recordType ?? (document(content) ? content.type : undefined);
     // Provider messages, metrics and native UI snapshots remain in the retained
     // evidence; the report presents findings rather than execution internals.
-    if (['message', 'utilization', 'ui_investigation_summary', 'investigation_summary', 'investigation_summary_md',
+    if (['message', 'utilization', 'ui_investigation_summary', 'investigation_result', 'investigation_summary', 'investigation_summary_md',
       'mitigation_summary', 'mitigation_summary_md'].includes(String(kind))) return [];
     if (!document(content)) return [{ title: undefined, content }];
     if (typeof content.id === 'string') {
@@ -114,8 +125,8 @@ export default function DevOpsInvestigationReport({ productId, projectId, scope,
         {entry.title && <h5 className="font-semibold">{entry.title}</h5>}
         <Content value={entry.content} />
       </li>)}</ol></details>
-      {(current.report.recommendations.length > 0 || nextSteps === null) && <h5 className="pt-2 font-semibold">Operational recommendations</h5>}
-      {!current.report.recommendations.length && nextSteps === null && <p>No operational recommendations were retained in this report.</p>}
+      {(current.report.recommendations.length > 0 || (summary === null && nextSteps === null)) && <h5 className="pt-2 font-semibold">Operational recommendations</h5>}
+      {!current.report.recommendations.length && summary === null && nextSteps === null && <p>No operational recommendations were retained in this report.</p>}
       {current.report.recommendations.map((entry, index) => <article key={index} className="devops-panel space-y-2">
         <h6 className="font-semibold">{typeof entry.title === 'string' ? entry.title : `Recommendation ${index + 1}`}</h6>
         {Boolean(entry.priority || entry.status) && <p>Priority: {text(entry.priority) || 'not reported'}; status: {text(entry.status) || 'not reported'}.</p>}
