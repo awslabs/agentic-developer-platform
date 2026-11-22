@@ -446,3 +446,98 @@ async def test_handoff_uses_authenticated_actor_and_approval_backed_facade(tmp_p
     scope["principal"] = ResolvedPrincipal("org-a", "workspace-a", "human-a")
     with pytest.raises(RegisteredDispatchRefused):
         approved_request(handoff, **scope)
+
+
+def test_explicit_same_region_skypilot_bootstrap_needs_no_ssm_descriptor(tmp_path):
+    from superplane_executor.deployment_plan import validate_request
+    from dataclasses import replace
+    from harness_jobs.identity import OperationRefused
+
+    _, handoff, scope, target, _ = registered_scope(tmp_path)
+    plan = scope["profile"]["plan"]
+    plan.pop("node_bootstrap")
+    plan.pop("network")
+    plan["bootstrap_mode"] = "skypilot-native"
+    plan["regions"] = plan["regions"][:1]
+    handoff["operation"].update(
+        allowed_regions=["us-west-2"], join_path_by_region={"us-west-2": "native"}
+    )
+    handoff["task"]["resources"]["any_of"] = [
+        choice
+        for choice in handoff["task"]["resources"]["any_of"]
+        if choice["region"] == "us-west-2"
+    ]
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"gpu": scope["profile"]})
+    )
+    preview = approved_preview(
+        handoff,
+        target=target,
+        name="model-server",
+        model_options=plan["model_options"],
+        **scope,
+    )
+    parsed = validate_request(
+        preview.request,
+        preview.deployment_target,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+    )
+    assert parsed.node_bootstrap is None and parsed.network is None
+    assert preview.request.parameters["registered_bootstrap"] == "skypilot-native"
+    operation = SimpleNamespace(
+        request=preview.request,
+        grant=SimpleNamespace(
+            lease=SimpleNamespace(
+                org_id=scope["principal"].org_id,
+                workspace_id=scope["principal"].workspace_id,
+                runtime_deadline=scope["now"] + timedelta(minutes=15),
+            )
+        ),
+    )
+    # Keep the historical approved deadline independent of wall-clock test time.
+    from unittest.mock import patch
+
+    with patch.object(
+        type(parsed),
+        "operation_deadline",
+        return_value=scope["now"] + timedelta(minutes=15),
+    ):
+        task = json.loads(parsed.task(operation))
+    assert "sudo nodeadm init" in task["setup"]
+    assert task["resources"]["use_spot"] is True
+    assert all(
+        choice["_cluster_config_overrides"]["aws"]["ssh_user"] == "ec2-user"
+        for choice in task["resources"]["any_of"]
+    )
+    for mode in (None, "anything-else"):
+        parameters = dict(preview.request.parameters)
+        if mode is None:
+            parameters.pop("registered_bootstrap")
+        else:
+            parameters["registered_bootstrap"] = mode
+        with pytest.raises(OperationRefused):
+            validate_request(
+                replace(preview.request, parameters=parameters),
+                preview.deployment_target,
+                org_id=scope["principal"].org_id,
+                workspace_id=scope["principal"].workspace_id,
+            )
+
+
+@pytest.mark.parametrize("fault", ["implicit", "remote", "mixed"])
+def test_native_skypilot_registration_refuses_implicit_remote_or_mixed_bootstrap(
+    tmp_path, fault
+):
+    from app.services.registered_dispatch import execution_profile
+
+    _, _, scope, target, _ = registered_scope(tmp_path)
+    plan = scope["profile"]["plan"]
+    if fault != "mixed":
+        plan.pop("node_bootstrap")
+    if fault != "implicit":
+        plan["bootstrap_mode"] = "skypilot-native"
+    if fault != "remote":
+        plan["regions"] = plan["regions"][:1]
+    with pytest.raises(ValueError):
+        execution_profile(scope["profile"], scope["binding"], target["cluster_id"])

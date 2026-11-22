@@ -442,8 +442,19 @@ class Plan:
                     or not regions
                     or request.parameters.get("registered_regions")
                     != json.dumps(regions, separators=(",", ":"))
-                    or network is None
-                    or node_bootstrap is None
+                    or not (
+                        (
+                            request.parameters.get("registered_bootstrap")
+                            == "skypilot-native"
+                            and node_bootstrap is None
+                            and regions == [data["cluster_arn"].split(":")[3]]
+                        )
+                        or (
+                            "registered_bootstrap" not in request.parameters
+                            and node_bootstrap is not None
+                            and network is not None
+                        )
+                    )
                 ):
                     raise ValueError(
                         "registered Spot plan requires an exact regional bootstrap"
@@ -631,6 +642,11 @@ class Plan:
                             "vpc_name": region["vpc_name"],
                             "security_group_name": region["security_group"],
                             "disk_encrypted": True,
+                            **(
+                                {"ssh_user": "ec2-user"}
+                                if self.spot_only and self.node_bootstrap is None
+                                else {}
+                            ),
                         }
                     },
                 }

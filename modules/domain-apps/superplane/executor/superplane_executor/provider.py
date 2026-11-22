@@ -15,6 +15,25 @@ from harness_jobs.store import OperationStore
 from .plan import Plan
 
 
+def require_native_eks_image(image, kubernetes_version):
+    """The simple bootstrap runs only the vendor's pinned native GPU image."""
+    if (
+        image.get("OwnerId") != "602401143452"
+        or image.get("Architecture") != "x86_64"
+        or image.get("State") != "available"
+        or image.get("RootDeviceType") != "ebs"
+        or not re.fullmatch(
+            r"amazon-eks-node-al2023-x86_64-nvidia-"
+            + re.escape(kubernetes_version)
+            + r"-v[0-9]{8}",
+            image.get("Name", ""),
+        )
+    ):
+        raise OperationRefused(
+            "native SkyPilot bootstrap requires the selected AWS EKS NVIDIA image"
+        )
+
+
 def verify_sky_identity(identity, plan, role):
     data = plan.data
     if (
@@ -103,6 +122,20 @@ class Provider:
         }
 
     async def session_for(self, operation, plan):
+        if operation.request.parameters.get("registered_spot") == "true":
+            from .provider_session import session_for
+
+            session = await session_for(
+                self.registry.authority, operation, plan.cluster_region
+            )
+            if (
+                session._superplane_role_arn.split(":")[4]
+                != plan.data["provider_account_id"]
+            ):
+                raise OperationRefused(
+                    "registered provider account differs from approved plan"
+                )
+            return session, session._superplane_role_arn
         # Re-read the admitted vault role, never select a provider from ambient
         # profiles. Temporary AWS credentials stay in this trusted process only.
         # STS is queried in the cluster's own (fixed) region; the returned
@@ -257,6 +290,8 @@ class Provider:
                         raise OperationRefused(
                             "regional network/image prerequisites mismatch"
                         )
+                if plan.spot_only and plan.node_bootstrap is None:
+                    require_native_eks_image(images[0], cluster["version"])
                 # Every regional machine joins this one fixed EKS. A remote
                 # region is not an exception to its node authentication boundary.
                 principal_arn = access_principal(plan, region, profile, iam)

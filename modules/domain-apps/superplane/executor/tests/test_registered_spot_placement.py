@@ -292,3 +292,32 @@ def test_older_backend_cannot_advertise_spot_allocation(guard):
     verify_sky_identity(identity, selected, role)
     identity.pop("spot_guard")
     verify_sky_identity(identity, plan(["us-west-2"], spot_only=False), role)
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "owner", "arch", "state", "version", "name", "root"]
+)
+def test_simple_bootstrap_requires_aws_published_eks_nvidia_image(fault):
+    from superplane_executor.provider import require_native_eks_image
+
+    image = {
+        "OwnerId": "602401143452",
+        "Architecture": "x86_64",
+        "State": "available",
+        "RootDeviceType": "ebs",
+        "Name": "amazon-eks-node-al2023-x86_64-nvidia-1.33-v20261101",
+    }
+    if fault:
+        key, value = {
+            "owner": ("OwnerId", "123456789012"),
+            "arch": ("Architecture", "arm64"),
+            "state": ("State", "pending"),
+            "version": ("Name", "amazon-eks-node-al2023-x86_64-nvidia-1.34-v20261101"),
+            "name": ("Name", "custom-ubuntu"),
+            "root": ("RootDeviceType", "instance-store"),
+        }[fault]
+        image[key] = value
+        with pytest.raises(OperationRefused):
+            require_native_eks_image(image, "1.33")
+    else:
+        require_native_eks_image(image, "1.33")

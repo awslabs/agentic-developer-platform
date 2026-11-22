@@ -23,7 +23,7 @@ for host in v['https']:
             pass
 addresses=socket.getaddrinfo(v['database_host'],5432,family=socket.AF_INET,type=socket.SOCK_STREAM)
 assert addresses and {item[4][0] for item in addresses}=={v['database_ip']}, 'database DNS differs from reviewed private peer'
-for host,port in [v['gateway'],[v['database_host'],5432]]:
+for host,port in [v['gateway'],[v['database_host'],5432], *v.get('tcp',[])]:
     with socket.create_connection((host,port),timeout=10):
         pass
 print(json.dumps({'version':1,'reachable':True,'recipe_sha256':v['recipe_sha256']}))
@@ -163,6 +163,14 @@ def verify_network(installer):
         "database_ip": worker["egress"]["database"]["cidr"].split("/")[0],
         "recipe_sha256": digest(rule_set),
     }
+    if worker["mode"] == "native-controller":
+        workspace = worker["egress"]["workspace"]
+        host = urlsplit(workspace["endpoint"]).hostname
+        targets["https"] = sorted({*targets["https"], host})
+        private_hosts[host] = workspace["ipv4_addresses"]
+        targets["tcp"] = [
+            [f"skypilot-api.{env['skypilot_namespace']}.svc.cluster.local", 46580]
+        ]
     if private_hosts:
         targets["private_https"] = private_hosts
     name = "superplane-network-probe-" + uuid4().hex[:12]

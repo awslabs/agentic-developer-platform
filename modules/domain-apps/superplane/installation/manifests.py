@@ -710,6 +710,15 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 doc["metadata"]["annotations"] = {
                     "eks.amazonaws.com/role-arn": env["execution"]["provider_role_arn"]
                 }
+    if env.get("paid_worker", {}).get("mode") == "native-controller":
+        for doc in docs:
+            if (
+                doc["kind"] == "ServiceAccount"
+                and doc["metadata"]["name"] == "skypilot-api"
+            ):
+                doc["metadata"].setdefault("annotations", {})[
+                    "eks.amazonaws.com/role-arn"
+                ] = env["paid_worker"]["provider_role_arn"]
     for deployment_doc in [d for d in docs if d["kind"] == "Deployment"]:
         name = deployment_doc["metadata"]["name"]
         docs.append(

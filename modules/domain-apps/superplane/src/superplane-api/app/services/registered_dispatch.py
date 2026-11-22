@@ -186,6 +186,8 @@ def approved_request(
             "registered_deadline_utc": intended["deadline_utc"],
             "registered_retention": intended["retention"],
         }
+        if plan.get("bootstrap_mode") == "skypilot-native":
+            parameters["registered_bootstrap"] = "skypilot-native"
         return OperationRequest("provision", operation_id, parameters)
     except (
         AttributeError,
@@ -231,6 +233,16 @@ def execution_profile(profile, binding, cluster_id):
         "credential_reference",
         "serving_auth_contract",
     }
+    bootstrap = plan.get("bootstrap_mode", "ssm-prepared")
+    if bootstrap == "skypilot-native":
+        if "node_bootstrap" in plan or [
+            region["region"] for region in plan["regions"]
+        ] != [binding["region"]]:
+            raise ValueError(
+                "SkyPilot native bootstrap requires only the cluster's own region"
+            )
+    elif bootstrap != "ssm-prepared" or "node_bootstrap" not in plan:
+        raise ValueError("registered joining prerequisites missing")
     controller_profile = {key: value for key, value in plan.items() if key in fields}
     controller_profile = deepcopy(controller_profile)
     if (
@@ -246,14 +258,17 @@ def execution_profile(profile, binding, cluster_id):
                 ("provider_account_id", "aws_account_id"),
             )
         )
-        or plan["network"]["cluster"]["cluster_id"] != plan["cluster_id"]
-        or "node_bootstrap" not in plan
+        or (
+            "network" in plan
+            and plan["network"]["cluster"]["cluster_id"] != plan["cluster_id"]
+        )
         or not isinstance(plan["regions"], list)
         or any(not isinstance(region, dict) for region in plan["regions"])
     ):
         raise ValueError("registered execution profile identity changed")
     controller_profile["cluster_id"] = str(cluster_id)
-    controller_profile["network"]["cluster"]["cluster_id"] = str(cluster_id)
+    if "network" in controller_profile:
+        controller_profile["network"]["cluster"]["cluster_id"] = str(cluster_id)
     controller_profile["physical_gpus"] = plan["physical_gpus"] * plan["node_count"]
     return controller_profile
 
@@ -343,7 +358,10 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             for key in ("cluster_arn", "endpoint", "namespace", "provider_account_id")
         ):
             raise ValueError("registered target changed")
-        if not {"network", "node_bootstrap"} <= controller_profile.keys():
+        if (
+            "network" not in controller_profile
+            and request.parameters.get("registered_bootstrap") != "skypilot-native"
+        ):
             raise ValueError("registered joining prerequisites missing")
         preview = build_deployment_preview(
             org_id=scope["principal"].org_id,
@@ -375,7 +393,7 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             scope["principal"].workspace_id,
             parameters["allocation_id"],
             "provision",
-            node_bootstrap=True,
+            node_bootstrap="node_bootstrap" in controller_profile,
             cleanup=parameters["registered_retention"] == "cleanup",
         )
         combined = OperationRequest("provision", request.idempotency_key, parameters)

@@ -1,6 +1,6 @@
 """Native lifecycle worker preparation and deployment-owned configuration.
 
-Controller-only projections remain inert. Native lifecycle activation requires
+Both native modes remain paused until activation, which requires
 separate authenticated prepared and executable checks in the maintained installer.
 """
 
@@ -49,7 +49,11 @@ def validate(env, lock, *, retain_worker=False):
                 "lifecycle_policy_sha256",
             }
             if lifecycle
-            else {"workspace_credentials_secret", "provider_secret"}
+            else {
+                "workspace_credentials_secret",
+                "provider_secret",
+                "provider_role_arn",
+            }
         ),
         "paid_worker",
     )
@@ -121,17 +125,36 @@ def validate(env, lock, *, retain_worker=False):
             config["workspace_credentials_secret"] != "superplane-workspace-access",
             "paid_worker cannot use read-only manager credentials",
         )
+    if not lifecycle:
+        require(
+            isinstance(config["provider_role_arn"], str)
+            and re.fullmatch(
+                r"arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+",
+                config["provider_role_arn"],
+            ),
+            "native controller requires its explicit SkyPilot provider role",
+        )
+        registered = (
+            env.get("controller_profiles", {})
+            .get("tenants", {})
+            .get(env["org_id"], {})
+            .get("registered_profiles", {})
+        )
+        require(
+            all(
+                profile.get("binding", profile.get("selector", {})).get("role_arn")
+                == config["provider_role_arn"]
+                for profile in registered.values()
+            ),
+            "registered profiles must match the installed SkyPilot provider identity",
+        )
     schema = config["operation_schema"]
     require(
         isinstance(schema, str)
         and SCHEMA.fullmatch(schema)
         and schema != "public"
-        and (
-            (schema != env.get("database", {}).get("schema"))
-            if lifecycle
-            else (schema == env.get("database", {}).get("schema"))
-        ),
-        "paid_worker native lifecycle requires separate domain and operation schemas",
+        and schema != env.get("database", {}).get("schema"),
+        "paid_worker requires separate domain and operation schemas",
     )
     if lifecycle:
         require(
@@ -488,7 +511,10 @@ def preparation_report(env, lock):
 
 
 def require_activation_available(env):
-    if env.get("paid_worker", {}).get("mode") == "native-lifecycle":
+    if env.get("paid_worker", {}).get("mode") in {
+        "native-lifecycle",
+        "native-controller",
+    }:
         validate(env, None)
         return
     if env.get("paid_worker"):

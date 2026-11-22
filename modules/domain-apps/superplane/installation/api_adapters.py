@@ -23,7 +23,10 @@ def validate(env):
     if "api_adapters" not in env:
         return
     adapters = env["api_adapters"]
-    lifecycle = env.get("paid_worker", {}).get("mode") == "native-lifecycle"
+    native = env.get("paid_worker", {}).get("mode") in {
+        "native-lifecycle",
+        "native-controller",
+    }
     closed(adapters, {"vault", "dispatcher", "verification"}, "api_adapters")
     vault, dispatcher, control = (
         adapters[k] for k in ("vault", "dispatcher", "verification")
@@ -69,7 +72,7 @@ def validate(env):
     closed(
         dispatcher,
         {"endpoint", "region", "role_arn", "api_id", "stage"}
-        | ({"operation_database_secret_ref"} if lifecycle else set()),
+        | ({"operation_database_secret_ref"} if native else set()),
         "api_adapters.dispatcher",
     )
     require(
@@ -95,7 +98,7 @@ def validate(env):
         vault["url"] == expected,
         "Evidence endpoint must match the selected producer API",
     )
-    if lifecycle:
+    if native:
         ref = dispatcher["operation_database_secret_ref"]
         closed(ref, {"name", "key"}, "dispatcher.operation_database_secret_ref")
         require(
@@ -117,9 +120,7 @@ def validate(env):
         "dispatcher requires an existing role in the target account",
     )
     if control == {"mode": "organization-bootstrap"}:
-        require(
-            lifecycle, "organization bootstrap control requires native lifecycle mode"
-        )
+        require(native, "organization bootstrap control requires a native worker mode")
         return
     closed(
         control,
@@ -165,7 +166,10 @@ def project(env, docs, *, active=False):
         "AWS_EC2_METADATA_DISABLED": "true",
         "AWS_STS_REGIONAL_ENDPOINTS": "regional",
     }
-    if env.get("paid_worker", {}).get("mode") == "native-lifecycle":
+    if env.get("paid_worker", {}).get("mode") in {
+        "native-lifecycle",
+        "native-controller",
+    }:
         values["SUPERPLANE_OPERATION_DB_SCHEMA"] = env["paid_worker"][
             "operation_schema"
         ]

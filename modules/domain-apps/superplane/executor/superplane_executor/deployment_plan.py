@@ -393,6 +393,8 @@ def validate_request(request, target, *, org_id, workspace_id):
         }
         if "registered_handoff_sha256" in request.parameters:
             fields |= {"registered_handoff_sha256"}
+        if "registered_bootstrap" in request.parameters:
+            fields |= {"registered_bootstrap"}
     from .network_plan import PARAMETERS
 
     if PARAMETERS & set(request.parameters):

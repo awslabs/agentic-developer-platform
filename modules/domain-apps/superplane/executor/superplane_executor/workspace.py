@@ -14,7 +14,8 @@ from harness_jobs.identity import OperationRefused
 
 
 class Workspace:
-    def __init__(self, directory, management_endpoint):
+    def __init__(self, directory, management_endpoint, *, authority=None):
+        self.authority = authority
         self.directory = Path(directory)
         self.management_endpoint = management_endpoint.rstrip("/")
         if not self.directory.is_absolute() or not self.management_endpoint.startswith(
@@ -94,7 +95,14 @@ class Workspace:
     async def request(
         self, operation, target, method, path, *, body=None, headers=None
     ):
-        token, tls = self.credentials(operation, target)
+        if operation.request.parameters.get("registered_spot") == "true":
+            from .registered_credentials import credentials
+
+            token, tls = await credentials(
+                self.authority, operation, target, self.management_endpoint
+            )
+        else:
+            token, tls = self.credentials(operation, target)
         # Call sites construct paths from the verified namespace and fixed API resources.
         async with httpx.AsyncClient(
             verify=tls, trust_env=False, follow_redirects=False, timeout=15
