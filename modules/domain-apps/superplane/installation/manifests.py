@@ -447,6 +447,10 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 # SKYPILOT_DB_CONNECTION_URI environment variable below.
                 config.pop("db", None)
                 doc["data"]["config.yaml"] = "{}\n"
+                # Upstream SkyPilot requires a regular config file; /dev/null
+                # fails its isfile check before web-identity authentication.
+                # Empty read-only configuration leaves IRSA as the sole source.
+                doc["data"]["empty-aws-config"] = ""
                 doc["data"]["desired-config.yaml"] = yaml.safe_dump(config)
                 doc["data"]["sitecustomize.py"] = (
                     MODULE / "installation/skypilot_runtime.py"
@@ -490,8 +494,14 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                     {"name": "USER", "value": "skypilot"},
                     {"name": "PYTHONPATH", "value": "/skypilot-bootstrap"},
                     {"name": "SUPERPLANE_SKYPILOT_GOVERNED", "value": "true"},
-                    {"name": "AWS_CONFIG_FILE", "value": "/dev/null"},
-                    {"name": "AWS_SHARED_CREDENTIALS_FILE", "value": "/dev/null"},
+                    {
+                        "name": "AWS_CONFIG_FILE",
+                        "value": "/skypilot-bootstrap/empty-aws-config",
+                    },
+                    {
+                        "name": "AWS_SHARED_CREDENTIALS_FILE",
+                        "value": "/skypilot-bootstrap/empty-aws-config",
+                    },
                     {"name": "AWS_EC2_METADATA_DISABLED", "value": "true"},
                     {"name": "IS_SKYPILOT_SERVER", "value": "true"},
                     {"name": "PGSSLMODE", "value": "verify-full"},
