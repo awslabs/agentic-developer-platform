@@ -11,19 +11,14 @@ from l5_services.models.setup_draft import SetupDraft
 from l5_services.setup_autofill import PERSONA, digest
 from sqlalchemy import select
 
+from src.agentauth.task_setup_policy import SETUP_TOOLS
 from src.l5_backend_devops import DevopsService
 from src.l5_setup_autofill import Selection, choose, options, source_fence
 from src.products.models import Product, ProductProjectBinding, Project
 from src.shared.identity.product_scope import owner_scope, product_member
 from src.tasks.human_authority import require_current_owner
 
-SETUP_TOOLS = frozenset({"l5_setup.inspect"})
-
-
-def admitted_setup_tools(task):
-    context = task.get("input_payload", {}).get("inputs", {}).get("l5_setup", {})
-    discovery = context.get("discovery") if isinstance(context, dict) else None
-    return SETUP_TOOLS if task.get("persona") == PERSONA and isinstance(discovery, dict) and discovery.get("version") == 1 else frozenset()
+__all__ = ["SETUP_TOOLS", "SetupReadOwner", "SetupDevopsReader", "prepared_scope"]
 
 
 @dataclass(frozen=True)
