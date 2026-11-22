@@ -299,6 +299,13 @@ variable "gateway_customer_role_arns" {
   }
 }
 
+variable "agent_runtime_build_base_repositories" {
+  description = "Exact same-account worker build artifact repositories. Default empty; customer builds produce the source-locked artifacts locally."
+  type        = list(string)
+  default     = []
+  nullable    = false
+}
+
 variable "enable_gitlab_runner_build" {
   description = "Opt in to the separately reviewed, scoped GitLab runner bootstrap build project."
   type        = bool

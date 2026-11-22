@@ -85,6 +85,7 @@ locals {
     "agent-runtime" = {
       buildspec      = "codebuild/bs-agent-runtime.yml"
       ecr_repos      = ["adp-agent-runtime"]
+      ecr_read_repos = var.agent_runtime_build_base_repositories
       build_timeout  = 90
       compute_type   = "BUILD_GENERAL1_LARGE"
       privileged     = true
