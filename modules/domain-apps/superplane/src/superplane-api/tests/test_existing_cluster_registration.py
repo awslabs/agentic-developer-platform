@@ -78,13 +78,15 @@ async def test_registration_route_reports_denial_at_the_failing_boundary(
     from app.middleware.auth import get_current_org
     from app.routers import onboarding
     from app.services import existing_cluster_target, registration_authority
-    from fastapi import FastAPI
+    from fastapi import Depends, FastAPI
+    from app.management import enforce_management_surface
     from httpx import ASGITransport, AsyncClient
 
     from tests.conftest import async_session_test
 
     organization_id = uuid.uuid4()
-    application = FastAPI()
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
+    application = FastAPI(dependencies=[Depends(enforce_management_surface)])
     application.include_router(onboarding.router)
     application.dependency_overrides[get_current_org] = lambda: organization_id
 
