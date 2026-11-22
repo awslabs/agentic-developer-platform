@@ -3,7 +3,7 @@ set -euo pipefail
 
 module_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
-  echo 'Usage: deploy.sh [--infra|--emitter|--worker|--distiller|--verify|--bootstrap-ci] [--plan] --env ENV --region REGION [--image ECR_IMAGE@sha256:DIGEST] [--account ACCOUNT_ID for --bootstrap-ci]' >&2
+  echo 'Usage: deploy.sh [--infra|--emitter|--worker|--distiller|--verify|--bootstrap-ci] [--plan] --env ENV --region REGION [--image ECR_IMAGE@sha256:DIGEST] [--account ACCOUNT_ID --kms-key-arn EXISTING_KEY_ARN for --bootstrap-ci]' >&2
   exit 2
 }
 
@@ -13,17 +13,19 @@ environment=
 region=
 image=
 bootstrap_account=
+kms_key_arn=
 while (($#)); do
   case "$1" in
     --infra|--emitter|--worker|--distiller|--verify|--bootstrap-ci) stage="${1#--}" ;;
     --plan) plan=true ;;
-    --env|--region|--image|--account)
+    --env|--region|--image|--account|--kms-key-arn)
       (($# >= 2)) || usage
       case "$1" in
         --env) environment="$2" ;;
         --region) region="$2" ;;
         --image) image="$2" ;;
         --account) bootstrap_account="$2" ;;
+        --kms-key-arn) kms_key_arn="$2" ;;
       esac
       shift ;;
     *) usage ;;
@@ -35,22 +37,23 @@ done
 
 if [[ "$stage" == bootstrap-ci ]]; then
   [[ "$plan" == false && -z "$image" && "$bootstrap_account" =~ ^[0-9]{12}$ ]] || usage
-  python3 - "$module_dir/deployment-policy.json.tftpl" "$environment" "$region" "$bootstrap_account" <<'PYTHON'
+  [[ "$kms_key_arn" =~ ^arn:aws:kms:${region}:${bootstrap_account}:key/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|mrk-[a-f0-9]{32})$ ]] || usage
+  python3 - "$module_dir/deployment-policy.json.tftpl" "$environment" "$region" "$bootstrap_account" "$kms_key_arn" <<'PYTHON'
 import json
 import sys
 from pathlib import Path
 from string import Template
 
-source, environment, region, account = sys.argv[1:]
+source, environment, region, account, kms_key_arn = sys.argv[1:]
 policy = Template(Path(source).read_text()).substitute(
-    environment=environment, region=region, aws_account_id=account,
+    environment=environment, region=region, aws_account_id=account, evidence_kms_key_arn=kms_key_arn,
 )
 print(json.dumps(json.loads(policy), indent=2))
 PYTHON
   exit
 fi
 
-[[ -z "$bootstrap_account" ]] || usage
+[[ -z "$bootstrap_account" && -z "$kms_key_arn" ]] || usage
 [[ -z "$image" || "$stage" == emitter || "$stage" == distiller || "$stage" == worker ]] || usage
 [[ "$stage" != verify || "$plan" == false ]] || usage
 if [[ "$stage" == emitter || "$stage" == distiller || "$stage" == worker ]]; then

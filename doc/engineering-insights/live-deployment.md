@@ -16,10 +16,30 @@ The role uses the same policy emitted by `modules/insights/deploy.sh
 --bootstrap-ci`; the policy includes only the Insights state lock and checksum
 keys. It grants no workload IAM mutations, PassRole, or source credentials.
 
+Set `insights_evidence_kms_key_arn` to the verified existing evidence key in the
+selected account and region. Policy-only bootstrap requires the same ARN:
+`deploy.sh --bootstrap-ci --env ENV --region REGION --account ACCOUNT_ID
+--kms-key-arn EXISTING_KEY_ARN`. Before preparing the IAM handoff, retain private
+STS, key description, tags, key policy, alias and bucket-encryption readbacks.
+Verify that the exact `alias/adp-ENV-insights-evidence` and bucket encryption
+reference that key, and record the existing key-policy principals and hash.
+
+The deployment role can read that key and enable its rotation. Alias creation
+authorizes both that exact alias and that exact key; alias deletion is limited
+to that alias. It cannot create keys, change key policies or tags, repoint
+aliases, or delete keys. Key creation and administration stay operator-owned;
+preserve every existing key-policy principal. Reconcile an existing key and
+alias into their owning state before a fresh deployment plan. A fresh environment
+needs operator key provisioning first; widening the deployment role is not a
+bootstrap fallback.
+
 Use the original automation backend and existing operator configuration. Review
 a fresh plan before applying. If an access coordinator creates a prerequisite
 outside that backend, import its exact address before planning again. Never
 replay a saved create plan after coordinator application.
+If the backend reports a checksum mismatch, reconcile its object version,
+serial and resource inventory with the backend owner first. Do not overwrite
+the stored digest or use a local bootstrap state as the deployment backend.
 
 Emitter/distiller roles and their boundaries may already exist in the Insights
 backend. Read both state and live IAM before creating or importing anything.

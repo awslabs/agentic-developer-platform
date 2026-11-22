@@ -144,7 +144,13 @@ The deployment entrypoint is `deploy.sh`. It supports `--infra`, `--emitter`,
 `--worker`, `--distiller`, `--verify`, `--plan` and policy-only `--bootstrap-ci`. Use a
 confirmed account, region and protected deployment identity; application
 image stages require immutable digests; the worker must come from the selected
-account's worker repository. PR CI runs a local QEMU software VM on ARC, using a
+account's worker repository. `--bootstrap-ci` also requires `--account` and
+`--kms-key-arn` for the operator-verified existing evidence key in that account
+and region. The emitted policy grants only exact-key and exact-alias KMS access;
+key creation, policy and tag changes remain operator-owned. See the live
+deployment runbook for the matching Terraform input and required readbacks.
+
+PR CI runs a local QEMU software VM on ARC, using a
 checksum-pinned Alpine image and Docker 28.3.3. It requires no host Docker daemon,
 KVM device, privileged container, remote executor, or AWS operations. Only tracked
 image contexts and the smoke script enter the VM through a read-only seed disk;

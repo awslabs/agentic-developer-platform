@@ -32,7 +32,10 @@ run "insights_is_optional" {
 
 run "insights_deployment_is_scoped" {
   command = plan
-  variables { enable_insights_deployment = true }
+  variables {
+    enable_insights_deployment    = true
+    insights_evidence_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/00000000-0000-0000-0000-000000000001"
+  }
   assert {
     condition = jsondecode(aws_iam_role.insights_deployment[0].assume_role_policy).Statement[0].Condition.StringEquals == {
       "token.actions.githubusercontent.com:aud" = "sts.amazonaws.com"
@@ -64,4 +67,59 @@ run "insights_deployment_is_scoped" {
     ])
     error_message = "Lock operations must not affect another module's Terraform state."
   }
+  assert {
+    condition = alltrue(flatten([for statement in jsondecode(aws_iam_role_policy.insights_deployment[0].policy).Statement : [
+      for action in flatten([statement.Action]) :
+      !contains(["kms:CreateKey", "kms:PutKeyPolicy", "kms:TagResource", "kms:UntagResource", "kms:UpdateAlias", "kms:ScheduleKeyDeletion"], action)
+    ]]))
+    error_message = "Key creation, policies, tags and deletion must remain operator-owned."
+  }
+  assert {
+    condition = one([for statement in jsondecode(aws_iam_role_policy.insights_deployment[0].policy).Statement :
+      statement if try(statement.Sid, "") == "ExistingInsightsEvidenceKey"
+    ]).Resource == var.insights_evidence_kms_key_arn
+    error_message = "Key operations must be bound to the operator-verified key ARN."
+  }
+  assert {
+    condition = toset(one([for statement in jsondecode(aws_iam_role_policy.insights_deployment[0].policy).Statement :
+      statement if try(statement.Sid, "") == "CreateInsightsEvidenceAlias"
+      ]).Resource) == toset([
+      "arn:aws:kms:us-east-1:123456789012:alias/adp-test-insights-evidence",
+      var.insights_evidence_kms_key_arn,
+    ])
+    error_message = "Alias creation requires authorization on both the exact alias and its exact target key."
+  }
+}
+
+run "insights_requires_existing_key" {
+  command = plan
+  variables { enable_insights_deployment = true }
+  expect_failures = [aws_iam_role.insights_deployment]
+}
+
+run "insights_rejects_foreign_account_key" {
+  command = plan
+  variables {
+    enable_insights_deployment    = true
+    insights_evidence_kms_key_arn = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001"
+  }
+  expect_failures = [aws_iam_role.insights_deployment]
+}
+
+run "insights_rejects_foreign_region_key" {
+  command = plan
+  variables {
+    enable_insights_deployment    = true
+    insights_evidence_kms_key_arn = "arn:aws:kms:us-west-2:123456789012:key/00000000-0000-0000-0000-000000000001"
+  }
+  expect_failures = [aws_iam_role.insights_deployment]
+}
+
+run "insights_rejects_wildcard_key" {
+  command = plan
+  variables {
+    enable_insights_deployment    = true
+    insights_evidence_kms_key_arn = "arn:aws:kms:us-east-1:123456789012:key/*"
+  }
+  expect_failures = [var.insights_evidence_kms_key_arn]
 }

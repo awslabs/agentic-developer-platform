@@ -98,11 +98,9 @@
       "Resource": "arn:aws:ecr:${region}:${aws_account_id}:repository/adp-${environment}-insights-*"
     },
     {
+      "Sid": "ListRegionalKeyAliases",
       "Effect": "Allow",
-      "Action": [
-        "kms:CreateKey",
-        "kms:ListAliases"
-      ],
+      "Action": "kms:ListAliases",
       "Resource": "*",
       "Condition": {
         "StringEquals": {
@@ -111,25 +109,31 @@
       }
     },
     {
+      "Sid": "ExistingInsightsEvidenceKey",
       "Effect": "Allow",
       "Action": [
         "kms:DescribeKey",
         "kms:EnableKeyRotation",
         "kms:GetKeyRotationStatus",
-        "kms:PutKeyPolicy",
         "kms:GetKeyPolicy",
-        "kms:TagResource",
         "kms:ListResourceTags"
       ],
-      "Resource": "arn:aws:kms:${region}:${aws_account_id}:key/*"
+      "Resource": "${evidence_kms_key_arn}"
     },
     {
+      "Sid": "CreateInsightsEvidenceAlias",
       "Effect": "Allow",
-      "Action": [
-        "kms:CreateAlias",
-        "kms:DeleteAlias"
-      ],
-      "Resource": "arn:aws:kms:${region}:${aws_account_id}:alias/adp-${environment}-insights-*"
+      "Action": "kms:CreateAlias",
+      "Resource": [
+        "arn:aws:kms:${region}:${aws_account_id}:alias/adp-${environment}-insights-evidence",
+        "${evidence_kms_key_arn}"
+      ]
+    },
+    {
+      "Sid": "DeleteInsightsEvidenceAlias",
+      "Effect": "Allow",
+      "Action": "kms:DeleteAlias",
+      "Resource": "arn:aws:kms:${region}:${aws_account_id}:alias/adp-${environment}-insights-evidence"
     },
     {
       "Effect": "Allow",

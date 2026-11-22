@@ -15,6 +15,7 @@ import unittest
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "deploy.sh"
 IMAGE = "registry.example/insights@sha256:" + "a" * 64
 DISTILLER_IMAGE = "registry.example/distiller@sha256:" + "b" * 64
+KMS_KEY_ARN = "arn:aws:kms:us-east-1:000000000000:key/00000000-0000-0000-0000-000000000001"
 WORKER_IMAGE = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:" + "d" * 64
 PUBLIC_PEM = "-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(
     bytes.fromhex("302a300506032b6570032100") + b"x" * 32).decode() + "\n-----END PUBLIC KEY-----\n"
@@ -148,7 +149,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertIn(" apply -input=false ", self.log.read_text())
 
     def test_bootstrap_emits_policy_without_aws_calls(self):
-        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         policy = json.loads(result.stdout)
         identity_read = next(statement for statement in policy["Statement"]
@@ -176,8 +177,54 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(network_read["Condition"], {"StringEquals": {"aws:RequestedRegion": "us-east-1"}})
         self.assertFalse(self.log.exists())
 
+    def test_bootstrap_requires_an_exact_key_in_the_selected_account_and_region(self):
+        for key in (None, KMS_KEY_ARN.replace("key/", "alias/"),
+                    KMS_KEY_ARN.rsplit("/", 1)[0] + "/*",
+                    KMS_KEY_ARN.replace("us-east-1", "us-west-2"),
+                    KMS_KEY_ARN.replace(":000000000000:", ":111111111111:")):
+            with self.subTest(key=key):
+                options = () if key is None else ("--kms-key-arn", key)
+                result = self.invoke("--bootstrap-ci", "--account", "000000000000",
+                                     "--env", "dev", "--region", "us-east-1", *options)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(result.stdout)
+                self.assertFalse(self.log.exists())
+
+    def test_bootstrap_cannot_administer_unrelated_keys_or_change_key_policies(self):
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN,
+                             "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        statements = json.loads(result.stdout)["Statement"]
+        alias = "arn:aws:kms:us-east-1:000000000000:alias/adp-dev-insights-evidence"
+        expected_resources = {
+            "kms:DescribeKey": {KMS_KEY_ARN},
+            "kms:GetKeyPolicy": {KMS_KEY_ARN},
+            "kms:GetKeyRotationStatus": {KMS_KEY_ARN},
+            "kms:ListResourceTags": {KMS_KEY_ARN},
+            "kms:EnableKeyRotation": {KMS_KEY_ARN},
+            "kms:CreateAlias": {alias, KMS_KEY_ARN},
+            "kms:DeleteAlias": {alias},
+        }
+        actual_resources = {}
+        for statement in statements:
+            actions = statement["Action"]
+            actions = [actions] if isinstance(actions, str) else actions
+            resources = statement["Resource"]
+            resources = [resources] if isinstance(resources, str) else resources
+            for action in actions:
+                if action == "kms:ListAliases":
+                    self.assertEqual(resources, ["*"])
+                    self.assertEqual(statement["Condition"], {
+                        "StringEquals": {"aws:RequestedRegion": "us-east-1"}})
+                elif action.startswith("kms:"):
+                    actual_resources.setdefault(action, set()).update(resources)
+        # This exact allowlist excludes CreateKey, PutKeyPolicy, tag changes,
+        # alias repointing, key deletion and wildcard key authority.
+        self.assertEqual(actual_resources, expected_resources)
+        self.assertFalse(self.log.exists())
+
     def test_bootstrap_cannot_bypass_role_admission_or_boundaries(self):
-        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         statements = json.loads(result.stdout)["Statement"]
         for role in ("emitter", "distiller", "unreviewed"):
@@ -197,7 +244,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_bootstrap_lock_access_is_limited_to_the_insights_backend(self):
-        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         statements = json.loads(result.stdout)["Statement"]
         lock = next(s for s in statements if s.get("Sid") == "InsightsStateLock")
@@ -213,7 +260,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_bootstrap_state_access_excludes_optional_roots_and_platform_writes(self):
-        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
         statements = json.loads(result.stdout)["Statement"]
 

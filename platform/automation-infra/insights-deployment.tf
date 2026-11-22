@@ -4,9 +4,25 @@ variable "enable_insights_deployment" {
   default = false
 }
 
+variable "insights_evidence_kms_key_arn" {
+  type        = string
+  default     = ""
+  description = "Existing operator-verified Insights evidence key. Key creation, tagging and key-policy changes remain operator-owned."
+  validation {
+    condition     = var.insights_evidence_kms_key_arn == "" || can(regex("^arn:aws:kms:[a-z0-9-]+:[0-9]{12}:key/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|mrk-[a-f0-9]{32})$", var.insights_evidence_kms_key_arn))
+    error_message = "Supply one exact KMS key ARN, never an alias or wildcard."
+  }
+}
+
 resource "aws_iam_role" "insights_deployment" {
   count = var.enable_insights_deployment ? 1 : 0
   name  = "${var.name_prefix}-insights-trusted-deployment"
+  lifecycle {
+    precondition {
+      condition     = startswith(var.insights_evidence_kms_key_arn, "arn:aws:kms:${var.aws_region}:${data.aws_caller_identity.current.account_id}:key/")
+      error_message = "Insights deployment requires the verified existing key in this AWS account and region."
+    }
+  }
   assume_role_policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Effect    = "Allow", Action = "sts:AssumeRoleWithWebIdentity",
     Principal = { Federated = data.aws_iam_openid_connect_provider.github.arn },
@@ -24,9 +40,10 @@ resource "aws_iam_role_policy" "insights_deployment" {
   # The operator's bootstrap-ci output and Terraform use the same policy.
   # It grants no IAM mutations, PassRole, source credentials or platform writes.
   policy = templatefile("${path.module}/../../modules/insights/deployment-policy.json.tftpl", {
-    environment    = var.environment
-    region         = var.aws_region
-    aws_account_id = data.aws_caller_identity.current.account_id
+    environment          = var.environment
+    region               = var.aws_region
+    aws_account_id       = data.aws_caller_identity.current.account_id
+    evidence_kms_key_arn = var.insights_evidence_kms_key_arn
   })
 }
 
