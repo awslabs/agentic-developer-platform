@@ -1,0 +1,477 @@
+{
+  "version": 2,
+  "issue": 10279,
+  "updated_at": "2026-11-22T01:23:33.878Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Build a secure, consistent SkyPilot candidate",
+      "status": "blocked",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 0,
+      "total": 4
+    },
+    {
+      "id": "P2",
+      "title": "Keep authenticated requests and results compatible",
+      "status": "blocked",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "AC-02-t2",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 0,
+      "total": 6
+    },
+    {
+      "id": "P3",
+      "title": "Preserve state and Spot task intent across upgrade",
+      "status": "blocked",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 3,
+      "total": 5
+    },
+    {
+      "id": "P4",
+      "title": "Integrate the current base without losing recovery or Spot behavior",
+      "status": "in_progress",
+      "taskIds": [
+        "BASE-REPAIR"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Upgrade maintained candidate image and dependency overlays to SkyPilot 0.14.3",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/images/skypilot/Dockerfile",
+        "modules/domain-apps/superplane/images/skypilot/protect_request_state.py"
+      ],
+      "note": "Candidate and recovery guard preserved. Actual private-base image build and resulting dependency/runtime evidence remain unavailable locally.",
+      "planStep": {
+        "id": "P1",
+        "title": "Build a secure, consistent SkyPilot candidate"
+      },
+      "commits": [
+        "84a4b6e"
+      ],
+      "started_at": "2026-11-21T22:40:15.068Z",
+      "finished_at": null,
+      "run_id": "876c99fe-cb09-5908-83ef-f9c69d41725a",
+      "attempt": 1,
+      "checkpoint_note": "Candidate and recovery guard preserved. Actual private-base image build and resulting dependency/runtime evidence remain unavailable locally."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run candidate image import, dependency and security integration checks",
+      "status": "blocked",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/test_skypilot_candidate_image.py"
+      ],
+      "note": "Source checks pass on the resolved tree. Candidate-image execution still requires an image runner and verified private-base access.",
+      "planStep": {
+        "id": "P1",
+        "title": "Build a secure, consistent SkyPilot candidate"
+      },
+      "commits": [
+        "9d12211"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Source checks pass on the resolved tree. Candidate-image execution still requires an image runner and verified private-base access."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Adapt Python and Go request submission and observation to exact 0.14.3 handles",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/executor/superplane_executor/skypilot.py",
+        "modules/domain-apps/superplane/executor/superplane_executor/provider.py",
+        "modules/domain-apps/superplane/src/superplane-controller/skypilot/client.go"
+      ],
+      "note": "Previously verified transport and WAITING repairs are unchanged. Prior executor/Go evidence retained; complete packaged-candidate exchange remains unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep authenticated requests and results compatible"
+      },
+      "commits": [
+        "5854acd"
+      ],
+      "started_at": "2026-11-21T22:42:06.940Z",
+      "finished_at": null,
+      "run_id": "876c99fe-cb09-5908-83ef-f9c69d41725a",
+      "attempt": 1,
+      "checkpoint_note": "Previously verified transport and WAITING repairs are unchanged. Prior executor/Go evidence retained; complete packaged-candidate exchange remains unverified."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire adapted clients through authenticated proxy and provider guard",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/src/superplane-controller/skypilot/client.go"
+      ],
+      "note": "Previously checked proxy/guard code is unchanged. Combined packaged-candidate authentication and provider enforcement remain unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep authenticated requests and results compatible"
+      },
+      "commits": [
+        "ea92a93"
+      ],
+      "started_at": "2026-11-21T22:44:51.124Z",
+      "finished_at": null,
+      "run_id": "876c99fe-cb09-5908-83ef-f9c69d41725a",
+      "attempt": 1,
+      "checkpoint_note": "Previously checked proxy/guard code is unchanged. Combined packaged-candidate authentication and provider enforcement remain unverified."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Exercise isolated API submission, polling, failure and cancellation integration fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/executor/tests/test_network_worker_postgres.py",
+        "modules/domain-apps/superplane/executor/tests/test_lifecycle_postgres.py",
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_controller_deployment_postgres.py"
+      ],
+      "note": "Prior 705-pass executor and 3230-pass/11-skip API results retained for unchanged code; not rerun in this conflict-only batch. Native exchanges pass on the resolved tree. Packaged lifecycle coverage remains outstanding.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep authenticated requests and results compatible"
+      },
+      "commits": [
+        "79c2f13"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior 705-pass executor and 3230-pass/11-skip API results retained for unchanged code; not rerun in this conflict-only batch. Native exchanges pass on the resolved tree. Packaged lifecycle coverage remains outstanding."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Reject invalid tokens, forged provider headers, malformed IDs and prefix collisions in isolated fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Prior offline denial evidence retained; strict UUID validation is unchanged. Packaged-candidate middleware denial remains unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep authenticated requests and results compatible"
+      },
+      "commits": [
+        "1f9b928"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior offline denial evidence retained; strict UUID validation is unchanged. Packaged-candidate middleware denial remains unverified."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Align parser CI and document supported PostgreSQL upgrade and recovery",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        ".github/workflows/superplane-domain-ci.yml",
+        "modules/domain-apps/superplane/images/skypilot/protect_request_state.py",
+        "modules/domain-apps/superplane/images/skypilot/README.md",
+        "modules/domain-apps/superplane/installation/skypilot_state.py",
+        "modules/domain-apps/superplane/installation/skypilot_bootstrap.py",
+        "modules/domain-apps/superplane/installation/config.py",
+        "modules/domain-apps/superplane/installation/manifests.py",
+        "modules/domain-apps/superplane/installation/runner.py"
+      ],
+      "note": "Recovery code preserved and native tests rerun successfully after base integration. Packaged-image and actual storage-reattachment qualification remain outstanding.",
+      "planStep": {
+        "id": "P3",
+        "title": "Preserve state and Spot task intent across upgrade"
+      },
+      "commits": [
+        "cc511e0",
+        "d52da98"
+      ],
+      "started_at": "2026-11-21T22:48:48.150Z",
+      "finished_at": null,
+      "run_id": "876c99fe-cb09-5908-83ef-f9c69d41725a",
+      "attempt": 1,
+      "checkpoint_note": "Recovery code preserved and native tests rerun successfully after base integration. Packaged-image and actual storage-reattachment qualification remain outstanding."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Exercise isolated PostgreSQL fresh-start and upgrade/restart state integration fixtures",
+      "status": "blocked",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py",
+        "modules/domain-apps/superplane/tests/installer_checks/test_skypilot_request_state.py"
+      ],
+      "note": "Fresh-start, same-version restart and old-schema refusal pass in the resolved native suite. Supported old-version migration and packaged-image rehearsal remain unestablished.",
+      "planStep": {
+        "id": "P3",
+        "title": "Preserve state and Spot task intent across upgrade"
+      },
+      "commits": [
+        "648c06d"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Fresh-start, same-version restart and old-schema refusal pass in the resolved native suite. Supported old-version migration and packaged-image rehearsal remain unestablished."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Assert explicit refusal for incompatible state and preserve outstanding request identities",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py",
+        "modules/domain-apps/superplane/executor/tests/test_lifecycle_postgres.py"
+      ],
+      "note": "Revalidated after conflict resolution: completed results and interrupted IDs retained, replay prevented, missing/incompatible stores refused and ownership-loss behavior verified. Actual CSI behavior remains outside these tests.",
+      "planStep": {
+        "id": "P3",
+        "title": "Preserve state and Spot task intent across upgrade"
+      },
+      "commits": [
+        "a670df4"
+      ],
+      "started_at": "2026-11-21T22:52:02.175Z",
+      "finished_at": "2026-11-21T22:54:43.977Z",
+      "run_id": "876c99fe-cb09-5908-83ef-f9c69d41725a",
+      "attempt": 1,
+      "checkpoint_note": "Revalidated after conflict resolution: completed results and interrupted IDs retained, replay prevented, missing/incompatible stores refused and ownership-loss behavior verified. Actual CSI behavior remains outside these tests."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Keep candidate build verification tied to maintained runtime and security contracts",
+      "status": "blocked",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/images/skypilot/verify_container.py",
+        "modules/domain-apps/superplane/images/skypilot/README.md"
+      ],
+      "note": "Retained-request restart verifier preserved. Its source checks pass; execution against a built candidate remains outstanding.",
+      "planStep": {
+        "id": "P1",
+        "title": "Build a secure, consistent SkyPilot candidate"
+      },
+      "commits": [
+        "a3d47e1"
+      ],
+      "started_at": "2026-11-21T22:54:43.977Z",
+      "finished_at": null,
+      "run_id": "876c99fe-cb09-5908-83ef-f9c69d41725a",
+      "attempt": 1,
+      "checkpoint_note": "Retained-request restart verifier preserved. Its source checks pass; execution against a built candidate remains outstanding."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Run candidate image and startup integration suites with a candidate fixture",
+      "status": "blocked",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/test_skypilot_candidate_image.py",
+        "modules/domain-apps/superplane/tests/test_skypilot_startup_contract.py"
+      ],
+      "note": "Candidate/startup checks passed within the 215-test source selection. Two Docker-dependent tests skipped; no candidate image ran.",
+      "planStep": {
+        "id": "P1",
+        "title": "Build a secure, consistent SkyPilot candidate"
+      },
+      "commits": [
+        "ab6087d"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Candidate/startup checks passed within the 215-test source selection. Two Docker-dependent tests skipped; no candidate image ran."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Keep authenticated submit-and-poll flow on the isolated client path",
+      "status": "blocked",
+      "covers": [],
+      "files": [],
+      "note": "Exact-ID polling and uncertain-outcome handling preserved. Full authenticated packaged-candidate flow remains outstanding.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep authenticated requests and results compatible"
+      },
+      "commits": [
+        "418f8a6"
+      ],
+      "started_at": "2026-11-21T22:46:51.412Z",
+      "finished_at": null,
+      "run_id": "876c99fe-cb09-5908-83ef-f9c69d41725a",
+      "attempt": 1,
+      "checkpoint_note": "Exact-ID polling and uncertain-outcome handling preserved. Full authenticated packaged-candidate flow remains outstanding."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Run isolated authenticated client/API submit, poll and denial integration fixtures",
+      "status": "blocked",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Prior proxy/mock-backed evidence retained. Native API results do not establish the combined packaged authentication contract.",
+      "planStep": {
+        "id": "P2",
+        "title": "Keep authenticated requests and results compatible"
+      },
+      "commits": [
+        "ebcc32d"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Prior proxy/mock-backed evidence retained. Native API results do not establish the combined packaged authentication contract."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Retain AWS region and Spot constraints in runtime task parsing",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/domain-apps/superplane/agent/skills/skypilot/scripts/capacity_task.py"
+      ],
+      "note": "Resolved against #10290: task contents match the supplied base and retain model sizing, single-region compatibility and multi-region Spot choices. Native parsing and packaging tests pass.",
+      "planStep": {
+        "id": "P3",
+        "title": "Preserve state and Spot task intent across upgrade"
+      },
+      "commits": [
+        "b020352"
+      ],
+      "started_at": "2026-11-22T01:15:41.516Z",
+      "finished_at": "2026-11-22T01:15:41.516Z",
+      "run_id": "984f6561-2032-5100-8e64-196d94c2d5cf",
+      "attempt": 2,
+      "checkpoint_note": "Resolved against #10290: task contents match the supplied base and retain model sizing, single-region compatibility and multi-region Spot choices. Native parsing and packaging tests pass."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Run isolated database restart and AWS Spot task parser fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py"
+      ],
+      "note": "Combined suite passed 20 tests, preserving all definitions from both parents. Command: SKYPILOT_DISABLE_USAGE_COLLECTION=1 /tmp/review-10279/bin/python -m pytest -c /dev/null --noconftest --disable-socket --allow-unix-socket -q modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py.",
+      "planStep": {
+        "id": "P3",
+        "title": "Preserve state and Spot task intent across upgrade"
+      },
+      "commits": [
+        "8b8d0ad"
+      ],
+      "started_at": "2026-11-22T01:15:41.516Z",
+      "finished_at": "2026-11-22T01:15:41.516Z",
+      "run_id": "984f6561-2032-5100-8e64-196d94c2d5cf",
+      "attempt": 1,
+      "checkpoint_note": "Combined suite passed 20 tests, preserving all definitions from both parents. Command: SKYPILOT_DISABLE_USAGE_COLLECTION=1 /tmp/review-10279/bin/python -m pytest -c /dev/null --noconftest --disable-socket --allow-unix-socket -q modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py."
+    },
+    {
+      "id": "BASE-REPAIR",
+      "kind": "code",
+      "criterion": "merge-controller",
+      "title": "Resolve the prepared base conflicts while preserving both branches’ behavior",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/agent/skills/skypilot/scripts/capacity_task.py",
+        "modules/domain-apps/superplane/tests/_skypilot_task_schema_check.py"
+      ],
+      "note": "Conflict contents resolved and affected checks pass. No other files edited in this batch. Controller must record the resolutions and finalize the prepared merge; the index remains unmerged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Integrate the current base without losing recovery or Spot behavior"
+      },
+      "started_at": "2026-11-22T01:23:33.878Z",
+      "finished_at": "2026-11-22T01:23:33.878Z",
+      "run_id": "984f6561-2032-5100-8e64-196d94c2d5cf",
+      "attempt": 1,
+      "checkpoint_note": "Conflict contents resolved and affected checks pass. No other files edited in this batch. Controller must record the resolutions and finalize the prepared merge; the index remains unmerged."
+    }
+  ]
+}

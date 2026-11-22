@@ -200,6 +200,7 @@ def validate(
         "region",
         "namespace",
         "skypilot_namespace",
+        "skypilot_request_state",
         "cluster",
         "workspace_cluster",
         "workspace_namespace",
@@ -236,6 +237,9 @@ def validate(
         set(env) <= allowed,
         "Unknown environment fields; secrets belong in Secrets Manager",
     )
+    from .skypilot_state import validate as validate_skypilot_state
+
+    validate_skypilot_state(env)
     from .deployment_recovery import validate as validate_deployment_recovery
 
     validate_deployment_recovery(env)

@@ -889,7 +889,7 @@ async def worker_runtime(workload, tmp_path):
         return httpx.Response(
             200,
             json=None,
-            headers={"X-Skypilot-Request-ID": "test-request-" + uuid.uuid4().hex},
+            headers={"X-Skypilot-Request-ID": str(uuid.uuid4())},
         )
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(sky_transport))

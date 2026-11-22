@@ -1372,6 +1372,8 @@ class Installer:
         # credential scope.  These are deferred in control-plane-only mode because
         # the workspace cluster does not yet exist at this stage.
         stages = ["target", "management_network_policy", "images", "secrets"]
+        if self.env.get("skypilot_request_state"):
+            stages.append("skypilot_request_state")
         if not self.control_plane_only:
             stages.append("workspace")
         stages.extend(["database", "gateway"])
@@ -1384,6 +1386,11 @@ class Installer:
             self.phase(name, getattr(self, name))
         self.receipt["status"] = "preflight-passed"
         self.save()
+
+    def skypilot_request_state(self):
+        from .skypilot_state import preflight
+
+        self.receipt["skypilot_request_state"] = preflight(self)
 
     def api_adapter_prerequisites(self):
         from .adapter_staging import snapshot

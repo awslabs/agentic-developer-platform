@@ -7,6 +7,7 @@ database when a PostgreSQL URI is configured, and rejects a mixed file config.
 
 import json
 import os
+from importlib.metadata import version
 from pathlib import Path
 import sys
 
@@ -78,6 +79,11 @@ def main():
     ):
         raise RuntimeError("Verified PostgreSQL server configuration is required")
 
+    if version("skypilot") == "0.14.3":
+        from adp_skypilot_state_guard import prepare_startup
+
+        prepare_startup(check_only=sys.argv[1:] == ["--check-database"])
+
     from sky import skypilot_config
     from sky.utils.db import db_utils
     import sqlalchemy
@@ -120,6 +126,10 @@ def main():
     skypilot_config.update_api_server_config_no_lock(desired)
     engine.dispose()
     provider_identity()
+    if version("skypilot") == "0.14.3":
+        from adp_skypilot_state_guard import supervise
+
+        raise SystemExit(supervise(sys.argv[1:]))
     os.execv(sys.executable, [sys.executable, "-m", "sky.server.server", *sys.argv[1:]])
 
 

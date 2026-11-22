@@ -50,23 +50,23 @@ const (
 
 // ClusterInfo holds information about a single cluster.
 type ClusterInfo struct {
-	Name         string        `json:"name"`
-	Status       ClusterStatus `json:"status"`
-	Handle       ClusterHandle `json:"handle"`
-	LaunchedAt   int64         `json:"launched_at"`
-	LastUse      string        `json:"last_use"`
-	Autostop     int           `json:"autostop"`
-	ToDown       bool          `json:"to_down"`
-	ClusterHash  string        `json:"cluster_hash,omitempty"`
+	Name        string        `json:"name"`
+	Status      ClusterStatus `json:"status"`
+	Handle      ClusterHandle `json:"handle"`
+	LaunchedAt  int64         `json:"launched_at"`
+	LastUse     string        `json:"last_use"`
+	Autostop    int           `json:"autostop"`
+	ToDown      bool          `json:"to_down"`
+	ClusterHash string        `json:"cluster_hash,omitempty"`
 }
 
 // ClusterHandle has connection details for a cluster.
 type ClusterHandle struct {
-	ClusterName       string `json:"cluster_name"`
-	HeadIP            string `json:"head_ip,omitempty"`
-	StableInternalIPs []string `json:"stable_internal_ips,omitempty"`
-	StableExternalIPs []string `json:"stable_external_ips,omitempty"`
-	NumNodes          int      `json:"num_node,omitempty"`
+	ClusterName       string             `json:"cluster_name"`
+	HeadIP            string             `json:"head_ip,omitempty"`
+	StableInternalIPs []string           `json:"stable_internal_ips,omitempty"`
+	StableExternalIPs []string           `json:"stable_external_ips,omitempty"`
+	NumNodes          int                `json:"num_node,omitempty"`
 	LaunchedResources *LaunchedResources `json:"launched_resources,omitempty"`
 }
 
@@ -89,8 +89,8 @@ type StatusResponse []ClusterInfo
 
 // DownRequest is the body for POST /down.
 type DownRequest struct {
-	ClusterNames []string `json:"cluster_names"`
-	Purge        bool     `json:"purge,omitempty"`
+	ClusterName string `json:"cluster_name"`
+	Purge       bool   `json:"purge,omitempty"`
 }
 
 // CloudInfo describes an enabled cloud provider.

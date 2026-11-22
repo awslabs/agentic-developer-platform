@@ -462,6 +462,21 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 )
                 pod["spec"]["automountServiceAccountToken"] = False
                 backend = pod["spec"]["containers"][0]
+                if env.get("skypilot_request_state"):
+                    selected = env["skypilot_request_state"]
+                    for volume in pod["spec"]["volumes"]:
+                        if volume["name"] == "sky-state":
+                            volume.clear()
+                            volume.update(
+                                name="sky-state",
+                                persistentVolumeClaim={"claimName": selected["claim"]},
+                            )
+                    backend["env"].append(
+                        {"name": "ADP_SKYPILOT_STATE_CLAIM", "value": selected["uid"]}
+                    )
+                    for mount in backend["volumeMounts"]:
+                        if mount["name"] == "sky-state":
+                            mount["mountPath"] = "/home/sky"
                 backend["command"] = ["python3", "/skypilot-bootstrap/bootstrap.py"]
                 backend["args"] = [
                     "--host=127.0.0.1" if arg == "--host=0.0.0.0" else arg

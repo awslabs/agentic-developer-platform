@@ -15,6 +15,7 @@ from network_support import AWS, HOME, REMOTE, policy, schema
 from superplane_executor.deployment_plan import BATCH_FIELDS, build_deployment_preview
 from superplane_executor.deployment_registry import register_deployment_operation
 from superplane_executor.network_plan import canonical
+from superplane_executor.skypilot import SkyPilot
 from test_lifecycle_postgres import (
     system,  # noqa: F401 - reuse actual registered-worker fixture
 )
@@ -35,10 +36,38 @@ pytestmark = requires_postgres
     ],
 )
 @pytest.mark.parametrize("shared_membership", [False, True])
+@pytest.mark.parametrize("initial_status", ["RUNNING", "WAITING"])
 async def test_registered_worker_networks_selected_region_before_launch_success(
-    system, deny_network, deny_node_role, shared_membership, probe_mode
+    system,
+    deny_network,
+    deny_node_role,
+    shared_membership,
+    probe_mode,
+    initial_status,
+    monkeypatch,
 ):
     pool, admit, server, cloud, _kube, _registry, _ = system
+    observed_ids = []
+    delayed = False
+    describe_instances = cloud.describe_instances
+    status = SkyPilot.status
+
+    def delayed_instances(**kwargs):
+        nonlocal delayed
+        if cloud.exists and not delayed:
+            delayed = True
+            return {"Reservations": []}
+        return describe_instances(**kwargs)
+
+    async def delayed_status(self, request_id):
+        observed_ids.append(request_id)
+        if len(observed_ids) == 1:
+            assert delayed
+            return initial_status
+        return await status(self, request_id)
+
+    monkeypatch.setattr(cloud, "describe_instances", delayed_instances)
+    monkeypatch.setattr(SkyPilot, "status", delayed_status)
     cloud.instance["Placement"]["AvailabilityZone"] = REMOTE + "a"
     await schema(pool)
     async with pool.acquire() as c:
@@ -426,9 +455,17 @@ async def test_registered_worker_networks_selected_region_before_launch_success(
         )
         assert result[1] == "settle"
         assert cloud.launches == 1 and aws.peerings and aws.routes
+        assert len(observed_ids) >= 2 and len(set(observed_ids)) == 1
         if probe_mode:
             assert service_reads == [0]
         async with pool.acquire() as c:
+            assert (
+                await c.fetchval(
+                    "SELECT request_id FROM controller_provider_requests WHERE operation_id=$1",
+                    operation.grant.lease.operation_id,
+                )
+                == observed_ids[0]
+            )
             assert (
                 await c.fetchval(
                     "SELECT compute_region FROM controller_network_completion WHERE operation_id=$1",

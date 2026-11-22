@@ -391,14 +391,15 @@ async def system(pool, tmp_path):
                 json=[
                     {
                         "request_id": request.url.params["request_ids"],
-                        "status": "SUCCEEDED",
+                        "status": getattr(cloud, "request_status", "SUCCEEDED"),
+                        "status_msg": getattr(cloud, "request_status_msg", None),
                     }
                 ],
             )
         else:
             raise AssertionError(path)
         return httpx.Response(
-            200, json=None, headers={"X-Skypilot-Request-ID": "request-" + str(uuid4())}
+            200, json=None, headers={"X-Skypilot-Request-ID": str(uuid4())}
         )
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(transport))
@@ -675,10 +676,17 @@ async def test_foreign_backend_identity_refuses_before_launch(system, identity_c
     assert cloud.launches == 0
 
 
-async def test_lost_launch_reply_retains_resources_without_repeating_creation(system):
+@pytest.mark.parametrize("failure_mode", ["lost_reply", "interrupted_request"])
+async def test_lost_launch_reply_retains_resources_without_repeating_creation(
+    system, failure_mode
+):
     pool, admit, server, cloud, _, _, _ = system
     operation, token = await admit("provision")
-    cloud.lose_launch_response = True
+    if failure_mode == "lost_reply":
+        cloud.lose_launch_response = True
+    else:
+        cloud.request_status = "FAILED"
+        cloud.request_status_msg = "ADP_INTERRUPTED: provider outcome unknown; use operation-owned recovery; do not replay"
     result = await server.dispatch(
         {"token": token, "method": "execute_step", "arguments": {"step_id": "1"}}
     )
@@ -689,6 +697,11 @@ async def test_lost_launch_reply_retains_resources_without_repeating_creation(sy
         )
     assert cloud.launches == 1
     async with pool.acquire() as connection:
+        if failure_mode == "interrupted_request":
+            assert await connection.fetchval(
+                "SELECT request_id FROM controller_provider_requests WHERE operation_id=$1",
+                operation.grant.lease.operation_id,
+            )
         assert (
             await connection.fetchval(
                 "SELECT state FROM harness_operations WHERE operation_id=$1",

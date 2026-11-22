@@ -1,0 +1,167 @@
+"""Exercise ADP's private guard against the 0.14.3 request shape, without cloud calls."""
+
+import asyncio
+
+import httpx
+import pytest
+from app import skypilot_proxy
+from fastapi.testclient import TestClient
+from harness_jobs.identity import OperationRefused
+from superplane_executor.skypilot import SkyPilot
+
+
+def test_candidate_guard_denies_tokens_overrides_and_forged_upstream_headers(
+    monkeypatch,
+):
+    monkeypatch.setenv("SKYPILOT_SERVICE_TOKEN", "x" * 32)
+    monkeypatch.delenv("SKYPILOT_HEALTH_TOKEN", raising=False)
+    forwarded = []
+    request_id = "12345678-1234-1234-1234-123456789abc"
+
+    def backend(request):
+        forwarded.append(request)
+        return httpx.Response(
+            200, json=None, headers={"X-Skypilot-Request-ID": request_id}
+        )
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(
+        skypilot_proxy.httpx,
+        "AsyncClient",
+        lambda **options: original(transport=httpx.MockTransport(backend), **options),
+    )
+    with TestClient(skypilot_proxy.app) as client:
+        for headers in ({}, {"Authorization": "Bearer wrong"}):
+            assert (
+                client.post("/launch", json={"task": "{}"}, headers=headers).status_code
+                == 401
+            )
+        assert forwarded == []
+        headers = {
+            "Authorization": "Bearer " + "x" * 32,
+            "X-Skypilot-Auth-Mode": "token",
+            "X-Forwarded-User": "administrator",
+        }
+        refused = client.post(
+            "/launch",
+            json={"task": "{}", "env_vars": {"AWS_ACCESS_KEY_ID": "forged"}},
+            headers=headers,
+        )
+        assert refused.status_code == 403
+        assert forwarded == []
+        assert client.get("/api/stream", headers=headers).status_code == 404
+        assert forwarded == []
+        accepted = client.post("/launch", json={"task": "{}"}, headers=headers)
+        assert accepted.status_code == 200
+        assert accepted.headers["X-Skypilot-Request-ID"] == request_id
+        assert len(forwarded) == 1
+        assert forwarded[0].url.path == "/launch"
+        for header in ("authorization", "x-skypilot-auth-mode", "x-forwarded-user"):
+            assert header not in forwarded[0].headers
+
+
+@pytest.mark.asyncio
+async def test_client_submits_and_polls_through_private_guard(tmp_path, monkeypatch):
+    request_id = "12345678-1234-1234-1234-123456789abc"
+    token_file = tmp_path / "service-token"
+    token_file.write_text("x" * 32)
+    monkeypatch.setenv("SKYPILOT_SERVICE_TOKEN", "x" * 32)
+    monkeypatch.delenv("SKYPILOT_HEALTH_TOKEN", raising=False)
+    forwarded = []
+    statuses = iter(["WAITING", "SUCCEEDED"])
+
+    def backend(request):
+        forwarded.append(request)
+        assert "authorization" not in request.headers
+        if request.url.path == "/launch":
+            assert request.method == "POST"
+            return httpx.Response(
+                200, json=None, headers={"X-Skypilot-Request-ID": request_id}
+            )
+        assert request.url.path == "/api/status"
+        assert request.url.params["request_ids"] == request_id
+        assert request.url.params["all_status"] == "true"
+        return httpx.Response(
+            200, json=[{"request_id": request_id, "status": next(statuses)}]
+        )
+
+    original_client = httpx.AsyncClient
+    client = original_client(
+        transport=httpx.ASGITransport(app=skypilot_proxy.app),
+        follow_redirects=False,
+    )
+    monkeypatch.setattr(
+        skypilot_proxy.httpx,
+        "AsyncClient",
+        lambda **options: original_client(
+            transport=httpx.MockTransport(backend), **options
+        ),
+    )
+    original_sleep = asyncio.sleep
+
+    async def fast_poll(seconds):
+        if seconds != 5:
+            await original_sleep(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", fast_poll)
+    async with client:
+        sky = SkyPilot("https://sky.example", token_file, client)
+        handle = await sky.submit("/launch", {"task": "{}"})
+        assert handle == request_id
+        checks = []
+
+        async def authorize():
+            checks.append(True)
+
+        assert await sky.complete(handle, authorize)
+        assert len(checks) == 2
+        assert [request.url.path for request in forwarded] == [
+            "/launch",
+            "/api/status",
+            "/api/status",
+        ]
+        statuses = iter(["WAITING", "SUCCEEDED"])
+        checks.clear()
+
+        async def revoke_after_first_poll():
+            checks.append(True)
+            if len(checks) == 2:
+                raise OperationRefused("lease revoked")
+
+        with pytest.raises(OperationRefused, match="lease revoked"):
+            await sky.complete(handle, revoke_after_first_poll)
+        assert len(forwarded) == 4
+        token_file.write_text("rotated-token")
+        with pytest.raises(OperationRefused):
+            await sky.status(handle)
+        assert len(forwarded) == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["FAILED", "CANCELLED"])
+async def test_client_reports_terminal_failures_through_private_guard(
+    tmp_path, monkeypatch, status
+):
+    request_id = "12345678-1234-1234-1234-123456789abc"
+    token_file = tmp_path / "service-token"
+    token_file.write_text("x" * 32)
+    monkeypatch.setenv("SKYPILOT_SERVICE_TOKEN", "x" * 32)
+    monkeypatch.delenv("SKYPILOT_HEALTH_TOKEN", raising=False)
+
+    def backend(request):
+        assert request.url.path == "/api/status"
+        return httpx.Response(200, json=[{"request_id": request_id, "status": status}])
+
+    original_client = httpx.AsyncClient
+    client = original_client(transport=httpx.ASGITransport(app=skypilot_proxy.app))
+    monkeypatch.setattr(
+        skypilot_proxy.httpx,
+        "AsyncClient",
+        lambda **options: original_client(
+            transport=httpx.MockTransport(backend), **options
+        ),
+    )
+    async with client:
+        sky = SkyPilot("https://sky.example", token_file, client)
+        assert await sky.status(request_id) == status
+        assert not await sky.complete(request_id, lambda: asyncio.sleep(0))

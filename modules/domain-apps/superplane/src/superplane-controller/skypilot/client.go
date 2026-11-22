@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -16,6 +17,8 @@ import (
 // maxResponseBodySize limits the size of API responses to prevent OOM from
 // malicious or buggy servers.
 const maxResponseBodySize = 10 * 1024 * 1024 // 10 MB
+
+var requestIDPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // Client is an HTTP client for the SkyPilot REST API server.
 type Client struct {
@@ -73,40 +76,60 @@ func (c *Client) Health(ctx context.Context) (*HealthResponse, error) {
 }
 
 // Launch launches a cluster.
-// POST /launch — returns a request ID to track progress via StreamProgress.
+// POST /launch — returns a request ID in the response header.
 func (c *Client) Launch(ctx context.Context, req LaunchRequest) (string, error) {
-	var resp RequestResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/launch", req, &resp); err != nil {
+	requestID, err := c.doAsync(ctx, "/launch", req)
+	if err != nil {
 		return "", fmt.Errorf("launch: %w", err)
 	}
-	return resp.RequestID, nil
+	return requestID, nil
 }
 
-// Status returns cluster statuses.
-// POST /status
+// Status cannot return cluster data: SkyPilot 0.14.3 schedules this call
+// asynchronously and encodes its result as pickle. Use RequestStatus for handles.
 func (c *Client) Status(ctx context.Context, clusterNames ...string) ([]ClusterInfo, error) {
-	var body interface{}
-	if len(clusterNames) > 0 {
-		body = StatusRequest{ClusterNames: clusterNames}
-	}
-	var resp StatusResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/status", body, &resp); err != nil {
-		return nil, fmt.Errorf("status: %w", err)
-	}
-	return resp, nil
+	return nil, fmt.Errorf("SkyPilot cluster status requires an unsupported pickled result")
 }
 
 // Down terminates one or more clusters.
-// POST /down — returns a request ID.
+// POST /down — returns a request ID in the response header.
 func (c *Client) Down(ctx context.Context, clusterNames []string, purge bool) (string, error) {
-	var resp RequestResponse
-	if err := c.doJSON(ctx, http.MethodPost, "/down", DownRequest{
-		ClusterNames: clusterNames,
-		Purge:        purge,
-	}, &resp); err != nil {
+	if len(clusterNames) != 1 || clusterNames[0] == "" {
+		return "", fmt.Errorf("down: SkyPilot requires exactly one cluster name")
+	}
+	requestID, err := c.doAsync(ctx, "/down", DownRequest{
+		ClusterName: clusterNames[0],
+		Purge:       purge,
+	})
+	if err != nil {
 		return "", fmt.Errorf("down: %w", err)
 	}
-	return resp.RequestID, nil
+	return requestID, nil
+}
+
+// RequestStatus observes an exact async handle without decoding the server's pickled result.
+func (c *Client) RequestStatus(ctx context.Context, requestID string) (string, error) {
+	if !requestIDPattern.MatchString(requestID) {
+		return "", fmt.Errorf("invalid SkyPilot request handle")
+	}
+	var requests []struct {
+		RequestID string `json:"request_id"`
+		Status    string `json:"status"`
+	}
+	path := "/api/status?request_ids=" + url.QueryEscape(requestID) + "&all_status=true"
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &requests); err != nil {
+		return "", fmt.Errorf("request status: %w", err)
+	}
+	if len(requests) != 1 || requests[0].RequestID != requestID {
+		return "", fmt.Errorf("SkyPilot request identity unavailable")
+	}
+	status := requests[0].Status
+	switch status {
+	case "PENDING", "WAITING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELLED":
+		return status, nil
+	default:
+		return "", fmt.Errorf("SkyPilot request status unavailable")
+	}
 }
 
 // EnabledClouds lists enabled cloud providers.
@@ -140,9 +163,7 @@ func (c *Client) StreamProgress(ctx context.Context, requestID string) (<-chan S
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Cache-Control", "no-cache")
 
-		// Use a separate client without timeout for streaming.
-		streamClient := &http.Client{}
-		resp, err := streamClient.Do(req)
+		resp, err := c.doAuthenticated(req)
 		if err != nil {
 			errCh <- fmt.Errorf("stream progress: %w", err)
 			return
@@ -152,6 +173,10 @@ func (c *Client) StreamProgress(ctx context.Context, requestID string) (<-chan S
 		if resp.StatusCode != http.StatusOK {
 			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 			errCh <- fmt.Errorf("stream progress: unexpected status %d: %s", resp.StatusCode, string(body))
+			return
+		}
+		if !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream") {
+			errCh <- fmt.Errorf("stream progress: unsupported SkyPilot response format")
 			return
 		}
 
@@ -231,6 +256,16 @@ func (c *Client) parseSSE(ctx context.Context, r io.Reader, eventCh chan<- Strea
 // doJSON performs an HTTP request, marshaling reqBody as JSON and unmarshaling
 // the response into respBody.
 func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respBody interface{}) error {
+	return c.doRequest(ctx, method, path, reqBody, respBody, nil)
+}
+
+func (c *Client) doAsync(ctx context.Context, path string, reqBody interface{}) (string, error) {
+	var requestID string
+	err := c.doRequest(ctx, http.MethodPost, path, reqBody, nil, &requestID)
+	return requestID, err
+}
+
+func (c *Client) doRequest(ctx context.Context, method, path string, reqBody, respBody interface{}, requestID *string) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
 		data, err := json.Marshal(reqBody)
@@ -266,6 +301,12 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, respB
 		return &APIError{
 			StatusCode: resp.StatusCode,
 			Body:       string(respData),
+		}
+	}
+	if requestID != nil {
+		*requestID = resp.Header.Get("X-Skypilot-Request-ID")
+		if !requestIDPattern.MatchString(*requestID) {
+			return fmt.Errorf("SkyPilot request handle unavailable")
 		}
 	}
 

@@ -522,6 +522,7 @@ class Provider:
                                 break
                             if await self.sky.status(request_id) not in {
                                 "PENDING",
+                                "WAITING",
                                 "RUNNING",
                             }:
                                 return CallOutcome.UNKNOWN, None, reference

@@ -27,6 +27,7 @@ def main():
     container = next(c for c in pod["containers"] if c["name"] == "skypilot-api")
     username = next(e["value"] for e in container["env"] if e["name"] == "USER")
     name = "security-skypilot-" + uuid.uuid4().hex[:12]
+    volume = name + "-home"
 
     def run(*command, timeout=120):
         return subprocess.check_output(command, text=True, timeout=timeout).strip()
@@ -41,7 +42,7 @@ def main():
                     "import json,urllib.request; print(urllib.request.urlopen('http://127.0.0.1:46580/api/health',timeout=2).read().decode())"
                 )
                 health = json.loads(result)
-                assert health["status"] == "healthy" and health["version"] == "0.12.3"
+                assert health["status"] == "healthy" and health["version"] == "0.14.3"
                 return health
             except subprocess.CalledProcessError:
                 if (
@@ -53,6 +54,21 @@ def main():
         raise RuntimeError("API startup timeout: " + run("docker", "logs", name))
 
     try:
+        run(
+            "docker",
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--user",
+            "0",
+            "--mount",
+            f"type=volume,source={volume},target=/test-home",
+            args.image,
+            "chown",
+            "1000:1000",
+            "/test-home",
+        )
         run(
             "docker",
             "run",
@@ -69,8 +85,8 @@ def main():
             str(pod["securityContext"]["runAsUser"])
             + ":"
             + str(pod["securityContext"]["runAsGroup"]),
-            "--tmpfs",
-            "/test-home:uid=1000,gid=1000,mode=700",
+            "--mount",
+            f"type=volume,source={volume},target=/test-home",
             "-e",
             "HOME=/test-home",
             "-e",
@@ -90,10 +106,28 @@ def main():
             "import os,sys,ssl,sqlite3,bz2,lzma,ctypes,getpass; assert os.getuid()==1000; assert getpass.getuser()=='sky'; assert sys.version_info[:3]==(3,10,22)"
         )
         execute(
+            "import sky,OpenSSL,cryptography,anyio; assert sky.__version__=='0.14.3'"
+        )
+        execute(
             "import sky; task=sky.Task.from_yaml_config({'name':'security-test','resources':{'cloud':'aws','cpus':'4+','memory':'16+'},'run':'echo ok'}); assert task.run=='echo ok'; assert str(next(iter(task.resources)).cloud).lower()=='aws'"
         )
-        execute("import sky; assert sky.get(sky.status()) == []")
+        completed = execute(
+            "import sky; request_id=sky.status(); assert sky.get(request_id) == []; print('ADP_REQUEST_ID=' + request_id)"
+        )
+        completed_id = next(
+            line.removeprefix("ADP_REQUEST_ID=")
+            for line in completed.splitlines()
+            if line.startswith("ADP_REQUEST_ID=")
+        )
         run("docker", "exec", name, "python3", "-m", "pip", "check")
+        run(
+            "docker",
+            "exec",
+            name,
+            "python3",
+            "/opt/adp-security/high-maintenance/verify_runtime.py",
+            timeout=240,
+        )
         kubectl = json.loads(
             run(
                 "docker",
@@ -107,17 +141,28 @@ def main():
             )
         )
         assert kubectl["clientVersion"]["gitVersion"] == "v1.35.9"
+        request_rows = (
+            "import json,sqlite3; from pathlib import Path; "
+            "connection=sqlite3.connect('file:' + str(Path.home() / "
+            "'.sky/api_server/requests.db') + '?mode=ro', uri=True); "
+            "print(json.dumps(connection.execute('SELECT request_id,status "
+            "FROM requests ORDER BY request_id').fetchall()))"
+        )
+        retained = json.loads(execute(request_rows))
+        assert [completed_id, "SUCCEEDED"] in retained
         run("docker", "restart", "--time", "10", name)
         healthy()
-        execute("import sky; assert sky.get(sky.status()) == []")
+        assert [completed_id, "SUCCEEDED"] in json.loads(execute(request_rows))
+        execute("import sky; assert sky.get(" + repr(completed_id) + ") == []")
         print(
             json.dumps(
                 {
                     "image": args.image,
                     "health": "passed",
-                    "restart": "passed",
+                    "restart": "passed with completed request identity and result retained",
                     "status_request_roundtrip": "passed",
                     "task_parser": "passed",
+                    "security_runtime": "passed",
                     "uid": 1000,
                     "python": "3.10.22",
                     "kubectl": "v1.35.9",
@@ -129,6 +174,12 @@ def main():
     finally:
         subprocess.run(
             ["docker", "rm", "-f", name],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+        subprocess.run(
+            ["docker", "volume", "rm", volume],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,

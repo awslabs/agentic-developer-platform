@@ -7,7 +7,7 @@ FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256
 FROM public.ecr.aws/docker/library/python:3.10.22-slim@sha256:6ff506466f8b1e981719b468cc0023b8ef000b983cdec0eafe119d01f379e31d AS python-security
 RUN rm -rf /usr/local/lib/python3.10/site-packages
 
-# Preserve the reviewed S03 SkyPilot 0.12.3 + setuptools artifact, then apply
+# Preserve the reviewed S03 SkyPilot 0.12.3 + setuptools artifact and its
 # maintained distro and Python dependency fixes. Do not restart from :latest.
 FROM 879318057152.dkr.ecr.us-east-1.amazonaws.com/adp-superplane-skypilot@sha256:f8d893cfabadff1946f7ccb8e2c0ba002322d1bfb0ee416cf6ce039f45de55ec
 
@@ -33,10 +33,6 @@ COPY --from=python-security /usr/local/include/python3.10/ /usr/local/include/py
 ENV PYTHON_VERSION=3.10.22 \
     PYTHON_SHA256=c61fe9b1a1a7ec2a0b0388e664187c378a5325a89e3606d220abf5bdfccb2543
 RUN python -m pip check && python -c "import sys, ssl, sqlite3, bz2, lzma, ctypes; assert sys.version_info[:3] == (3, 10, 22)"
-
-# Keep the upstream entrypoint/command and API behavior; deployment supplies
-# the API process command. Health/compatibility tests must use this final image.
-RUN python -c "import sky; import ssl; import OpenSSL; import cryptography; import anyio; assert sky.__version__ == '0.12.3'"
 
 # Preserve all three SSH packages with the reviewed critical/high backports.
 COPY --from=openssh-security /out/ /tmp/adp-openssh-packages/
@@ -84,6 +80,16 @@ COPY --from=rsync-security /provenance/ /opt/adp-rsync-security/
 # The installer rejects unreviewed inputs and checks the full provider environment.
 RUN --network=none --mount=type=bind,from=high-maintenance,source=/,target=/maintenance-input \
     python3 /maintenance-input/maintenance/install.py /maintenance-input
+
+ADD --checksum=sha256:8ff60b16ff13c80a9a2a6fbe133fb23955834bbe493739f8e8ff3d9f6294de1b \
+    https://files.pythonhosted.org/packages/a5/2c/11807bcb20e18c376d9e182323afb3906013068043377a570c8c78401c89/skypilot-0.14.3-py3-none-any.whl /tmp/skypilot-0.14.3-py3-none-any.whl
+RUN --network=none python -m pip install --no-index --no-deps /tmp/skypilot-0.14.3-py3-none-any.whl \
+    && rm /tmp/skypilot-0.14.3-py3-none-any.whl \
+    && python -m pip check \
+    && python -c "import sky, ssl, OpenSSL, cryptography, anyio; assert sky.__version__ == '0.14.3'"
+
+COPY protect_request_state.py /opt/adp-skypilot/protect_request_state.py
+RUN --network=none python /opt/adp-skypilot/protect_request_state.py
 
 COPY high-maintenance/distrust_system_root.py /opt/adp-system-ca-security/distrust_system_root.py
 RUN --network=none python /opt/adp-system-ca-security/distrust_system_root.py

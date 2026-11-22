@@ -22,6 +22,7 @@ async def test_skypilot_uses_header_handle_and_never_retries_mutation(tmp_path):
     token = tmp_path / "token"
     token.write_text("a" * 32)
     requests = []
+    request_id = "12345678-1234-1234-1234-123456789abc"
 
     def transport(request):
         requests.append(request)
@@ -29,7 +30,7 @@ async def test_skypilot_uses_header_handle_and_never_retries_mutation(tmp_path):
             assert isinstance(json.loads(request.content)["task"], str)
             assert request.headers["Authorization"] == "Bearer " + "a" * 32
             return httpx.Response(
-                200, json=None, headers={"X-Skypilot-Request-ID": "request-123456"}
+                200, json=None, headers={"X-Skypilot-Request-ID": request_id}
             )
         assert request.url.path == "/api/status"
         assert request.headers["Authorization"] == "Bearer " + "b" * 32
@@ -37,7 +38,7 @@ async def test_skypilot_uses_header_handle_and_never_retries_mutation(tmp_path):
             200,
             json=[
                 {
-                    "request_id": "request-123456",
+                    "request_id": request_id,
                     "status": "SUCCEEDED",
                     "return_value": "never decode pickle",
                 }
@@ -58,6 +59,7 @@ async def test_skypilot_uses_header_handle_and_never_retries_mutation(tmp_path):
         httpx.Response(307, headers={"Location": "https://other.example"}),
         httpx.Response(503),
         httpx.Response(200, json={"request_id": "legacy-body-is-not-supported"}),
+        httpx.Response(200, json=None, headers={"X-Skypilot-Request-ID": "12345678"}),
     ],
 )
 async def test_uncertain_launch_is_not_retried(tmp_path, response):
@@ -74,6 +76,38 @@ async def test_uncertain_launch_is_not_retried(tmp_path, response):
         with pytest.raises(OperationRefused):
             await sky.submit("/launch", {"task": "{}"})
         assert len(calls) == 1
+
+
+@pytest.mark.parametrize("state", ["WAITING", "FAILED", "CANCELLED"])
+async def test_skypilot_observes_waiting_and_terminal_failures(tmp_path, state):
+    token = tmp_path / "token"
+    token.write_text("a" * 32)
+    request_id = "12345678-1234-1234-1234-123456789abc"
+
+    def transport(request):
+        assert request.url.params["request_ids"] == request_id
+        assert request.headers["Authorization"] == "Bearer " + "a" * 32
+        return httpx.Response(200, json=[{"request_id": request_id, "status": state}])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        sky = SkyPilot("https://sky.example", token, client)
+        assert await sky.status(request_id) == state
+        if state != "WAITING":
+            assert not await sky.complete(request_id, AsyncMock())
+
+
+@pytest.mark.parametrize("body", ["not-json", "[null]", "[]"])
+async def test_skypilot_refuses_malformed_request_status(tmp_path, body):
+    token = tmp_path / "token"
+    token.write_text("a" * 32)
+    request_id = "12345678-1234-1234-1234-123456789abc"
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=body))
+    ) as client:
+        sky = SkyPilot("https://sky.example", token, client)
+        with pytest.raises(OperationRefused):
+            await sky.status(request_id)
 
 
 async def test_gateway_authority_uses_sigv4_projected_run_and_verified_binding(
