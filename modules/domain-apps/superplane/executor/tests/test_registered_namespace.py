@@ -32,10 +32,45 @@ async def test_registered_namespace_identity(tmp_path, observed_uid, target_uid)
     )
     if target_uid is not None and observed_uid == target_uid:
         await workspace.verify(operation, target)
-        assert workspace.request.await_count == 3
+        workspace.request.assert_awaited_once_with(
+            operation, target, "GET", "/api/v1/namespaces/models"
+        )
     else:
         with pytest.raises(OperationRefused, match="namespace unavailable"):
             await workspace.verify(operation, target)
         workspace.request.assert_awaited_once_with(
             operation, target, "GET", "/api/v1/namespaces/models"
         )
+
+
+@pytest.mark.parametrize("registered", [True, False])
+async def test_registered_scoped_execution_needs_no_resident_manager_crds(
+    tmp_path, registered
+):
+    workspace = Workspace(str(tmp_path), "https://management.example.invalid")
+    target = {"namespace": "models", "namespace_uid": "original-uid"}
+    operation = SimpleNamespace(
+        request=SimpleNamespace(
+            parameters={"registered_spot": "true"} if registered else {}
+        )
+    )
+
+    async def request(operation, target, method, path):
+        if path == "/api/v1/namespaces/models":
+            return httpx.Response(
+                200,
+                json={
+                    "metadata": {"name": "models", "uid": "original-uid"},
+                    "status": {"phase": "Active"},
+                },
+            )
+        return httpx.Response(404, json={"reason": "NotFound"})
+
+    workspace.request = AsyncMock(side_effect=request)
+    if registered:
+        await workspace.verify(operation, target)
+        assert workspace.request.await_count == 1
+    else:
+        with pytest.raises(OperationRefused, match="CRDs unavailable"):
+            await workspace.verify(operation, target)
+        assert workspace.request.await_count == 2

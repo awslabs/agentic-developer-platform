@@ -168,6 +168,11 @@ class Workspace:
                 )
             ):
                 raise OperationRefused("workspace namespace unavailable")
+        if operation.request.parameters.get("registered_spot") == "true":
+            # Registered execution uses the scoped RPC controller and native
+            # Kubernetes objects. Its target has no resident Superplane manager
+            # and does not need that manager's legacy inventory CRDs.
+            return
         for resource, root in (
             ("nodepools", "/apis/superplane.ai/v1"),
             ("superplanenodes", f"/apis/superplane.ai/v1/namespaces/{ns}"),
