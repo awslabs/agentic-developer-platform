@@ -27,6 +27,9 @@ MANAGEMENT_ROUTES = frozenset(
         ("PATCH", "/orgs/current"),
         ("GET", "/workspaces"),
         ("POST", "/workspaces"),
+        # Registration inspects an existing target and enforces its own current
+        # execution-readiness checks before writing the workspace receipt.
+        ("POST", "/workspaces/register-existing-cluster"),
         ("POST", "/workspaces/preview"),
         ("POST", "/workspaces/adopt"),
         ("POST", "/workspaces/{workspace_id}/retirement/preview"),
