@@ -114,3 +114,22 @@ failure retains the lock and does not publish a consumable completion bundle.
 Provider enrollment, current original-user validation, exact native plan decisions,
 budget reservations, activation and fresh healthy heartbeat remain separate normal
 steps. Preserve their gates; this command does not authorize paid-worker resumption.
+
+## Admit one additional Product AWS account
+
+For an existing-cluster registration in an already permitted region, the same
+saved-plan command accepts `--target-account "$AWS_ACCOUNT_ID"` at planning time.
+The candidate must append exactly that account to the tenant's
+`permitted_target_accounts` and add exactly its Product AWS credential reference
+(UUID ID, `aws` service and label). Existing regions, modes, tenant settings,
+workspace policies and references must remain identical. The request/workspace
+UUID pair scopes this maintenance operation; it does not create the registered
+workspace. Registration still creates its own canonical row after live checks.
+
+This mode retains the ordinary completed receipt, native preparation, immutable
+ConfigMap, conditional owner lock, paused-worker and actual rollout checks. It
+neither grants AWS permissions nor registers or activates a cluster. The saved
+plan records the selected account; apply and recovery take that selection only
+from the reviewed plan. Without the flag, only one new workspace policy remains
+permitted. Include the resulting `next-environment.json` in subsequent installer
+configuration so a later deployment preserves the account addition.
