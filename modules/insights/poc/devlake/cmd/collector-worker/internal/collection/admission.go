@@ -73,10 +73,11 @@ func Admit(ctx context.Context, job Job, authority Authority, migration Migratio
 	if _, err := hex.DecodeString(manifestDigest); err != nil {
 		return ErrUnauthorized
 	}
-	tools := make(map[string]bool, len(job.Sources))
 	cell := job.Sources[0].CellID
+	bindings := make(map[string]bool, len(job.Sources))
+	grants := make(map[string]bool, len(job.Sources))
 	for _, source := range job.Sources {
-		if !supportedEvidenceTool(source.Tool) || tools[source.Tool] ||
+		if !supportedEvidenceTool(source.Tool) || bindings[source.BindingID] || grants[source.GrantID] ||
 			source.TenantID == "" || source.ProjectID == "" || source.CellID == "" ||
 			source.CellID != cell || source.TenantID != job.Sources[0].TenantID ||
 			source.ProjectID != job.Sources[0].ProjectID || source.Consumer != job.Sources[0].Consumer ||
@@ -85,7 +86,8 @@ func Admit(ctx context.Context, job Job, authority Authority, migration Migratio
 			source.BindingGeneration < 1 || source.BindingRevision < 1 {
 			return ErrUnauthorized
 		}
-		tools[source.Tool] = true
+		bindings[source.BindingID] = true
+		grants[source.GrantID] = true
 	}
 	for _, source := range job.Sources {
 		current, err := authority.CurrentSource(ctx, source)

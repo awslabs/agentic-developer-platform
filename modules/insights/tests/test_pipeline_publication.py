@@ -117,6 +117,86 @@ class MemoryStorage:
 
 
 class PipelinePublicationTest(unittest.TestCase):
+    def test_partial_or_revoked_export_retains_previous_complete_pointer(self):
+        storage = MemoryStorage()
+        scope = dict(tenant_id="example-tenant", project_id="example-project",
+                     cell_id="example-cell", window=WINDOW, observed_at=WINDOW["end"],
+                     source_keys=[SOURCE_KEY])
+        previous_page, _, _ = source_page(generation=1)
+        data, manifest = publisher.project_batch([previous_page], generation=1, **scope)
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        previous = publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        pointer_key = "pipelines/v1/example-tenant/example-project/published.json"
+        previous_bytes = storage.objects["example-bucket", pointer_key]
+        next_page, _, _ = source_page(generation=2, batch_digest="d" * 64)
+
+        for failure in ("partial_child", "grant_revoked"):
+            with self.subTest(failure=failure):
+                page = copy.deepcopy(next_page)
+                allowed = {"current": True}
+                if failure == "partial_child":
+                    page["page"]["complete"] = False
+
+                def fetch_page(cursor, rows, size):
+                    if failure == "grant_revoked":
+                        allowed["current"] = False
+                    return page
+
+                writes = storage.writes
+                with self.assertRaises((ValueError, PermissionError)):
+                    publisher.stage_completed_export(
+                        fetch_page=fetch_page,
+                        confirmed_receipt=lambda: {"batch_id": BATCH_ID, "content_digest": "d" * 64, "items": 1},
+                        current_authority=lambda: allowed["current"], storage=storage,
+                        bucket="example-bucket", generation=2, **scope,
+                    )
+                self.assertEqual(storage.writes, writes)
+                self.assertEqual(storage.objects["example-bucket", pointer_key], previous_bytes)
+                self.assertEqual(json.loads(previous_bytes), previous)
+
+    def test_independent_selection_owns_complete_coverage(self):
+        exported, _, _ = source_page()
+        selected = [SOURCE_KEY, SOURCE_KEY.replace('"example-scope"', '"second-scope"')]
+        data, manifest = publisher.project_batch(
+            [exported], tenant_id="example-tenant", project_id="example-project",
+            cell_id="example-cell", generation=2, window=WINDOW,
+            observed_at=WINDOW["end"], source_keys=selected,
+        )
+        self.assertEqual(manifest["sources"], sorted(selected))
+        self.assertEqual(manifest["row_count"], 1)
+        storage = MemoryStorage()
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        pointer = publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        self.assertEqual(pointer["sources"], sorted(selected))
+
+    def test_binding_pins_cover_empty_sources_and_reject_mismatched_observations(self):
+        from insights.pipelines.reader import PipelineReader
+
+        exported, _, _ = source_page()
+        selected = [SOURCE_KEY, *(SOURCE_KEY.replace('"example-scope"', f'"scope-{index}"') for index in range(1, 20))]
+        pins = {
+            source: {"id": "example-binding" if source == SOURCE_KEY else f"binding-{index}", "generation": 2, "revision": 1}
+            for index, source in enumerate(selected)
+        }
+        arguments = dict(tenant_id="example-tenant", project_id="example-project", cell_id="example-cell",
+                         generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=selected)
+        data, manifest = publisher.project_batch([exported], **arguments, source_bindings=pins)
+        jsonschema.validate(manifest, json.loads(SCHEMA.read_text()))
+        storage = MemoryStorage()
+        publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        response = PipelineReader(storage, "example-bucket", "example-secret").read(
+            tenant_id="example-tenant", project_id="example-project", product_id="example-product",
+            viewer_id="example-viewer", sources=selected, start=WINDOW["start"], end=WINDOW["end"], authorized=lambda: True,
+        )
+        self.assertEqual(response["coverage"]["source_bindings"], pins)
+        self.assertEqual(response["coverage"]["input_receipts"], [{"batch_id": BATCH_ID, "content_digest": "b" * 64}])
+        self.assertEqual(len(response["items"]), 1)
+        for invalid in ({}, {**pins, "foreign": pins[SOURCE_KEY]}, {**pins, SOURCE_KEY: {**pins[SOURCE_KEY], "revision": 7}},
+                        {**pins, selected[1]: pins[SOURCE_KEY]}, {**pins, SOURCE_KEY: {**pins[SOURCE_KEY], "generation": True}}):
+            with self.subTest(pins=invalid), self.assertRaises(ValueError):
+                publisher.project_batch([exported], **arguments, source_bindings=invalid)
+
     def test_real_go_export_projects_native_pipeline_fields(self):
         fixture = pathlib.Path(__file__).resolve().parents[1] / "poc/devlake/cmd/collector-worker/internal/collection/testdata/pipeline-export.json"
         exported = json.loads(fixture.read_text())

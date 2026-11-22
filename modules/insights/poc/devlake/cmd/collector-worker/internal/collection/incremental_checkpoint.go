@@ -13,7 +13,7 @@ func PlanPersistedIncremental(ctx context.Context, writer, sealedReader *sql.DB,
 	source Source, generation int64, authority Authority, generationReader GenerationReader,
 	current Reconciled, nextCursor string, fullEnumeration bool, start, end time.Time,
 ) (DeltaPlan, CheckpointUpdate, error) {
-	if len(sources) < 2 || !validEvidenceSources(sources) || writer == nil || sealedReader == nil {
+	if !validEvidenceSources(sources) || writer == nil || sealedReader == nil {
 		return DeltaPlan{}, CheckpointUpdate{}, ErrIncomplete
 	}
 	selected := false

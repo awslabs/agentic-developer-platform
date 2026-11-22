@@ -30,7 +30,7 @@ class AuthorityResponse(io.BytesIO):
         self.close()
 
 
-def completed_batch_publication_and_denied_runtime_handoff():
+def completed_batch_publication_and_denied_runtime_handoff(source_keys=None, legacy=None):
     exported, _, _ = source_page()
     storage = MemoryStorage()
     token = "t" * 43
@@ -39,10 +39,36 @@ def completed_batch_publication_and_denied_runtime_handoff():
         "project_id": "example-project",
         "cell_id": "example-cell",
         "receipt": {"batch_id": BATCH_ID, "content_digest": "b" * 64, "items": 1},
-        "source_keys": [SOURCE_KEY, SOURCE_KEY.replace('"gitlab"', '"jenkins"')],
-        "window": WINDOW,
+        "source_keys": source_keys or [SOURCE_KEY, SOURCE_KEY.replace('"gitlab"', '"jenkins"')],
+        "window": {name: value.replace("Z", "+00:00") for name, value in WINDOW.items()},
     }
     state = {"authorized": True, "reads": 0}
+    scope["source_bindings"] = {
+        key: {"id": "example-binding" if key == SOURCE_KEY else f"example-binding-{index}", "generation": 2, "revision": 1}
+        for index, key in enumerate(scope["source_keys"])
+    }
+    if legacy is not None:
+        from insights.pipelines import publisher
+        data, manifest = publisher.project_batch(
+            [exported], tenant_id=scope["tenant_id"], project_id=scope["project_id"], cell_id=scope["cell_id"],
+            generation=2, window=scope["window"], observed_at=scope["window"]["end"], source_keys=scope["source_keys"],
+        )
+        legacy_version = publisher.store_projected_batch(storage, "example-bucket", parquet_bytes=data, manifest=manifest)
+        if legacy == "pending":
+            def interrupt(key):
+                if key.endswith("published.json"):
+                    raise RuntimeError("interrupted legacy publication")
+            storage.before_put = interrupt
+            try:
+                publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+            except RuntimeError:
+                pass
+            storage.before_put = None
+            assert json.loads(storage.objects["example-bucket", "pipelines/v1/example-tenant/example-project/pending.json"])["state"] == "pending"
+            assert ("example-bucket", "pipelines/v1/example-tenant/example-project/published.json") not in storage.objects
+        else:
+            publisher.publish_version(storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        storage.writes = 0
 
     def gateway(request, timeout):
         state["reads"] += 1
@@ -81,7 +107,7 @@ def completed_batch_publication_and_denied_runtime_handoff():
                 json={"generation": 3, "pages": [exported]},
                 headers={"Authorization": "Bearer " + token},
             )
-            assert wrong.status_code == 422 and storage.writes == 0
+            assert wrong.status_code == 422 and storage.writes == 0, (wrong.status_code, wrong.text)
             trailing = await client.post(
                 endpoint,
                 json={"generation": 2, "pages": [exported, exported]},
@@ -100,6 +126,25 @@ def completed_batch_publication_and_denied_runtime_handoff():
             )
             assert pointer["dataset_version"] == published.json()["dataset_version"]
             assert pointer["generation"] == 2 and state["reads"] >= 3
+            from insights.pipelines.reader import PipelineReader
+            history = PipelineReader(storage, "example-bucket", "example-secret").read(
+                tenant_id=scope["tenant_id"], project_id=scope["project_id"], product_id="example-product",
+                viewer_id="example-viewer", sources=scope["source_keys"], start=WINDOW["start"], end=WINDOW["end"],
+                authorized=lambda: True,
+            )
+            if legacy is None:
+                assert history["coverage"]["source_bindings"] == scope["source_bindings"]
+                assert history["coverage"]["input_receipts"] == [{"content_digest": "b" * 64, "batch_id": BATCH_ID}]
+            else:
+                assert published.json()["dataset_version"] == legacy_version
+                assert "source_bindings" not in history["coverage"]
+            assert history["coverage"]["status"] == "complete"
+            previous_pointer = storage.objects["example-bucket", "pipelines/v1/example-tenant/example-project/published.json"]
+            scope["source_bindings"][SOURCE_KEY]["revision"] = 9
+            mismatched = await client.post(endpoint, json=body, headers={"Authorization": "Bearer " + token})
+            assert mismatched.status_code == 422
+            assert storage.objects["example-bucket", "pipelines/v1/example-tenant/example-project/published.json"] == previous_pointer
+            scope["source_bindings"][SOURCE_KEY]["revision"] = 1
             repeated = await client.post(
                 endpoint, json=body, headers={"Authorization": "Bearer " + token}
             )
@@ -117,6 +162,10 @@ def new_authorized_snapshot_supersedes_expired_pending_receipt(test, interruptio
         "cell_id": "example-cell", "window": WINDOW,
         "receipt": {"batch_id": BATCH_ID, "content_digest": "b" * 64, "items": 1},
         "source_keys": [SOURCE_KEY, SOURCE_KEY.replace('"gitlab"', '"jenkins"')],
+    }
+    scope["source_bindings"] = {
+        key: {"id": "example-binding" if key == SOURCE_KEY else f"example-binding-{index}", "generation": 2, "revision": 1}
+        for index, key in enumerate(scope["source_keys"])
     }
 
     def gateway(request, timeout):
@@ -173,8 +222,18 @@ def new_authorized_snapshot_supersedes_expired_pending_receipt(test, interruptio
 
 
 class PipelineRuntimeTest(unittest.TestCase):
+    def test_single_and_same_provider_source_publication(self):
+        for selection in ([SOURCE_KEY], [SOURCE_KEY, SOURCE_KEY.replace('"example-scope"', '"second-scope"')]):
+            with self.subTest(selection=selection):
+                completed_batch_publication_and_denied_runtime_handoff(selection)
+
     def test_completed_batch_publication_and_denied_runtime_handoff(self):
         completed_batch_publication_and_denied_runtime_handoff()
+
+    def test_resume_legacy_paired_publication_without_changing_its_identity(self):
+        for legacy in ("pending", "published"):
+            with self.subTest(legacy=legacy):
+                completed_batch_publication_and_denied_runtime_handoff(legacy=legacy)
 
     def test_new_authorized_snapshot_supersedes_expired_pending_receipt(self):
         for interruption in ("before_pointer", "after_pointer", "revoked_before_pointer"):

@@ -1,6 +1,7 @@
 """Project an authorized, complete sealed export into an immutable pipeline dataset."""
 
 import base64
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -16,6 +17,7 @@ MAX_BATCH_ROWS = 100_000
 MAX_BATCH_BYTES = 100 * 1024 * 1024
 MAX_PAGE_ROWS = 100
 MAX_PAGE_BYTES = 1 << 20
+MAX_MANIFEST_BYTES = MAX_BATCH_ROWS * 80 + 65536
 SCHEMA_VERSION = "pipeline-history/1.0"
 POLICY_SCHEMA = Draft202012Validator(json.loads((Path(__file__).resolve().parents[1] /
     "schemas/evidence-policy/v1/descriptor.schema.json").read_text()))
@@ -93,15 +95,15 @@ def _check_policy(descriptor, observation, item_digest):
         raise ValueError("pipeline policy descriptor digest differs from export")
 
 
-def _document(storage, bucket, key):
+def _document(storage, bucket, key, limit=4096):
     try:
         response = storage.get_object(Bucket=bucket, Key=key)
     except Exception as error:
         if getattr(error, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
             return None, None
         raise
-    body = response["Body"].read(4097)
-    if len(body) > 4096:
+    body = response["Body"].read(limit + 1)
+    if len(body) > limit:
         raise ValueError("pipeline publication document exceeds limit")
     return json.loads(body), response["ETag"]
 
@@ -164,17 +166,29 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
     }
 
 
+def utc_timestamp(value):
+    if not isinstance(value, str):
+        raise ValueError("pipeline coverage requires an aware timestamp")
+    instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if instant.tzinfo is None:
+        raise ValueError("pipeline coverage requires an aware timestamp")
+    return instant.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
 def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, observed_at,
-                  source_keys):
+                  source_keys, source_bindings=None):
     """Return Parquet bytes and a content-addressed manifest; never publish a partial export."""
     if (not pages or not tenant_id or not project_id or not cell_id or generation < 1
             or not source_keys or not window or not observed_at):
         raise ValueError("complete source selection and window required")
-    if (any(not isinstance(source, str) for source in source_keys)
+    if (not 1 <= len(source_keys) <= 20
+            or any(not isinstance(source, str) for source in source_keys)
             or len(source_keys) != len(set(source_keys))
             or any(not _valid_source_key(source, cell_id, tenant_id, project_id)
                    for source in source_keys)):
         raise ValueError("invalid owned source selection")
+    if source_bindings is not None:
+        validate_source_bindings(source_bindings, source_keys)
     rows = []
     digests = []
     cursor = ""
@@ -212,6 +226,8 @@ def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, 
                     raise ValueError("source manifest differs from sealed export")
                 if _source_key(observation["source_native_key"]) not in source_keys:
                     raise ValueError("foreign pipeline source in sealed export")
+                if source_bindings is not None and observation["binding"] != source_bindings[_source_key(observation["source_native_key"])]:
+                    raise ValueError("sealed observation differs from admitted binding")
                 _check_policy(next(policies), observation, item_digest)
                 rows.append(_pipeline_row(observation, tenant_id=tenant_id, project_id=project_id,
                                           cell_id=cell_id, batch_id=batch_id, generation=generation,
@@ -237,7 +253,19 @@ def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, 
         "row_count": len(rows), "objects": [{"name": "pipelines.parquet", "sha256": _digest(body),
                                                 "size": len(body), "row_count": len(rows)}],
     }
+    if source_bindings is not None:
+        manifest["source_bindings"] = source_bindings
     return body, manifest
+
+
+def validate_source_bindings(bindings, sources):
+    if (not isinstance(bindings, dict) or set(bindings) != set(sources)
+            or any(not isinstance(binding, dict) or set(binding) != {"id", "generation", "revision"}
+                   or not isinstance(binding["id"], str) or not binding["id"]
+                   or any(type(binding[field]) is not int or binding[field] < 1 for field in ("generation", "revision"))
+                   for binding in bindings.values())
+            or len({binding["id"] for binding in bindings.values()}) != len(sources)):
+        raise ValueError("complete immutable source bindings required")
 
 
 def store_projected_batch(storage, bucket, *, parquet_bytes, manifest):
@@ -346,7 +374,7 @@ def reconcile_pending(storage, bucket, *, tenant_id, project_id, authorize):
             or pointer.get("manifest_sha256") != version):
         raise ValueError("invalid pending pipeline pointer")
     manifest_key = prefix + f"datasets/{version}/manifest.json"
-    manifest_limit = MAX_BATCH_ROWS * 80 + 8192
+    manifest_limit = MAX_MANIFEST_BYTES
     manifest_bytes = storage.get_object(Bucket=bucket, Key=manifest_key)["Body"].read(manifest_limit + 1)
     if len(manifest_bytes) > manifest_limit or _digest(manifest_bytes) != version:
         raise ValueError("pending pipeline manifest damaged")
@@ -363,7 +391,7 @@ def reconcile_pending(storage, bucket, *, tenant_id, project_id, authorize):
 
 def stage_completed_export(*, fetch_page, confirmed_receipt, current_authority, storage, bucket,
                            tenant_id, project_id, cell_id, generation, window, observed_at,
-                           source_keys):
+                           source_keys, source_bindings=None):
     """Consume the original job's authorized export, without accepting uploader storage paths.
 
     The collection worker supplies a fresh sealed receipt and an authorized page
@@ -400,7 +428,14 @@ def stage_completed_export(*, fetch_page, confirmed_receipt, current_authority, 
         raise ValueError("sealed export omits admitted items")
     data, manifest = project_batch(pages, tenant_id=tenant_id, project_id=project_id,
                                    cell_id=cell_id, generation=generation, window=window,
-                                   observed_at=observed_at, source_keys=source_keys)
+                                   observed_at=observed_at, source_keys=source_keys,
+                                   source_bindings=source_bindings)
     if not current_authority():
         raise PermissionError("publication authority changed")
+    if source_bindings is not None:
+        legacy_manifest = {key: value for key, value in manifest.items() if key != "source_bindings"}
+        legacy_version = _digest(_encoded(legacy_manifest))
+        legacy, _ = _document(storage, bucket, f"pipelines/v1/{tenant_id}/{project_id}/datasets/{legacy_version}/manifest.json", MAX_MANIFEST_BYTES)
+        if legacy == legacy_manifest:
+            manifest = legacy_manifest
     return store_projected_batch(storage, bucket, parquet_bytes=data, manifest=manifest)

@@ -1,0 +1,21 @@
+{
+  "schema_version": "pipeline-preparation-v1",
+  "product_id": "product",
+  "project_id": "project",
+  "profile_revision": 1,
+  "generated_at": "2026-11-22T00:00:00Z",
+  "cell": { "id": "example-cell", "consumer": "example-consumer" },
+  "sources": [
+    {
+      "provider": "gitlab", "label": "Example gitlab", "binding_id": "gitlab-binding",
+      "binding_generation": 1, "binding_revision": 1, "status": "healthy",
+      "consent": { "state": "absent", "grant_id": null, "expires_at": null }
+    },
+    {
+      "provider": "jenkins", "label": "Example jenkins", "binding_id": "jenkins-binding",
+      "binding_generation": 1, "binding_revision": 1, "status": "healthy",
+      "consent": { "state": "absent", "grant_id": null, "expires_at": null }
+    }
+  ],
+  "refresh": { "state": "consent_required", "reason": "collection_consent_required" }
+}

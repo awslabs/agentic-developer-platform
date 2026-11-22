@@ -410,7 +410,13 @@ async def pipeline_policy_access(db: AsyncSession, actor: TokenContext, project_
     return not identities or await current_dependency_access(db, actor, project_id, list(identities.values()), include_managed=True)
 
 
-async def pipeline_sources(db: AsyncSession, actor: TokenContext, product_id: str, project_id: str, *, references=()) -> list[str] | None:
+class PipelineSelectionRequiredError(Exception):
+    pass
+
+
+async def pipeline_sources(
+    db: AsyncSession, actor: TokenContext, product_id: str, project_id: str, *, binding_ids: list[str] | None = None, references=()
+) -> list[str] | None:
     if actor.account_type != "human":
         return None
     try:
@@ -434,24 +440,21 @@ async def pipeline_sources(db: AsyncSession, actor: TokenContext, product_id: st
     ).all()
     if len(cells) != 1:
         return None
-    bindings = (
-        await db.scalars(
-            select(ProductSourceBinding)
-            .where(
-                ProductSourceBinding.tenant_id == actor.org_id,
-                ProductSourceBinding.project_id == project_id,
-                ProductSourceBinding.provider.in_(("gitlab", "jenkins")),
-                ProductSourceBinding.unlinked_at.is_(None),
-            )
-            .limit(3)
-            .execution_options(populate_existing=True)
-        )
-    ).all()
-    if (
-        len(bindings) != 2
-        or {binding.provider for binding in bindings} != {"gitlab", "jenkins"}
-        or any(binding.status == "revoked" for binding in bindings)
-    ):
+    query = select(ProductSourceBinding).where(
+        ProductSourceBinding.tenant_id == actor.org_id,
+        ProductSourceBinding.project_id == project_id,
+        ProductSourceBinding.provider.in_(("gitlab", "jenkins")),
+        ProductSourceBinding.unlinked_at.is_(None),
+    )
+    if binding_ids is not None:
+        query = query.where(ProductSourceBinding.id.in_(binding_ids))
+    bindings = (await db.scalars(query.limit(3 if binding_ids is None else 21).execution_options(populate_existing=True))).all()
+    if binding_ids is None:
+        if bindings and (len(bindings) != 2 or {binding.provider for binding in bindings} != {"gitlab", "jenkins"}):
+            raise PipelineSelectionRequiredError
+    elif len(bindings) != len(binding_ids):
+        return None
+    if not bindings or any(binding.status == "revoked" for binding in bindings):
         return None
     if not await pipeline_policy_access(db, actor, project_id, cells[0], bindings, references):
         return None
@@ -509,6 +512,88 @@ def pipeline_response_scoped(body: bytes, actor: TokenContext, product_id: str, 
         return False
 
 
+async def pipeline_history_response(db: AsyncSession, actor: TokenContext, project_id: str, body: bytes) -> bytes:
+    result = json.loads(body)
+    coverage = result["coverage"]
+    pins = coverage.pop("source_bindings", None)
+    receipts = coverage.pop("input_receipts", [])
+    if pins is not None and (
+        not isinstance(pins, dict)
+        or set(pins) != set(coverage["sources"])
+        or not isinstance(receipts, list)
+        or not receipts
+        or any(
+            not isinstance(receipt, dict)
+            or not isinstance(receipt.get("content_digest"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", receipt["content_digest"])
+            or not isinstance(receipt.get("batch_id"), str)
+            or not receipt["batch_id"]
+            for receipt in receipts
+        )
+    ):
+        raise ValueError("invalid immutable pipeline coverage")
+    bindings = (
+        await db.scalars(
+            select(ProductSourceBinding)
+            .where(
+                ProductSourceBinding.tenant_id == actor.org_id,
+                ProductSourceBinding.project_id == project_id,
+                ProductSourceBinding.provider.in_(("gitlab", "jenkins")),
+                ProductSourceBinding.unlinked_at.is_(None),
+                or_(
+                    *(
+                        and_(
+                            ProductSourceBinding.provider == source["Tool"],
+                            ProductSourceBinding.native_id == source["Scope"],
+                            or_(
+                                ProductSourceBinding.installation_id == source["ConnectionID"],
+                                ProductSourceBinding.credential_id == source["ConnectionID"],
+                                ProductSourceBinding.managed_gitlab_product_id == source["ConnectionID"],
+                            ),
+                        )
+                        for source in map(json.loads, coverage["sources"])
+                    )
+                ),
+            )
+            .limit(21)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    sources = []
+    for encoded in coverage["sources"]:
+        source = json.loads(encoded)
+        matches = [
+            binding
+            for binding in bindings
+            if (binding.provider, binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id, binding.native_id)
+            == (source["Tool"], source["ConnectionID"], source["Scope"])
+        ]
+        if len(matches) != 1:
+            raise ValueError("pipeline binding changed")
+        binding = matches[0]
+        pin = pins[encoded] if pins is not None else None
+        if pins is not None and (
+            not isinstance(pin, dict)
+            or set(pin) != {"id", "generation", "revision"}
+            or pin["id"] != binding.id
+            or any(type(pin[field]) is not int or pin[field] < 1 for field in ("generation", "revision"))
+        ):
+            raise ValueError("pipeline binding differs from immutable coverage")
+        sources.append(
+            {
+                "provider": source["Tool"],
+                "connection_id": source["ConnectionID"],
+                "scope": source["Scope"],
+                "binding_id": binding.id,
+                "binding_generation": pin["generation"] if pin is not None else None,
+                "binding_revision": pin["revision"] if pin is not None else None,
+                "input_receipts": receipts if pin is not None else [],
+            }
+        )
+    coverage["sources"] = sources
+    return json.dumps(result, separators=(",", ":")).encode()
+
+
 def pipeline_worker_error(answer: httpx.Response) -> tuple[int, str]:
     codes = {
         404: {"not_found": "not_found"},
@@ -551,9 +636,9 @@ async def pipeline_preparation(db: AsyncSession, actor: TokenContext, product_id
             .execution_options(populate_existing=True)
         )
     ).all()
-    if len(bindings) != 2 or any(binding.status == "revoked" for binding in bindings):
+    if len(bindings) != len(binding_ids) or any(binding.status == "revoked" for binding in bindings):
         raise HTTPException(404)
-    if {binding.provider for binding in bindings} != {"gitlab", "jenkins"}:
+    if any(binding.provider not in ("gitlab", "jenkins") for binding in bindings):
         raise HTTPException(422)
     bindings.sort(key=lambda binding: (binding.provider != "gitlab", binding.id))
     now = datetime.now(UTC)
@@ -713,8 +798,8 @@ async def prepare_pipeline_sources(
         set(params) != {"product_id", "binding_id"}
         or len(params.getlist("product_id")) != 1
         or not IDENTIFIER.fullmatch(params["product_id"])
-        or len(binding_ids) != 2
-        or len(set(binding_ids)) != 2
+        or not 1 <= len(binding_ids) <= 20
+        or len(set(binding_ids)) != len(binding_ids)
         or any(not IDENTIFIER.fullmatch(identifier) for identifier in binding_ids)
     ):
         return denied("invalid_query", 422)
@@ -752,8 +837,18 @@ async def read_pipeline_history(
 
     entered = time.monotonic()
     params = request.query_params
-    if (not {"product_id", "start", "end"} <= set(params) or set(params) - {"product_id", "start", "end", "limit", "cursor"}) or any(
-        len(params.getlist(key)) != 1 for key in params
+    binding_ids = params.getlist("binding_id") if "binding_id" in params else None
+    if (
+        (not {"product_id", "start", "end"} <= set(params) or set(params) - {"product_id", "start", "end", "limit", "cursor", "binding_id"})
+        or any(len(params.getlist(key)) != 1 for key in params if key != "binding_id")
+        or (
+            binding_ids is not None
+            and (
+                not 1 <= len(binding_ids) <= 20
+                or len(set(binding_ids)) != len(binding_ids)
+                or any(not IDENTIFIER.fullmatch(identifier) for identifier in binding_ids)
+            )
+        )
     ):
         return denied("invalid_query", 422)
     try:
@@ -772,7 +867,9 @@ async def read_pipeline_history(
         return denied("invalid_query", 422)
     product_id = params["product_id"]
     try:
-        sources = await pipeline_sources(db, actor, product_id, project_id)
+        sources = await pipeline_sources(db, actor, product_id, project_id, binding_ids=binding_ids)
+    except PipelineSelectionRequiredError:
+        return denied("pipeline_selection_required", 409)
     except Exception:
         return denied("not_found", 404)
     if sources is None:
@@ -822,8 +919,11 @@ async def read_pipeline_history(
             if time.monotonic() - entered >= 30:
                 return denied("query_timeout", 503)
             references = [item["source_ref"] for item in json.loads(body)["items"]]
-            if await pipeline_sources(db, actor, product_id, project_id, references=references) != sources:
+            if await pipeline_sources(db, actor, product_id, project_id, binding_ids=binding_ids, references=references) != sources:
                 return denied("not_found", 404)
+            body = await pipeline_history_response(db, actor, project_id, body)
+            if len(body) > 1 << 20:
+                return denied("query_limit_exceeded", 422)
             if time.monotonic() - entered >= 30:
                 return denied("query_timeout", 503)
             return Response(content=body, media_type="application/json", headers={"Cache-Control": "no-store"})

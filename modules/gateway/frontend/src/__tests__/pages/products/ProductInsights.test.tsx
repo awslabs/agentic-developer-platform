@@ -46,12 +46,67 @@ function preparationFor(state: 'usable' | 'absent' | 'expired' | 'revoked' | 'st
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId="product" projectId="project" /></MemoryRouter></QueryClientProvider>);
-  return { ...view, client, changeScope: (projectId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId="product" projectId={projectId} /></MemoryRouter></QueryClientProvider>) };
+  return { ...view, client, changeScope: (projectId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId="product" projectId={projectId} /></MemoryRouter></QueryClientProvider>),
+    changeProduct: (productId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId={productId} projectId="project" /></MemoryRouter></QueryClientProvider>) };
 }
-beforeEach(() => { auth.user = { id: 'owner', orgId: 'tenant' }; vi.resetAllMocks(); vi.mocked(listSourceBindings).mockResolvedValue({ items: [] }); vi.mocked(getBusinessContextEvidence).mockResolvedValue(evidence as never); vi.mocked(getPipelineHistory).mockResolvedValue(history as never); });
+beforeEach(() => { auth.user = { id: 'owner', orgId: 'tenant' }; vi.resetAllMocks(); vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(preparePipelineSources).mockResolvedValue(ready as never); vi.mocked(getBusinessContextEvidence).mockResolvedValue(evidence as never); vi.mocked(getPipelineHistory).mockResolvedValue(history as never); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('Product Insights', () => {
+  it('automatically prepares and refreshes the sole Jenkins source', async () => {
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [bindings.items[1]] });
+    vi.mocked(preparePipelineSources).mockResolvedValue({ ...ready, sources: [ready.sources[1]] } as never);
+    vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'jenkins-job', tenant_id: 'tenant', state: 'pending' });
+    vi.mocked(getPipelineJob).mockResolvedValue({ ...completedJob, state: 'pending', receipt: null } as never);
+    mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    expect(await screen.findByRole('checkbox', { name: 'jenkins source team/build' })).toBeChecked();
+    expect(preparePipelineSources).toHaveBeenCalledWith('product', 'project', ['jenkins-binding'], expect.any(AbortSignal));
+    await userEvent.click(await screen.findByRole('button', { name: 'Refresh pipelines' }));
+    await waitFor(() => expect(createPipelineJob).toHaveBeenCalledWith('product', 'project', expect.objectContaining({
+      body: expect.objectContaining({ grant_ids: ['jenkins-grant'] }),
+    }), expect.any(AbortSignal)));
+    expect(getPipelineHistory).toHaveBeenCalledWith('product', 'project', expect.any(String), expect.any(String), undefined,
+      expect.any(AbortSignal), ['jenkins-binding']);
+  });
+  it('prepares and refreshes one Jenkins or two GitLab bindings without requiring the other provider', async () => {
+    const second = { ...bindings.items[0], id: 'other-gitlab', selection: { ...bindings.items[0].selection, native_id: 'other-repo' } };
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [bindings.items[0], second] });
+    vi.mocked(preparePipelineSources).mockImplementation(async (_productId, _projectId, ids) => ({ ...ready,
+      sources: ids.map(id => ({ ...ready.sources[0], binding_id: id, consent: { ...ready.sources[0].consent, grant_id: `grant-${id}` } })) }) as never);
+    vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
+    vi.mocked(getPipelineJob).mockResolvedValue({ ...completedJob, state: 'pending', receipt: null } as never);
+    mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    expect(screen.queryByRole('button', { name: 'Refresh pipelines' })).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'gitlab source team/repo' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'gitlab source team/other-repo' }));
+    expect(await screen.findByRole('button', { name: 'Refresh pipelines' })).toBeEnabled();
+    expect(preparePipelineSources).toHaveBeenLastCalledWith('product', 'project', ['gitlab-binding', 'other-gitlab'], expect.any(AbortSignal));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh pipelines' }));
+    await waitFor(() => expect(createPipelineJob).toHaveBeenCalledWith('product', 'project', expect.objectContaining({
+      body: expect.objectContaining({ grant_ids: ['grant-gitlab-binding', 'grant-other-gitlab'] }),
+    }), expect.any(AbortSignal)));
+    expect(getPipelineHistory).toHaveBeenCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal), ['gitlab-binding', 'other-gitlab']);
+  });
+
+  it('clears one Product’s rows and cursors before reading a second Product', async () => {
+    const view = mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    expect(await screen.findByText(/Build pipeline/)).toBeVisible();
+    let release!: (value: typeof history) => void;
+    vi.mocked(getPipelineHistory).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }) as never);
+    await userEvent.click(screen.getByRole('button', { name: 'Next pipelines' }));
+    await waitFor(() => expect(release).toBeDefined());
+    const signal = vi.mocked(getPipelineHistory).mock.calls.at(-1)![5];
+    vi.mocked(getPipelineHistory).mockResolvedValue({ ...history, product_id: 'other-product', items: [], next_cursor: null } as never);
+    view.changeProduct('other-product');
+    expect(signal?.aborted).toBe(true);
+    expect(screen.queryByText(/Build pipeline/)).not.toBeInTheDocument();
+    await act(async () => release(history));
+    expect(await screen.findByText(/No pipeline records in this window/)).toBeVisible();
+    expect(getPipelineHistory).toHaveBeenLastCalledWith('other-product', 'project', expect.any(String), expect.any(String), undefined,
+      expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']);
+    expect(view.client.getQueryCache().findAll({ queryKey: ['pipeline-history', 'tenant', 'owner', 'product', 'project'] })).toHaveLength(0);
+  });
   it.each(['usable', 'absent', 'expired', 'revoked', 'stale'] as const)('maps %s preparation consent to its allowed action', async state => {
     vi.mocked(listSourceBindings).mockResolvedValue(bindings);
     vi.mocked(preparePipelineSources).mockResolvedValue(preparationFor(state) as never);
@@ -168,7 +223,7 @@ describe('Product Insights', () => {
     await act(async () => release(history));
     expect(screen.queryByText(/Build pipeline/)).not.toBeInTheDocument();
     expect(await screen.findByText(/No pipeline records in this window/)).toBeVisible();
-    expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'other-project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal));
+    expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'other-project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']);
     expect(view.client.getQueryCache().findAll({ queryKey: ['pipeline-history', 'tenant', 'owner', 'product', 'project'] })).toHaveLength(0);
     const readsBeforeActorSwitch = vi.mocked(getPipelineHistory).mock.calls.length;
     auth.user = { id: 'other-actor', orgId: 'tenant' };
@@ -184,6 +239,8 @@ describe('Product Insights', () => {
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     mount();
     await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'gitlab source team/repo' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'jenkins source team/build' }));
     expect(await screen.findByText(/Build pipeline/)).toBeVisible();
     let release!: (value: typeof history) => void;
     vi.mocked(getPipelineHistory).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }) as never);
@@ -191,13 +248,13 @@ describe('Product Insights', () => {
     await waitFor(() => expect(release).toBeDefined());
     const oldSignal = vi.mocked(getPipelineHistory).mock.calls.at(-1)![5];
     vi.mocked(getPipelineHistory).mockResolvedValue({ ...history, items: [], next_cursor: null } as never);
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'gitlab source' }), 'alternate-gitlab');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'gitlab source team/other-repo' }));
     expect(oldSignal?.aborted).toBe(true);
     await act(async () => release(history));
     expect(await screen.findByText(/No pipeline records in this window/)).toBeVisible();
     expect(screen.queryByText(/Build pipeline/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next pipelines' })).toBeDisabled();
-    expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal));
+    expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal), ['alternate-gitlab', 'gitlab-binding', 'jenkins-binding']);
   });
 
   it('clears old rows, cursor and in-flight refresh when polling loses access', async () => {
@@ -228,11 +285,11 @@ describe('Product Insights', () => {
     expect(screen.getByText(/Coverage: complete · Last published:/)).toBeVisible();
     expect(screen.getByText(/UTC window:.*Z to .*Z/)).toBeVisible();
     const firstCall = vi.mocked(getPipelineHistory).mock.calls[0];
-    expect(firstCall).toEqual(['product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal)]);
+    expect(firstCall).toEqual(['product', 'project', expect.any(String), expect.any(String), undefined, expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']]);
     await userEvent.click(screen.getByRole('button', { name: 'Next pipelines' }));
-    await waitFor(() => expect(getPipelineHistory).toHaveBeenCalledWith('product', 'project', firstCall[2], firstCall[3], 'next-cursor', expect.any(AbortSignal)));
+    await waitFor(() => expect(getPipelineHistory).toHaveBeenCalledWith('product', 'project', firstCall[2], firstCall[3], 'next-cursor', expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']));
     await userEvent.selectOptions(screen.getByLabelText('History window'), '1');
-    await waitFor(() => expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'project', expect.any(String), firstCall[3], undefined, expect.any(AbortSignal)));
+    await waitFor(() => expect(getPipelineHistory).toHaveBeenLastCalledWith('product', 'project', expect.any(String), firstCall[3], undefined, expect.any(AbortSignal), ['gitlab-binding', 'jenkins-binding']));
   });
 
   it('keeps complete empty coverage distinct from failed refresh and unsafe links', async () => {
@@ -241,7 +298,7 @@ describe('Product Insights', () => {
     expect(await screen.findByText(/No pipeline records in this window. Coverage: complete/)).toBeVisible();
     vi.mocked(getPipelineHistory).mockResolvedValue({ ...history, items: [{ ...history.items[0], url: 'javascript:alert(1)' }], coverage: { ...history.coverage, status: 'stale', refresh: { state: 'failed', content_digest: null, reason: 'source_unavailable' } } } as never);
     await userEvent.click(screen.getByRole('button', { name: 'Check latest pipelines' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Latest refresh failed: source_unavailable');
+    expect(await screen.findByText(/Latest refresh failed: source_unavailable/)).toBeVisible();
     expect(screen.getByText(/Source link unavailable/)).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Open source pipeline' })).not.toBeInTheDocument();
   });
@@ -457,12 +514,14 @@ describe('Product Insights', () => {
   });
 
   it.each(['window', 'source'] as const)('clears a pending manual check when the history %s changes', async selection => {
-    vi.mocked(listSourceBindings).mockResolvedValue({ items: [...bindings.items, { ...bindings.items[0], id: 'other-gitlab' }] });
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [...bindings.items,
+      { ...bindings.items[0], id: 'other-gitlab', selection: { ...bindings.items[0].selection, native_id: 'other-repo' } }] });
     vi.mocked(preparePipelineSources).mockResolvedValue(ready as never);
     vi.mocked(createPipelineJob).mockResolvedValue({ job_id: 'job-one', tenant_id: 'tenant', state: 'pending' });
     vi.mocked(getPipelineJob).mockResolvedValue(completedJob as never);
     mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'gitlab source' }), 'gitlab-binding');
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'gitlab source team/repo' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'jenkins source team/build' }));
     const refresh = await screen.findByRole('button', { name: 'Refresh pipelines' });
     vi.useFakeTimers();
     await act(async () => { fireEvent.click(refresh); });
@@ -472,10 +531,15 @@ describe('Product Insights', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check existing job again' })); });
     const signal = vi.mocked(getPipelineHistory).mock.calls.at(-1)![5]!;
     expect(screen.getByRole('button', { name: 'Check existing job again' })).toBeDisabled();
-    await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: selection === 'window' ? 'History window' : 'gitlab source' }),
-      { target: { value: selection === 'window' ? '1' : 'other-gitlab' } }); });
+    await act(async () => { if (selection === 'window') fireEvent.change(screen.getByRole('combobox', { name: 'History window' }), { target: { value: '1' } });
+      else fireEvent.click(screen.getByRole('checkbox', { name: 'gitlab source team/repo' })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(signal.aborted).toBe(true);
+    if (selection === 'source') {
+      expect(screen.queryByRole('button', { name: 'Check existing job again' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Matching pipeline publication is available.')).not.toBeInTheDocument();
+      return;
+    }
     expect(screen.getByRole('button', { name: 'Refresh pipelines' })).toBeEnabled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh pipelines' })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60000); });

@@ -64,15 +64,13 @@ func PrepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 	if !validEvidenceSources(sources) {
 		return PreparedBatch{}, ErrBatch
 	}
-	tools := make(map[string]bool, len(sources))
 	keys := make([]string, 0, len(sources))
 	bindings := make(map[string]ObservationBinding, len(sources))
 	for _, source := range sources {
 		if source.CellID != cellID || source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
-			tools[source.Tool] || !supportedEvidenceTool(source.Tool) {
+			!supportedEvidenceTool(source.Tool) {
 			return PreparedBatch{}, ErrBatch
 		}
-		tools[source.Tool] = true
 		keys = append(keys, SourceCheckpointKey(source))
 		bindings[SourceCheckpointKey(source)] = ObservationBinding{source.BindingID, source.BindingGeneration, source.BindingRevision}
 	}
@@ -235,15 +233,23 @@ func expandedEvidenceTool(tool string) bool {
 }
 
 func validEvidenceSources(sources []Source) bool {
-	if len(sources) == 0 || len(sources) > 9 {
+	if len(sources) == 0 || len(sources) > 20 {
 		return false
 	}
+	tools := make(map[string]bool, len(sources))
+	keys := make(map[string]bool, len(sources))
 	for _, source := range sources {
-		if expandedEvidenceTool(source.Tool) {
-			return true
+		if !supportedEvidenceTool(source.Tool) || tools[source.Tool] && source.Tool != "gitlab" && source.Tool != "jenkins" {
+			return false
 		}
+		key := SourceCheckpointKey(source)
+		if source.ConnectionID != "" && source.Scope != "" && keys[key] {
+			return false
+		}
+		tools[source.Tool] = true
+		keys[key] = true
 	}
-	return len(sources) == 2
+	return true
 }
 
 func supportedEvidenceTool(tool string) bool {

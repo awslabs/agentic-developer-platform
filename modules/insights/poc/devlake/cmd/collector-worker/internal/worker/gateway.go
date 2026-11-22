@@ -244,7 +244,7 @@ type ExportContinuation struct {
 func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportContinuation, []collection.Source, error) {
 	var continuation ExportContinuation
 	if gateway.JobPath == "" || gateway.Claim.Fence < 1 || gateway.call(ctx, "POST", gateway.JobPath+"/export", gateway.lease(), &continuation) != nil ||
-		continuation.Receipt != receipt || continuation.CellID == "" || len(continuation.Contexts) != 2 || len(continuation.PublicationToken) != 43 {
+		continuation.Receipt != receipt || continuation.CellID == "" || len(continuation.Contexts) < 1 || len(continuation.Contexts) > 20 || len(continuation.PublicationToken) != 43 {
 		return ExportContinuation{}, nil, ErrWork
 	}
 	destination, err := url.Parse(continuation.PublicationURL)
@@ -291,8 +291,13 @@ func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportConti
 		contexts[source] = current
 		sources = append(sources, source)
 	}
-	if sources[0].ProjectID != sources[1].ProjectID || sources[0].Consumer != sources[1].Consumer || sources[0].Tool == sources[1].Tool {
-		return ExportContinuation{}, nil, ErrWork
+	bindings := make(map[string]bool, len(sources))
+	for _, source := range sources {
+		if source.CellID != sources[0].CellID || source.ProjectID != sources[0].ProjectID ||
+			source.TenantID != sources[0].TenantID || source.Consumer != sources[0].Consumer || bindings[source.BindingID] {
+			return ExportContinuation{}, nil, ErrWork
+		}
+		bindings[source.BindingID] = true
 	}
 	gateway.Contexts = contexts
 	return continuation, sources, nil
@@ -307,7 +312,7 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 	if err := gateway.call(ctx, "POST", gateway.JobPath+"/claim", map[string]string{"claim_key": claimKey}, &gateway.Claim); err != nil {
 		return collection.Job{}, err
 	}
-	if gateway.Claim.JobID != jobID || gateway.Claim.TenantID != tenant || gateway.Claim.AttemptID == "" || gateway.Claim.Fence < 1 || len(gateway.Claim.Contexts) < 1 || len(gateway.Claim.Contexts) > 9 {
+	if gateway.Claim.JobID != jobID || gateway.Claim.TenantID != tenant || gateway.Claim.AttemptID == "" || gateway.Claim.Fence < 1 || len(gateway.Claim.Contexts) < 1 || len(gateway.Claim.Contexts) > 20 {
 		return collection.Job{}, ErrWork
 	}
 	job := collection.Job{Cutoff: gateway.Claim.Cutoff, PageSize: gateway.Claim.PageSize, PageLimit: gateway.Claim.PageLimit}

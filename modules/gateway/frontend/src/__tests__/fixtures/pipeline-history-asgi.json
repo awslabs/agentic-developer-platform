@@ -1,0 +1,258 @@
+{
+  "single": {
+    "schema_version": "pipeline-history/1.0",
+    "product_id": "product",
+    "project_id": "project",
+    "dataset_version": "0000000000000000000000000000000000000000000000000000000000000000",
+    "as_of": "2026-10-02T00:00:00Z",
+    "window": {
+      "start": "2026-10-01T00:00:00Z",
+      "end": "2026-10-02T00:00:00Z"
+    },
+    "coverage": {
+      "status": "complete",
+      "reasons": [],
+      "sources": [
+        {
+          "provider": "gitlab",
+          "connection_id": "connection-0",
+          "scope": "gitlab-source",
+          "binding_id": "binding-0",
+          "binding_generation": 1,
+          "binding_revision": 1,
+          "input_receipts": [
+            {
+              "batch_id": "123e4567-e89b-42d3-a456-426614174001",
+              "content_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      ],
+      "refresh": null
+    },
+    "items": [
+      {
+        "provider": "gitlab",
+        "source_name": "independently-read-pipeline",
+        "native_id": "7",
+        "url": null,
+        "started_at": null,
+        "finished_at": null,
+        "duration_seconds": null,
+        "status": "DONE",
+        "result": "FAILURE",
+        "original_status": "failed",
+        "original_result": "",
+        "source_ref": {
+          "tenant_id": "tenant",
+          "project_id": "project",
+          "source_connection_id": "connection-0",
+          "record_type": "cicd_pipelines",
+          "record_id": "7",
+          "record_revision": "source-r2"
+        }
+      }
+    ],
+    "next_cursor": null
+  },
+  "same_provider": {
+    "schema_version": "pipeline-history/1.0",
+    "product_id": "product",
+    "project_id": "project",
+    "dataset_version": "0000000000000000000000000000000000000000000000000000000000000000",
+    "as_of": "2026-10-02T00:00:00Z",
+    "window": {
+      "start": "2026-10-01T00:00:00Z",
+      "end": "2026-10-02T00:00:00Z"
+    },
+    "coverage": {
+      "status": "complete",
+      "reasons": [],
+      "sources": [
+        {
+          "provider": "gitlab",
+          "connection_id": "connection-0",
+          "scope": "gitlab-source",
+          "binding_id": "binding-0",
+          "binding_generation": 1,
+          "binding_revision": 1,
+          "input_receipts": [
+            {
+              "batch_id": "123e4567-e89b-42d3-a456-426614174001",
+              "content_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        },
+        {
+          "provider": "gitlab",
+          "connection_id": "connection-1",
+          "scope": "\u00e9quipe/<&>\u2028\u2029/build",
+          "binding_id": "binding-1",
+          "binding_generation": 1,
+          "binding_revision": 1,
+          "input_receipts": [
+            {
+              "batch_id": "123e4567-e89b-42d3-a456-426614174001",
+              "content_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      ],
+      "refresh": null
+    },
+    "items": [
+      {
+        "provider": "gitlab",
+        "source_name": "independently-read-pipeline",
+        "native_id": "7",
+        "url": null,
+        "started_at": null,
+        "finished_at": null,
+        "duration_seconds": null,
+        "status": "DONE",
+        "result": "FAILURE",
+        "original_status": "failed",
+        "original_result": "",
+        "source_ref": {
+          "tenant_id": "tenant",
+          "project_id": "project",
+          "source_connection_id": "connection-0",
+          "record_type": "cicd_pipelines",
+          "record_id": "7",
+          "record_revision": "source-r2"
+        }
+      }
+    ],
+    "next_cursor": null
+  },
+  "pair": {
+    "schema_version": "pipeline-history/1.0",
+    "product_id": "product",
+    "project_id": "project",
+    "dataset_version": "0000000000000000000000000000000000000000000000000000000000000000",
+    "as_of": "2026-10-02T00:00:00Z",
+    "window": {
+      "start": "2026-10-01T00:00:00Z",
+      "end": "2026-10-02T00:00:00Z"
+    },
+    "coverage": {
+      "status": "complete",
+      "reasons": [],
+      "sources": [
+        {
+          "provider": "gitlab",
+          "connection_id": "connection-0",
+          "scope": "gitlab-source",
+          "binding_id": "binding-0",
+          "binding_generation": 1,
+          "binding_revision": 1,
+          "input_receipts": [
+            {
+              "batch_id": "123e4567-e89b-42d3-a456-426614174001",
+              "content_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        },
+        {
+          "provider": "jenkins",
+          "connection_id": "connection-1",
+          "scope": "\u00e9quipe/<&>\u2028\u2029/build",
+          "binding_id": "binding-1",
+          "binding_generation": 1,
+          "binding_revision": 1,
+          "input_receipts": [
+            {
+              "batch_id": "123e4567-e89b-42d3-a456-426614174001",
+              "content_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      ],
+      "refresh": null
+    },
+    "items": [
+      {
+        "provider": "gitlab",
+        "source_name": "independently-read-pipeline",
+        "native_id": "7",
+        "url": null,
+        "started_at": null,
+        "finished_at": null,
+        "duration_seconds": null,
+        "status": "DONE",
+        "result": "FAILURE",
+        "original_status": "failed",
+        "original_result": "",
+        "source_ref": {
+          "tenant_id": "tenant",
+          "project_id": "project",
+          "source_connection_id": "connection-0",
+          "record_type": "cicd_pipelines",
+          "record_id": "7",
+          "record_revision": "source-r2"
+        }
+      }
+    ],
+    "next_cursor": null
+  },
+  "legacy": {
+    "schema_version": "pipeline-history/1.0",
+    "product_id": "product",
+    "project_id": "project",
+    "dataset_version": "0000000000000000000000000000000000000000000000000000000000000000",
+    "as_of": "2026-10-02T00:00:00Z",
+    "window": {
+      "start": "2026-10-01T00:00:00Z",
+      "end": "2026-10-02T00:00:00Z"
+    },
+    "coverage": {
+      "status": "complete",
+      "reasons": [],
+      "sources": [
+        {
+          "provider": "gitlab",
+          "connection_id": "connection-0",
+          "scope": "gitlab-source",
+          "binding_id": "binding-0",
+          "binding_generation": null,
+          "binding_revision": null,
+          "input_receipts": []
+        },
+        {
+          "provider": "jenkins",
+          "connection_id": "connection-1",
+          "scope": "\u00e9quipe/<&>\u2028\u2029/build",
+          "binding_id": "binding-1",
+          "binding_generation": null,
+          "binding_revision": null,
+          "input_receipts": []
+        }
+      ],
+      "refresh": null
+    },
+    "items": [
+      {
+        "provider": "gitlab",
+        "source_name": "independently-read-pipeline",
+        "native_id": "7",
+        "url": null,
+        "started_at": null,
+        "finished_at": null,
+        "duration_seconds": null,
+        "status": "DONE",
+        "result": "FAILURE",
+        "original_status": "failed",
+        "original_result": "",
+        "source_ref": {
+          "tenant_id": "tenant",
+          "project_id": "project",
+          "source_connection_id": "connection-0",
+          "record_type": "cicd_pipelines",
+          "record_id": "7",
+          "record_revision": "source-r2"
+        }
+      }
+    ],
+    "next_cursor": null
+  }
+}

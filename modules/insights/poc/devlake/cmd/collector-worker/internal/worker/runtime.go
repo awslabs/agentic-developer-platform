@@ -123,7 +123,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			_ = gateway.Finish(ctx, "failed", Result{})
 		}
 	}()
-	if len(job.Sources) < 2 || len(job.Sources) > 9 || open == nil {
+	if len(job.Sources) < 1 || len(job.Sources) > 20 || open == nil {
 		return result, ErrWork
 	}
 	target, err := selectCell(job, gateway.Contexts, config.Cells)
@@ -175,7 +175,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 			return result, err
 		}
-		if pipelinePair(job.Sources) {
+		if pipelineSelection(job.Sources) {
 			if err := publishCompleted(ctx, config, gateway, open, reader, result); err != nil {
 				return result, err
 			}
@@ -213,7 +213,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		if err != nil {
 			return result, err
 		}
-		if pipelinePair(job.Sources) {
+		if pipelineSelection(job.Sources) {
 			plan, err = pipelineSnapshotPlan(source, plan, current)
 			if err != nil {
 				return result, err
@@ -262,7 +262,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 		return result, err
 	}
-	if pipelinePair(job.Sources) {
+	if pipelineSelection(job.Sources) {
 		if err := publishCompleted(ctx, config, gateway, open, reader, result); err != nil {
 			return result, err
 		}
@@ -270,9 +270,16 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	return result, nil
 }
 
-func pipelinePair(sources []collection.Source) bool {
-	return len(sources) == 2 && (sources[0].Tool == "gitlab" && sources[1].Tool == "jenkins" ||
-		sources[0].Tool == "jenkins" && sources[1].Tool == "gitlab")
+func pipelineSelection(sources []collection.Source) bool {
+	if len(sources) < 1 || len(sources) > 20 {
+		return false
+	}
+	for _, source := range sources {
+		if source.Tool != "gitlab" && source.Tool != "jenkins" {
+			return false
+		}
+	}
+	return true
 }
 
 func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open OpenPool, existing *sql.DB, receipt Result) error {
@@ -280,7 +287,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 	if err != nil {
 		return err
 	}
-	if !pipelinePair(sources) {
+	if !pipelineSelection(sources) {
 		return nil
 	}
 	reader := existing
@@ -344,17 +351,17 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 }
 
 func selectCell(job collection.Job, contexts map[collection.Source]SourceContext, cells []Cell) (*Cell, error) {
-	if len(job.Sources) == 0 || len(job.Sources) > 9 || len(contexts) != len(job.Sources) || len(cells) == 0 {
+	if len(job.Sources) == 0 || len(job.Sources) > 20 || len(contexts) != len(job.Sources) || len(cells) == 0 {
 		return nil, ErrWork
 	}
 	first, exists := contexts[job.Sources[0]]
 	if !exists || first.CellID == "" || first.Destination.DatabaseRef == "" || first.Destination.RoleRef == "" {
 		return nil, ErrWork
 	}
-	tools := make(map[string]bool, len(job.Sources))
+	bindings := make(map[string]bool, len(job.Sources))
 	for _, source := range job.Sources {
 		current, exists := contexts[source]
-		if !exists || tools[source.Tool] || source.CellID != first.CellID || current.CellID != first.CellID ||
+		if !exists || bindings[source.BindingID] || source.CellID != first.CellID || current.CellID != first.CellID ||
 			current.TenantID != source.TenantID || source.TenantID != job.Sources[0].TenantID ||
 			source.ProjectID != job.Sources[0].ProjectID ||
 			source.Consumer != job.Sources[0].Consumer || current.Destination != first.Destination ||
@@ -364,7 +371,7 @@ func selectCell(job collection.Job, contexts map[collection.Source]SourceContext
 			current.GrantID != source.GrantID || current.Handle == "" {
 			return nil, ErrWork
 		}
-		tools[source.Tool] = true
+		bindings[source.BindingID] = true
 	}
 	var target *Cell
 	for index := range cells {

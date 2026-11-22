@@ -34,6 +34,11 @@ func TestGatewayAdmitBoundsExpandedContextClaims(t *testing.T) {
 			for _, provider := range scenario.providers {
 				requested = append(requested, json.RawMessage(`{"provider":"`+provider+`"}`))
 			}
+			if scenario.name == "too many contexts" {
+				for len(requested) <= 20 {
+					requested = append(requested, json.RawMessage(`{"provider":"github"}`))
+				}
+			}
 			resolved, pages := 0, 0
 			server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
 				response.Header().Set("Content-Type", "application/json")

@@ -68,7 +68,12 @@ def schedule_router(authority, sink, *, enabled, selection, clock, opener):
             grants = scope["grant_ids"]
             sources = scope["sources"]
             if (actor["org_id"] != tenant_id or not isinstance(sources, list)
-                    or len(sources) != 2 or len(set(sources)) != 2):
+                    or not 1 <= len(sources) <= 20
+                    or any(not isinstance(source, str) or not source for source in sources)
+                    or len(set(sources)) != len(sources)
+                    or not isinstance(grants, list) or len(grants) != len(sources)
+                    or any(not isinstance(grant, str) or not grant for grant in grants)
+                    or len(set(grants)) != len(grants)):
                 raise PermissionError("scheduled scope denied")
             native = NativeCollectionJobs(authority, token, product_id, project_id, opener=opener)
 

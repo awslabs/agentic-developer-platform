@@ -477,12 +477,12 @@ class SchedulerRecoveryTest(unittest.TestCase):
             raise TimeoutError("successful native response lost")
         return io.BytesIO(json.dumps({"job_id": job_id}).encode())
 
-    def tick(self):
+    def tick(self, *, sources=None, enabled=True):
         app = FastAPI()
-        app.include_router(schedule_router(self.authority, self.sink, enabled=lambda: True,
+        app.include_router(schedule_router(self.authority, self.sink, enabled=lambda: enabled,
             clock=lambda: self.now, opener=self.admit,
             selection=lambda: {"tenant_id": TENANT, "project_id": PROJECT,
-                               "product_id": PRODUCT, "sources": ["source-a", "source-b"],
+                               "product_id": PRODUCT, "sources": sources if sources is not None else ["source-a", "source-b"],
                                "grant_ids": self.grants}))
         return TestClient(app, raise_server_exceptions=False).post(
             "/internal/v2/datasets/slots/tick", headers={"Authorization": "Bearer token-for-" + self.actor})
@@ -490,6 +490,36 @@ class SchedulerRecoveryTest(unittest.TestCase):
     def ledger(self, day):
         return next(json.loads(body) for (_, key), body in self.storage.objects.items()
                     if key.endswith(day + ".json"))
+
+    def test_disabled_and_independent_selection_use_shared_cardinality(self):
+        self.grants = ["grant-a"]
+        disabled = self.tick(sources=["source-a"], enabled=False)
+        self.assertEqual((disabled.status_code, disabled.json()["detail"]), (403, "schedule_disabled"))
+        self.assertEqual(self.requests, [])
+        self.assertEqual(self.storage.objects, {})
+        for count in (1, 2, 20):
+            sources = [f"gitlab-source-{index}" for index in range(count)]
+            self.grants = [f"grant-{index}" for index in range(count)]
+            with self.subTest(count=count):
+                started = self.tick(sources=sources)
+                self.assertEqual(started.status_code, 200, started.text)
+                self.assertEqual(started.json()["state"], "started")
+                self.assertEqual(self.requests[-1][2]["grant_ids"], sorted(self.grants))
+                before = len(self.requests)
+                self.assertEqual(self.tick(sources=list(reversed(sources))).json(), started.json())
+                self.assertEqual(len(self.requests), before)
+        before = len(self.requests)
+        writes = self.storage.writes
+        for sources, grants in (([], []), (["source-a"] * 2, ["grant-a", "grant-b"]),
+                                (["source-a", "source-b"], ["grant-a"]),
+                                (["source-a", "source-b"], ["grant-a"] * 2),
+                                ([f"source-{index}" for index in range(21)], [f"grant-{index}" for index in range(21)])):
+            self.grants = grants
+            with self.subTest(sources=sources, grants=grants):
+                denied = self.tick(sources=sources)
+                self.assertEqual((denied.status_code, denied.json()["detail"]), (403, "access_denied"))
+                self.assertEqual(len(self.requests), before)
+                self.assertEqual(self.storage.writes, writes)
 
     def lose_first_response(self):
         self.lose_response = True

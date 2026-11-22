@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
@@ -71,8 +71,7 @@ function PipelineHistory({ productId, projectId }: Props) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const requestController = useRef<AbortController | null>(null);
-  const [gitlabSelection, setGitlabSelection] = useState('');
-  const [jenkinsSelection, setJenkinsSelection] = useState('');
+  const [selection, setSelection] = useState<string[] | null>(null);
   const [days, setDays] = useState(7);
   const [end, setEnd] = useState(() => new Date().toISOString());
   const [cursors, setCursors] = useState<string[]>([]);
@@ -81,13 +80,17 @@ function PipelineHistory({ productId, projectId }: Props) {
   const cursor = cursors[cursors.length - 1];
   const bindings = useQuery({ queryKey: ['pipeline-bindings', user?.orgId, user?.id, productId, projectId],
     queryFn: () => listSourceBindings(productId, projectId), enabled: !!user && !accessDenied, retry: false, gcTime: 0 });
-  const gitlabSources = bindings.data?.items.filter(binding => binding.selection?.provider === 'gitlab') ?? [];
-  const jenkinsSources = bindings.data?.items.filter(binding => binding.selection?.provider === 'jenkins') ?? [];
-  const gitlabId = gitlabSelection || (gitlabSources.length === 1 ? gitlabSources[0].id : '');
-  const jenkinsId = jenkinsSelection || (jenkinsSources.length === 1 ? jenkinsSources[0].id : '');
-  const preparation = useQuery({ queryKey: ['pipeline-preparation', user?.orgId, user?.id, productId, projectId, gitlabId, jenkinsId],
-    queryFn: ({ signal }) => preparePipelineSources(productId, projectId, gitlabId, jenkinsId, signal),
-    enabled: !!gitlabId && !!jenkinsId && !!user && !accessDenied, retry: false, gcTime: 0 });
+  const eligible = useMemo(() => bindings.data?.items.filter(binding => binding.status !== 'revoked' &&
+    (binding.selection?.provider === 'gitlab' || binding.selection?.provider === 'jenkins')) ?? [], [bindings.data?.items]);
+  const selectedIds = useMemo(() => {
+    const automatic = eligible.length === 1 || eligible.length === 2 && eligible[0].selection?.provider !== eligible[1].selection?.provider
+      ? eligible.map(binding => binding.id) : [];
+    return (selection ?? automatic).slice().sort();
+  }, [selection, eligible]);
+  const selectionKey = selectedIds.join(':');
+  const preparation = useQuery({ queryKey: ['pipeline-preparation', user?.orgId, user?.id, productId, projectId, selectionKey],
+    queryFn: ({ signal }) => preparePipelineSources(productId, projectId, selectedIds, signal),
+    enabled: selectedIds.length > 0 && !!user && !accessDenied, retry: false, gcTime: 0 });
   const prepared = preparation.data;
   const needsConsent = prepared?.sources.filter(source => source.consent.state === 'absent' || source.consent.state === 'expired') ?? [];
   const consentEligible = !!prepared?.cell && prepared.refresh.state === 'consent_required' && needsConsent.length > 0 &&
@@ -106,8 +109,9 @@ function PipelineHistory({ productId, projectId }: Props) {
   const [checking, setChecking] = useState(false);
   const [actionError, setActionError] = useState('');
   const scope = [user?.orgId, user?.id, productId, projectId];
-  const query = useQuery({ queryKey: ['pipeline-history', ...scope, gitlabSelection, jenkinsSelection, start, end, cursor],
-    queryFn: ({ signal }) => getPipelineHistory(productId, projectId, start, end, cursor, signal), enabled: !!user && !accessDenied, retry: false, gcTime: 0 });
+  const query = useQuery({ queryKey: ['pipeline-history', ...scope, selectionKey, start, end, cursor],
+    queryFn: ({ signal }) => getPipelineHistory(productId, projectId, start, end, cursor, signal, selectedIds),
+    enabled: selectedIds.length > 0 && !!user && !accessDenied, retry: false, gcTime: 0 });
   const status = (query.error as { status?: number } | null)?.status;
   const unavailable = (value: string | number | null) => value === null || value === '' ? 'Unavailable' : String(value);
   const date = (value: string | null) => value ? new Date(value).toLocaleString() : 'Unavailable';
@@ -206,9 +210,9 @@ function PipelineHistory({ productId, projectId }: Props) {
   };
   const completePublication = useCallback((published: PipelineHistoryResponse) => {
     void queryClient.cancelQueries({ queryKey: ['pipeline-history', user?.orgId, user?.id, productId, projectId] });
-    queryClient.setQueryData(['pipeline-history', user?.orgId, user?.id, productId, projectId, gitlabSelection, jenkinsSelection, start, end, undefined], published);
+    queryClient.setQueryData(['pipeline-history', user?.orgId, user?.id, productId, projectId, selectionKey, start, end, undefined], published);
     setCursors([]); setStage('published');
-  }, [queryClient, user?.orgId, user?.id, productId, projectId, gitlabSelection, jenkinsSelection, start, end]);
+  }, [queryClient, user?.orgId, user?.id, productId, projectId, selectionKey, start, end]);
   useEffect(() => {
     if (!job || (stage !== 'polling' && stage !== 'publication')) return;
     const controller = new AbortController();
@@ -226,7 +230,8 @@ function PipelineHistory({ productId, projectId }: Props) {
           const observed = await getPipelineJob(productId, projectId, job.job_id, controller.signal);
           if (controller.signal.aborted) return;
           if (observed.state === 'succeeded') {
-            if (!observed.receipt?.content_digest || observed.selected_sources?.length !== 2) {
+            if (!observed.receipt?.content_digest || observed.selected_sources?.length !== selectedIds.length ||
+              !observed.selected_sources.every(source => selectedIds.includes(source.binding_id))) {
               setActionError('Collection succeeded but its source and receipt details are unavailable. Check the compatible service revision.');
               setStage('failed'); return;
             }
@@ -237,7 +242,7 @@ function PipelineHistory({ productId, projectId }: Props) {
             setStage('failed'); return;
           }
         } else {
-          const published = await getPipelineHistory(productId, projectId, start, end, undefined, controller.signal);
+          const published = await getPipelineHistory(productId, projectId, start, end, undefined, controller.signal, selectedIds);
           if (controller.signal.aborted) return;
           if (isPipelinePublished(published, job)) {
             completePublication(published); return;
@@ -254,7 +259,7 @@ function PipelineHistory({ productId, projectId }: Props) {
     };
     void check();
     return () => { controller.abort(); clearTimeout(timer); clearTimeout(deadlineTimer); };
-  }, [stage, job, startedAt, grantDeadline, publicationStartedAt, productId, projectId, start, end, completePublication, denyScope]);
+  }, [stage, job, startedAt, grantDeadline, publicationStartedAt, productId, projectId, selectedIds, start, end, completePublication, denyScope]);
   const checkAgain = async () => {
     if (!job || checking) return;
     setChecking(true);
@@ -267,11 +272,12 @@ function PipelineHistory({ productId, projectId }: Props) {
       if (observed.state === 'pending' || observed.state === 'running') {
         setActionError('Collection is still pending. Check again later; no additional job was submitted.'); return;
       }
-      if (observed.state !== 'succeeded' || !observed.receipt?.content_digest || observed.selected_sources?.length !== 2) {
+      if (observed.state !== 'succeeded' || !observed.receipt?.content_digest || observed.selected_sources?.length !== selectedIds.length ||
+        !observed.selected_sources.every(source => selectedIds.includes(source.binding_id))) {
         setActionError('Collection did not return a compatible successful source receipt.'); setStage('failed'); return;
       }
       setJob(observed);
-      const published = await getPipelineHistory(productId, projectId, start, end, undefined, controller.signal);
+      const published = await getPipelineHistory(productId, projectId, start, end, undefined, controller.signal, selectedIds);
       if (controller.signal.aborted) return;
       if (isPipelinePublished(published, observed)) {
         completePublication(published);
@@ -295,14 +301,15 @@ function PipelineHistory({ productId, projectId }: Props) {
       <option value={1}>Past day</option><option value={7}>Past 7 days</option><option value={30}>Past 30 days</option>
     </select></label>
     <p className="product-muted">UTC window: {start} to {end}. Pipeline history is source evidence, not a delivery metric.</p>
-    <div className="product-header-links">
-      {([['gitlab', gitlabSources, gitlabId, setGitlabSelection], ['jenkins', jenkinsSources, jenkinsId, setJenkinsSelection]] as const).map(([provider, sources, selected, select]) =>
-        <label key={provider}>{provider} source <select aria-label={`${provider} source`} value={selected} onChange={event => { resetAction(); select(event.target.value); }}>
-          <option value="">Select a source</option>{sources.map(binding => <option key={binding.id} value={binding.id}>{binding.selection?.namespace}/{binding.selection?.native_id}</option>)}
-        </select></label>)}
-    </div>
+    <div className="product-header-links">{eligible.map(binding => <label key={binding.id}>
+      <input type="checkbox" aria-label={`${binding.selection?.provider} source ${binding.selection?.namespace}/${binding.selection?.native_id}`}
+        checked={selectedIds.includes(binding.id)} disabled={!selectedIds.includes(binding.id) && selectedIds.length >= 20}
+        onChange={event => { resetAction(); setSelection((event.target.checked
+          ? [...selectedIds, binding.id] : selectedIds.filter(id => id !== binding.id)).sort()); }} />
+      {binding.selection?.provider} · {binding.selection?.namespace}/{binding.selection?.native_id}
+    </label>)}</div>
     {bindings.isError && <p role="alert">Could not load Product source bindings. <button onClick={() => void bindings.refetch()}>Retry sources</button></p>}
-    {!gitlabId || !jenkinsId ? <p>Select one saved GitLab and Jenkins source to prepare refresh.</p>
+    {!selectedIds.length ? <p>Select one or more saved GitLab or Jenkins sources to prepare refresh.</p>
       : preparation.isPending ? <p role="status">Checking source readiness…</p> : preparation.isError ? <p role="alert">Could not prepare these sources. <button onClick={() => void preparation.refetch()}>Retry preparation</button></p>
         : <div><p>Refresh readiness: {preparation.data.refresh.state}{preparation.data.refresh.reason ? ` (${preparation.data.refresh.reason})` : ''}.</p>
           {preparation.data.sources.map(source => <p key={source.binding_id}>{source.label} · {source.provider} · consent {source.consent.state}</p>)}
@@ -327,7 +334,7 @@ function PipelineHistory({ productId, projectId }: Props) {
     {stage === 'check_again' && <p role="status">Collection or publication is still unconfirmed. Check again later; this does not submit another job.</p>}
     {stage === 'check_again' && <button disabled={checking} onClick={() => void checkAgain()}>Check existing job again</button>}
     {stage === 'published' && <p role="status">Matching pipeline publication is available.</p>}
-    {query.isPending ? <p role="status">Loading pipeline history…</p> : query.isError ? <div role="alert"><p>{status === 404 || status === 403
+    {!selectedIds.length ? null : query.isPending ? <p role="status">Loading pipeline history…</p> : query.isError ? <div role="alert"><p>{status === 404 || status === 403
       ? 'Pipeline history is unavailable for this scope or current access.'
       : status === 409 ? 'The pipeline snapshot changed or is incomplete. Check again after publication.'
         : status === 503 ? 'Pipeline history is not available right now.' : 'Could not load pipeline history.'}</p>

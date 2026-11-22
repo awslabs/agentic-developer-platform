@@ -52,20 +52,18 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 	if err := CheckFlags(); err != nil {
 		return CollectedDomain{}, err
 	}
-	if reader == nil || authority == nil || len(sources) < 2 || !validEvidenceSources(sources) || sources[0].CellID == "" ||
+	if reader == nil || authority == nil || !validEvidenceSources(sources) || sources[0].CellID == "" ||
 		!start.Before(end) || start.Location() != time.UTC || end.Location() != time.UTC {
 		return CollectedDomain{}, ErrMapping
 	}
-	tools := make(map[string]bool, len(sources))
 	for _, source := range sources {
-		if tools[source.Tool] || source.CellID != sources[0].CellID ||
+		if source.CellID != sources[0].CellID ||
 			source.TenantID != sources[0].TenantID || source.ProjectID != sources[0].ProjectID ||
 			source.ConnectionID == "" || source.Scope == "" || source.BindingID == "" ||
 			source.GrantID == "" || source.Consumer == "" || source.BindingGeneration < 1 ||
 			source.BindingRevision < 1 {
 			return CollectedDomain{}, ErrMapping
 		}
-		tools[source.Tool] = true
 		if err := currentSource(ctx, source, authority); err != nil {
 			return CollectedDomain{}, err
 		}

@@ -53,7 +53,7 @@ COLLECTION_KINDS = {
 
 class CollectionJobInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    grant_ids: list[str] = Field(min_length=2, max_length=2)
+    grant_ids: list[str] = Field(min_length=1, max_length=20)
     cutoff: datetime
     page_size: int = Field(default=100, ge=1, le=100)
     page_limit: int = Field(default=5, ge=1, le=5)
@@ -165,9 +165,9 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
     grant_ids = job.request.get("grant_ids")
     if (
         not isinstance(grant_ids, list)
-        or len(grant_ids) != 2
+        or not 1 <= len(grant_ids) <= 20
         or any(not isinstance(grant_id, str) for grant_id in grant_ids)
-        or len(set(grant_ids)) != 2
+        or len(set(grant_ids)) != len(grant_ids)
     ):
         await retire_job(db, job, children, "failed", None)
         await db.commit()
@@ -205,10 +205,11 @@ async def create_job(
     preconditions(idempotency_key, expected_revision)
     member, product, _ = await scoped_product(db, actor, product_id, project_id)
     now = utcnow()
+    if len(set(body.grant_ids)) != len(body.grant_ids):
+        raise HTTPException(422, detail={"code": "invalid_collection_selection"})
     if (
         body.cutoff.tzinfo is None
         or not now - timedelta(days=30) <= body.cutoff <= now
-        or len(set(body.grant_ids)) != 2
         or product.archived_at is not None
         or product.revision != expected_revision
     ):
@@ -219,6 +220,7 @@ async def create_job(
         if (
             grant is None
             or grant.project_id != project_id
+            or grant.granting_actor_id != member.id
             or grant.state != "active"
             or grant.purpose != "collection"
             or _aware(grant.expires_at) <= now
@@ -283,13 +285,22 @@ async def create_job(
             native_scope = {"managed_home_revision": connection.revision}
         selected.append((grant, binding, reference, native_scope))
     first = selected[0][0]
-    if selected[1][0].cell_id != first.cell_id or selected[1][0].consumer != first.consumer or len({row[1].provider for row in selected}) != 2:
+    if any(grant.cell_id != first.cell_id or grant.consumer != first.consumer for grant, _, _, _ in selected):
+        raise HTTPException(404, detail={"code": "not_found"})
+    if len({binding.id for _, binding, _, _ in selected}) != len(selected):
         raise HTTPException(422, detail={"code": "invalid_collection_selection"})
     cell = await db.get(ConnectorCell, (actor.org_id, first.cell_id), with_for_update=True, populate_existing=True)
-    if cell is None or cell.state != "active" or cell.project_id != project_id or cell.workload_id != first.consumer:
+    if cell is not None and cell.workload_id != first.consumer:
+        raise HTTPException(404, detail={"code": "not_found"})
+    if cell is None or cell.state != "active" or cell.project_id != project_id:
+        raise HTTPException(409, detail={"code": "stale_connector_grant"})
+    realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision))
+    if realm is None or realm.state != "active" or any(grant.policy_revision != realm.revision for grant, _, _, _ in selected):
         raise HTTPException(409, detail={"code": "stale_connector_grant"})
     key_hash = fingerprint({"key": idempotency_key})
-    request_hash = fingerprint({"body": body.model_dump(mode="json"), "product": product_id, "project": project_id})
+    request_hash = fingerprint(
+        {"body": {**body.model_dump(mode="json"), "grant_ids": sorted(body.grant_ids)}, "product": product_id, "project": project_id}
+    )
     prior = await db.scalar(
         select(ProductOperation).where(
             ProductOperation.tenant_id == actor.org_id,
@@ -299,7 +310,18 @@ async def create_job(
         )
     )
     if prior is not None:
-        if prior.request_hash != request_hash or prior.request.get("expected_revision", expected_revision) != expected_revision:
+        prior_grants = prior.request.get("grant_ids")
+        legacy_pair_hash = (
+            isinstance(prior_grants, list)
+            and len(prior_grants) == len(selected) == 2
+            and set(prior_grants) == set(body.grant_ids)
+            and len({binding.provider for _, binding, _, _ in selected}) == 2
+            and fingerprint({"body": {**body.model_dump(mode="json"), "grant_ids": prior_grants}, "product": product_id, "project": project_id})
+            == prior.request_hash
+        )
+        if (prior.request_hash != request_hash and not legacy_pair_hash) or prior.request.get(
+            "expected_revision", expected_revision
+        ) != expected_revision:
             raise HTTPException(409, detail={"code": "idempotency_conflict"})
         prior_children = (
             await db.scalars(
@@ -403,12 +425,13 @@ async def create_job(
         children.append(child_id)
     job.request = {
         **body.model_dump(mode="json"),
+        "grant_ids": sorted(body.grant_ids),
         "cell_id": cell.id,
         "consumer": first.consumer,
         "children": children,
         "source_pins_version": 1,
         "expected_revision": expected_revision,
-        "pipeline_publication_required": {row[1].provider for row in selected} == {"gitlab", "jenkins"},
+        "pipeline_publication_required": all(row[1].provider in ("gitlab", "jenkins") for row in selected),
     }
     db.add(job)
     try:
@@ -466,13 +489,13 @@ async def observe_job(
         grant_ids = job.request.get("grant_ids")
         if (
             not isinstance(children, list)
-            or len(children) != 2
+            or not 1 <= len(children) <= 20
             or any(not isinstance(child_id, str) or not child_id for child_id in children)
-            or len(set(children)) != 2
+            or len(set(children)) != len(children)
             or not isinstance(grant_ids, list)
-            or len(grant_ids) != 2
+            or len(grant_ids) != len(children)
             or any(not isinstance(grant_id, str) or not grant_id for grant_id in grant_ids)
-            or len(set(grant_ids)) != 2
+            or len(set(grant_ids)) != len(grant_ids)
         ):
             raise HTTPException(404, detail={"code": "not_found"})
         sources = []
@@ -524,7 +547,7 @@ async def observe_job(
                 source["revision"] = child.request["binding_revision"]
             sources.append(source)
             selected_grants.add(child.request["grant_id"])
-        if len(selected_grants) != 2 or len({source["tool"] for source in sources}) != 2 or len({source["binding_id"] for source in sources}) != 2:
+        if selected_grants != set(grant_ids) or len({source["binding_id"] for source in sources}) != len(sources):
             raise HTTPException(404, detail={"code": "not_found"})
         result.update(attempt_id=job.lease_owner, lease_fence=job.attempt_count, receipt=job.receipt)
         if isinstance(job.request.get("attempt_started_at"), str):
@@ -532,7 +555,7 @@ async def observe_job(
         if job.completed_at is not None:
             result["completed_at"] = _aware(job.completed_at).isoformat()
         if pins_version == 1:
-            result["selected_sources"] = sorted(sources, key=lambda source: source["tool"])
+            result["selected_sources"] = sorted(sources, key=lambda source: (source["tool"], source["binding_id"]))
     return result
 
 
@@ -743,7 +766,7 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
         or job.lease_owner != body.attempt_id
         or job.attempt_count != body.lease_fence
         or _aware(job.expires_at) <= now
-        or len(children) != 2
+        or len(children) != len(job.request.get("grant_ids", []))
         or not isinstance(receipt.get("batch_id"), str)
         or not isinstance(receipt.get("content_digest"), str)
         or type(receipt.get("items")) is not int
@@ -846,7 +869,7 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
             export_children.append(operation_id)
         job.request = {**job.request, "export_children": export_children}
         await db.commit()
-    if not isinstance(export_children, list) or len(export_children) != 2:
+    if not isinstance(export_children, list) or len(export_children) != len(children) or len(set(export_children)) != len(children):
         raise HTTPException(409, detail={"code": "stale_export_work"})
     contexts = []
     for child_id in export_children:
@@ -931,7 +954,36 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
         or _aware(job.expires_at) <= utcnow()
     ):
         raise HTTPException(401, detail={"code": "publication_unauthorized"})
+    grant_ids = job.request.get("grant_ids")
+    collection_children = job.request.get("children")
+    export_children = job.request.get("export_children")
+    if (
+        not isinstance(grant_ids, list)
+        or not 1 <= len(grant_ids) <= 20
+        or any(not isinstance(grant_id, str) for grant_id in grant_ids)
+        or len(set(grant_ids)) != len(grant_ids)
+        or not isinstance(collection_children, list)
+        or not isinstance(export_children, list)
+        or len(collection_children) != len(grant_ids)
+        or len(export_children) != len(grant_ids)
+    ):
+        raise HTTPException(403, detail={"code": "publication_revoked"})
+    admitted = {}
+    for child_id in collection_children:
+        child = await db.get(ProductOperation, (tenant, child_id), populate_existing=True)
+        if (
+            child is None
+            or child.operation != "collectConnectorSource"
+            or child.state != "succeeded"
+            or child.receipt != job.receipt
+            or child.request.get("job_id") != job.id
+            or child.request.get("grant_id") not in grant_ids
+            or child.request["grant_id"] in admitted
+        ):
+            raise HTTPException(403, detail={"code": "publication_revoked"})
+        admitted[child.request["grant_id"]] = child
     keys = []
+    source_bindings = {}
     actor = TokenContext(
         user_id=job.request["consumer"],
         org_id=tenant,
@@ -943,12 +995,16 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
         agent_registry_id=job.request["consumer"],
         expires_at=_aware(job.expires_at),
     )
-    for child_id in job.request.get("export_children", []):
+    for child_id in export_children:
         child = await db.get(ProductOperation, (tenant, child_id), populate_existing=True)
+        original_child = admitted.get(child.request.get("collection_grant_id")) if child is not None else None
         if (
             child is None
+            or original_child is None
             or child.operation != "exportConnectorSource"
             or child.state != "running"
+            or child.binding_id != original_child.binding_id
+            or child.request.get("source_ref") != original_child.request.get("source_ref")
             or child.lease_until is None
             or min(_aware(child.expires_at), _aware(child.lease_until)) <= utcnow()
         ):
@@ -1012,7 +1068,12 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
                 separators=(",", ":"),
             )
         )
-    if len(keys) != 2 or len(set(keys)) != 2:
+        source_bindings[keys[-1]] = {
+            "id": original.binding_id,
+            "generation": original.binding_generation,
+            "revision": original_child.request.get("binding_revision", binding.revision),
+        }
+    if len(keys) != len(grant_ids) or len(set(keys)) != len(keys):
         raise HTTPException(403, detail={"code": "publication_revoked"})
     return {
         "receipt": job.receipt,
@@ -1020,6 +1081,7 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
         "project_id": job.project_id,
         "cell_id": job.request["cell_id"],
         "source_keys": keys,
+        "source_bindings": source_bindings,
         "window": {"start": job.request["cutoff"], "end": _aware(job.created_at).isoformat()},
     }
 

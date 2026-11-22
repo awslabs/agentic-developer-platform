@@ -426,3 +426,40 @@ func TestSealReadbackReplayAndEdits(t *testing.T) {
 		t.Fatal("disabled collection permitted readback")
 	}
 }
+
+func TestRepeatedProviderSealReplayRetainsOneCommittedBatch(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	sources := fixtureJob(time.Now()).Sources
+	for index := range sources {
+		sources[index].Tool = "gitlab"
+		sources[index].Scope = []string{"first", "second"}[index]
+		sources[index].ConnectionID = []string{"connection-first", "connection-second"}[index]
+	}
+	items := []BatchItem{
+		pipelineItem(t, sources[0], "gitlab:GitlabPipeline:1:1", "success", "passed"),
+		pipelineItem(t, sources[1], "gitlab:GitlabPipeline:1:2", "failed", "failed"),
+	}
+	batch, err := PrepareSourceBatch("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "cell", 1, items, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := []CheckpointUpdate{
+		{SourceKey: SourceCheckpointKey(sources[0]), NextCursor: "first-complete"},
+		{SourceKey: SourceCheckpointKey(sources[1]), NextCursor: "second-complete"},
+	}
+	state := &sealState{}
+	pool := sql.OpenDB(sealConnector{state})
+	defer pool.Close()
+	for range 2 {
+		if _, err := SealPreparedBatch(context.Background(), pool, sources, &fixtureAuthority{}, batch, updates); err != nil {
+			t.Fatalf("repeated-provider replay failed: %v", err)
+		}
+	}
+	if len(state.stored) != 1 || len(state.stored[batch.BatchID].items) != len(items) {
+		t.Fatal("replayed pipeline selection committed extra rows")
+	}
+	if err := ReadSealedBatch(context.Background(), pool, batch); err != nil {
+		t.Fatalf("committed batch changed: %v", err)
+	}
+}

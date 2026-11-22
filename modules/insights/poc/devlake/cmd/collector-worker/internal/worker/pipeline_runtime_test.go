@@ -20,6 +20,28 @@ import (
 
 type emptySealedConnector struct{ batch collection.PreparedBatch }
 type emptySealedConnection struct{ batch collection.PreparedBatch }
+
+func TestPipelineSelectionMatchesEverySource(t *testing.T) {
+	for _, scenario := range []struct {
+		tools []string
+		want  bool
+	}{
+		{[]string{"gitlab"}, true},
+		{[]string{"jenkins"}, true},
+		{[]string{"gitlab", "gitlab"}, true},
+		{[]string{"jenkins", "gitlab"}, true},
+		{[]string{"gitlab", "jira"}, false},
+	} {
+		sources := make([]collection.Source, len(scenario.tools))
+		for index, tool := range scenario.tools {
+			sources[index].Tool = tool
+		}
+		if pipelineSelection(sources) != scenario.want {
+			t.Fatalf("pipeline selection %v: want %t", scenario.tools, scenario.want)
+		}
+	}
+}
+
 type emptySealedTx struct{}
 type emptySealedRows struct {
 	batch    collection.PreparedBatch

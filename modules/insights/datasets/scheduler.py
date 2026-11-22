@@ -65,11 +65,13 @@ class DailyScheduler:
         now = self.clock()
         if (now.tzinfo is None or now.utcoffset().total_seconds() != 0
                 or not isinstance(actor_id, str) or not actor_id
-                or len(source_ids) != 2 or len(set(source_ids)) != 2
+                or not isinstance(source_ids, (list, tuple)) or not 1 <= len(source_ids) <= 20
                 or any(not isinstance(value, str) or not value for value in source_ids)
-                or len(grant_ids) != 2 or len(set(grant_ids)) != 2
-                or any(not isinstance(value, str) or not value for value in grant_ids)):
-            raise ValueError("UTC slot and two distinct existing grants required")
+                or len(set(source_ids)) != len(source_ids)
+                or not isinstance(grant_ids, (list, tuple)) or len(grant_ids) != len(source_ids)
+                or any(not isinstance(value, str) or not value for value in grant_ids)
+                or len(set(grant_ids)) != len(grant_ids)):
+            raise ValueError("UTC slot and one to twenty distinct existing grants required")
         slot = now.date().isoformat() + "T00:00:00Z"
         scope = digest(encoded([tenant_id, project_id, product_id, sorted(source_ids)]))
         prefix = "datasets/v2/slots/{}/".format(scope)

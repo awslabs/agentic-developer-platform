@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 import hashlib
 import json
 import os
+import pyarrow as arrow
 
 from insights.pipelines import publisher, reader
 from test_pipeline_publication import MemoryStorage, SOURCE_KEY, WINDOW, source_page
@@ -70,6 +71,19 @@ class PipelineReaderTest(unittest.TestCase):
         self.assertIsNone(first["items"][0]["started_at"])
         self.assertIsNone(second["next_cursor"])
         self.assertEqual(self.storage.writes, before)
+
+    def test_legacy_pair_with_offset_window_remains_readable(self):
+        manifest_key = next(key for key in self.storage.objects if key[1].endswith("manifest.json"))
+        data_key = next(key for key in self.storage.objects if key[1].endswith("pipelines.parquet"))
+        manifest = json.loads(self.storage.objects[manifest_key])
+        manifest["generation"] += 1
+        manifest["window"] = {name: value.replace("Z", "+00:00") for name, value in WINDOW.items()}
+        publisher.store_projected_batch(self.storage, "example-bucket", parquet_bytes=self.storage.objects[data_key], manifest=manifest)
+        publisher.publish_version(self.storage, "example-bucket", manifest=manifest, authorize=lambda: True)
+        response = self.reader.read(**self.request)
+        self.assertEqual(response["coverage"]["status"], "complete")
+        self.assertEqual(response["coverage"]["sources"], sorted(self.request["sources"]))
+        self.assertNotIn("source_bindings", response["coverage"])
 
     def test_disabled_and_missing_dataset_do_not_claim_empty_coverage(self):
         with patch.dict(os.environ, {"INSIGHTS_PIPELINE_ENABLED": "false"}):
@@ -164,6 +178,35 @@ class PipelineReaderTest(unittest.TestCase):
             self.reader.read(**{**self.request, "authorized": lambda: next(checks)})
         self.assertEqual(revoked.exception.status, 404)
         self.assertTrue(any(key.endswith("pipelines.parquet") for key in calls))
+
+    def test_selection_and_cursor_reject_foreign_or_changed_source_sets(self):
+        first = self.reader.read(**self.request)
+        self.assertIsNotNone(first["next_cursor"])
+        with self.assertRaises(reader.ReadError) as mismatched:
+            self.reader.read(**{**self.request, "sources": [SOURCE_KEY]})
+        self.assertEqual((mismatched.exception.status, mismatched.exception.code), (409, "snapshot_incomplete"))
+
+        pointer_key = next(key for key in self.storage.objects if key[1].endswith("published.json"))
+        pointer = json.loads(self.storage.objects[pointer_key])
+        pointer["sources"] = [SOURCE_KEY]
+        self.storage.objects[pointer_key] = json.dumps(pointer).encode()
+        with self.assertRaises(reader.ReadError) as cursor:
+            self.reader.read(**{**self.request, "sources": [SOURCE_KEY]}, cursor=first["next_cursor"])
+        self.assertEqual((cursor.exception.status, cursor.exception.code), (409, "cursor_invalidated"))
+
+    def test_reader_rejects_rows_outside_signed_selection(self):
+        original = reader.parquet.read_table
+        for field, value in (("connection_id", "unselected-connection"), ("scope", "unselected-repository")):
+            def foreign_table(*args, **kwargs):
+                table = original(*args, **kwargs)
+                rows = table.to_pylist()
+                rows[0][field] = value
+                return arrow.Table.from_pylist(rows, schema=table.schema)
+
+            with self.subTest(field=field), patch.object(reader.parquet, "read_table", side_effect=foreign_table):
+                with self.assertRaises(reader.ReadError) as foreign:
+                    self.reader.read(**self.request)
+                self.assertEqual((foreign.exception.status, foreign.exception.code), (409, "snapshot_incomplete"))
 
     def test_scan_limit_rejects_manifest_before_fetching_parquet(self):
         key = next(

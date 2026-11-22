@@ -12,8 +12,8 @@ func CollectVerifiedPages(ctx context.Context, job Job, generation int64, author
 	if err := CheckFlags(); err != nil {
 		return nil, err
 	}
-	if len(job.Sources) != 2 || job.PageSize < 1 || job.PageSize > 100 ||
-		job.PageLimit < 1 || job.PageLimit > 5 || provider == nil || classifier == nil || len(expected) != 2 {
+	if !validEvidenceSources(job.Sources) || job.PageSize < 1 || job.PageSize > 100 ||
+		job.PageLimit < 1 || job.PageLimit > 5 || provider == nil || classifier == nil || len(expected) != len(job.Sources) {
 		return nil, ErrIncomplete
 	}
 	results := make([]Reconciled, 0, len(job.Sources))

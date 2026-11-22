@@ -29,8 +29,8 @@ export interface PipelineCoverageSource {
   connection_id: string;
   scope: string;
   binding_id: string;
-  binding_generation: number;
-  binding_revision: number;
+  binding_generation: number | null;
+  binding_revision: number | null;
   input_receipts: PipelineSourceReceipt[];
 }
 
@@ -69,15 +69,24 @@ export interface PipelineHistory {
   next_cursor: string | null;
 }
 
-export async function getPipelineHistory(productId: string, projectId: string, start: string, end: string, cursor?: string, signal?: AbortSignal): Promise<PipelineHistory> {
-  const value = await apiClient.get<PipelineHistory>(`/engineering-insights/v1/projects/${encodeURIComponent(projectId)}/pipelines${buildQueryString({ product_id: productId, start, end, limit: 25, cursor })}`, signal);
+export async function getPipelineHistory(productId: string, projectId: string, start: string, end: string, cursor?: string, signal?: AbortSignal, bindingIds?: string[]): Promise<PipelineHistory> {
+  if (bindingIds && (!bindingIds.length || bindingIds.length > 20 || bindingIds.some(id => !id) || new Set(bindingIds).size !== bindingIds.length))
+    throw new Error('Select between one and twenty distinct pipeline sources.');
+  const params = new URLSearchParams(buildQueryString({ product_id: productId, start, end, limit: 25, cursor }));
+  bindingIds?.forEach(id => params.append('binding_id', id));
+  const value = await apiClient.get<PipelineHistory>(`/engineering-insights/v1/projects/${encodeURIComponent(projectId)}/pipelines?${params}`, signal);
   if (value?.schema_version !== 'pipeline-history/1.0' || value.product_id !== productId || value.project_id !== projectId ||
     value.window?.start !== start || value.window?.end !== end || typeof value.dataset_version !== 'string' || typeof value.as_of !== 'string' ||
     !['complete', 'stale', 'incomplete'].includes(value.coverage?.status) || !Array.isArray(value.coverage?.reasons) ||
     !value.coverage.reasons.every(reason => typeof reason === 'string') || !Array.isArray(value.coverage.sources) ||
+    (bindingIds && (value.coverage.sources.length !== bindingIds.length ||
+      value.coverage.sources.some(source => !bindingIds.includes(source.binding_id)) ||
+      new Set(value.coverage.sources.map(source => source.binding_id)).size !== bindingIds.length)) ||
     !value.coverage.sources.every(source => ['gitlab', 'jenkins'].includes(source?.provider) &&
       ['connection_id', 'scope', 'binding_id'].every(field => typeof source[field as keyof PipelineCoverageSource] === 'string') &&
-      Number.isInteger(source.binding_generation) && source.binding_generation > 0 && Number.isInteger(source.binding_revision) && source.binding_revision > 0 &&
+      ((source.binding_generation === null && source.binding_revision === null && source.input_receipts?.length === 0) ||
+        (typeof source.binding_generation === 'number' && Number.isInteger(source.binding_generation) && source.binding_generation > 0 &&
+          typeof source.binding_revision === 'number' && Number.isInteger(source.binding_revision) && source.binding_revision > 0)) &&
       Array.isArray(source.input_receipts) && source.input_receipts.every(receipt => typeof receipt?.content_digest === 'string' && (receipt.batch_id === null || typeof receipt.batch_id === 'string'))) ||
     !(value.coverage.refresh === null || (['pending', 'failed', 'published'].includes(value.coverage.refresh?.state) &&
       (value.coverage.refresh.content_digest === null || typeof value.coverage.refresh.content_digest === 'string') &&
@@ -106,17 +115,18 @@ export interface PipelinePreparation {
   refresh: { state: 'blocked' | 'consent_required' | 'ready'; reason: string | null };
 }
 
-export async function preparePipelineSources(productId: string, projectId: string, gitlabId: string, jenkinsId: string, signal?: AbortSignal): Promise<PipelinePreparation> {
-  if (!gitlabId || !jenkinsId || gitlabId === jenkinsId) throw new Error('Select one GitLab and one Jenkins source.');
+export async function preparePipelineSources(productId: string, projectId: string, bindingIds: string[], signal?: AbortSignal): Promise<PipelinePreparation> {
+  if (!bindingIds.length || bindingIds.length > 20 || bindingIds.some(id => !id) || new Set(bindingIds).size !== bindingIds.length)
+    throw new Error('Select between one and twenty distinct pipeline sources.');
   const params = new URLSearchParams({ product_id: productId });
-  params.append('binding_id', gitlabId);
-  params.append('binding_id', jenkinsId);
+  bindingIds.forEach(id => params.append('binding_id', id));
   const value = await apiClient.get<PipelinePreparation>(`/engineering-insights/v1/projects/${encodeURIComponent(projectId)}/pipeline-sources?${params}`, signal);
   if (value?.schema_version !== 'pipeline-preparation-v1' || value.product_id !== productId || value.project_id !== projectId ||
     !Number.isSafeInteger(value.profile_revision) || value.profile_revision < 1 || typeof value.generated_at !== 'string' ||
     !(value.cell === null || (typeof value.cell?.id === 'string' && typeof value.cell.consumer === 'string')) ||
-    !Array.isArray(value.sources) || value.sources.length !== 2 || value.sources[0]?.provider !== 'gitlab' || value.sources[1]?.provider !== 'jenkins' ||
-    value.sources[0].binding_id !== gitlabId || value.sources[1].binding_id !== jenkinsId ||
+    !Array.isArray(value.sources) || value.sources.length !== bindingIds.length ||
+    value.sources.some(source => !bindingIds.includes(source?.binding_id) || !['gitlab', 'jenkins'].includes(source.provider)) ||
+    new Set(value.sources.map(source => source.binding_id)).size !== bindingIds.length ||
     !value.sources.every(source => typeof source.label === 'string' && ['healthy', 'stale'].includes(source.status) &&
       Number.isInteger(source.binding_generation) && source.binding_generation > 0 && Number.isInteger(source.binding_revision) && source.binding_revision > 0 &&
       ['usable', 'absent', 'expired', 'revoked', 'stale'].includes(source.consent?.state) &&
@@ -146,15 +156,17 @@ export function createPipelineGrant(productId: string, projectId: string, reques
 }
 
 export interface PipelineJobRequest {
-  body: { grant_ids: [string, string]; cutoff: string; page_size: 100; page_limit: 5 };
+  body: { grant_ids: string[]; cutoff: string; page_size: 100; page_limit: 5 };
   profileRevision: number;
   key: string;
 }
 
 export function pipelineJobRequest(preparation: PipelinePreparation, cutoff: string): PipelineJobRequest {
-  if (preparation.refresh.state !== 'ready' || !preparation.cell || preparation.sources.some(source => source.consent.state !== 'usable' || !source.consent.grant_id))
-    throw new Error('Collection requires current consent for both sources.');
-  return { body: { grant_ids: [preparation.sources[0].consent.grant_id!, preparation.sources[1].consent.grant_id!], cutoff, page_size: 100, page_limit: 5 },
+  const grants = preparation.sources.map(source => source.consent.grant_id);
+  if (preparation.refresh.state !== 'ready' || !preparation.cell || !grants.length || grants.length > 20 ||
+    new Set(grants).size !== grants.length || preparation.sources.some(source => source.consent.state !== 'usable' || !source.consent.grant_id))
+    throw new Error('Collection requires current consent for every selected source.');
+  return { body: { grant_ids: grants as string[], cutoff, page_size: 100, page_limit: 5 },
     profileRevision: preparation.profile_revision, key: productReceipt() };
 }
 
@@ -181,7 +193,9 @@ export async function getPipelineJob(productId: string, projectId: string, jobId
 
 export function isPipelinePublished(history: PipelineHistory, job: PipelineJob): boolean {
   if (job.state !== 'succeeded' || !job.receipt?.content_digest || history.coverage.status !== 'complete' ||
-    job.selected_sources?.length !== 2 || history.coverage.sources.length !== 2) return false;
+    !job.selected_sources?.length || job.selected_sources.length > 20 || history.coverage.sources.length !== job.selected_sources.length ||
+    new Set(job.selected_sources.map(source => source.binding_id)).size !== job.selected_sources.length ||
+    new Set(history.coverage.sources.map(source => source.binding_id)).size !== history.coverage.sources.length) return false;
   return job.selected_sources.every(source => history.coverage.sources.some(published =>
     published.provider === source.tool && published.connection_id === source.connection_id && published.scope === source.scope &&
     published.binding_id === source.binding_id && published.binding_generation === source.generation && published.binding_revision === source.revision &&

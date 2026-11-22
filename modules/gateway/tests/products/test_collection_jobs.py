@@ -18,7 +18,10 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.connector_context_routes import _aware
+from src.product_onboarding.routes import fingerprint
+from src.products.collection_jobs import CollectionJobInput
 from src.products.models import (
+    ConnectorCell,
     ConnectorCollectionGrant,
     ConnectorModuleAdmission,
     ConnectorOperationContext,
@@ -103,6 +106,214 @@ async def admit(test_client, selected):
     claim = await test_client.post(path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
     assert claim.status_code == 200, claim.text
     return created.json(), path, claim.json()
+
+
+async def collection_work_state(db_session):
+    return (
+        set(
+            (
+                await db_session.scalars(
+                    select(ProductOperation.id).where(ProductOperation.operation.in_(("collectConnectorSources", "collectConnectorSource")))
+                )
+            ).all()
+        ),
+        set((await db_session.scalars(select(CredentialServiceDelegation.id))).all()),
+        set((await db_session.scalars(select(ConnectorOperationContext.id))).all()),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selection", ("empty", "duplicate", "duplicate_binding", "over_limit"))
+async def test_invalid_pipeline_selection_creates_no_child_or_provider_read(test_client, db_session, two_sources, monkeypatch, selection):
+    connection = AsyncMock()
+    monkeypatch.setattr("src.products.collection_jobs.collection_connection_access", connection)
+    grant_ids = two_sources["body"]["grant_ids"]
+    if selection == "duplicate_binding":
+        first = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], grant_ids[0]))
+        second = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], grant_ids[1]))
+        second.binding_id = first.binding_id
+        second.binding_generation = first.binding_generation
+        second.source_selections = first.source_selections
+        await db_session.commit()
+    invalid = {
+        "empty": [],
+        "duplicate": [grant_ids[0], grant_ids[0]],
+        "duplicate_binding": grant_ids,
+        "over_limit": [*grant_ids, *(f"unissued-{index}" for index in range(19))],
+    }[selection]
+    before = await collection_work_state(db_session)
+    denied = await test_client.post(two_sources["path"], json={**two_sources["body"], "grant_ids": invalid}, headers=two_sources["headers"])
+    assert denied.status_code == 422, denied.text
+    if selection != "duplicate_binding":
+        assert connection.await_count == 0
+    assert await collection_work_state(db_session) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("boundary", "status"),
+    (
+        ("unknown", 404),
+        ("revoked", 404),
+        ("foreign_actor", 404),
+        ("foreign_cell", 404),
+        ("foreign_consumer", 404),
+        ("stale_binding", 409),
+        ("stale_policy", 409),
+    ),
+)
+async def test_unauthorized_pipeline_selection_creates_no_child(test_client, db_session, two_sources, boundary, status):
+    grant_ids = two_sources["body"]["grant_ids"]
+    grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], grant_ids[0]))
+    body = two_sources["body"]
+    if boundary == "unknown":
+        body = {**body, "grant_ids": ["foreign-tenant-grant"]}
+    elif boundary == "revoked":
+        grant.state = "revoked"
+    elif boundary == "foreign_actor":
+        grant.granting_actor_id = "another-member"
+    elif boundary == "foreign_cell":
+        cell = await db_session.get(ConnectorCell, (two_sources["tenant"], grant.cell_id))
+        realm = await db_session.get(ConnectorPolicyRealm, (two_sources["tenant"], cell.project_id, cell.realm_id, cell.realm_revision))
+        db_session.add_all(
+            [
+                ConnectorPolicyRealm(
+                    tenant_id=two_sources["tenant"],
+                    project_id=cell.project_id,
+                    id="other-realm",
+                    revision=1,
+                    descriptor_digest=realm.descriptor_digest,
+                    descriptor=realm.descriptor,
+                    source_policy_ref=realm.source_policy_ref,
+                    evidence_policy_ref=realm.evidence_policy_ref,
+                ),
+                ConnectorCell(
+                    tenant_id=two_sources["tenant"],
+                    project_id=cell.project_id,
+                    id="other-cell",
+                    realm_id="other-realm",
+                    realm_revision=1,
+                    database_ref="other-db",
+                    role_ref="other-role",
+                    object_prefix="other/",
+                    workload_id=cell.workload_id,
+                    audience="private",
+                ),
+            ]
+        )
+        await db_session.flush()
+        grant.cell_id = "other-cell"
+    elif boundary == "foreign_consumer":
+        grant.consumer = "another-worker"
+    elif boundary == "stale_binding":
+        binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], grant.binding_id))
+        binding.generation += 1
+    elif boundary == "stale_policy":
+        grant.policy_revision += 1
+    await db_session.commit()
+    before = await collection_work_state(db_session)
+    denied = await test_client.post(two_sources["path"], json=body, headers=two_sources["headers"])
+    assert denied.status_code == status, denied.text
+    assert await collection_work_state(db_session) == before
+
+
+async def configure_pipeline_grants(db_session, two_sources, monkeypatch, providers):
+    monkeypatch.setattr("src.products.collection_jobs.collection_connection_access", AsyncMock(return_value=object()))
+    monkeypatch.setattr("src.products.collection_jobs.connector_credential", lambda *_: True)
+    jenkins_credential = None
+    if "jenkins" in providers and "gitlab" in providers:
+        credential = two_sources["credential"]
+        jenkins_credential = UserCredential(
+            org_id=two_sources["tenant"],
+            user_id=credential.user_id,
+            service="jenkins",
+            provider="jenkins",
+            credential_type="basic_auth",
+            label="synthetic-pipeline-jenkins",
+            secret_arn="synthetic-test-ref",
+        )
+        db_session.add(jenkins_credential)
+        await db_session.flush()
+    for index, provider in enumerate(providers):
+        grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][index]))
+        binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], grant.binding_id))
+        binding.provider = provider
+        binding.kind = "repository" if provider == "gitlab" else "ci_job"
+        binding.native_id = str(91 + index) if provider == "gitlab" else "folder/job"
+        binding.installation_id = None
+        binding.credential_id = jenkins_credential.id if provider == "jenkins" and jenkins_credential is not None else two_sources["credential"].id
+        grant.source_selections = [
+            {
+                **grant.source_selections[0],
+                "source_connection_id": binding.credential_id,
+                "record_type": binding.kind,
+                "record_id": binding.native_id,
+            }
+        ]
+    two_sources["credential"].service = two_sources["credential"].provider = providers[0]
+    await db_session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("providers", [("gitlab",), ("jenkins",), ("gitlab", "gitlab"), ("gitlab", "jenkins")])
+async def test_independent_pipeline_grants_admit_exact_children(test_client, db_session, two_sources, monkeypatch, providers):
+    await configure_pipeline_grants(db_session, two_sources, monkeypatch, providers)
+    body = {**two_sources["body"], "grant_ids": two_sources["body"]["grant_ids"][: len(providers)]}
+    response = await test_client.post(two_sources["path"], json=body, headers=two_sources["headers"])
+    assert response.status_code == 201, response.text
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], response.json()["job_id"]))
+    assert job.request["pipeline_publication_required"] is True
+    assert len(job.request["children"]) == len(providers)
+    children = [await db_session.get(ProductOperation, (two_sources["tenant"], child_id)) for child_id in job.request["children"]]
+    assert {child.request["grant_id"] for child in children} == set(body["grant_ids"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("providers", "legacy"),
+    [(("gitlab",), False), (("jenkins",), False), (("gitlab", "gitlab"), False), (("gitlab", "jenkins"), False), (("gitlab", "jenkins"), True)],
+)
+async def test_pipeline_reordered_replay_preserves_one_durable_job(test_client, db_session, two_sources, monkeypatch, providers, legacy):
+    await configure_pipeline_grants(db_session, two_sources, monkeypatch, providers)
+    grants = sorted(two_sources["body"]["grant_ids"][: len(providers)])
+    body = {**two_sources["body"], "grant_ids": list(reversed(grants))}
+    created = await test_client.post(two_sources["path"], json=body, headers=two_sources["headers"])
+    assert created.status_code == 201, created.text
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created.json()["job_id"]))
+    if legacy:
+        legacy_hash = fingerprint(
+            {"body": CollectionJobInput.model_validate(body).model_dump(mode="json"), "product": job.product_id, "project": job.project_id}
+        )
+        job.request_hash = legacy_hash
+        job.request = {**job.request, "grant_ids": body["grant_ids"]}
+        for child_id in job.request["children"]:
+            child = await db_session.get(ProductOperation, (two_sources["tenant"], child_id))
+            child.request_hash = legacy_hash
+        await db_session.commit()
+    initial = await collection_work_state(db_session)
+    canonical = {**body, "grant_ids": grants}
+    for _ in range(2):
+        replay = await test_client.post(two_sources["path"], json=canonical, headers=two_sources["headers"])
+        assert replay.status_code == 200 and replay.json()["job_id"] == job.id, replay.text
+    assert await collection_work_state(db_session) == initial
+    path = f"/internal/v1/collection-jobs/{two_sources['tenant']}/{job.id}"
+    claim = await test_client.post(path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
+    assert claim.status_code == 200, claim.text
+    assert len(claim.json()["contexts"]) == len(grants)
+    retry = await test_client.post(path + "/claim", json={"claim_key": "fixture_worker_claim_1234"})
+    assert retry.status_code == 200 and retry.json()["attempt_id"] == claim.json()["attempt_id"]
+    lease = {key: claim.json()[key] for key in ("attempt_id", "lease_fence")}
+    digest = hashlib.sha256((job.id + "\x00" + lease["attempt_id"]).encode()).hexdigest()[:32]
+    batch_id = f"{digest[:8]}-{digest[8:12]}-{digest[12:16]}-{digest[16:20]}-{digest[20:]}"
+    receipt = {"batch_id": batch_id, "content_digest": "a" * 64, "items": len(grants)}
+    finish = {**lease, "state": "succeeded", **receipt}
+    assert (await test_client.post(path + "/finish", json=finish)).status_code == 200
+    assert (await test_client.post(path + "/finish", json=finish)).status_code == 200
+    recovered = await test_client.post(path + "/receipt", json={"claim_key": "fixture_worker_claim_1234"})
+    assert recovered.status_code == 200 and recovered.json()["receipt"] == receipt
+    assert recovered.json()["publication_required"] is True
+    assert (await test_client.post(two_sources["path"], json=canonical, headers=two_sources["headers"])).json()["job_id"] == job.id
+    assert await collection_work_state(db_session) == initial
 
 
 async def test_pickup_returns_only_owned_admitted_job_ids(test_client, db_session, two_sources, app, monkeypatch):
@@ -691,8 +902,37 @@ async def test_completed_job_creates_export_only_continuation(test_client, db_se
         assert denied.status_code == 401, denied.text
         assert denied.json()["detail"] == {"code": "publication_unauthorized"}
     assert (await test_client.post(authority, headers={"Authorization": "Bearer " + continuation.json()["publication_token"]})).status_code == 401
-    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + renewed.json()["publication_token"]})).status_code == 200
+    authorized = await test_client.post(authority, headers={"Authorization": "Bearer " + renewed.json()["publication_token"]})
+    assert authorized.status_code == 200, authorized.text
+    assert set(authorized.json()["source_bindings"]) == set(authorized.json()["source_keys"])
+    original_grants = [
+        await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], grant_id)) for grant_id in two_sources["body"]["grant_ids"]
+    ]
+    assert {pin["id"] for pin in authorized.json()["source_bindings"].values()} == {grant.binding_id for grant in original_grants}
     job = await db_session.get(ProductOperation, (two_sources["tenant"], path.rsplit("/", 1)[-1]))
+    collection_child = await db_session.get(ProductOperation, (two_sources["tenant"], job.request["children"][0]))
+    collection_child.state = "failed"
+    await db_session.commit()
+    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + token})).status_code == 403
+    collection_child.state = "succeeded"
+    collection_child.receipt = {**receipt, "items": 1}
+    await db_session.commit()
+    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + token})).status_code == 403
+    collection_child.receipt = receipt
+    original_children = job.request["children"]
+    job.request = {**job.request, "children": original_children[:1]}
+    await db_session.commit()
+    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + token})).status_code == 403
+    job.request = {**job.request, "children": original_children}
+    await db_session.commit()
+    export_child = await db_session.get(ProductOperation, (two_sources["tenant"], job.request["export_children"][1]))
+    export_request = dict(export_child.request)
+    export_child.request = {**export_request, "collection_grant_id": job.request["grant_ids"][0]}
+    await db_session.commit()
+    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + token})).status_code == 403
+    export_child.request = export_request
+    await db_session.commit()
+    assert (await test_client.post(authority, headers={"Authorization": "Bearer " + token})).status_code == 200
     job.request = {**job.request, "pipeline_publication_required": True}
     await db_session.commit()
     pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": continuation.json()["cell_id"]})
@@ -1009,12 +1249,15 @@ async def test_finish_rejects_partial_receipt(test_client, two_sources, metadata
 
 
 @pytest.mark.asyncio
-async def test_go_worker_recovers_lost_committed_finish_response(test_client, db_session, two_sources):
+@pytest.mark.parametrize("providers", (None, ("gitlab", "jenkins"), ("gitlab", "gitlab")))
+async def test_go_worker_recovers_lost_committed_finish_response(test_client, db_session, two_sources, monkeypatch, providers):
     from src.products.models import ConnectorOperationContext
 
     binary = os.getenv("DEVLAKE_S03_RECOVERY_TEST_BINARY")
     if not binary:
         pytest.skip("requires pinned Go worker recovery test binary")
+    if providers is not None:
+        await configure_pipeline_grants(db_session, two_sources, monkeypatch, providers)
     created, path, claim = await admit(test_client, two_sources)
     for requested in claim["contexts"]:
         assert (await test_client.post("/internal/v1/connector-contexts/resolve", json=requested)).status_code == 201
