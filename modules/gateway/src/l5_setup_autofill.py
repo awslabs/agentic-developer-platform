@@ -374,6 +374,14 @@ def create_router(backend_dependency):
             if repository:
                 from src.l5_setup_repository_reader import inspect_repository
 
+                # Incident discovery expires the session when rechecking AWS
+                # evidence. Reload source objects and authority before using
+                # the selected repository; expired ORM access cannot await I/O.
+                member, product, project = await owner(backend, product_id, project_id, service_id, capability)
+                profile, available, resolved = await options(backend, product_id, project_id, product, project)
+                choose(body.selection, available, resolved, capability)
+                if fence != source_fence(resolved, profile):
+                    raise denied("setup_sources_changed", 412)
                 repo_binding, repo_connection = resolved[repository["binding_id"]]
                 evidence.extend(
                     await inspect_repository(

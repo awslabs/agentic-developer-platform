@@ -242,6 +242,44 @@ async def test_incident_task_uses_environment_without_repository_and_reconnects(
     assert (await test_client.get(path)).json()["task"] == task
 
 
+@pytest.mark.parametrize("source_changed", [False, True])
+async def test_incident_refreshes_expired_sources_before_repository_read(test_client, db_session, setup_form, monkeypatch, source_changed):
+    form = setup_form
+
+    async def connection_access(*args):
+        return await db_session.get(ChannelTenantMap, "setup-connection", populate_existing=True)
+
+    async def incident(*args):
+        if source_changed:
+            form.rows[0].revision += 1
+            await db_session.flush()
+        # The real incident collector expires ORM state after live AWS reads.
+        db_session.expire_all()
+        return []
+
+    async def repository(binding, connection, query):
+        assert (binding.provider, binding.native_id, connection.id) == ("github", "35", "setup-connection")
+        return [{"id": "repository", "kind": "repository", "value": {"branch": "main", "head_revision": "a" * 40}}]
+
+    reader = AsyncMock(side_effect=repository)
+    monkeypatch.setattr(routes, "connection_access", connection_access)
+    monkeypatch.setattr("src.l5_setup_incident_evidence.incident_evidence", incident)
+    monkeypatch.setattr("src.l5_setup_repository_reader.inspect_repository", reader)
+    response = await test_client.post(form.path + "/investigation/prepare", json=form.body, headers={"Idempotency-Key": "incident_expired_sources"})
+    if source_changed:
+        assert response.status_code == 412, response.text
+        assert response.json()["detail"]["code"] == "setup_sources_changed"
+        reader.assert_not_awaited()
+        assert await db_session.scalar(select(func.count()).select_from(SetupDraft)) == 0
+    else:
+        assert response.status_code == 200, response.text
+        reader.assert_awaited_once()
+        context = response.json()["task"]["request"]["inputs"]["l5_setup"]
+        assert context["evidence"][-1]["value"]["head_revision"] == "a" * 40
+        assert context["discovery"]["version"] == 1
+    assert await db_session.scalar(select(func.count()).select_from(Configuration)) == 0
+
+
 def test_incident_output_cannot_mix_workloads_or_invent_access():
     first = {"binding_id": "space", "workload_kind": "ecs", "resource_arn": "service-one", "telemetry_arn": "logs-one", "reader_mode": "managed"}
     second = {**first, "resource_arn": "service-two", "telemetry_arn": "logs-two"}
