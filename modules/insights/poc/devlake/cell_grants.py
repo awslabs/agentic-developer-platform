@@ -119,6 +119,7 @@ GRANT EXECUTE ON FUNCTION
     devlake_meta.lock_generation(text, bigint),
     devlake_meta.cancel_collection(text, bigint),
     devlake_meta.native_connection(text, text, text, text, text, bigint),
+    devlake_meta.seal_github_attempt(text, bigint, text, bigint, integer, bytea, bytea[]),
     devlake_meta.seal_batch(text, bigint, uuid, bytea[], bytea, jsonb)
 TO "{writer}";
 ALTER DEFAULT PRIVILEGES FOR ROLE "{migration}" IN SCHEMA public REVOKE ALL ON TABLES FROM PUBLIC;

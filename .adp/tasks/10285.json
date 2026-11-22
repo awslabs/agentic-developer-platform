@@ -1,0 +1,685 @@
+{
+  "version": 2,
+  "issue": 10285,
+  "updated_at": "2026-11-22T20:37:38.491Z",
+  "node_address": "adp-insights-unified-7295/epic-7295/w5/github-actions-code",
+  "flow_id": "0e307101-885f-4805-b381-cbd9c8e52622",
+  "scope_hash": "03b6baaa3e87bff4ee9b8431f451c21c3ef3a64dbeff46da0713140afe37e5fe",
+  "plan": [
+    {
+      "id": "collect",
+      "title": "Collect Actions history only from the authorized repository",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "normalize",
+      "title": "Normalize native pipeline runs and jobs without losing source states",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c-wire",
+        "AC-02-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "preserve",
+      "title": "Preserve each attempt across replays and interrupted publication",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-c-wire",
+        "AC-03-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "protect",
+      "title": "Refuse foreign or unauthorized reads and report incomplete coverage honestly",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2",
+        "AC-04-t3",
+        "AC-04-t4",
+        "AC-04-t5"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "display",
+      "title": "Display GitHub pipelines while retaining existing provider contracts",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-c-wire",
+        "AC-05-t1",
+        "AC-05-t2",
+        "AC-05-c2",
+        "AC-05-t3"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "repair-mixed-export",
+      "title": "Publish mixed GitHub exports without weakening validation",
+      "status": "done",
+      "taskIds": [
+        "R1-c1",
+        "R1-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "investigate-image-smoke",
+      "title": "Determine whether the image timeout requires a source repair",
+      "status": "done",
+      "taskIds": [
+        "R2-t1"
+      ],
+      "completed": 1,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-01:implementation",
+      "title": "Constrain broker Actions pages to authorized repository",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/connector_source_broker.py"
+      ],
+      "note": "Supplied completed status retained; unchanged in this investigation.",
+      "planStep": {
+        "id": "collect",
+        "title": "Collect Actions history only from the authorized repository"
+      },
+      "commits": [
+        "cef54ce"
+      ],
+      "started_at": "2026-11-22T16:06:14.572Z",
+      "finished_at": "2026-11-22T16:12:54.684Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; unchanged in this investigation."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-01:implementation",
+      "title": "Wire run, attempt and job pages into collection",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Supplied completed status retained.",
+      "planStep": {
+        "id": "collect",
+        "title": "Collect Actions history only from the authorized repository"
+      },
+      "started_at": "2026-11-22T16:12:54.684Z",
+      "finished_at": "2026-11-22T16:12:54.684Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-01:implementation",
+      "title": "Verify bounded same-repository broker calls",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Supplied status and current-head passing Gateway CI evidence retained; not rerun locally in this investigation.",
+      "planStep": {
+        "id": "collect",
+        "title": "Collect Actions history only from the authorized repository"
+      },
+      "commits": [
+        "f26668b"
+      ],
+      "started_at": "2026-11-22T16:12:54.684Z",
+      "finished_at": "2026-11-22T16:12:54.684Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied status and current-head passing Gateway CI evidence retained; not rerun locally in this investigation."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-02:implementation",
+      "title": "Map Actions runs and jobs into native models",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/connectors/devlake/normalization/github_actions.go"
+      ],
+      "note": "Supplied completed status and prior PostgreSQL validation retained.",
+      "planStep": {
+        "id": "normalize",
+        "title": "Normalize native pipeline runs and jobs without losing source states"
+      },
+      "commits": [
+        "9843685",
+        "3c52a73",
+        "296f42c",
+        "b6f9788",
+        "f01b124"
+      ],
+      "started_at": "2026-11-22T18:22:11.089Z",
+      "finished_at": "2026-11-22T18:26:05.256Z",
+      "run_id": "orch:268c8e14-979c-5ec6-9640-c1005d993de6",
+      "attempt": 2,
+      "checkpoint_note": "Supplied completed status and prior PostgreSQL validation retained."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-02:implementation",
+      "title": "Stage Actions rows and invoke native normalization",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_staging.go"
+      ],
+      "note": "Supplied completed status retained.",
+      "planStep": {
+        "id": "normalize",
+        "title": "Normalize native pipeline runs and jobs without losing source states"
+      },
+      "commits": [
+        "c346ecd",
+        "296f42c",
+        "b6f9788",
+        "f01b124"
+      ],
+      "started_at": "2026-11-22T18:26:05.256Z",
+      "finished_at": "2026-11-22T18:26:05.256Z",
+      "run_id": "orch:268c8e14-979c-5ec6-9640-c1005d993de6",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-02:implementation",
+      "title": "Verify PostgreSQL native conversion and readback fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c-wire"
+      ],
+      "files": [
+        "modules/connectors/devlake/normalization/github_actions_test.go"
+      ],
+      "note": "Prior harness results and supplied passing DevLake CI retained; no new PostgreSQL run claimed.",
+      "planStep": {
+        "id": "normalize",
+        "title": "Normalize native pipeline runs and jobs without losing source states"
+      },
+      "commits": [
+        "c22099d",
+        "296f42c",
+        "b6f9788",
+        "f01b124"
+      ],
+      "started_at": "2026-11-22T18:26:05.256Z",
+      "finished_at": "2026-11-22T18:26:05.256Z",
+      "run_id": "orch:268c8e14-979c-5ec6-9640-c1005d993de6",
+      "attempt": 1,
+      "checkpoint_note": "Prior harness results and supplied passing DevLake CI retained; no new PostgreSQL run claimed."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-03:implementation",
+      "title": "Seal immutable attempt provenance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/github_attempt_snapshot.go"
+      ],
+      "note": "Supplied completed status retained.",
+      "planStep": {
+        "id": "preserve",
+        "title": "Preserve each attempt across replays and interrupted publication"
+      },
+      "commits": [
+        "477abdd",
+        "3fac848",
+        "93d2402",
+        "e8cf3c9",
+        "2081e60"
+      ],
+      "started_at": "2026-11-22T18:26:05.256Z",
+      "finished_at": "2026-11-22T18:26:51.679Z",
+      "run_id": "orch:268c8e14-979c-5ec6-9640-c1005d993de6",
+      "attempt": 2,
+      "checkpoint_note": "Supplied completed status retained."
+    },
+    {
+      "id": "AC-03-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-03:implementation",
+      "title": "Carry attempt identity through publication and reader",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/publisher.py"
+      ],
+      "note": "Supplied completed status retained, including the published R1 correction.",
+      "planStep": {
+        "id": "preserve",
+        "title": "Preserve each attempt across replays and interrupted publication"
+      },
+      "commits": [
+        "7554cac"
+      ],
+      "started_at": "2026-11-22T18:26:51.679Z",
+      "finished_at": "2026-11-22T18:26:51.679Z",
+      "run_id": "orch:268c8e14-979c-5ec6-9640-c1005d993de6",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained, including the published R1 correction."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-03:implementation",
+      "title": "Verify durable replay and interrupted publication",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "AC-03-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/devlake_poc/test_collection_schema_postgres.py"
+      ],
+      "note": "Supplied completed status and prior publication/PostgreSQL results retained.",
+      "planStep": {
+        "id": "preserve",
+        "title": "Preserve each attempt across replays and interrupted publication"
+      },
+      "started_at": "2026-11-22T18:26:51.679Z",
+      "finished_at": "2026-11-22T18:26:51.679Z",
+      "run_id": "orch:268c8e14-979c-5ec6-9640-c1005d993de6",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status and prior publication/PostgreSQL results retained."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-04:implementation",
+      "title": "Enforce authorization, flags, limits and retry states",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/connector_source_broker.py"
+      ],
+      "note": "Supplied completed status retained; no authorization changes made.",
+      "planStep": {
+        "id": "protect",
+        "title": "Refuse foreign or unauthorized reads and report incomplete coverage honestly"
+      },
+      "commits": [
+        "41553e1",
+        "4ba4dd0",
+        "3b4ddad"
+      ],
+      "started_at": "2026-11-22T16:51:10.560Z",
+      "finished_at": "2026-11-22T16:51:10.560Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; no authorization changes made."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-04:implementation",
+      "title": "Deny revoked grants and repositories",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Supplied completed status retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "protect",
+        "title": "Refuse foreign or unauthorized reads and report incomplete coverage honestly"
+      },
+      "started_at": "2026-11-22T16:51:10.560Z",
+      "finished_at": "2026-11-22T16:51:10.560Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-04:implementation",
+      "title": "Verify permission and provider retry errors",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Supplied completed status retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "protect",
+        "title": "Refuse foreign or unauthorized reads and report incomplete coverage honestly"
+      },
+      "started_at": "2026-11-22T16:51:10.560Z",
+      "finished_at": "2026-11-22T16:51:10.560Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-04-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-04:implementation",
+      "title": "Deny foreign tenant and cell reads",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Supplied completed status retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "protect",
+        "title": "Refuse foreign or unauthorized reads and report incomplete coverage honestly"
+      },
+      "started_at": "2026-11-22T16:51:10.560Z",
+      "finished_at": "2026-11-22T16:51:10.560Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-04-t4",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-04:implementation",
+      "title": "Reject complete publication after limits",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Supplied completed status retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "protect",
+        "title": "Refuse foreign or unauthorized reads and report incomplete coverage honestly"
+      },
+      "started_at": "2026-11-22T16:51:10.560Z",
+      "finished_at": "2026-11-22T16:51:10.560Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-04-t5",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-04:implementation",
+      "title": "Prevent collection when flag is off",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Supplied completed status retained; not rerun in this investigation.",
+      "planStep": {
+        "id": "protect",
+        "title": "Refuse foreign or unauthorized reads and report incomplete coverage honestly"
+      },
+      "started_at": "2026-11-22T16:51:10.560Z",
+      "finished_at": "2026-11-22T16:51:10.560Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; not rerun in this investigation."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-05:implementation",
+      "title": "Expose versioned GitHub results and provenance",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/reader.py"
+      ],
+      "note": "Supplied completed status retained.",
+      "planStep": {
+        "id": "display",
+        "title": "Display GitHub pipelines while retaining existing provider contracts"
+      },
+      "commits": [
+        "667986b",
+        "8a57591"
+      ],
+      "started_at": "2026-11-22T17:23:01.733Z",
+      "finished_at": "2026-11-22T17:23:01.733Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained."
+    },
+    {
+      "id": "AC-05-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-05:implementation",
+      "title": "Render GitHub results in Product Insights",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
+      ],
+      "note": "Supplied completed status retained; frontend unchanged.",
+      "planStep": {
+        "id": "display",
+        "title": "Display GitHub pipelines while retaining existing provider contracts"
+      },
+      "commits": [
+        "cb80c2b"
+      ],
+      "started_at": "2026-11-22T17:23:01.733Z",
+      "finished_at": "2026-11-22T17:23:01.733Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; frontend unchanged."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-05:implementation",
+      "title": "Verify API/UI and legacy provider fixtures",
+      "status": "done",
+      "covers": [
+        "AC-05-c1",
+        "AC-05-c-wire"
+      ],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+      ],
+      "note": "Supplied completed status and passing current-head Gateway/frontend CI retained.",
+      "planStep": {
+        "id": "display",
+        "title": "Display GitHub pipelines while retaining existing provider contracts"
+      },
+      "started_at": "2026-11-22T17:23:01.733Z",
+      "finished_at": "2026-11-22T17:23:01.733Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status and passing current-head Gateway/frontend CI retained."
+    },
+    {
+      "id": "AC-05-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-05:implementation",
+      "title": "Verify independent oracle and legacy results",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_release.py"
+      ],
+      "note": "Supplied completed status and prior release-verifier results retained.",
+      "planStep": {
+        "id": "display",
+        "title": "Display GitHub pipelines while retaining existing provider contracts"
+      },
+      "started_at": "2026-11-22T17:23:01.733Z",
+      "finished_at": "2026-11-22T17:23:01.733Z",
+      "run_id": "orch:a40b37ee-8f95-58cb-bb2d-fbe67a5dc452",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status and prior release-verifier results retained."
+    },
+    {
+      "id": "AC-05-c2",
+      "kind": "code",
+      "criterion": "aws-e/adp#10285:AC-05:implementation",
+      "title": "Document mapping and deferred live procedure",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "doc/engineering-insights/github-actions-live-verification.md"
+      ],
+      "note": "Supplied completed status retained; no documentation edits or live execution.",
+      "planStep": {
+        "id": "display",
+        "title": "Display GitHub pipelines while retaining existing provider contracts"
+      },
+      "commits": [
+        "a399beb"
+      ],
+      "started_at": "2026-11-22T18:26:51.679Z",
+      "finished_at": "2026-11-22T18:44:35.595Z",
+      "run_id": "orch:268c8e14-979c-5ec6-9640-c1005d993de6",
+      "attempt": 1,
+      "checkpoint_note": "Supplied completed status retained; no documentation edits or live execution."
+    },
+    {
+      "id": "AC-05-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#10285:AC-05:implementation",
+      "title": "Verify documentation and final applicable CI suites before ready PR",
+      "status": "done",
+      "covers": [
+        "AC-05-c2"
+      ],
+      "files": [
+        "doc/engineering-insights/data-capture-catalog.md"
+      ],
+      "note": "Prior ready-PR status retained. This does not claim current required CI is green; hosted image and L5 checks remain controller-owned.",
+      "planStep": {
+        "id": "display",
+        "title": "Display GitHub pipelines while retaining existing provider contracts"
+      },
+      "started_at": "2026-11-22T18:44:35.595Z",
+      "finished_at": "2026-11-22T18:44:35.595Z",
+      "run_id": "orch:268c8e14-979c-5ec6-9640-c1005d993de6",
+      "attempt": 1,
+      "checkpoint_note": "Prior ready-PR status retained. This does not claim current required CI is green; hosted image and L5 checks remain controller-owned."
+    },
+    {
+      "id": "R1-c1",
+      "kind": "code",
+      "criterion": "R1; AC-03 and AC-05",
+      "title": "Accept the collector's actual GitHub source-record kinds",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/pipelines/publisher.py"
+      ],
+      "note": "Published correction at 0a5fc9f retained unchanged.",
+      "planStep": {
+        "id": "repair-mixed-export",
+        "title": "Publish mixed GitHub exports without weakening validation"
+      },
+      "started_at": "2026-11-22T19:36:02.895Z",
+      "finished_at": "2026-11-22T19:36:02.895Z",
+      "run_id": "2ec1c6f3-f123-507e-9420-65aef88632c9",
+      "attempt": 1,
+      "checkpoint_note": "Published correction at 0a5fc9f retained unchanged."
+    },
+    {
+      "id": "R1-t1",
+      "kind": "test",
+      "criterion": "R1; AC-03 and AC-05",
+      "title": "Verify mixed collector exports publish only pipeline rows",
+      "status": "done",
+      "covers": [
+        "R1-c1"
+      ],
+      "files": [
+        "modules/insights/tests/test_pipeline_publication.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/github_pipeline_export_fixture_test.go",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/collection/testdata/github-pipeline-export.json"
+      ],
+      "note": "Prior regression and harness results retained; supplied current-head Insights and DevLake checks passed.",
+      "planStep": {
+        "id": "repair-mixed-export",
+        "title": "Publish mixed GitHub exports without weakening validation"
+      },
+      "started_at": "2026-11-22T19:36:02.895Z",
+      "finished_at": "2026-11-22T19:36:02.895Z",
+      "run_id": "2ec1c6f3-f123-507e-9420-65aef88632c9",
+      "attempt": 1,
+      "checkpoint_note": "Prior regression and harness results retained; supplied current-head Insights and DevLake checks passed."
+    },
+    {
+      "id": "R2-t1",
+      "kind": "test",
+      "criterion": "required-checks:build-images timeout",
+      "title": "Investigate the image-smoke timeout without weakening the check",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/ci/smoke-vm.py",
+        "modules/insights/ci/smoke-images.sh",
+        "modules/insights/tests/test_ci_contract.py"
+      ],
+      "note": "Unchanged smoke-vm.py passed locally in 11m22s using the checksum-pinned image and original timeout. Both image builds and server health assertions passed. Ten CI-contract tests and bash syntax validation passed. Logs: /tmp/adp-smoke-vm.log and /tmp/adp-smoke-ci-contract-final.log. Debian HTTP mirror warnings limit hosted-environment parity. No source edits; hosted rerun remains required.",
+      "planStep": {
+        "id": "investigate-image-smoke",
+        "title": "Determine whether the image timeout requires a source repair"
+      },
+      "started_at": "2026-11-22T20:37:38.491Z",
+      "finished_at": "2026-11-22T20:37:38.491Z",
+      "run_id": "2ec1c6f3-f123-507e-9420-65aef88632c9",
+      "attempt": 1,
+      "checkpoint_note": "Unchanged smoke-vm.py passed locally in 11m22s using the checksum-pinned image and original timeout. Both image builds and server health assertions passed. Ten CI-contract tests and bash syntax validation passed. Logs: /tmp/adp-smoke-vm.log and /tmp/adp-smoke-ci-contract-final.log. Debian HTTP mirror warnings limit hosted-environment parity. No source edits; hosted rerun remains required."
+    }
+  ]
+}

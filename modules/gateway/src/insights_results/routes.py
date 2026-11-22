@@ -443,7 +443,7 @@ async def pipeline_sources(
     query = select(ProductSourceBinding).where(
         ProductSourceBinding.tenant_id == actor.org_id,
         ProductSourceBinding.project_id == project_id,
-        ProductSourceBinding.provider.in_(("gitlab", "jenkins")),
+        ProductSourceBinding.provider.in_(("gitlab", "jenkins") if binding_ids is None else ("gitlab", "jenkins", "github")),
         ProductSourceBinding.unlinked_at.is_(None),
     )
     if binding_ids is not None:
@@ -538,7 +538,7 @@ async def pipeline_history_response(db: AsyncSession, actor: TokenContext, proje
             .where(
                 ProductSourceBinding.tenant_id == actor.org_id,
                 ProductSourceBinding.project_id == project_id,
-                ProductSourceBinding.provider.in_(("gitlab", "jenkins")),
+                ProductSourceBinding.provider.in_(("gitlab", "jenkins", "github")),
                 ProductSourceBinding.unlinked_at.is_(None),
                 or_(
                     *(
@@ -638,7 +638,12 @@ async def pipeline_preparation(db: AsyncSession, actor: TokenContext, product_id
     ).all()
     if len(bindings) != len(binding_ids) or any(binding.status == "revoked" for binding in bindings):
         raise HTTPException(404)
-    if any(binding.provider not in ("gitlab", "jenkins") for binding in bindings):
+    if any(
+        binding.provider not in ("gitlab", "jenkins", "github")
+        or binding.provider == "github"
+        and not re.fullmatch(r"[1-9][0-9]*", binding.native_id)
+        for binding in bindings
+    ):
         raise HTTPException(422)
     bindings.sort(key=lambda binding: (binding.provider != "gitlab", binding.id))
     now = datetime.now(UTC)

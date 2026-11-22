@@ -53,6 +53,24 @@ beforeEach(() => { auth.user = { id: 'owner', orgId: 'tenant' }; vi.resetAllMock
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('Product Insights', () => {
+  it('prepares a GitHub-only source and shows run, attempt, result and original state', async () => {
+    const githubBinding = { ...bindings.items[0], id: 'github-binding',
+      selection: { provider: 'github', namespace: 'example-org', kind: 'repository', native_id: '42' } };
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [githubBinding] });
+    vi.mocked(preparePipelineSources).mockResolvedValue({ ...ready, sources: [{ ...ready.sources[0],
+      provider: 'github', label: 'GitHub example-org/ci-repo', binding_id: 'github-binding' }] } as never);
+    const nativeId = 'github:GithubRun:connection:42:91:2';
+    vi.mocked(getPipelineHistory).mockResolvedValue({ ...history,
+      coverage: { ...history.coverage, sources: [{ ...history.coverage.sources[0], provider: 'github', scope: '42', binding_id: 'github-binding' }] },
+      items: [{ ...history.items[0], provider: 'github', native_id: nativeId, status: 'DONE', result: 'FAILURE',
+        original_status: 'completed', original_result: 'failure', source_ref: { ...history.items[0].source_ref,
+          record_id: nativeId, run_id: '91', run_attempt: 2 } }] } as never);
+    mount(); await userEvent.click(screen.getByRole('button', { name: 'Pipeline history' }));
+    expect(await screen.findByRole('checkbox', { name: 'github source example-org/42' })).toBeChecked();
+    expect(await screen.findByText('GitHub run 91 · Attempt 2')).toBeVisible();
+    expect(screen.getByText(/Result: FAILURE.*Original status: completed.*Original result: failure/)).toBeVisible();
+    expect(preparePipelineSources).toHaveBeenCalledWith('product', 'project', ['github-binding'], expect.any(AbortSignal));
+  });
   it('automatically prepares and refreshes the sole Jenkins source', async () => {
     vi.mocked(listSourceBindings).mockResolvedValue({ items: [bindings.items[1]] });
     vi.mocked(preparePipelineSources).mockResolvedValue({ ...ready, sources: [ready.sources[1]] } as never);

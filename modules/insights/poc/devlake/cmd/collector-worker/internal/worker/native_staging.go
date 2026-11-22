@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
 	"github.com/apache/devlake/core/models/common"
 	"github.com/apache/devlake/core/plugin"
 	argocd "github.com/apache/devlake/plugins/argocd/models"
+	github "github.com/apache/devlake/plugins/github/models"
 	gitlab "github.com/apache/devlake/plugins/gitlab/models"
 	jenkins "github.com/apache/devlake/plugins/jenkins/models"
 	linear "github.com/apache/devlake/plugins/linear/models"
@@ -54,6 +56,23 @@ func stageSpec(source collection.Source, connectionID uint64, record collection.
 		result.table = "_raw_argocd_api_sync_operations"
 	case "gitlab:pipeline":
 		result.table = "_raw_gitlab_api_pipeline_details"
+	case "github:workflow_run":
+		result.table = "_raw_github_api_runs"
+		var status, conclusion string
+		if json.Unmarshal(payload["status"], &status) != nil || status == "" {
+			return stagedNativeRow{}, collection.ErrIncomplete
+		}
+		if len(payload["conclusion"]) != 0 && string(payload["conclusion"]) != "null" &&
+			json.Unmarshal(payload["conclusion"], &conclusion) != nil {
+			return stagedNativeRow{}, collection.ErrIncomplete
+		}
+		payload["status"], _ = json.Marshal(strings.ToUpper(status))
+		if conclusion != "" {
+			payload["conclusion"], _ = json.Marshal(strings.ToUpper(conclusion))
+		}
+		result.record.Payload, _ = json.Marshal(payload)
+	case "github:workflow_job":
+		result.table = "_raw_github_api_jobs"
 	case "pagerduty:service":
 		result.table = "_raw_pagerduty_services"
 	case "pagerduty:incident":
@@ -85,6 +104,12 @@ func stageSpec(source collection.Source, connectionID uint64, record collection.
 			return stagedNativeRow{}, collection.ErrIncomplete
 		}
 		params = gitlab.GitlabApiParams{ConnectionId: connectionID, ProjectId: projectID}
+	case "github":
+		projectID, err := strconv.Atoi(source.Scope)
+		if err != nil || projectID < 1 || strconv.Itoa(projectID) != source.Scope {
+			return stagedNativeRow{}, collection.ErrIncomplete
+		}
+		params = github.GithubApiParams{ConnectionId: connectionID, Name: source.Scope}
 	case "pagerduty":
 		params = pagerduty.PagerDutyParams{ConnectionId: connectionID, ScopeId: source.Scope}
 	case "linear":

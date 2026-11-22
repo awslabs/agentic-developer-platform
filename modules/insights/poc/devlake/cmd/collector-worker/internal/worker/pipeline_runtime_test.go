@@ -30,6 +30,8 @@ func TestPipelineSelectionMatchesEverySource(t *testing.T) {
 		{[]string{"jenkins"}, true},
 		{[]string{"gitlab", "gitlab"}, true},
 		{[]string{"jenkins", "gitlab"}, true},
+		{[]string{"github"}, true},
+		{[]string{"github", "gitlab"}, true},
 		{[]string{"gitlab", "jira"}, false},
 	} {
 		sources := make([]collection.Source, len(scenario.tools))

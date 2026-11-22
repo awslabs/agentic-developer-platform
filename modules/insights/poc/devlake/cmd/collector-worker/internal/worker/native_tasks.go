@@ -18,6 +18,8 @@ import (
 	"github.com/apache/devlake/impls/logruslog"
 	argocdimpl "github.com/apache/devlake/plugins/argocd/impl"
 	argocd "github.com/apache/devlake/plugins/argocd/tasks"
+	githubimpl "github.com/apache/devlake/plugins/github/impl"
+	github "github.com/apache/devlake/plugins/github/tasks"
 	gitlabimpl "github.com/apache/devlake/plugins/gitlab/impl"
 	gitlab "github.com/apache/devlake/plugins/gitlab/tasks"
 	jenkinsimpl "github.com/apache/devlake/plugins/jenkins/impl"
@@ -50,6 +52,7 @@ func registerNativePlugins() error {
 			{"jenkins", jenkinsimpl.Jenkins{}},
 			{"argocd", argocdimpl.ArgoCD{}},
 			{"gitlab", gitlabimpl.Gitlab{}},
+			{"github", githubimpl.Github{}},
 			{"pagerduty", pagerdutyimpl.PagerDuty{}},
 			{"linear", linearimpl.Linear{}},
 			{"slack", slackimpl.Slack{}},
@@ -90,7 +93,7 @@ func invokeNativeTasks(ctx context.Context, transaction *sql.Tx, source collecti
 	switch source.Tool {
 	case "sonarqube":
 		return normalization.SonarProject(ctx, resources, sonarqube.SonarqubeOptions{ConnectionId: nativeID, ProjectKey: source.Scope})
-	case "jenkins", "gitlab":
+	case "jenkins", "gitlab", "github":
 		enricher := api.NewRegexEnricher()
 		if enrichError := enricher.TryAdd(devops.PRODUCTION, "a^"); enrichError != nil {
 			return ErrWork
@@ -106,6 +109,10 @@ func invokeNativeTasks(ctx context.Context, transaction *sql.Tx, source collecti
 			return ErrWork
 		}
 		policy := models.SyncPolicy{TriggerSyncPolicy: models.TriggerSyncPolicy{FullSync: true}}
+		if source.Tool == "github" {
+			return normalization.GithubActions(ctx, resources,
+				github.GithubOptions{ConnectionId: nativeID, GithubId: projectID, Name: source.Scope}, enricher, policy)
+		}
 		return normalization.GitLabPipelines(ctx, resources, gitlab.GitlabOptions{ConnectionId: nativeID, ProjectId: projectID}, enricher, policy)
 	case "argocd":
 		return normalization.ArgoApplication(ctx, resources, argocd.ArgocdOptions{ConnectionId: nativeID, ApplicationName: source.Scope})

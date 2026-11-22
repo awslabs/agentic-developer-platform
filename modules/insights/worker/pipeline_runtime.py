@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import threading
 import time
 from functools import partial
@@ -39,7 +40,8 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
                         set(selection) != {"CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope"}
                         or selection["TenantID"] != parameters["tenant_id"]
                         or selection["ProjectID"] != parameters["project_id"]
-                        or selection["Tool"] not in ("gitlab", "jenkins")
+                        or selection["Tool"] not in ("gitlab", "jenkins", "github")
+                        or selection["Tool"] == "github" and not re.fullmatch(r"[1-9][0-9]*", selection["Scope"])
                         or not authority.grant(
                             token, actor, parameters["tenant_id"], parameters["project_id"],
                             parameters["product_id"], selection["ConnectionID"],

@@ -115,7 +115,9 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             )
             c.execute("TRUNCATE " + ", ".join("public." + name for name in names))
             c.execute(
-                "TRUNCATE devlake_meta.collection_generations, devlake_meta.collection_batch_manifests, devlake_meta.collection_checkpoints CASCADE"
+                "TRUNCATE devlake_meta.collection_generations, devlake_meta.collection_batch_manifests, "
+                "devlake_meta.collection_checkpoints, devlake_meta.github_attempt_snapshots, "
+                "devlake_meta.github_attempt_raw_snapshots CASCADE"
             )
 
     def test_registration_uses_visible_postgres_role_and_membership_catalog(self):
@@ -229,6 +231,69 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             self.assertEqual((altered["actual_items"], altered["manifest_items"], altered["items_intact"]),
                              (1, 1, False))
             migration.rollback()
+
+    def test_github_attempt_snapshots_are_scoped_immutable_and_not_reader_visible(self):
+        source = encoded(dict(CellID="fixture-cell", TenantID="tenant-one", ProjectID="project-one",
+                              Tool="github", ConnectionID="connection-one", Scope="42")).decode()
+
+        def item(attempt, status="completed"):
+            raw = encoded({"id": 91, "run_attempt": attempt, "status": status})
+            key = dict(CellID="fixture-cell", TenantID="tenant-one", ProjectID="project-one",
+                       Tool="github", ConnectionID="connection-one", Scope="42",
+                       Kind="cicd_pipelines", NativeID=f"github:GithubRun:connection-one:42:91:{attempt}")
+            return encoded(dict(Key=key, NativeConnectionID=17,
+                                RawDataOrigin={"_raw_data_table": "_raw_github_api_runs",
+                                               "_raw_data_params": '{"ConnectionId":17,"Name":"42"}',
+                                               "_raw_data_id": 3},
+                                NativeBytes=base64.b64encode(raw).decode(),
+                                NormalizedBytes=base64.b64encode(b'{"id":"github:GithubRun:17:42:91"}').decode(),
+                                FieldMapVersion="github-actions-v1"))
+
+        def raw_records(attempt, status="completed"):
+            key = dict(CellID="fixture-cell", TenantID="tenant-one", ProjectID="project-one",
+                       Tool="github", ConnectionID="connection-one", Scope="42")
+            return encoded([
+                dict(Key={**key, "Kind": "workflow_run", "NativeID": f"91:{attempt}"},
+                     Revision="run-revision", Payload={"id": 91, "repository": {"id": 42},
+                                                        "run_attempt": attempt, "status": status}),
+                dict(Key={**key, "Kind": "workflow_job", "NativeID": f"91:{attempt}:501"},
+                     Revision="job-revision", Payload={"id": 501, "run_id": 91,
+                                                        "run_attempt": attempt, "status": "skipped"}),
+            ])
+
+        statement = "SELECT devlake_meta.seal_github_attempt('fixture-cell', %s, %s, 91, %s, %s::bytea, %s::bytea[])"
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            generation = self.begin(writer)
+            writer.execute(statement, (generation, source, 1, raw_records(1), [item(1)]))
+            writer.execute(statement, (generation, source, 1, raw_records(1), [item(1)]))
+            with self.assertRaises(self.pg.Error):
+                writer.execute(statement, (generation, source, 1, raw_records(1, "failure"), [item(1)]))
+            with self.assertRaises(self.pg.Error):
+                writer.execute(statement, (generation, source.replace('"Scope":"42"', '"Scope":"43"'),
+                                           2, raw_records(2), [item(2)]))
+            writer.execute(statement, (generation, source, 2, raw_records(2), [item(2)]))
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                writer.execute("SELECT item_payload FROM devlake_meta.github_attempt_snapshots")
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                writer.execute("SELECT raw_records FROM devlake_meta.github_attempt_raw_snapshots")
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            rows = migration.execute("SELECT run_attempt, item_payload, item_sha256 FROM "
+                                     "devlake_meta.github_attempt_snapshots ORDER BY run_attempt").fetchall()
+            self.assertEqual([row[0] for row in rows], [1, 2])
+            for attempt, payload, digest in rows:
+                self.assertEqual(bytes(payload), item(attempt))
+                self.assertEqual(bytes(digest), hashlib.sha256(item(attempt)).digest())
+            raw_rows = migration.execute("SELECT run_attempt, raw_records, raw_sha256 FROM "
+                                         "devlake_meta.github_attempt_raw_snapshots ORDER BY run_attempt").fetchall()
+            self.assertEqual([row[0] for row in raw_rows], [1, 2])
+            for attempt, payload, digest in raw_rows:
+                self.assertEqual(bytes(payload), raw_records(attempt))
+                self.assertEqual(bytes(digest), hashlib.sha256(raw_records(attempt)).digest())
+        with self.pg.connect(self.dsns["reader"], autocommit=True) as reader:
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                reader.execute("SELECT item_payload FROM devlake_meta.github_attempt_snapshots")
+            with self.assertRaises(self.pg.errors.InsufficientPrivilege):
+                reader.execute("SELECT raw_records FROM devlake_meta.github_attempt_raw_snapshots")
 
     def test_independent_batch_read_refuses_duplicate_manifest_identity(self):
         batch = self.batch()

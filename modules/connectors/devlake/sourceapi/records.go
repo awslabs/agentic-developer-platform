@@ -85,6 +85,9 @@ func DecodePage(tool, kind, scope string, payload []byte, limit int, private boo
 	if tool == "gitlab" && kind == "pipeline_detail" {
 		return decodeGitLabDetails(scope, payload, limit, private)
 	}
+	if tool == "github" && kind == "workflow_run" {
+		return decodeActionsRuns(scope, payload, limit, private)
+	}
 	var items []json.RawMessage
 	if kind == "repository" && tool == "github" || kind == "board" && tool == "jira" {
 		items = []json.RawMessage{payload}

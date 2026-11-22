@@ -120,7 +120,7 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 			}
 		}
 		seen[item.Key] = true
-		if expandedEvidenceTool(item.Key.Tool) && len(item.Links) != 0 {
+		if (expandedEvidenceTool(item.Key.Tool) || nativeGithubPipeline(item)) && len(item.Links) != 0 {
 			return PreparedBatch{}, ErrBatch
 		}
 		links := make(map[EvidenceLink]bool, len(item.Links))
@@ -193,7 +193,7 @@ func validItemPayload(item BatchItem) bool {
 		return item.NativeConnectionID == 0 && (item.RemovalReason == "policy_excluded" || item.RemovalReason == "absent_in_complete_source") &&
 			item.Revision == "" && len(item.NativeBytes) == 0 && len(item.NormalizedBytes) == 0 && len(item.Links) == 0 && item.RawDataOrigin == nil
 	}
-	if expandedEvidenceTool(item.Key.Tool) {
+	if expandedEvidenceTool(item.Key.Tool) || nativeGithubPipeline(item) {
 		origin := item.RawDataOrigin
 		if origin == nil || origin.RawDataId == 0 || origin.RawDataParams == "" ||
 			!strings.HasPrefix(origin.RawDataTable, "_raw_"+item.Key.Tool+"_") {
@@ -208,6 +208,10 @@ func validItemPayload(item BatchItem) bool {
 		}
 	}
 	return item.Revision != "" && len(item.NativeBytes) > 0 && len(item.NormalizedBytes) > 0
+}
+
+func nativeGithubPipeline(item BatchItem) bool {
+	return item.Key.Tool == "github" && (item.Key.Kind == "cicd_pipelines" || item.Key.Kind == "cicd_tasks")
 }
 
 func validSourceKey(encoded, cellID string) bool {

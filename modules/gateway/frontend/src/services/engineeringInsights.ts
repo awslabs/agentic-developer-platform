@@ -25,7 +25,7 @@ export interface PipelineSourceReceipt {
 }
 
 export interface PipelineCoverageSource {
-  provider: 'gitlab' | 'jenkins';
+  provider: 'gitlab' | 'jenkins' | 'github';
   connection_id: string;
   scope: string;
   binding_id: string;
@@ -35,7 +35,7 @@ export interface PipelineCoverageSource {
 }
 
 export interface PipelineRow {
-  provider: 'gitlab' | 'jenkins';
+  provider: 'gitlab' | 'jenkins' | 'github';
   source_name: string | null;
   native_id: string;
   url: string | null;
@@ -49,6 +49,7 @@ export interface PipelineRow {
   source_ref: {
     tenant_id: string; project_id: string; source_connection_id: string;
     record_type: 'cicd_pipelines'; record_id: string; record_revision: string;
+    run_id?: string; run_attempt?: number;
   };
 }
 
@@ -82,7 +83,7 @@ export async function getPipelineHistory(productId: string, projectId: string, s
     (bindingIds && (value.coverage.sources.length !== bindingIds.length ||
       value.coverage.sources.some(source => !bindingIds.includes(source.binding_id)) ||
       new Set(value.coverage.sources.map(source => source.binding_id)).size !== bindingIds.length)) ||
-    !value.coverage.sources.every(source => ['gitlab', 'jenkins'].includes(source?.provider) &&
+    !value.coverage.sources.every(source => ['gitlab', 'jenkins', 'github'].includes(source?.provider) &&
       ['connection_id', 'scope', 'binding_id'].every(field => typeof source[field as keyof PipelineCoverageSource] === 'string') &&
       ((source.binding_generation === null && source.binding_revision === null && source.input_receipts?.length === 0) ||
         (typeof source.binding_generation === 'number' && Number.isInteger(source.binding_generation) && source.binding_generation > 0 &&
@@ -92,12 +93,15 @@ export async function getPipelineHistory(productId: string, projectId: string, s
       (value.coverage.refresh.content_digest === null || typeof value.coverage.refresh.content_digest === 'string') &&
       (value.coverage.refresh.reason === null || typeof value.coverage.refresh.reason === 'string'))) ||
     !Array.isArray(value.items) || value.items.length > 100 || !value.items.every(row =>
-      ['gitlab', 'jenkins'].includes(row?.provider) && typeof row.native_id === 'string' &&
+      ['gitlab', 'jenkins', 'github'].includes(row?.provider) && typeof row.native_id === 'string' &&
       ['source_name', 'url', 'started_at', 'finished_at', 'status', 'result', 'original_status', 'original_result'].every(field =>
         row[field as keyof PipelineRow] === null || typeof row[field as keyof PipelineRow] === 'string') &&
       (row.duration_seconds === null || (typeof row.duration_seconds === 'number' && Number.isFinite(row.duration_seconds) && row.duration_seconds >= 0)) &&
       row.source_ref?.project_id === projectId && row.source_ref.record_type === 'cicd_pipelines' && row.source_ref.record_id === row.native_id &&
-      typeof row.source_ref.tenant_id === 'string' && typeof row.source_ref.source_connection_id === 'string' && typeof row.source_ref.record_revision === 'string') ||
+      typeof row.source_ref.tenant_id === 'string' && typeof row.source_ref.source_connection_id === 'string' && typeof row.source_ref.record_revision === 'string' &&
+      (row.provider !== 'github' || (typeof row.source_ref.run_id === 'string' && /^[1-9][0-9]*$/.test(row.source_ref.run_id) &&
+        Number.isInteger(row.source_ref.run_attempt) && row.source_ref.run_attempt! >= 1 && row.source_ref.run_attempt! <= 5 &&
+        row.native_id.endsWith(`:${row.source_ref.run_id}:${row.source_ref.run_attempt}`)))) ||
     !(value.next_cursor === null || typeof value.next_cursor === 'string')) throw new Error('Pipeline history does not match the requested product, project or reporting window.');
   return value;
 }
@@ -108,7 +112,7 @@ export interface PipelinePreparation {
   profile_revision: number; generated_at: string;
   cell: { id: string; consumer: string } | null;
   sources: Array<{
-    provider: 'gitlab' | 'jenkins'; label: string; binding_id: string;
+    provider: 'gitlab' | 'jenkins' | 'github'; label: string; binding_id: string;
     binding_generation: number; binding_revision: number; status: 'healthy' | 'stale';
     consent: { state: 'usable' | 'absent' | 'expired' | 'revoked' | 'stale'; grant_id: string | null; expires_at: string | null };
   }>;
@@ -125,7 +129,7 @@ export async function preparePipelineSources(productId: string, projectId: strin
     !Number.isSafeInteger(value.profile_revision) || value.profile_revision < 1 || typeof value.generated_at !== 'string' ||
     !(value.cell === null || (typeof value.cell?.id === 'string' && typeof value.cell.consumer === 'string')) ||
     !Array.isArray(value.sources) || value.sources.length !== bindingIds.length ||
-    value.sources.some(source => !bindingIds.includes(source?.binding_id) || !['gitlab', 'jenkins'].includes(source.provider)) ||
+    value.sources.some(source => !bindingIds.includes(source?.binding_id) || !['gitlab', 'jenkins', 'github'].includes(source.provider)) ||
     new Set(value.sources.map(source => source.binding_id)).size !== bindingIds.length ||
     !value.sources.every(source => typeof source.label === 'string' && ['healthy', 'stale'].includes(source.status) &&
       Number.isInteger(source.binding_generation) && source.binding_generation > 0 && Number.isInteger(source.binding_revision) && source.binding_revision > 0 &&
@@ -180,7 +184,7 @@ export interface PipelineJob {
   job_id: string; tenant_id: string; product_id: string; project_id: string; cell_id: string;
   created_at: string; state: string; receipt: { content_digest: string; batch_id?: string | null } | null;
   completed_at?: string;
-  selected_sources?: Array<{ tool: 'gitlab' | 'jenkins'; connection_id: string; scope: string; binding_id: string; generation: number; revision: number }>;
+  selected_sources?: Array<{ tool: 'gitlab' | 'jenkins' | 'github'; connection_id: string; scope: string; binding_id: string; generation: number; revision: number }>;
 }
 
 export async function getPipelineJob(productId: string, projectId: string, jobId: string, signal?: AbortSignal): Promise<PipelineJob> {

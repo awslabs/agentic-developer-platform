@@ -61,7 +61,8 @@ def _valid_source_key(encoded, cell_id, tenant_id, project_id):
         return (isinstance(source, dict) and set(source) == set(SOURCE_FIELDS)
                 and all(isinstance(source[name], str) and source[name] for name in SOURCE_FIELDS)
                 and source["CellID"] == cell_id and source["TenantID"] == tenant_id
-                and source["ProjectID"] == project_id and source["Tool"] in ("gitlab", "jenkins")
+                and source["ProjectID"] == project_id and source["Tool"] in ("gitlab", "jenkins", "github")
+                and (source["Tool"] != "github" or re.fullmatch(r"[1-9][0-9]*", source["Scope"]))
                 and _source_key(source) == encoded)
     except (ValueError, KeyError, TypeError):
         return False
@@ -131,7 +132,7 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
     reference = observation["source_ref"]
     snapshot = observation["source_snapshot"]
     if (key["TenantID"] != tenant_id or key["ProjectID"] != project_id or key["CellID"] != cell_id
-            or key["Tool"] not in ("gitlab", "jenkins") or key["Kind"] != "cicd_pipelines"
+            or key["Tool"] not in ("gitlab", "jenkins", "github") or key["Kind"] != "cicd_pipelines"
             or snapshot["batch_id"] != batch_id or snapshot["generation"] != generation
             or snapshot["item_sha256"] != item_digest
             or reference != observation["subject_ref"]
@@ -140,7 +141,7 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
                 reference["record_revision"]) != (
                 tenant_id, project_id, key["ConnectionID"], key["NativeID"], observation["source_revision"])):
         raise ValueError("pipeline source identity or snapshot differs from sealed export")
-    _checked_bytes(observation, "native_bytes")
+    native_bytes = _checked_bytes(observation, "native_bytes")
     normalized = json.loads(_checked_bytes(observation, "normalized_bytes"))
     if not isinstance(normalized, dict) or not isinstance(normalized.get("id"), str) or not normalized["id"]:
         raise ValueError("missing native normalized pipeline identity")
@@ -148,9 +149,23 @@ def _pipeline_row(observation, *, tenant_id, project_id, cell_id, batch_id, gene
     if (not isinstance(origin.get("_raw_data_table"), str) or not origin["_raw_data_table"]
             or not isinstance(origin.get("_raw_data_id"), int) or origin["_raw_data_id"] < 1):
         raise ValueError("missing native pipeline provenance")
+    if key["Tool"] == "github":
+        raw = json.loads(native_bytes)
+        if not isinstance(raw, dict) or not isinstance(raw.get("repository"), dict):
+            raise ValueError("GitHub run lacks repository provenance")
+        expected = f'github:GithubRun:{key["ConnectionID"]}:{key["Scope"]}:{raw.get("id")}:{raw.get("run_attempt")}'
+        if (key["NativeID"] != expected or origin["_raw_data_table"] != "_raw_github_api_runs"
+                or str(raw.get("repository", {}).get("id")) != key["Scope"]
+                or observation["field_map_version"] != "github-actions-v1"):
+            raise ValueError("GitHub run provenance does not match sealed source")
     fields = {name: normalized.get(name) for name in ("Status", "Result", "OriginalStatus", "OriginalResult")}
     if any(value is not None and not isinstance(value, str) for value in fields.values()):
         raise ValueError("invalid normalized pipeline field")
+    if key["Tool"] == "github":
+        if (not isinstance(raw.get("status"), str) or not raw["status"]
+                or raw.get("conclusion") is not None and not isinstance(raw["conclusion"], str)):
+            raise ValueError("invalid original GitHub run state")
+        fields["OriginalStatus"], fields["OriginalResult"] = raw["status"], raw.get("conclusion")
     return {
         "cell_id": cell_id, "tenant_id": tenant_id, "project_id": project_id,
         "provider": key["Tool"], "connection_id": key["ConnectionID"], "scope": key["Scope"],
@@ -229,9 +244,25 @@ def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, 
                 if source_bindings is not None and observation["binding"] != source_bindings[_source_key(observation["source_native_key"])]:
                     raise ValueError("sealed observation differs from admitted binding")
                 _check_policy(next(policies), observation, item_digest)
-                rows.append(_pipeline_row(observation, tenant_id=tenant_id, project_id=project_id,
-                                          cell_id=cell_id, batch_id=batch_id, generation=generation,
-                                          item_digest=item_digest))
+                key = observation["source_native_key"]
+                if key["Tool"] == "github" and key["Kind"] != "cicd_pipelines":
+                    if key["Kind"] not in ("cicd_tasks", "repository", "issue", "pull_request"):
+                        raise ValueError("unsupported GitHub pipeline source kind")
+                    native = json.loads(_checked_bytes(observation, "native_bytes"))
+                    _checked_bytes(observation, "normalized_bytes")
+                    if key["Kind"] == "cicd_tasks":
+                        if not isinstance(native, dict):
+                            raise ValueError("GitHub job lacks native provenance")
+                        expected = (f'github:GithubJob:{key["ConnectionID"]}:{key["Scope"]}:'
+                                    f'{native.get("run_id")}:{native.get("run_attempt")}:{native.get("id")}')
+                        if (key["NativeID"] != expected
+                                or observation["raw_data_origin"]["_raw_data_table"] != "_raw_github_api_jobs"
+                                or observation["field_map_version"] != "github-actions-v1"):
+                            raise ValueError("GitHub job provenance does not match sealed source")
+                else:
+                    rows.append(_pipeline_row(observation, tenant_id=tenant_id, project_id=project_id,
+                                              cell_id=cell_id, batch_id=batch_id, generation=generation,
+                                              item_digest=item_digest))
             elif not item.get("removal_reason"):
                 raise ValueError("sealed item has no observation or removal")
         cursor = page.get("next_cursor", "")

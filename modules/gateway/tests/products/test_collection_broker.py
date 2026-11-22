@@ -15,7 +15,7 @@ from src.auth.vault_routes import get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.connector_source_broker import jira_auth, jira_boards, provider_page
 from src.products.connector_policy import descriptor_digest
-from src.products.models import ConnectorCollectionGrant, ConnectorPolicyRealm, ProductOperation
+from src.products.models import ConnectorCollectionGrant, ConnectorOperationContext, ConnectorPolicyRealm, ProductOperation, ProductSourceBinding
 from src.products.verification import observe_binding
 from src.shared.models.vault import ChannelTenantMap, UserCredential
 from tests.products.test_collection_jobs import admit, managed_native_collection_job
@@ -308,7 +308,7 @@ async def test_jira_enumeration_and_verification_use_native_board(monkeypatch):
 @pytest.mark.asyncio
 async def test_github_installation_identity_and_redirect_denial():
     connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
-    binding = SimpleNamespace(provider="github", native_id="42", namespace="27")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
     github = SimpleNamespace(
         get_installation_repository=AsyncMock(return_value={"id": 42, "owner": {"id": 27}, "private": False}),
         get_installation_token=AsyncMock(return_value="fixture-only"),
@@ -337,6 +337,191 @@ async def test_github_installation_identity_and_redirect_denial():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["foreign_tenant", "foreign_connection", "foreign_owner"])
+async def test_github_app_broker_denies_cross_tenant_or_owner_before_token(boundary):
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    github = SimpleNamespace(get_installation_repository=AsyncMock(), get_installation_token=AsyncMock())
+    if boundary == "foreign_tenant":
+        binding.tenant_id = "foreign-tenant"
+    elif boundary == "foreign_connection":
+        connection.org_id = "foreign-tenant"
+    else:
+        binding.namespace = "28"
+    reads = []
+
+    def provider(request):
+        reads.append(request.url)
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        with pytest.raises(HTTPException) as exc:
+            await provider_page(binding, connection, None, "workflow_run", 1, 10, client=client, github_client=github)
+    assert exc.value.status_code == 409
+    github.get_installation_repository.assert_not_awaited()
+    github.get_installation_token.assert_not_awaited()
+    assert reads == []
+
+
+@pytest.mark.asyncio
+async def test_github_actions_read_uses_only_selected_repository_and_attempts():
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    selected = {"id": 42, "owner": {"id": 27, "login": "example-org"}, "name": "ci-repo", "full_name": "example-org/ci-repo", "private": False}
+    github = SimpleNamespace(
+        get_installation_repository=AsyncMock(return_value=selected), get_installation_token=AsyncMock(return_value="fixture-only")
+    )
+    root = "/repos/example-org/ci-repo/actions/runs"
+    calls = []
+
+    def provider(request):
+        calls.append((request.url.path, dict(request.url.params)))
+        assert request.url.host == "api.github.com" and request.headers["Authorization"] == "Bearer fixture-only"
+        path = request.url.path
+        if path == root:
+            assert dict(request.url.params) == {"per_page": "10", "page": "1"}
+            return httpx.Response(200, json={"total_count": 1, "workflow_runs": [{"id": 91, "run_attempt": 2, "repository": {"id": 42}}]})
+        if path in (root + "/91/attempts/1", root + "/91/attempts/2"):
+            attempt = int(path[-1])
+            return httpx.Response(200, json={"id": 91, "run_attempt": attempt, "repository": {"id": 42}, "name": "CI", "status": "completed"})
+        if path in (root + "/91/attempts/1/jobs", root + "/91/attempts/2/jobs"):
+            attempt = int(path.split("/")[-2])
+            assert dict(request.url.params) == {"per_page": "100", "page": "1"}
+            return httpx.Response(200, json={"total_count": 1, "jobs": [{"id": attempt + 100, "run_id": 91, "run_attempt": attempt}]})
+        raise AssertionError(f"unexpected provider URL: {request.url}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        result = await provider_page(binding, connection, None, "workflow_run", 1, 10, client=client, github_client=github)
+        runs = json.loads(base64.b64decode(result["payload"]))["workflow_runs"]
+        assert result["complete"] and runs[0]["attempts"][0]["jobs"][0]["id"] == 101
+        assert [path for path, _ in calls] == [
+            root,
+            root + "/91/attempts/1",
+            root + "/91/attempts/1/jobs",
+            root + "/91/attempts/2",
+            root + "/91/attempts/2/jobs",
+        ]
+        assert "fixture-only" not in result["payload"]
+        binding.native_id = "43"
+        with pytest.raises(HTTPException):
+            await provider_page(binding, connection, None, "workflow_run", 1, 10, client=client, github_client=github)
+        assert len(calls) == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["foreign_run", "foreign_attempt", "too_many_jobs", "missing_permission", "unsafe_name", "changed_repository"])
+async def test_github_actions_incomplete_or_unauthorized_page_is_never_returned(failure):
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    selected = {"id": 42, "owner": {"id": 27, "login": "example-org"}, "name": "ci-repo", "full_name": "example-org/ci-repo", "private": False}
+    if failure == "unsafe_name":
+        selected["name"] = "other/repo"
+    current = dict(selected)
+    if failure == "changed_repository":
+        current["full_name"] = "example-org/renamed"
+    github = SimpleNamespace(
+        get_installation_repository=AsyncMock(side_effect=[selected, current]), get_installation_token=AsyncMock(return_value="fixture-only")
+    )
+
+    def provider(request):
+        if failure == "missing_permission":
+            return httpx.Response(403, json={"message": "Resource not accessible by integration"})
+        if request.url.path.endswith("/jobs"):
+            return httpx.Response(200, json={"total_count": 101 if failure == "too_many_jobs" else 0, "jobs": []})
+        if "/attempts/" in request.url.path:
+            return httpx.Response(200, json={"id": 91, "run_attempt": 1, "repository": {"id": 43 if failure == "foreign_attempt" else 42}})
+        return httpx.Response(
+            200,
+            json={"total_count": 1, "workflow_runs": [{"id": 91, "run_attempt": 1, "repository": {"id": 43 if failure == "foreign_run" else 42}}]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        with pytest.raises(HTTPException) as exc:
+            await provider_page(binding, connection, None, "workflow_run", 1, 10, client=client, github_client=github)
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure,expected",
+    [
+        ("missing_permission", "actions_permission_missing"),
+        ("rate_limit", "source_retryable"),
+        ("secondary_rate_limit", "source_retryable"),
+        ("network", "source_retryable"),
+        ("call_limit", "collection_incomplete"),
+        ("byte_limit", "collection_incomplete"),
+        ("deadline", "collection_incomplete"),
+        ("stream_timeout", "collection_incomplete"),
+    ],
+)
+async def test_github_actions_nested_reads_share_one_bounded_budget(monkeypatch, failure, expected):
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    repository = {"id": 42, "owner": {"id": 27, "login": "example-org"}, "name": "ci-repo", "full_name": "example-org/ci-repo", "private": False}
+    github = SimpleNamespace(
+        get_installation_repository=AsyncMock(return_value=repository), get_installation_token=AsyncMock(return_value="fixture-only")
+    )
+    root = "/repos/example-org/ci-repo/actions/runs"
+    calls = []
+    if failure == "deadline":
+        clock = iter((0, 0, 31))
+        monkeypatch.setattr("src.internal.connector_source_broker.time", SimpleNamespace(monotonic=lambda: next(clock)))
+    elif failure == "stream_timeout":
+        clock = iter((0, 29.99))
+        monkeypatch.setattr("src.internal.connector_source_broker.time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    def provider(request):
+        calls.append(request.url.path)
+        assert request.url.host == "api.github.com"
+        if failure == "missing_permission":
+            return httpx.Response(403, json={"message": "Resource not accessible by integration"})
+        if failure == "rate_limit":
+            return httpx.Response(429, headers={"Retry-After": "30"})
+        if failure == "secondary_rate_limit":
+            return httpx.Response(403, json={"message": "You have exceeded a secondary rate limit"})
+        if failure == "network":
+            raise httpx.ConnectError("unavailable")
+        if request.url.path == root:
+            count = 3 if failure == "call_limit" else 1
+            return httpx.Response(
+                200,
+                json={
+                    "total_count": count,
+                    "workflow_runs": [{"id": 91 + index, "run_attempt": 1, "repository": {"id": 42}} for index in range(count)],
+                },
+            )
+        run_id = int(request.url.path.removeprefix(root + "/").split("/")[0])
+        if request.url.path.endswith("/jobs"):
+            jobs = [{"id": 501, "run_id": run_id, "run_attempt": 1}]
+            if failure == "byte_limit":
+                jobs[0]["name"] = "x" * (5 * 1024 * 1024)
+            return httpx.Response(200, json={"total_count": 1, "jobs": jobs})
+        detail = {"id": run_id, "run_attempt": 1, "repository": {"id": 42}}
+        if failure == "byte_limit":
+            detail["name"] = "x" * (5 * 1024 * 1024)
+        return httpx.Response(200, json=detail)
+
+    async def slow_provider(request):
+        calls.append(request.url.path)
+        await asyncio.sleep(0.05)
+        return httpx.Response(200, json={"total_count": 0, "workflow_runs": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(slow_provider if failure == "stream_timeout" else provider)) as client:
+        with pytest.raises(HTTPException) as exc:
+            await provider_page(binding, connection, None, "workflow_run", 1, 10, client=client, github_client=github)
+    assert exc.value.status_code == 409 and exc.value.detail == {"code": expected}
+    if failure == "call_limit":
+        assert len(calls) == 5 and calls[-1] == root + "/92/attempts/1/jobs"
+    elif failure == "deadline":
+        assert calls == [root]
+    elif failure == "byte_limit":
+        assert calls == [root, root + "/91/attempts/1", root + "/91/attempts/1/jobs"]
+    else:
+        assert calls == [root]
+
+
+@pytest.mark.asyncio
 async def test_broker_read_budget_and_current_authority(test_client, db_session, app, two_sources, monkeypatch):
     _, _, claim = await admit(test_client, two_sources)
     resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=claim["contexts"][0])
@@ -353,6 +538,58 @@ async def test_broker_read_budget_and_current_authority(test_client, db_session,
         assert base64.b64decode(response.json()["payload"]) == native
     exhausted = await test_client.get(path)
     assert exhausted.status_code == 409 and provider.await_count == 5
+
+
+@pytest.mark.asyncio
+async def test_actions_page_route_reuses_selected_source_and_shared_budget(test_client, db_session, app, two_sources, monkeypatch):
+    _, _, claim = await admit(test_client, two_sources)
+    github = next(context for context in claim["contexts"] if context["grant_id"] == two_sources["body"]["grant_ids"][1])
+    resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=github)
+    assert resolved.status_code == 201, resolved.text
+    handle = resolved.json()["handle"]
+    provider = AsyncMock(return_value={"payload": base64.b64encode(b'{"workflow_runs":[]}').decode(), "complete": True, "private": False})
+    monkeypatch.setattr("src.internal.connector_source_broker.provider_page", provider)
+    app.dependency_overrides[get_secrets_manager] = lambda: None
+    prefix = f"/internal/v1/connector-contexts/{handle}/page?kind=workflow_run&page=1&limit="
+    invalid = await test_client.get(prefix + "100")
+    assert invalid.status_code == 409 and provider.await_count == 0
+    for _ in range(5):
+        page = await test_client.get(prefix + "10")
+        assert page.status_code == 200, page.text
+    assert (await test_client.get(prefix + "10")).status_code == 409
+    assert provider.await_count == 5
+    assert all(call.args[2:5] == (None, "workflow_run", 1) and call.args[5] == 10 for call in provider.await_args_list)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("boundary", ["flag_off", "revoked_grant", "foreign_repository", "foreign_cell"])
+async def test_actions_page_route_refuses_inactive_or_foreign_authority(test_client, db_session, app, two_sources, monkeypatch, boundary):
+    _, _, claim = await admit(test_client, two_sources)
+    github = next(context for context in claim["contexts"] if context["grant_id"] == two_sources["body"]["grant_ids"][1])
+    resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=github)
+    assert resolved.status_code == 201, resolved.text
+    provider = AsyncMock(return_value={"payload": base64.b64encode(b'{"workflow_runs":[]}').decode(), "complete": True, "private": False})
+    monkeypatch.setattr("src.internal.connector_source_broker.provider_page", provider)
+    app.dependency_overrides[get_secrets_manager] = lambda: None
+    path = f"/internal/v1/connector-contexts/{resolved.json()['handle']}/page?kind=workflow_run&page=1&limit=10"
+    if boundary == "flag_off":
+        monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "false")
+    elif boundary == "revoked_grant":
+        grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], github["grant_id"]))
+        grant.state = "revoked"
+        await db_session.commit()
+    elif boundary == "foreign_repository":
+        grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], github["grant_id"]))
+        binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], grant.binding_id))
+        binding.native_id = "43"
+        await db_session.commit()
+    else:
+        context = await db_session.scalar(select(ConnectorOperationContext).where(ConnectorOperationContext.id == resolved.json()["handle"]))
+        context.cell_id = "foreign-cell"
+        await db_session.commit()
+    response = await test_client.get(path)
+    assert response.status_code in (403, 404, 409, 503)
+    provider.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -81,7 +81,7 @@ function PipelineHistory({ productId, projectId }: Props) {
   const bindings = useQuery({ queryKey: ['pipeline-bindings', user?.orgId, user?.id, productId, projectId],
     queryFn: () => listSourceBindings(productId, projectId), enabled: !!user && !accessDenied, retry: false, gcTime: 0 });
   const eligible = useMemo(() => bindings.data?.items.filter(binding => binding.status !== 'revoked' &&
-    (binding.selection?.provider === 'gitlab' || binding.selection?.provider === 'jenkins')) ?? [], [bindings.data?.items]);
+    (binding.selection?.provider === 'gitlab' || binding.selection?.provider === 'jenkins' || binding.selection?.provider === 'github')) ?? [], [bindings.data?.items]);
   const selectedIds = useMemo(() => {
     const automatic = eligible.length === 1 || eligible.length === 2 && eligible[0].selection?.provider !== eligible[1].selection?.provider
       ? eligible.map(binding => binding.id) : [];
@@ -309,7 +309,7 @@ function PipelineHistory({ productId, projectId }: Props) {
       {binding.selection?.provider} · {binding.selection?.namespace}/{binding.selection?.native_id}
     </label>)}</div>
     {bindings.isError && <p role="alert">Could not load Product source bindings. <button onClick={() => void bindings.refetch()}>Retry sources</button></p>}
-    {!selectedIds.length ? <p>Select one or more saved GitLab or Jenkins sources to prepare refresh.</p>
+    {!selectedIds.length ? <p>Select one or more saved GitLab, Jenkins or GitHub sources to prepare refresh.</p>
       : preparation.isPending ? <p role="status">Checking source readiness…</p> : preparation.isError ? <p role="alert">Could not prepare these sources. <button onClick={() => void preparation.refetch()}>Retry preparation</button></p>
         : <div><p>Refresh readiness: {preparation.data.refresh.state}{preparation.data.refresh.reason ? ` (${preparation.data.refresh.reason})` : ''}.</p>
           {preparation.data.sources.map(source => <p key={source.binding_id}>{source.label} · {source.provider} · consent {source.consent.state}</p>)}
@@ -349,6 +349,7 @@ function PipelineHistory({ productId, projectId }: Props) {
             : 'Source link unavailable'} · {row.native_id}</p>
             <p>Started: {date(row.started_at)} · Finished: {date(row.finished_at)} · Duration: {row.duration_seconds === null ? 'Unavailable' : `${row.duration_seconds} seconds`}</p>
             <p>Status: {unavailable(row.status)} · Result: {unavailable(row.result)} · Original status: {unavailable(row.original_status)} · Original result: {unavailable(row.original_result)}</p>
+            {row.provider === 'github' && <p>GitHub run {row.source_ref.run_id} · Attempt {row.source_ref.run_attempt}</p>}
           </div></li>)}</ul> : query.data.coverage.status === 'complete' ? <p>No pipeline records in this window. Coverage: complete.</p>
             : <p>Pipeline records are unavailable for this window while coverage is {query.data.coverage.status}.</p>}
         <div className="product-header-links"><button disabled={!cursors.length || query.isFetching} onClick={() => setCursors(items => items.slice(0, -1))}>Previous pipelines</button><button disabled={!query.data.next_cursor || query.isFetching} onClick={() => setCursors(items => [...items, query.data!.next_cursor!])}>Next pipelines</button></div>

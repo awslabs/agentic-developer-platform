@@ -200,7 +200,9 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		var current collection.Reconciled
 		var normalized map[collection.NativeKey]collection.BatchItem
 		var err error
-		if source.Tool != "github" && source.Tool != "jira" {
+		if source.Tool == "github" {
+			current, normalized, err = collectAndProcessGithub(ctx, gateway, writer, source, job, generation)
+		} else if source.Tool != "jira" {
 			current, normalized, err = collectAndProcessNative(ctx, gateway, writer, source, job, generation)
 		} else {
 			current, normalized, err = collect(ctx, gateway, writer, source, job, generation)
@@ -226,7 +228,9 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			}
 		}
 		fieldMap := "provider-native-v1"
-		if source.Tool != "github" && source.Tool != "jira" {
+		if source.Tool == "github" && pipelineSelection(job.Sources) {
+			fieldMap = "github-actions-v1"
+		} else if source.Tool != "github" && source.Tool != "jira" {
 			fieldMap = "devlake-pinned"
 		}
 		prepared, err := collection.PrepareIncrementalItems(plan, upserts, fmt.Sprint(gateway.Contexts[source].PolicyRevision), fieldMap, "schema-v2")
@@ -242,7 +246,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	}
 	var legacyItems []collection.BatchItem
 	for _, item := range batch.Items {
-		if item.Key.Tool == "github" || item.Key.Tool == "jira" {
+		if item.Key.Tool == "jira" || item.Key.Tool == "github" && item.Key.Kind != "cicd_pipelines" && item.Key.Kind != "cicd_tasks" {
 			legacyItems = append(legacyItems, item)
 		}
 	}
@@ -275,7 +279,7 @@ func pipelineSelection(sources []collection.Source) bool {
 		return false
 	}
 	for _, source := range sources {
-		if source.Tool != "gitlab" && source.Tool != "jenkins" {
+		if source.Tool != "gitlab" && source.Tool != "jenkins" && source.Tool != "github" {
 			return false
 		}
 	}
@@ -418,7 +422,7 @@ func pageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
 	var kinds []string
 	switch tool {
 	case "github":
-		kinds = []string{"repository", "issue", "pull_request"}
+		kinds = []string{"repository", "issue", "pull_request", "workflow_run"}
 	case "jira":
 		kinds = []string{"board", "issue"}
 	case "sonarqube":
@@ -441,7 +445,7 @@ func pageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
 	result := make([]collectionPageKind, 0, len(kinds))
 	for _, kind := range kinds {
 		limit := pageSize
-		if kind == "pipeline_detail" && limit > 10 {
+		if (kind == "pipeline_detail" || kind == "workflow_run") && limit > 10 {
 			limit = 10
 		}
 		result = append(result, collectionPageKind{kind: kind, limit: limit})

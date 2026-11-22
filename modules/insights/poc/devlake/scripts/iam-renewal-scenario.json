@@ -3,7 +3,7 @@
   "scope": "offline-process-connections-only",
   "controlled_age_seconds": 960,
   "physical_connections": 2,
-  "receipt_reader_sha256": "78325f7bf527cde43ac47bcac67841a6b9e33c5312e8dca1a4ab97ed203b0fc9",
+  "receipt_reader_sha256": "d19b2f2b3cba0a1bf70ac03d22676651c89340098e5ea3e4ecf103206e05327f",
   "migration_runner_sha256": "1b24e31c262fb6ad93623b1be8c1dda0a1436111a399df65a2410bfdd25992df",
   "test_suite_sha256": "58b96f985a40715398698e7a0d92d393937a77d27bede89098a9796539c04edb",
   "checks": [

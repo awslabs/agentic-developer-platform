@@ -298,6 +298,21 @@ class PipelineReader:
                         },
                     }
                 )
+                if row["provider"] == "github":
+                    _, run_id, run_attempt = row["native_id"].rsplit(":", 2)
+                    if not run_id.isdecimal() or not run_attempt.isdecimal() or int(run_attempt) not in range(1, 6):
+                        raise ValueError("invalid GitHub attempt identity")
+                    entries[-1]["source_ref"].update(run_id=run_id, run_attempt=int(run_attempt))
+                    api_url = entries[-1]["url"]
+                    if api_url is not None:
+                        match = re.fullmatch(
+                            rf"https://api\.github\.com/repos/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/{run_id}(?:/attempts/{run_attempt})?", api_url
+                        )
+                        if not match:
+                            raise ValueError("GitHub run URL does not match attempt provenance")
+                        entries[-1]["url"] = (
+                            f"https://github.com/{match.group(1)}/actions/runs/{run_id}/attempts/{run_attempt}"
+                        )
             entries.sort(
                 key=lambda item: (
                     item["provider"],

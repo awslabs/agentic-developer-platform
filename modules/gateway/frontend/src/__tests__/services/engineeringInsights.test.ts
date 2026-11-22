@@ -55,6 +55,21 @@ describe('Engineering Insights reader', () => {
   });
 });
 describe('Pipeline history reader', () => {
+  it('accepts GitHub attempt lineage from a pipeline API page and rejects mismatched attempts', async () => {
+    const row = historyAsgi.single.items[0];
+    const nativeId = 'github:GithubRun:connection-0:42:91:2';
+    const github = { ...historyAsgi.single,
+      coverage: { ...historyAsgi.single.coverage, sources: [{ ...historyAsgi.single.coverage.sources[0], provider: 'github', scope: '42' }] },
+      items: [{ ...row, provider: 'github', native_id: nativeId, original_status: 'completed', original_result: 'failure',
+        source_ref: { ...row.source_ref, record_id: nativeId, run_id: '91', run_attempt: 2 } }] };
+    vi.mocked(apiClient.get).mockResolvedValue(github);
+    expect(await getPipelineHistory(github.product_id, github.project_id, github.window.start, github.window.end,
+      undefined, undefined, ['binding-0'])).toEqual(github);
+    vi.mocked(apiClient.get).mockResolvedValue({ ...github, items: [{ ...github.items[0],
+      source_ref: { ...github.items[0].source_ref, run_attempt: 1 } }] });
+    await expect(getPipelineHistory(github.product_id, github.project_id, github.window.start, github.window.end))
+      .rejects.toThrow('does not match');
+  });
   it('requires selected coverage and repeats requested binding IDs exactly', async () => {
     vi.mocked(apiClient.get).mockResolvedValue(history);
     expect(await getPipelineHistory('p', 'j', history.window.start, history.window.end, undefined, undefined, ['binding'])).toEqual(history);

@@ -431,7 +431,7 @@ async def create_job(
         "children": children,
         "source_pins_version": 1,
         "expected_revision": expected_revision,
-        "pipeline_publication_required": all(row[1].provider in ("gitlab", "jenkins") for row in selected),
+        "pipeline_publication_required": all(row[1].provider in ("gitlab", "jenkins", "github") for row in selected),
     }
     db.add(job)
     try:

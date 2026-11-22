@@ -14,16 +14,16 @@ RESOURCE_ID = re.compile(r"(?:db|cluster)-[A-Za-z0-9]+\Z")
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]{0,62}\Z")
 ROLE = re.compile(r"[A-Za-z0-9+=,.@_-]{1,64}\Z")
 TABLE = re.compile(r"(?:_raw_(?:github|jira|slack|sonarqube|jenkins|argocd|gitlab|pagerduty|linear)_[a-z0-9_]+|_tool_(?:github|jira|slack|sonarqube|jenkins|argocd|gitlab|pagerduty|linear)_[a-z0-9_]+|_devlake_subtask_states|[a-z][a-z0-9_]*)\Z")
-STAGING_TABLES = {"collection_generations", "native_connections", "collection_batch_manifests", "collection_batch_items", "collection_checkpoints"}
+STAGING_TABLES = {"collection_generations", "native_connections", "collection_batch_manifests", "collection_batch_items", "collection_checkpoints", "github_attempt_snapshots", "github_attempt_raw_snapshots"}
 RAW_TABLES = {"_raw_github_scopes", "_raw_jira_scopes", "_raw_github_api_issues",
-              "_raw_github_api_pull_requests", "_raw_jira_api_boards", "_raw_jira_api_issues",
+              "_raw_github_api_pull_requests", "_raw_github_api_runs", "_raw_github_api_jobs", "_raw_jira_api_boards", "_raw_jira_api_issues",
               "_raw_slack_channel", "_raw_slack_channel_message",
               "_raw_sonarqube_api_projects", "_raw_sonarqube_api_issues", "_raw_jenkins_api_jobs", "_raw_jenkins_api_builds", "_raw_argocd_api_applications",
               "_raw_argocd_api_sync_operations", "_raw_gitlab_api_pipeline_details",
               "_raw_pagerduty_services", "_raw_pagerduty_incidents",
               "_raw_linear_teams", "_raw_linear_issues"}
 TOOL_TABLES = {"_tool_github_repos", "_tool_jira_boards", "_tool_github_issues",
-               "_tool_github_pull_requests", "_tool_jira_issues",
+               "_tool_github_pull_requests", "_tool_github_runs", "_tool_github_jobs", "_tool_jira_issues",
                "_tool_slack_channels", "_tool_slack_channel_messages",
                "_tool_sonarqube_projects", "_tool_sonarqube_issues",
                "_tool_sonarqube_issue_code_blocks", "_tool_sonarqube_issue_impacts",
@@ -35,7 +35,7 @@ TOOL_TABLES = {"_tool_github_repos", "_tool_jira_boards", "_tool_github_issues",
                "_tool_pagerduty_assignments", "_tool_pagerduty_users",
                "_tool_linear_teams", "_tool_linear_issues",
                "_tool_linear_issue_labels", "_tool_linear_accounts"}
-DOMAIN_TABLES = {"repos", "boards", "issues", "pull_requests", "cq_projects", "cq_issues", "cicd_pipelines", "cicd_tasks", "cicd_scopes",
+DOMAIN_TABLES = {"repos", "boards", "issues", "pull_requests", "cq_projects", "cq_issues", "cicd_pipelines", "cicd_pipeline_commits", "cicd_tasks", "cicd_scopes",
                  "cicd_deployments", "cicd_deployment_commits",
                  "board_issues", "issue_assignees"}
 

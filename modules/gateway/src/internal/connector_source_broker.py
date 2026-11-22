@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import re
+import time
 from urllib.parse import quote
 
 import httpx
@@ -40,9 +41,20 @@ async def jira_auth(credential, secrets):
     return site, httpx.BasicAuth(email, token)
 
 
-async def bounded_read(client, url, **kwargs):
+async def bounded_read(client, url, *, actions=False, **kwargs):
     try:
         async with client.stream("GET", url, **kwargs) as response:
+            if actions and response.status_code == 403:
+                error_body = bytearray()
+                async for chunk in response.aiter_bytes():
+                    error_body.extend(chunk[: max(0, 4096 - len(error_body))])
+                    if len(error_body) >= 4096:
+                        break
+                if response.headers.get("x-ratelimit-remaining") == "0" or b"secondary rate limit" in error_body.lower():
+                    code = "source_retryable"
+                else:
+                    code = "actions_permission_missing" if b"Resource not accessible by integration" in error_body else "source_read_unavailable"
+                raise HTTPException(409, detail={"code": code})
             response.raise_for_status()
             data = bytearray()
             async for chunk in response.aiter_bytes():
@@ -50,8 +62,14 @@ async def bounded_read(client, url, **kwargs):
                     raise ValueError()
                 data.extend(chunk)
             return bytes(data), response.headers
-    except (httpx.HTTPError, ValueError):
+    except httpx.HTTPStatusError as error:
+        if actions and (error.response.status_code == 429 or error.response.status_code >= 500):
+            raise HTTPException(409, detail={"code": "source_retryable"}) from None
         raise HTTPException(409, detail={"code": "source_read_unavailable"}) from None
+    except httpx.RequestError:
+        raise HTTPException(409, detail={"code": "source_retryable" if actions else "source_read_unavailable"}) from None
+    except ValueError:
+        raise HTTPException(409, detail={"code": "collection_incomplete" if actions else "source_read_unavailable"}) from None
 
 
 async def jira_boards(credential, secrets, *, page=1, limit=100, board_id=None, client=None):
@@ -843,6 +861,8 @@ async def provider_page(
         if not NATIVE_ID.fullmatch(binding.native_id):
             raise ValueError()
         if binding.provider == "github" and isinstance(connection, ChannelTenantMap):
+            if binding.tenant_id != connection.org_id or connection.provider != "github" or binding.namespace != str(connection.provider_scope_id):
+                raise ValueError()
             from src.admin.connections.github_client import GitHubAppClient
             from src.admin.connections.service import _get_github_app_credentials
 
@@ -858,16 +878,103 @@ async def provider_page(
             token = await github_client.get_installation_token(int(connection.installation_id))
             if not token:
                 raise ValueError()
-            suffix = {"repository": "", "issue": "/issues", "pull_request": "/pulls"}.get(kind)
-            if suffix is None or kind == "repository" and page != 1:
+            suffix = {"repository": "", "issue": "/issues", "pull_request": "/pulls", "workflow_run": "/actions/runs"}.get(kind)
+            if suffix is None or kind == "repository" and page != 1 or kind == "workflow_run" and limit > 10:
                 raise ValueError()
-            payload, headers = await bounded_read(
-                client,
-                "https://api.github.com/repositories/" + binding.native_id + suffix,
-                headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"},
-                params={} if kind == "repository" else {"state": "all", "per_page": limit, "page": page},
-            )
+            headers_auth = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+            if kind == "workflow_run":
+                owner = (repository.get("owner") or {}).get("login")
+                name = repository.get("name")
+                if (
+                    not isinstance(owner, str)
+                    or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", owner)
+                    or not isinstance(name, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
+                    or name in (".", "..")
+                    or repository.get("full_name") != owner + "/" + name
+                ):
+                    raise ValueError()
+                base = "https://api.github.com/repos/" + owner + "/" + name + "/actions/runs"
+                calls, total_bytes = 0, 0
+                deadline = time.monotonic() + 30
+
+                async def actions_read(url, *, params=None):
+                    nonlocal calls, total_bytes
+                    remaining = deadline - time.monotonic()
+                    if calls >= 5 or remaining <= 0:
+                        raise HTTPException(409, detail={"code": "collection_incomplete"})
+                    calls += 1
+                    try:
+                        body, response_headers = await asyncio.wait_for(
+                            bounded_read(client, url, headers=headers_auth, params=params, timeout=remaining, actions=True),
+                            timeout=remaining,
+                        )
+                    except TimeoutError:
+                        raise HTTPException(409, detail={"code": "collection_incomplete"}) from None
+                    total_bytes += len(body)
+                    if total_bytes > MAX_RESPONSE or time.monotonic() > deadline:
+                        raise HTTPException(409, detail={"code": "collection_incomplete"})
+                    return body, response_headers
+
+                payload, headers = await actions_read(base, params={"per_page": limit, "page": page})
+                listed = json.loads(payload)
+                runs = listed["workflow_runs"]
+                if not isinstance(runs, list) or len(runs) > limit or type(listed["total_count"]) is not int:
+                    raise ValueError()
+                observed = set()
+                for run in runs:
+                    run_id, attempts = run.get("id"), run.get("run_attempt")
+                    if (
+                        type(run_id) is not int
+                        or run_id < 1
+                        or run_id in observed
+                        or type(attempts) is not int
+                        or not 1 <= attempts <= 5
+                        or (run.get("repository") or {}).get("id") != int(binding.native_id)
+                    ):
+                        raise ValueError()
+                    observed.add(run_id)
+                    run["attempts"] = []
+                    for attempt in range(1, attempts + 1):
+                        detail, _ = await actions_read(base + "/" + str(run_id) + "/attempts/" + str(attempt))
+                        detail = json.loads(detail)
+                        if (
+                            detail.get("id") != run_id
+                            or detail.get("run_attempt") != attempt
+                            or (detail.get("repository") or {}).get("id") != int(binding.native_id)
+                        ):
+                            raise ValueError()
+                        jobs, _ = await actions_read(
+                            base + "/" + str(run_id) + "/attempts/" + str(attempt) + "/jobs",
+                            params={"per_page": 100, "page": 1},
+                        )
+                        jobs = json.loads(jobs)
+                        entries = jobs["jobs"]
+                        if (
+                            type(jobs.get("total_count")) is not int
+                            or jobs["total_count"] != len(entries)
+                            or not isinstance(entries, list)
+                            or len(entries) > 100
+                            or any(job.get("run_id") != run_id or job.get("run_attempt") != attempt for job in entries)
+                            or len({job.get("id") for job in entries}) != len(entries)
+                        ):
+                            raise ValueError()
+                        run["attempts"].append({"run": detail, "jobs": entries})
+                payload = json.dumps(listed, separators=(",", ":")).encode()
+                if len(payload) > MAX_RESPONSE or listed["total_count"] < (page - 1) * limit + len(runs):
+                    raise ValueError()
+            else:
+                payload, headers = await bounded_read(
+                    client,
+                    "https://api.github.com/repositories/" + binding.native_id + suffix,
+                    headers=headers_auth,
+                    params={} if kind == "repository" else {"state": "all", "per_page": limit, "page": page},
+                )
             complete = kind == "repository" or 'rel="next"' not in headers.get("link", "")
+            if kind == "workflow_run" and (complete != (listed["total_count"] <= page * limit) or not complete and len(runs) != limit):
+                raise ValueError()
+            if kind == "workflow_run" and time.monotonic() > deadline:
+                raise HTTPException(409, detail={"code": "collection_incomplete"})
             private = repository.get("private")
             if type(private) is not bool:
                 raise ValueError()
@@ -876,6 +983,8 @@ async def provider_page(
                 str(current.get("id")) != binding.native_id
                 or str((current.get("owner") or {}).get("id")) != binding.namespace
                 or current.get("private") is not private
+                or kind == "workflow_run"
+                and current.get("full_name") != repository["full_name"]
             ):
                 raise ValueError()
         elif binding.provider == "jira" and isinstance(connection, UserCredential):
@@ -925,7 +1034,7 @@ async def read_page(
     request: Request,
     response: Response,
     kind: str = Query(
-        pattern=r"^(repository|board|project|issue|pull_request|application|sync_operation|channel|channel_message|service|incident|job|build|pipeline|pipeline_detail|team)$"
+        pattern=r"^(repository|board|project|issue|pull_request|workflow_run|application|sync_operation|channel|channel_message|service|incident|job|build|pipeline|pipeline_detail|team)$"
     ),
     page: int = Query(ge=1, le=5),
     limit: int = Query(ge=1, le=100),
@@ -947,7 +1056,12 @@ async def read_page(
         or job is None
         or binding is None
         or job.state != "running"
-        or limit != (min(job.request["page_size"], 10) if binding.provider == "gitlab" and kind == "pipeline_detail" else job.request["page_size"])
+        or limit
+        != (
+            min(job.request["page_size"], 10)
+            if (binding.provider, kind) in (("gitlab", "pipeline_detail"), ("github", "workflow_run"))
+            else job.request["page_size"]
+        )
         or operation.request.get("read_count", 0) >= job.request["page_limit"]
     ):
         raise HTTPException(409, detail={"code": "collection_page_bound"})
