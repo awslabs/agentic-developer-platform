@@ -17,6 +17,11 @@ namespace: superplane               # Domain namespace on the management cluster
 gateway_namespace: adp-gateway      # Verify against existing Gateway deployment
 image_execution: cluster           # Or docker for a locally reachable database
 skypilot_namespace: skypilot        # SkyPilot namespace (must differ from namespace)
+# SSH is needed for SkyPilot-native provisioning. Select reachable node CIDRs.
+# Public node addressing may use ["0.0.0.0/0"]; metadata/link-local, loopback,
+# unspecified and multicast/reserved ranges are always excluded. Only SkyPilot
+# pods receive TCP 22 egress; node ingress must restrict the management source.
+skypilot_ssh_cidrs: []
 origin: null                        # ADP CloudFront origin, e.g. 'https://d1example.cloudfront.net'
 org_id: null                        # Domain org UUID (immutable after first install)
 adp_org_id: null                    # ADP organization name, e.g. 'aws-e'

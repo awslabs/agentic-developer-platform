@@ -469,10 +469,19 @@ def test_prepared_worker_refuses_invalid_or_unbounded_keda_capacity(installed, m
         proof.installed_worker(binding, runtime, "prepared")
 
 
-@pytest.mark.parametrize("fault", [
-    None, "missing-controller", "credential-mount", "mutable-image",
-    "root-controller", "missing-provider", "missing-workspace-path", "controller-irsa",
-])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "missing-controller",
+        "credential-mount",
+        "mutable-image",
+        "root-controller",
+        "missing-provider",
+        "missing-workspace-path",
+        "controller-irsa",
+    ],
+)
 def test_controller_installation_requires_isolated_runtime_dependencies(installed, fault):
     binding, responses, _, runtime = installed
     pod = install_controller_fixture(binding, responses)

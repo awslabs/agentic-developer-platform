@@ -42,3 +42,63 @@ run "explicit_node_cni" {
     error_message = "Node-side CNI authority must be explicitly selected and regional."
   }
 }
+run "scoped_spot_execution" {
+  command = plan
+  variables {
+    spot_execution = {
+      product_role_name      = "ADP-Agent-example"
+      management_oidc_issuer = "https://oidc.eks.us-east-1.amazonaws.com/id/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      ssh_source_ipv4_cidrs  = ["203.0.113.10/32"]
+      image_ids              = ["ami-0123456789abcdef0"]
+      subnet_ids             = ["subnet-0123456789abcdef0"]
+      instance_types         = ["g4dn.xlarge"]
+    }
+  }
+  override_data {
+    target = data.aws_eks_cluster.target
+    values = {
+      arn           = "arn:aws:eks:us-east-1:444455556666:cluster/example-target"
+      name          = "example-target"
+      access_config = [{ authentication_mode = "API_AND_CONFIG_MAP" }]
+      vpc_config    = [{ vpc_id = "vpc-0123456789abcdef0", cluster_security_group_id = "sg-0123456789abcdef0", subnet_ids = ["subnet-0123456789abcdef0"] }]
+    }
+  }
+  override_resource {
+    override_during = plan
+    target          = aws_iam_role.node
+    values          = { arn = "arn:aws:iam::444455556666:role/selected-node" }
+  }
+  override_resource {
+    override_during = plan
+    target          = aws_iam_instance_profile.node
+    values          = { arn = "arn:aws:iam::444455556666:instance-profile/selected-node" }
+  }
+  override_resource {
+    override_during = plan
+    target          = aws_eks_access_entry.node
+    values          = { access_entry_arn = "arn:aws:eks:us-east-1:444455556666:access-entry/example-target/role/444455556666/selected-node/uuid" }
+  }
+  override_resource {
+    override_during = plan
+    target          = aws_security_group.spot[0]
+    values          = { id = "sg-0123456789abcdef1", arn = "arn:aws:ec2:us-east-1:444455556666:security-group/sg-0123456789abcdef1" }
+  }
+  assert {
+    condition = (
+      aws_iam_role_policy.spot[0].role == "ADP-Agent-example" &&
+      jsondecode(aws_iam_role_policy.spot[0].policy).Statement[2].Resource == "arn:aws:iam::444455556666:role/selected-node" &&
+      jsondecode(aws_iam_role_policy.spot[0].policy).Statement[2].Condition.StringEquals["iam:PassedToService"] == "ec2.amazonaws.com" &&
+      jsondecode(aws_iam_role_policy.spot[0].policy).Statement[5].Condition.StringEquals["ec2:InstanceMarketType"] == "spot"
+    )
+    error_message = "Execution must remain scoped to the connected Product role, node identity and Spot requests."
+  }
+  assert {
+    condition = (
+      length(aws_vpc_security_group_ingress_rule.spot_ssh) == 1 &&
+      aws_vpc_security_group_ingress_rule.spot_ssh["203.0.113.10/32"].cidr_ipv4 == "203.0.113.10/32" &&
+      aws_vpc_security_group_ingress_rule.spot_ssh["203.0.113.10/32"].from_port == 22 &&
+      aws_vpc_security_group_ingress_rule.spot_api[0].from_port == 443
+    )
+    error_message = "SSH must use only selected source hosts and cluster ingress only HTTPS."
+  }
+}

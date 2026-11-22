@@ -40,11 +40,16 @@ def controller_dependencies(pod, worker, environment):
             controller["name"] != "scoped-controller"
             or controller["restartPolicy"] != "Always"
             or not re.fullmatch(r"[^\s@]+@sha256:[a-f0-9]{64}", controller["image"])
-            or controller.get("command") or controller.get("args") or controller.get("envFrom")
+            or controller.get("command")
+            or controller.get("args")
+            or controller.get("envFrom")
             or controller["volumeMounts"] != [{"name": "task", "mountPath": "/run/task"}]
-            or controller["securityContext"] != {
-                "runAsNonRoot": True, "runAsUser": 65532,
-                "allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
+            or controller["securityContext"]
+            != {
+                "runAsNonRoot": True,
+                "runAsUser": 65532,
+                "allowPrivilegeEscalation": False,
+                "readOnlyRootFilesystem": True,
                 "capabilities": {"drop": ["ALL"]},
             }
         ):
@@ -132,11 +137,15 @@ def installed_worker(binding, runtime, state="executable", worker_mode="native-l
             {"key": key, "path": key} for key in ("domain-dsn", "execution-dsn", "ca.pem")
         ]
         dependencies_valid = (
-            not pod.get("initContainers")
-            and len(secret_volumes) == 1
-            and not any(value.get("name") in {"workspaces", "provider"} for value in volumes)
-            and not {"SUPERPLANE_WORKSPACE_CREDENTIALS_DIR", "SKYPILOT_SERVICE_TOKEN_FILE"}.intersection(environment)
-        ) if worker_mode == "native-lifecycle" else controller_dependencies(pod, worker, environment)
+            (
+                not pod.get("initContainers")
+                and len(secret_volumes) == 1
+                and not any(value.get("name") in {"workspaces", "provider"} for value in volumes)
+                and not {"SUPERPLANE_WORKSPACE_CREDENTIALS_DIR", "SKYPILOT_SERVICE_TOKEN_FILE"}.intersection(environment)
+            )
+            if worker_mode == "native-lifecycle"
+            else controller_dependencies(pod, worker, environment)
+        )
         if (
             metadata["namespace"] != namespace
             or metadata["name"] != name

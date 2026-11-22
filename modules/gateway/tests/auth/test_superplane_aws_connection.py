@@ -245,12 +245,15 @@ def test_optional_skypilot_trust_is_one_exact_service_account():
     assert len(expanded["Statement"]) == 3
     sky = expanded["Statement"][-1]
     assert sky == {
-        "Effect": "Allow", "Action": "sts:AssumeRoleWithWebIdentity",
+        "Effect": "Allow",
+        "Action": "sts:AssumeRoleWithWebIdentity",
         "Principal": {"Federated": "arn:${AWS::Partition}:iam::${AWS::AccountId}:oidc-provider/${SkyPilotOidcIssuer}"},
-        "Condition": {"StringEquals": {
-            "${SkyPilotOidcIssuer}:aud": "sts.amazonaws.com",
-            "${SkyPilotOidcIssuer}:sub": "system:serviceaccount:${SkyPilotNamespace}:skypilot-api",
-        }},
+        "Condition": {
+            "StringEquals": {
+                "${SkyPilotOidcIssuer}:aud": "sts.amazonaws.com",
+                "${SkyPilotOidcIssuer}:sub": "system:serviceaccount:${SkyPilotNamespace}:skypilot-api",
+            }
+        },
     }
     # Gateway ExternalId and Product tagging are still required on the original path.
     assert expanded["Statement"][0]["Condition"]["StringEquals"]["sts:ExternalId"] == "${ExternalId}"

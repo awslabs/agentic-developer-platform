@@ -14,6 +14,7 @@ from .config import (
     digest,
     identity,
     image,
+    skypilot_ssh_peers,
 )
 
 
@@ -51,6 +52,7 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
     control_plane_only = control_plane_mode(env, control_plane_only)
     ns, sky_ns = env["namespace"], env["skypilot_namespace"]
     owner = identity(env)
+    ssh_peers = skypilot_ssh_peers(env)
     release = digest(lock)
     labels = {
         LABEL: owner,
@@ -651,6 +653,16 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                         {"from": peers, "ports": [{"port": port, "protocol": "TCP"}]}
                     ],
                     "egress": [
+                        *(
+                            [
+                                {
+                                    "to": ssh_peers,
+                                    "ports": [{"port": 22, "protocol": "TCP"}],
+                                }
+                            ]
+                            if name == "skypilot-api" and ssh_peers
+                            else []
+                        ),
                         dns_egress(env),
                         {
                             "to": peers[:2],
