@@ -168,7 +168,9 @@ def worker_documents(installer, *, active=False):
                 from . import native_egress
 
                 if native_egress.enabled(installer.env):
-                    doc["spec"]["egress"] = native_egress.rules(installer.env)
+                    doc["spec"]["egress"] = native_egress.rules(
+                        getattr(installer, "network_environment", installer.env)
+                    )
                     continue
                 doc["spec"]["egress"] = [
                     {
