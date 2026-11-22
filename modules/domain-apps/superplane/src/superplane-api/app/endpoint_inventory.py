@@ -290,6 +290,10 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Scope.WORKSPACE,
         Permission.READ,
     ),
+    ("GET", "/workspaces/{workspace_id}/deployments/{dep_id}/result"): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
     ("GET", "/workspaces/{workspace_id}/deployments/{dep_id}/observation"): (
         Scope.WORKSPACE,
         Permission.READ,

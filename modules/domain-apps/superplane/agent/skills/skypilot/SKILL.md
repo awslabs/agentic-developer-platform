@@ -89,6 +89,23 @@ activate it from this skill. The execution adapter owns activation secrecy,
 exact-node checks and cleanup; never embed activation codes or provider secrets
 in the task or handoff.
 
+For a registered, installed AWS Spot serving profile, carry the generated
+`handoff.json` into `adp superplane deploy preview` with `--handoff-file` and an
+explicit registered workspace UUID. Inside a protected issue worker, the CLI
+uses the installed signing proxy and derives the run ID from that worker;
+`--product-run-id`, if supplied, must match. It never falls back to a saved human
+session. First use binds the real invocation to the registered Product/project
+after current owner, workspace, Product, consent and source checks; an existing
+conflicting binding is refused. Review the returned
+deployment plan and obtain its separate human approval before calling
+`adp superplane deploy create` with the same handoff file, Product run,
+operation UUID, profile and model inputs, plus the exact approval ID and plan
+revision. The CLI accepts only a bounded regular handoff file and does not
+print its contents in a create dry run. If the file changes, re-review rather
+than retrying with new data under an old approval. These commands do not grant
+the worker or provider an installed hybrid join path; keep any remote-region
+request pending when that path is unavailable.
+
 Express accelerators and resource constraints. Leave the instance type, cloud and
 region unspecified unless the user or workspace policy restricts them. Do not
 rank a manually scraped GPU catalogue or write a replacement allocator.

@@ -1,6 +1,7 @@
 """A planning handoff cannot create or change a paid operation by itself."""
 
 from copy import deepcopy
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -195,6 +196,44 @@ def registered_scope(tmp_path):
     return planned, handoff, scope, target, installed
 
 
+def test_retention_changes_the_approved_effects_and_cannot_be_swapped(tmp_path):
+    from dataclasses import replace
+
+    from harness_jobs.identity import OperationRefused
+    from superplane_executor.deployment_plan import validate_request
+
+    cleanup, handoff, scope, target, installed = registered_scope(tmp_path)
+    handoff["operation"]["retention"] = "retain"
+    retained = approved_preview(
+        handoff,
+        target=target,
+        name="model-server",
+        model_options=installed["model_options"],
+        **scope,
+    )
+    retained_steps = json.loads(retained.request.parameters["execution_steps"])
+    assert [step["operation_kind"] for step in retained_steps] == [
+        "launch",
+        "run-node-bootstrap",
+        "status",
+        "run-node-probe",
+        "deploy",
+        "status",
+    ]
+    assert payload_digest(cleanup.request) != payload_digest(retained.request)
+    changed = replace(
+        cleanup.request,
+        parameters={**cleanup.request.parameters, "registered_retention": "retain"},
+    )
+    with pytest.raises(OperationRefused):
+        validate_request(
+            changed,
+            target,
+            org_id=scope["principal"].org_id,
+            workspace_id=scope["principal"].workspace_id,
+        )
+
+
 def test_installed_registered_profile_produces_canonical_reviewable_plan(tmp_path):
     planned, handoff, scope, target, installed = registered_scope(tmp_path)
     assert planned.request.parameters["registered_spot"] == "true"
@@ -204,11 +243,41 @@ def test_installed_registered_profile_produces_canonical_reviewable_plan(tmp_pat
     assert planned.request.parameters["controller_target_sha256"]
     assert planned.request.parameters["controller_node_bootstrap"]
     assert planned.request.parameters["max_cost_micros"] == "250000"
+    steps = json.loads(planned.request.parameters["execution_steps"])
+    assert [step["operation_kind"] for step in steps] == [
+        "launch",
+        "run-node-bootstrap",
+        "status",
+        "run-node-probe",
+        "deploy",
+        "status",
+        "delete_cluster",
+    ]
     assert planned.deployment_target["cluster_arn"] == scope["binding"]["cluster_arn"]
     assert (
         planned.deployment_target["controller_plan"]["workload"]["name"]
         == "model-server"
     )
+    from superplane_executor.deployment_plan import teardown_request
+    from superplane_executor.plan import Plan
+
+    teardown = teardown_request(
+        planned.request,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+        request_id="1330dc0f-14ee-4909-8408-0123456789ab",
+        source_operation_id=scope["operation_id"],
+    )
+    stopped = Plan.validate_request(
+        teardown,
+        planned.deployment_target,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+        max_resource_units=0,
+        max_runtime_seconds=int(teardown.parameters["max_runtime_seconds"]),
+        max_cost_micros=0,
+    )
+    assert stopped.spot_only is True
     altered = deepcopy(handoff)
     altered["task"]["resources"]["any_of"][0]["accelerators"] = {"A10G": 2}
     with pytest.raises(RegisteredDispatchRefused):

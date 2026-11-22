@@ -237,9 +237,16 @@ async def _authorize(
         if scope is Scope.WORKSPACE
         else "current domain membership required"
     )
-    candidate, safe_headers = await domain_auth.require_verified_candidate(
-        request, credentials
-    )
+    if request.headers.get("x-adp-run-credential") or request.headers.get(
+        "x-adp-workload-token"
+    ):
+        from app.services.issue_admission import candidate as issue_candidate
+
+        candidate, safe_headers = await issue_candidate(request, db)
+    else:
+        candidate, safe_headers = await domain_auth.require_verified_candidate(
+            request, credentials
+        )
     if candidate.account_type != "human":
         raise HTTPException(403, "human domain identity required")
     request.state.audit_principal = candidate.subject
@@ -323,7 +330,9 @@ async def _authorize(
     )
 
 
-def _acting_for(caller: domain_auth.VerifiedCaller, workspace_id: str, request: Request):
+def _acting_for(
+    caller: domain_auth.VerifiedCaller, workspace_id: str, request: Request
+):
     """The acting principal for the harness ports, from verified claims only.
 
     Every field comes off ``caller.principal``, which ``DomainPrincipal`` documents

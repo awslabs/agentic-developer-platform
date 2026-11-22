@@ -229,9 +229,17 @@ class Finalizer:
             from .node_command_inventory import discover
 
             resources.update(await discover(self.provider, operation))
+            if "hybrid" in plan.node_bootstrap:
+                from .hybrid_inventory import discover as discover_hybrid
+
+                resources.update(await discover_hybrid(self.provider, operation))
         return resources
 
     async def observe(self, operation, target, plan, resource):
+        if resource.kind == "hybrid_activation":
+            from .hybrid_inventory import observe
+
+            return await observe(self.provider, operation, plan, resource)
         if resource.kind == "kubernetes_node":
             from .node_inventory import observe
 

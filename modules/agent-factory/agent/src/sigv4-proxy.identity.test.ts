@@ -59,7 +59,7 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     await new Promise<void>(resolve => reservePort.listen(0, '127.0.0.1', resolve));
     const port = (reservePort.address() as net.AddressInfo).port;
     await new Promise<void>(resolve => reservePort.close(() => resolve()));
-    proxy = spawn(process.execPath, [require.resolve('ts-node/dist/bin.js'), '--transpile-only', path.join(__dirname, 'sigv4-proxy.ts'), '--port', String(port), '--target', `https://127.0.0.1:${receiverPort}`], {
+    proxy = spawn(process.execPath, [require.resolve('ts-node/dist/bin.js'), '--transpile-only', path.join(__dirname, 'sigv4-proxy.ts'), '--port', String(port), '--target', `https://127.0.0.1:${receiverPort}/api/agent`], {
       cwd: path.join(__dirname, '..'),
       env: {
         ...process.env,
@@ -119,6 +119,19 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
       }
     }
     expect(assumptions.length).toBeGreaterThan(0);
+    const deploymentPath = '/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/deployments';
+    const captureCount = captures.length;
+    expect(await request(deploymentPath)).toBe(mode.startsWith('protected') ? 200 : 404);
+    if (mode.startsWith('protected')) {
+      const deployment = captures.pop()!;
+      expect(deployment.path).toBe('/api' + deploymentPath);
+      expect(deployment.headers['x-adp-run-credential']).toBe('refreshed-credential');
+      expect(deployment.headers['x-adp-workload-token']).toBe('current-pod');
+      expect(deployment.body.equals(bytes)).toBe(true);
+    }
+    expect(await request(deploymentPath + '?workspace=foreign')).toBe(404);
+    expect(await request('/superplane/v1/operation-approvals')).toBe(404);
+    expect(captures.length).toBe(captureCount);
     for (const assumption of assumptions) {
       expect(assumption.get('Action')).toBe('AssumeRoleWithWebIdentity');
       expect(assumption.get('RoleArn')).toBe('arn:aws:iam::123456789012:role/worker');

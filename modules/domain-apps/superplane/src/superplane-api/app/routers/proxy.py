@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_session
 from app.middleware.auth import get_current_org
 from app.models.deployment import Deployment
+from app.models.workspace import Workspace
 from app.schemas.proxy import (
     CancelWorkloadRequest,
     CreateBatchRequest,
@@ -136,7 +137,18 @@ async def list_deployments(
     db: AsyncSession = Depends(get_session),
     request: Request = None,
 ):
-    workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
+    workspace = await db.scalar(
+        select(Workspace).where(
+            Workspace.id == workspace_id, Workspace.org_id == org_id
+        )
+    )
+    if workspace is not None and workspace.status == "registered":
+        from app.services.registered_dispatch import registered_destination
+
+        destination, _ = await registered_destination(db, org_id, workspace_id)
+        workspace = destination[0]
+    else:
+        workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
     namespace = resolve_workspace_namespace(workspace)
     records = (
         await db.scalars(
@@ -449,6 +461,21 @@ async def get_batch_result(
 
     response.headers["Cache-Control"] = "no-store"
     return await read(request, db, org_id, workspace_id, job_id)
+
+
+@router.get("/{workspace_id}/deployments/{dep_id}/result")
+async def get_serving_result(
+    workspace_id: uuid.UUID,
+    dep_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    org_id: uuid.UUID = Depends(get_current_org),
+    db: AsyncSession = Depends(get_session),
+):
+    from app.services.serving_results import read
+
+    response.headers["Cache-Control"] = "no-store"
+    return await read(request, db, org_id, workspace_id, dep_id)
 
 
 @router.get("/{workspace_id}/batch-jobs/{job_id}/accounting")

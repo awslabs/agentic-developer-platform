@@ -361,6 +361,10 @@
   ],
   [
     "GET",
+    "/workspaces/{workspace_id}/deployments/{dep_id}/result"
+  ],
+  [
+    "GET",
     "/workspaces/{workspace_id}/batch-jobs/{job_id}/result"
   ],
   [

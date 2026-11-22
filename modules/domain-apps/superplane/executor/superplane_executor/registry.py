@@ -112,6 +112,22 @@ class AssignmentRegistry:
                     ):
                         raise OperationRefused("registered execution target changed")
                 row = dict(row)
+                if operation.request.parameters.get("registered_spot") == "true":
+                    from .registered_target import require_current
+
+                    binding = await require_current(
+                        connection,
+                        operation.request,
+                        org_id=lease.org_id,
+                        workspace_id=lease.workspace_id,
+                    )
+                    if (row["cluster_arn"], row["endpoint"], row["namespace"]) != (
+                        binding["cluster_arn"],
+                        binding["endpoint"],
+                        binding["namespace"],
+                    ):
+                        raise OperationRefused("registered execution target changed")
+                    row["namespace_uid"] = binding["namespace_uid"]
                 shared = row.pop("shared_cluster_id")
                 if shared is not None:
                     from .member_target import credential_target

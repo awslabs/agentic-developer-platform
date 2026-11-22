@@ -159,6 +159,26 @@ The policy names exactly this installation's domain organization and its actual
 `adp_org_id`, and includes the selected workspace. Additional workspace entries
 must each contain their own explicit profiles. Control-plane-only installation
 may omit the field; deployment admission then remains unavailable.
+An optional `registered_profiles` map beside `workspaces` can hold reusable
+Spot-only plans for existing EKS targets. Each entry has an exact `binding`
+(account, EKS region and identity, namespace UID, Product/project, connection
+reference and role) and a bounded `plan` (AWS Spot, GPU/node counts, model,
+workload, cost and lifetime). It does not require an entry keyed by the new
+workspace ID. Full installation still requires the selected legacy workspace;
+configuration validation alone does not prove provider authority, target
+networking, Product consent, capacity or inference. Keep connection secrets and
+activation values out of this policy.
+For a worker to prove provider launch permission, the installed `plan` may include
+`provider_probe`: one candidate per allowed region, each with `region`, `image_id`,
+`instance_type`, `subnet_id`, `security_group_ids` (a nonempty list), and
+`instance_profile_arn` in the registered AWS account. The protected worker reads
+the GPU instance type and submits only a Spot `RunInstances` request with
+`DryRun=true` using those exact resources; only AWS's `DryRunOperation` response
+counts as permission. Profiles without these resources report `provider_actions`
+missing, rather than guessing a subnet, image or role. This is a prerequisite
+check of installed candidates, not a reservation, proof of physical Spot capacity,
+or permission to launch a different final allocation; dispatch must independently
+authorize the exact launch resources.
 The serialized installer policy is limited to 64 KiB so both supported image
 probe transports fit the operating system's per-string limit. The API's separate
 256 KiB policy limit does not enlarge the installer transport limit.

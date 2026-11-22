@@ -48,7 +48,7 @@ or incomplete cost is unknown rather than zero.
 ## Governed serving operations
 
 The current CLI provides `deploy preview`, `deploy create`, `deploy list`,
-`deploy teardown-preview` and `deploy delete`. Use `adp superplane deploy VERB
+`deploy result`, `deploy teardown-preview` and `deploy delete`. Use `adp superplane deploy VERB
 --help` for the exact installed arguments. Preview/create require a workspace
 profile, model settings and an operation UUID. Creation additionally requires the
 exact preview revision and its approved request ID. An agent cannot approve its
@@ -59,6 +59,12 @@ an uncertain response through `adp superplane onboarding operation show` or
 `operation recover` using the original receipt. Do not create a second operation
 to recover the first. Teardown names the original deployment UUID and uses its
 own reviewed operation; successful submission does not prove resource absence.
+Read `adp superplane deploy result --workspace WORKSPACE --id DEPLOYMENT_UUID --json`
+to obtain the retained inference result and its bound operation, node placement
+and sizing through the workspace-read permission. `not_captured` is pending, not
+proof of successful inference; report the actual retained output and separately
+verified cleanup or unknown costs to the originating issue. A failed issue
+update does not erase the retained result; read the same deployment again.
 
 Honor the issue's existing authorization and requested retain/cleanup outcome.
 Prepare a concrete request before seeking any additional decision required by

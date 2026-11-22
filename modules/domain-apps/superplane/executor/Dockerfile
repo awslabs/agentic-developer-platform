@@ -108,7 +108,7 @@ ENV PATH="/opt/executor/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 
 # incompatible libc/Python combinations must fail the build, not the first task.
 RUN --network=none \
     --mount=from=tools,source=/tmp/adp-awscli-uuid-check,target=/tmp/adp-awscli-uuid-check,readonly \
-    python -c 'import sys; assert sys.version_info[:2] == (3, 12)' && \
+    python -c 'import sys; assert sys.version_info[:2] == (3, 12); from superplane_executor.registered_profile_probe import probe_installed_adapter; assert callable(probe_installed_adapter)' && \
     terraform version && kubectl version --client && \
     kubectl --adp-server-version=1.35 version --client && aws --version && \
     LD_LIBRARY_PATH=/opt/awscli-adp/lib/aws-cli /tmp/adp-awscli-uuid-check

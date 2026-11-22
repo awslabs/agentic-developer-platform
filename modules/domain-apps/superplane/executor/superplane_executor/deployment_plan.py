@@ -120,7 +120,7 @@ def deployment_identity(org_id, workspace_id, request_id):
 
 
 def execution_steps(
-    org_id, workspace_id, allocation_id, action, *, node_bootstrap=False
+    org_id, workspace_id, allocation_id, action, *, node_bootstrap=False, cleanup=False
 ):
     name = (
         "sp-"
@@ -130,7 +130,7 @@ def execution_steps(
     )
     from .node_command_plan import actions as node_actions
 
-    actions = node_actions(action, node_bootstrap)
+    actions = node_actions(action, node_bootstrap, cleanup=cleanup)
     return compact(
         [
             {
@@ -391,6 +391,8 @@ def validate_request(request, target, *, org_id, workspace_id):
             "registered_retention",
             "product_run_id",
         }
+        if "registered_handoff_sha256" in request.parameters:
+            fields |= {"registered_handoff_sha256"}
     from .network_plan import PARAMETERS
 
     if PARAMETERS & set(request.parameters):

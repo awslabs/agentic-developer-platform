@@ -11,6 +11,44 @@ from superplane_executor import task_worker
 
 
 @pytest.mark.asyncio
+async def test_registered_execution_refuses_before_database_and_allocation(monkeypatch):
+    monkeypatch.setenv("SUPERPLANE_PAID_WORKER_MODE", "native-controller")
+    pools = AsyncMock(
+        side_effect=AssertionError("refused request must not reach databases")
+    )
+    probe = AsyncMock(
+        return_value={"available": False, "missing": ["product_worker_delivery"]}
+    )
+    monkeypatch.setattr(task_worker, "pools", pools)
+    monkeypatch.setattr(task_worker, "registered_probe", probe)
+    operation = SimpleNamespace(
+        job_id="job",
+        grant=SimpleNamespace(
+            lease=SimpleNamespace(org_id="org", workspace_id="workspace")
+        ),
+        request=SimpleNamespace(parameters={"product_run_id": "run"}),
+    )
+    transport = SimpleNamespace(
+        post=AsyncMock(return_value={}),
+        _verified_operation=Mock(return_value=operation),
+    )
+    original = {
+        "mode": "execute",
+        "operation_id": "operation",
+        "org_id": "org",
+        "adp_org_id": "tenant",
+        "workspace_id": "workspace",
+        "job_id": "job",
+    }
+    with pytest.raises(OperationRefused, match="product_worker_delivery"):
+        await task_worker.execute(
+            transport, original, datetime.now(UTC), asyncio.Event()
+        )
+    probe.assert_awaited_once_with(transport, operation, adp_org_id="tenant")
+    pools.assert_not_called()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("runtime_seconds", [3600, 10800])
 async def test_worker_renews_after_original_hour_only_with_extended_deadline(
     monkeypatch, tmp_path, runtime_seconds

@@ -8,7 +8,10 @@ import pytest
 
 from installation import paid_worker
 from installation.config import LABEL, Refusal
+from installation.controller_profiles import DIRECTORY, PATH, projection
 from installation.runner import Installer
+
+from .test_controller_profiles import _with_registered_profile
 
 
 @pytest.fixture
@@ -180,6 +183,72 @@ def test_native_source_projection_is_paused_without_lifecycle_mounts(native):
         mount["name"] == "task" for mount in pod["initContainers"][0]["volumeMounts"]
     )
     assert paid_worker.preparation_report(env, lock)["activation_available"] is False
+
+
+def test_registered_profiles_reach_only_the_native_worker_read_only(native):
+    env, lock = native
+    _with_registered_profile(env)
+    from installation.manifests import render
+
+    docs = render(env, lock)
+    profile = projection(env)
+    api = next(
+        doc
+        for doc in docs
+        if doc["kind"] == "Deployment" and doc["metadata"]["name"] == "superplane-api"
+    )
+    worker = next(doc for doc in docs if doc["kind"] == "ScaledJob")
+    pod = worker["spec"]["jobTargetRef"]["template"]["spec"]
+    volume = next(
+        item for item in pod["volumes"] if item["name"] == "controller-profiles"
+    )
+    mount = next(
+        item
+        for item in pod["containers"][0]["volumeMounts"]
+        if item["name"] == "controller-profiles"
+    )
+    assert volume["configMap"] == {
+        "name": profile["name"],
+        "optional": False,
+        "items": [{"key": "profiles.json", "path": "profiles.json"}],
+    }
+    assert mount == {
+        "name": "controller-profiles",
+        "mountPath": DIRECTORY,
+        "readOnly": True,
+    }
+    assert {item["name"]: item.get("value") for item in pod["containers"][0]["env"]}[
+        "SUPERPLANE_CONTROLLER_PROFILES_FILE"
+    ] == PATH
+    assert (
+        next(
+            item
+            for item in api["spec"]["template"]["spec"]["volumes"]
+            if item["name"] == "controller-profiles"
+        )["configMap"]
+        == volume["configMap"]
+    )
+    assert all(
+        item["name"] != "controller-profiles"
+        for item in pod["initContainers"][0]["volumeMounts"]
+    )
+    assert worker["metadata"]["annotations"]["autoscaling.keda.sh/paused"] == "true"
+
+
+def test_registered_profiles_do_not_enter_lifecycle_worker(native):
+    env, lock = native
+    _with_registered_profile(env)
+    lifecycle_config(env)
+    docs = [{"metadata": {"labels": {LABEL: "owned"}}}]
+    paid_worker.project(env, lock, docs)
+    pod = next(doc for doc in docs if doc.get("kind") == "ScaledJob")["spec"][
+        "jobTargetRef"
+    ]["template"]["spec"]
+    assert not any(item["name"] == "controller-profiles" for item in pod["volumes"])
+    assert not any(
+        item["name"] == "SUPERPLANE_CONTROLLER_PROFILES_FILE"
+        for item in pod["containers"][0]["env"]
+    )
 
 
 def test_valid_native_installer_plan_remains_preparation_only(native, tmp_path):
@@ -427,6 +496,7 @@ def test_native_activation_refuses_replaced_preparation_before_mutation(
 )
 def test_live_proof_requires_current_exact_protected_response(native, change):
     from datetime import UTC, datetime, timedelta
+
     from installation import lifecycle_worker
 
     env, lock = native
@@ -498,6 +568,7 @@ def test_api_admission_waits_for_executable_worker_and_restores_on_failure(
     native, monkeypatch, worker_ready
 ):
     from datetime import UTC, datetime, timedelta
+
     from installation import adapter_staging, lifecycle_worker
 
     env, lock = native
@@ -552,6 +623,7 @@ def test_shared_quiescence_uses_new_image_without_old_api_or_worker_mutation(
     native, monkeypatch
 ):
     from datetime import UTC, datetime
+
     from installation import adapter_staging, lifecycle_worker
 
     env, lock = native
@@ -643,6 +715,7 @@ def test_upgrade_checks_shared_store_after_role_plan_before_worker_resources(
     native, monkeypatch, tmp_path
 ):
     from contextlib import nullcontext
+
     from installation import adapter_staging, lifecycle_worker
 
     env, _ = native

@@ -1,6 +1,7 @@
 """Prepared-image artifacts must satisfy the actual fixed native runtime verifier."""
 
 import copy
+import hashlib
 import importlib.util
 import io
 import json
@@ -11,6 +12,7 @@ import tarfile
 import pytest
 
 from superplane_executor import node_command_plan, node_runner as runner
+from test_hybrid_secret_reader import INSTALLED_TRACKER
 
 ROOT = Path(__file__).resolve().parents[2] / "images/native-node"
 spec = importlib.util.spec_from_file_location(
@@ -526,6 +528,341 @@ def test_surrogate_produces_target_root_without_helper_or_copy(
     assert "encrypt_boot" not in source and "kms_key_id" not in source
     assert source["boot_mode"] == "uefi-preferred" and source["ena_support"]
     assert source["ami_virtualization_type"] == "hvm"
+
+
+@pytest.fixture
+def hybrid_producer_plan(producer_plan):
+    plan = copy.deepcopy(producer_plan)
+    plan["version"] = 3
+    plan["source_files"].update({name: "b" * 64 for name in recipe.HYBRID_SOURCE_FILES})
+    source = plan["upstream"]
+    del source["cni_image"]
+    del source["cni_files"]
+    source["cni_sources"] = [
+        {
+            "image": "registry.example/cni@sha256:" + "c" * 64,
+            "files": {"/app/aws-cni": "aws-cni"},
+        }
+    ]
+    source["hybrid_source"] = {
+        "file": "hybrid-source.tar.gz",
+        "sha256": "f14359f10fd9149a533aa5f87770f542bdc46910087c79cd6c35ff43f1ddc7b3",
+        "prefix": "aws-eks-hybrid-ab5348b",
+    }
+    source["hybrid_modules"] = {
+        "file": "hybrid-modules.tar.gz",
+        "sha256": "d" * 64,
+        "prefix": "module-proxy",
+    }
+    source["hybrid_go_image"] = "registry.example/go-hybrid@sha256:" + "e" * 64
+    source["hybrid_nodeadm_sha256"] = "f" * 64
+    return plan
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        "source-revision",
+        "source-digest",
+        "module-digest",
+        "compiler-image",
+        "binary-digest",
+        "missing-wrapper",
+        "native-with-hybrid",
+    ],
+)
+def test_hybrid_producer_requires_separate_pinned_binary_and_wrappers(
+    producer_modules, hybrid_producer_plan, tamper
+):
+    plan = hybrid_producer_plan
+    producer = producer_modules["producer"]
+    assert producer.validate_plan(plan) == plan
+    if tamper == "source-revision":
+        plan["upstream"]["hybrid_source"]["prefix"] = "unreviewed"
+    elif tamper == "source-digest":
+        plan["upstream"]["hybrid_source"]["sha256"] = "e" * 64
+    elif tamper == "module-digest":
+        plan["upstream"]["hybrid_modules"]["sha256"] = "0" * 64
+    elif tamper == "compiler-image":
+        plan["upstream"]["hybrid_go_image"] = "registry.example/go:latest"
+    elif tamper == "binary-digest":
+        plan["upstream"]["hybrid_nodeadm_sha256"] = "0" * 64
+    elif tamper == "missing-wrapper":
+        del plan["source_files"][recipe.HYBRID_SOURCE_FILES[0]]
+    else:
+        plan["version"] = 2
+    with pytest.raises(recipe.ImageRefused):
+        producer.validate_plan(plan)
+
+
+def test_hybrid_closure_fails_closed_without_installed_binary(
+    producer_modules, tmp_path, monkeypatch
+):
+    offline = producer_modules["offline_root"]
+    root = tmp_path / "root"
+    for tree in ("opt/superplane/node-runtime", "opt/cni/bin"):
+        destination = root / tree
+        destination.mkdir(parents=True)
+        (destination / "fixture").write_bytes(b"fixture")
+    monkeypatch.setattr(offline.image.runner, "REQUIRED_FILES", frozenset())
+    monkeypatch.setattr(offline, "command", lambda _: "")
+    monkeypatch.setattr(offline, "secure_entry", lambda _: None)
+    with pytest.raises((FileNotFoundError, recipe.ImageRefused)):
+        offline.closure(root, [], [], hybrid=True)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        INSTALLED_TRACKER,
+        "",
+        "artifacts: {}\n",
+        INSTALLED_TRACKER.replace("  Ssm: true", "  Ssm: false"),
+    ],
+)
+def test_hybrid_image_refuses_uninstalled_tracker_before_descriptor(
+    producer_modules, tmp_path, monkeypatch, content
+):
+    offline = producer_modules["offline_root"]
+    root = tmp_path / "root"
+    tracker = root / runner.HYBRID_TRACKER_PATH.lstrip("/")
+    tracker.parent.mkdir(parents=True)
+    tracker.write_text(content)
+    monkeypatch.setattr(offline, "secure_entry", lambda _: None)
+    if content == INSTALLED_TRACKER:
+        offline.verify_hybrid_installation(root)
+    else:
+        with pytest.raises(recipe.ImageRefused, match="installed hybrid components"):
+            offline.verify_hybrid_installation(root)
+
+
+def test_hybrid_image_rejects_tracker_alias(producer_modules, tmp_path, monkeypatch):
+    offline = producer_modules["offline_root"]
+    root = tmp_path / "root"
+    tracker = root / runner.HYBRID_TRACKER_PATH.lstrip("/")
+    tracker.parent.mkdir(parents=True)
+    other = tmp_path / "other"
+    other.write_text(INSTALLED_TRACKER)
+    tracker.symlink_to(other)
+    monkeypatch.setattr(offline, "secure_entry", lambda _: None)
+    with pytest.raises(recipe.ImageRefused, match="alias"):
+        offline.verify_hybrid_installation(root)
+
+
+def test_hybrid_image_refuses_missing_tracker(producer_modules, tmp_path, monkeypatch):
+    offline = producer_modules["offline_root"]
+    monkeypatch.setattr(offline, "secure_entry", lambda _: None)
+    with pytest.raises(recipe.ImageRefused, match="installed hybrid components"):
+        offline.verify_hybrid_installation(tmp_path / "root")
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        None,
+        "missing-tracker",
+        "early-exit",
+        "restart",
+        "inactive",
+        "no-pid",
+        "wrong-process",
+        "descriptor",
+        "closure",
+    ],
+)
+def test_isolated_hybrid_preflight_reaches_parser_without_enrollment(
+    tmp_path, monkeypatch, failure
+):
+    from subprocess import CompletedProcess
+
+    module_spec = importlib.util.spec_from_file_location(
+        "check_hybrid_isolated", ROOT / "check_hybrid_isolated.py"
+    )
+    isolated = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(isolated)
+    tracker = tmp_path / "tracker"
+    tracker.write_text("" if failure == "missing-tracker" else INSTALLED_TRACKER)
+    descriptor = tmp_path / "descriptor.json"
+    descriptor.write_text(
+        runner.canonical(
+            {
+                "version": 1,
+                "runtime_manifest": {**runtime(), "artifact_sha256": "a" * 64},
+                "bootstrap_wrapper_sha256": "b" * 64,
+                "probe_wrapper_sha256": "c" * 64,
+                "hybrid_artifacts": {
+                    "nodeadm_commit": runner.HYBRID_NODEADM_COMMIT,
+                    "nodeadm_sha256": "f" * 64,
+                    "wrapper_sha256": "d" * 64,
+                },
+            }
+        )
+    )
+    digest = hashlib.sha256(descriptor.read_bytes()).hexdigest()
+    if failure == "descriptor":
+        digest = "e" * 64
+    monkeypatch.setitem(sys.modules, "node_runner", runner)
+    monkeypatch.setattr(runner, "file_digest", lambda _: "f" * 64)
+    monkeypatch.setattr(runner, "secure_path", lambda _: tracker)
+    verifications = []
+
+    def verify_installation(contract, wrapper):
+        verifications.append((contract, wrapper))
+        if failure == "closure":
+            raise runner.RunnerRefused("installed executable closure differs")
+
+    monkeypatch.setattr(runner, "verify_installation", verify_installation)
+    monkeypatch.setattr(runner, "verify_hybrid_runtime", lambda _: None)
+    monkeypatch.setattr(isolated.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(
+        isolated.os,
+        "readlink",
+        lambda _: (
+            "/usr/bin/sleep"
+            if failure == "wrong-process"
+            else "/usr/bin/amazon-ssm-agent"
+        ),
+    )
+    original_read = Path.read_text
+    monkeypatch.setattr(
+        Path,
+        "read_text",
+        lambda path, *args, **kwargs: (
+            "systemd\n"
+            if str(path) == "/proc/1/comm"
+            else original_read(path, *args, **kwargs)
+        ),
+    )
+    called = []
+
+    def command(arguments, *, timeout=15):
+        called.append(arguments)
+        if arguments[:2] == ["systemctl", "show"]:
+            if arguments[-1] == "--property=MainPID":
+                return CompletedProcess(
+                    arguments,
+                    0,
+                    "MainPID=" + ("0" if failure == "no-pid" else "42") + "\n",
+                    "",
+                )
+            return CompletedProcess(arguments, 0, "LoadState=loaded\n", "")
+        if "init" in arguments:
+            return CompletedProcess(
+                arguments,
+                0 if failure == "early-exit" else 1,
+                "",
+                'json: unknown field "unknown"',
+            )
+        if arguments[:2] == ["systemctl", "restart"] and failure == "restart":
+            return CompletedProcess(arguments, 1, "", "")
+        if arguments[:2] == ["systemctl", "is-active"] and failure == "inactive":
+            return CompletedProcess(arguments, 3, "inactive\n", "")
+        return CompletedProcess(arguments, 0, "active\n", "")
+
+    monkeypatch.setattr(isolated, "checked", command)
+    if failure is not None:
+        with pytest.raises(ValueError):
+            isolated.check(
+                Path("/usr/bin/superplane-hybrid-nodeadm"), "f" * 64, descriptor, digest
+            )
+    else:
+        isolated.check(
+            Path("/usr/bin/superplane-hybrid-nodeadm"), "f" * 64, descriptor, digest
+        )
+    assert bool(verifications) is (failure != "descriptor")
+    init = [arguments for arguments in called if "init" in arguments]
+    assert bool(init) is (failure not in {"missing-tracker", "descriptor", "closure"})
+    restarted = [
+        arguments for arguments in called if arguments[:2] == ["systemctl", "restart"]
+    ]
+    assert bool(restarted) is (
+        failure not in {"missing-tracker", "descriptor", "closure", "early-exit"}
+    )
+    if restarted:
+        assert restarted == [["systemctl", "restart", "amazon-ssm-agent.service"]]
+    assert not any(arguments[0] == "systemd-run" for arguments in called)
+    assert all("activation" not in str(arguments) for arguments in called)
+
+
+def test_hybrid_transport_stages_only_five_approved_upstream_artifacts(
+    native_transport, hybrid_producer_plan
+):
+    files = native_transport.input_artifacts(hybrid_producer_plan)
+    assert {value["file"] for value in files} == {
+        "python.tar.gz",
+        "nodeadm.tar.gz",
+        "crictl.tar.gz",
+        "hybrid-source.tar.gz",
+        "hybrid-modules.tar.gz",
+    }
+    hybrid_producer_plan["upstream"]["hybrid_modules"]["file"] = "nodeadm.tar.gz"
+    with pytest.raises(recipe.ImageRefused, match="distinct"):
+        native_transport.input_artifacts(hybrid_producer_plan)
+
+
+@pytest.mark.parametrize("failure", [None, "source", "output", "missing"])
+def test_hybrid_source_build_is_offline_and_output_is_approved(
+    producer_modules, hybrid_producer_plan, tmp_path, monkeypatch, failure
+):
+    upstream = producer_modules["upstream"]
+    binaries = tmp_path / "binaries"
+    binaries.mkdir()
+    (binaries / "nodeadm").write_bytes(b"native")
+    calls = []
+
+    def unpack(_archive, _prefix, destination):
+        destination.mkdir()
+        if destination.name == "hybrid-source" and failure != "source":
+            (destination / "go.mod").write_bytes(b"fixture")
+            (destination / "go.sum").write_bytes(b"fixture")
+
+    def sha(path):
+        if path.name == "go.mod":
+            return "65d4ec7555bb8043996658c25980f54b8422cde164774611538fe4e6360352aa"
+        if path.name == "go.sum":
+            return "f4ffb43dbf0968382e8ce718783287824310e930ca1584aed3a34cbfc075e967"
+        if path.name == "nodeadm":
+            return "a" * 64
+        return "e" * 64 if failure == "output" else "f" * 64
+
+    def command(arguments, **_kwargs):
+        calls.append(arguments)
+        if "run" in arguments and failure != "missing":
+            output = tmp_path / "hybrid-source/_bin/superplane-hybrid-nodeadm"
+            output.write_bytes(b"\x7fELF\x02\x01" + b"\0" * 12 + b"\x3e\x00")
+
+    monkeypatch.setattr(upstream, "unpack_regular", unpack)
+    monkeypatch.setattr(upstream.image, "file_sha", sha)
+    monkeypatch.setattr(upstream, "command", command)
+    archives = {
+        "hybrid_source": tmp_path / "source.tar.gz",
+        "hybrid_modules": tmp_path / "modules.tar.gz",
+    }
+    if failure:
+        with pytest.raises(recipe.ImageRefused):
+            upstream.build_hybrid(hybrid_producer_plan, archives, tmp_path, binaries)
+        assert not (binaries / "superplane-hybrid-nodeadm").exists()
+        if failure == "source":
+            assert not calls
+    else:
+        result = upstream.build_hybrid(
+            hybrid_producer_plan, archives, tmp_path, binaries
+        )
+        assert result["nodeadm_sha256"] == "f" * 64
+        assert (binaries / "superplane-hybrid-nodeadm").is_file()
+        assert len(calls) == 2
+        assert "none" in calls[1]
+        assert "GOPROXY=file:///modules" in calls[1]
+        assert "GOCACHE=/cache/gocache" in calls[1]
+        assert "GOPATH=/cache/gopath" in calls[1]
+        assert "GOTMPDIR=/cache/tmp" in calls[1]
+        assert any("target=/cache" in argument for argument in calls[1])
+        assert any(
+            "-X github.com/aws/eks-hybrid/internal/aws.manifestUrl=https://hybrid-assets.eks.amazonaws.com/manifest.yaml"
+            in argument
+            for argument in calls[1]
+        )
+        assert hybrid_producer_plan["upstream"]["hybrid_go_image"] in calls[1]
 
 
 def test_alias_materialization_bounds_actual_copied_bytes(
@@ -1281,11 +1618,21 @@ def test_missing_second_cni_image_file_cleans_each_created_container(
 
 
 @pytest.mark.parametrize(
-    "bad", ["duplicate", "unpinned", "noncanonical", "source-count", "file-count"]
+    "bad",
+    [
+        "duplicate",
+        "unpinned",
+        "noncanonical",
+        "double-slash",
+        "source-count",
+        "file-count",
+    ],
 )
+@pytest.mark.parametrize("version", [2, 3])
 def test_invalid_cni_source_set_refuses_before_any_command(
-    producer_modules, cni_v2_plan, fake_cni_docker, tmp_path, bad
+    producer_modules, cni_v2_plan, fake_cni_docker, tmp_path, bad, version
 ):
+    cni_v2_plan["version"] = version
     sources = cni_v2_plan["upstream"]["cni_sources"]
     if bad == "duplicate":
         sources[1]["files"] = {"/init/aws-cni": "aws-cni"}
@@ -1293,6 +1640,8 @@ def test_invalid_cni_source_set_refuses_before_any_command(
         sources[1]["image"] = "public.ecr.aws/fixture/init:latest"
     elif bad == "noncanonical":
         sources[1]["files"] = {"/init/./loopback": "loopback"}
+    elif bad == "double-slash":
+        sources[1]["files"] = {"//init/loopback": "loopback"}
     elif bad == "source-count":
         sources.append(copy.deepcopy(sources[0]))
     else:

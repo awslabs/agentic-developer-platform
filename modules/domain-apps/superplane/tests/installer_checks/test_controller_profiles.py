@@ -11,10 +11,116 @@ from installation.controller_profiles import (
     policy,
     projection,
     selected_profiles,
+    validate_profiles,
     verify_cluster_profiles,
     verify_result,
 )
 from installation.manifests import render
+
+
+def _with_registered_profile(environment):
+    tenant = environment["controller_profiles"]["tenants"][environment["org_id"]]
+    tenant["registered_profiles"] = {
+        "approved-spot": {
+            "binding": {
+                "aws_account_id": "000000000002",
+                "region": "us-west-2",
+                "cluster_arn": "arn:aws:eks:us-west-2:000000000002:cluster/existing",
+                "endpoint": "https://existing.example.invalid",
+                "namespace": "inference",
+                "namespace_uid": "00000000-0000-4000-8000-000000000001",
+                "cluster_created_at": "2026-01-01T00:00:00+00:00",
+                "product_id": "fixture-product",
+                "project_id": "fixture-project",
+                "credential_reference_id": "00000000-0000-4000-8000-000000000002",
+                "role_arn": "arn:aws:iam::000000000002:role/example",
+            },
+            "plan": {
+                "provider": "aws",
+                "spot": True,
+                "region": "us-west-2",
+                "node_count": 1,
+                "physical_gpus": 1,
+                "max_cost_micros": 100_000,
+                "max_runtime_seconds": 900,
+                "model_options": {"model_name": "fixture/model"},
+                "workload": {"kind": "serving"},
+            },
+        }
+    }
+    return tenant
+
+
+def test_registered_spot_profiles_share_existing_policy_without_workspace_edits(
+    environment, release
+):
+    selected = selected_profiles(environment).copy()
+    tenant = _with_registered_profile(environment)
+    validate(environment, release)
+    validate_profiles(environment, control_plane_only=False)
+    assert selected_profiles(environment) == selected
+    assert policy(environment) == policy(environment)
+    assert (
+        json.loads(projection(environment)["content"])["tenants"][
+            environment["org_id"]
+        ]["registered_profiles"]
+        == tenant["registered_profiles"]
+    )
+
+
+def test_registered_only_selector_needs_no_workspace_or_incarnation_edit(
+    environment, release
+):
+    tenant = _with_registered_profile(environment)
+    tenant["workspaces"] = {}
+    profile = tenant["registered_profiles"]["approved-spot"]
+    profile["selector"] = {
+        field: profile["binding"][field]
+        for field in (
+            "aws_account_id",
+            "product_id",
+            "project_id",
+            "credential_reference_id",
+            "role_arn",
+        )
+    }
+    del profile["binding"]
+    validate(environment, release)
+    validate_profiles(environment, control_plane_only=False)
+    assert selected_profiles(environment) == {}
+    assert projection(environment) == projection(environment)
+    profile["selector"]["role_arn"] = "arn:aws:iam::000000000003:role/other"
+    with pytest.raises(Refusal):
+        validate(environment, release)
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    ["spot", "budget", "target", "account", "role", "endpoint", "port", "disabled"],
+)
+def test_registered_profile_rejects_incomplete_or_disabled_config(
+    environment, release, invalid
+):
+    tenant = _with_registered_profile(environment)
+    profile = tenant["registered_profiles"]["approved-spot"]
+    if invalid == "spot":
+        profile["plan"]["spot"] = False
+    elif invalid == "budget":
+        profile["plan"]["max_cost_micros"] = 0
+    elif invalid == "target":
+        profile["binding"]["namespace_uid"] = ""
+    elif invalid == "account":
+        profile["binding"]["aws_account_id"] = "000000000003"
+    elif invalid == "role":
+        profile["binding"]["role_arn"] = "arn:aws:iam::000000000003:role/example"
+    elif invalid == "endpoint":
+        profile["binding"]["endpoint"] = "http://existing.example.invalid"
+    elif invalid == "port":
+        profile["binding"]["endpoint"] = "https://existing.example.invalid:bad"
+    else:
+        environment["controller_profiles"] = None
+    with pytest.raises(Refusal):
+        validate(environment, release)
 
 
 def test_installed_gpu_requirements_do_not_need_a_preselected_machine(
@@ -295,6 +401,8 @@ def test_changed_or_unvalidated_image_report_cannot_verify_installed_policy(
         {"sha256": "0" * 64},
         {"validated": False},
         {"workload_ready": True},
+        {"profiles": 0},
+        {"profiles": 2},
     ):
         with pytest.raises(Refusal):
             verify_result({**result, **change}, environment)

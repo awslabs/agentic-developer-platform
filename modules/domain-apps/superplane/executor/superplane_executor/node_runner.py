@@ -6,12 +6,10 @@ select an executable, extra config source, credential source, or retry count.
 """
 
 import base64
-from datetime import datetime
 import hashlib
 import ipaddress
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import selectors
@@ -20,9 +18,15 @@ import subprocess
 import time
 import urllib.error
 import urllib.request
+import uuid
+from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlsplit
 
 NODEADM_COMMIT = "ffc658f85bb8732e130898850802b100aee507e9"
+HYBRID_NODEADM_COMMIT = "ab5348b9ea98bb07f93097f07b9db48688486713"
+HYBRID_NODEADM_PATH = "/usr/bin/superplane-hybrid-nodeadm"
+HYBRID_TRACKER_PATH = "/opt/nodeadm/tracker"
 RUNTIME_ROOT = Path("/opt/superplane/node-runtime")
 MANIFEST_PATH = RUNTIME_ROOT / "manifest.json"
 CNI_ROOT = Path("/opt/cni/bin")
@@ -85,10 +89,69 @@ REQUIRED_FILES = frozenset(
         "/opt/superplane/bin/node-probe-v1",
     }
 )
+HYBRID_FILES = frozenset(
+    {
+        "/etc/amazon/ssm/amazon-ssm-agent.json",
+        "/etc/eks/image-credential-provider/ecr-credential-provider",
+        "/etc/systemd/system/kubelet.service",
+        "/opt/ssm/ssm-setup-cli",
+        "/usr/bin/aws",
+        "/usr/bin/amazon-ssm-agent",
+        "/usr/bin/systemd-run",
+        "/usr/local/bin/aws-iam-authenticator",
+        "/usr/local/bin/kubectl",
+        HYBRID_NODEADM_PATH,
+        HYBRID_TRACKER_PATH,
+        "/opt/superplane/bin/hybrid-bootstrap-v1",
+    }
+)
 
 
 class RunnerRefused(ValueError):
     """No success receipt may be emitted for an unproven node boundary."""
+
+
+def valid_hybrid_tracker(data):
+    if not isinstance(data, bytes) or len(data) > 4096:
+        return False
+    return any(
+        data
+        == (
+            "Artifacts:\n"
+            "  CniPlugins: true\n"
+            f"  Containerd: {containerd_source}\n"
+            "  IamAuthenticator: true\n"
+            "  IamRolesAnywhere: false\n"
+            "  ImageCredentialProvider: true\n"
+            f"  Iptables: {iptables_installed}\n"
+            "  Kubectl: true\n"
+            "  Kubelet: true\n"
+            "  Ssm: true\n"
+        ).encode()
+        for containerd_source in ("none", "distro", "docker")
+        for iptables_installed in ("true", "false")
+    )
+
+
+def verify_hybrid_runtime(contract):
+    if (
+        contract["runtime_manifest"]["nodeadm_commit"] != NODEADM_COMMIT
+        or contract["hybrid_nodeadm_commit"] != HYBRID_NODEADM_COMMIT
+        or not isinstance(contract["hybrid_nodeadm_sha256"], str)
+        or not HEX.fullmatch(contract["hybrid_nodeadm_sha256"])
+        or contract["hybrid_nodeadm_sha256"] == "0" * 64
+        or file_digest(HYBRID_NODEADM_PATH) != contract["hybrid_nodeadm_sha256"]
+    ):
+        raise RunnerRefused("verified hybrid nodeadm binary differs")
+    try:
+        tracker = secure_path(HYBRID_TRACKER_PATH)
+        size = tracker.stat().st_size
+        with tracker.open("rb") as source:
+            content = source.read(4097) if 0 < size <= 4096 else b""
+    except OSError:
+        raise RunnerRefused("installed hybrid components unavailable") from None
+    if not valid_hybrid_tracker(content):
+        raise RunnerRefused("installed hybrid components unavailable")
 
 
 def canonical(value):
@@ -192,9 +255,23 @@ def validate_node_config(config, contract):
         or not all(isinstance(v, str) for v in flags)
     ):
         raise RunnerRefused("exact ownership flags required")
+    topology = ""
+    if contract["purpose"] == "hybrid-bootstrap":
+        if not re.fullmatch(
+            re.escape(contract["region"]) + r"(?:[a-z]|-[a-z0-9-]+)",
+            contract["availability_zone"],
+        ):
+            raise RunnerRefused("hybrid compute topology differs")
+        topology = re.escape(
+            ",topology.kubernetes.io/region="
+            + contract["region"]
+            + ",topology.kubernetes.io/zone="
+            + contract["availability_zone"]
+        )
     match = re.fullmatch(
         r"--node-labels=superplane.ai/capacity=([a-z0-9][a-z0-9-]{0,62}),superplane.ai/workspace="
-        + re.escape(contract["workspace_id"]),
+        + re.escape(contract["workspace_id"])
+        + topology,
         flags[0],
     )
     if (
@@ -215,8 +292,27 @@ def decode_contract(encoded, purpose):
             raise RunnerRefused("canonical bounded base64 required")
         value = decode_json(raw)
         expected = COMMON_FIELDS | (
-            {"node_config"} if purpose == "node-bootstrap" else set()
+            {
+                "node_config",
+                "cluster_region",
+                "activation_id",
+                "secret_parameter_name",
+                "hybrid_nodeadm_commit",
+                "hybrid_nodeadm_sha256",
+                "hybrid_role_arn",
+                "hybrid_role_id",
+            }
+            if purpose == "hybrid-bootstrap"
+            else {"node_config"}
+            if purpose == "node-bootstrap"
+            else set()
         )
+        if (
+            purpose == "node-api-dns-tls"
+            and isinstance(value, dict)
+            and "managed_instance_id" in value
+        ):
+            expected |= {"cluster_region", "managed_instance_id"}
         if (
             not isinstance(value, dict)
             or set(value) != expected
@@ -224,7 +320,7 @@ def decode_contract(encoded, purpose):
             or type(value["version"]) is not int
             or value["version"] != 1
             or value["purpose"] != purpose
-            or purpose not in {"node-bootstrap", "node-api-dns-tls"}
+            or purpose not in {"node-bootstrap", "hybrid-bootstrap", "node-api-dns-tls"}
         ):
             raise RunnerRefused("closed command contract required")
         for key in (
@@ -251,6 +347,16 @@ def decode_contract(encoded, purpose):
             for k, p in patterns.items()
         ):
             raise RunnerRefused("native instance identity required")
+        cluster_region = value.get("cluster_region", value["region"])
+        if "managed_instance_id" in value and (
+            purpose != "node-api-dns-tls"
+            or not isinstance(value["managed_instance_id"], str)
+            or not re.fullmatch(
+                r"mi-[a-f0-9]{10}(?:[a-f0-9]{7})?", value["managed_instance_id"]
+            )
+            or cluster_region == value["region"]
+        ):
+            raise RunnerRefused("original hybrid probe binding invalid")
         if (
             type(value["fence_token"]) is not int
             or value["fence_token"] <= 0
@@ -259,7 +365,9 @@ def decode_contract(encoded, purpose):
                 value["availability_zone"],
             )
             or not re.fullmatch(
-                r"arn:aws:eks:[a-z0-9-]+:"
+                r"arn:aws:eks:"
+                + re.escape(cluster_region)
+                + r":"
                 + value["account_id"]
                 + r":cluster/[A-Za-z0-9][A-Za-z0-9_-]{0,99}",
                 value["cluster_arn"],
@@ -299,8 +407,48 @@ def decode_contract(encoded, purpose):
         validate_runtime_manifest(value["runtime_manifest"])
         if deadline(value) <= time.time():
             raise RunnerRefused("original deadline expired")
-        if purpose == "node-bootstrap":
+        if purpose in {"node-bootstrap", "hybrid-bootstrap"}:
             validate_node_config(value["node_config"], value)
+        if purpose == "hybrid-bootstrap":
+            if (
+                not isinstance(value["hybrid_role_arn"], str)
+                or not re.fullmatch(
+                    r"arn:aws:iam::"
+                    + re.escape(value["account_id"])
+                    + r":role/[A-Za-z0-9+=,.@_/-]+",
+                    value["hybrid_role_arn"],
+                )
+                or not isinstance(value["hybrid_role_id"], str)
+                or not re.fullmatch(r"AROA[A-Z0-9]{16,}", value["hybrid_role_id"])
+            ):
+                raise RunnerRefused("approved hybrid role identity required")
+            if (
+                value["hybrid_nodeadm_commit"] != HYBRID_NODEADM_COMMIT
+                or not isinstance(value["hybrid_nodeadm_sha256"], str)
+                or not HEX.fullmatch(value["hybrid_nodeadm_sha256"])
+                or value["hybrid_nodeadm_sha256"] == "0" * 64
+            ):
+                raise RunnerRefused("approved hybrid binary provenance required")
+            if __package__ in {None, ""}:
+                from hybrid_secret_contract import parameter_name
+            else:
+                from .hybrid_secret_contract import parameter_name
+
+            if (
+                not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", cluster_region)
+                or cluster_region == value["region"]
+                or not isinstance(value["activation_id"], str)
+                or str(uuid.UUID(value["activation_id"])) != value["activation_id"]
+                or value["secret_parameter_name"]
+                != parameter_name(
+                    value["org_id"],
+                    value["workspace_id"],
+                    value["operation_id"],
+                    value["allocation_id"],
+                    value["instance_id"],
+                )
+            ):
+                raise RunnerRefused("original hybrid credential reference differs")
         return value
     except (KeyError, TypeError, AttributeError, UnicodeError, ValueError) as exc:
         raise RunnerRefused("node contract unavailable or refused") from exc
@@ -367,7 +515,11 @@ def verify_installation(contract, runner_file):
     files, trees = artifact["files"], artifact["trees"]
     if (
         not isinstance(files, dict)
-        or not REQUIRED_FILES <= files.keys()
+        or not (
+            REQUIRED_FILES
+            | (HYBRID_FILES if contract["purpose"] == "hybrid-bootstrap" else set())
+        )
+        <= files.keys()
         or len(files) > 256
         or not isinstance(trees, dict)
         or not {str(RUNTIME_ROOT), str(CNI_ROOT)} <= trees.keys()
@@ -382,11 +534,12 @@ def verify_installation(contract, runner_file):
                 or digest(path) != expected
             ):
                 raise RunnerRefused("installed executable closure differs")
-    if Path(runner_file) != RUNTIME_ROOT / (
-        "node_bootstrap_runner.py"
-        if contract["purpose"] == "node-bootstrap"
-        else "node_probe_runner.py"
-    ):
+    filename = {
+        "node-bootstrap": "node_bootstrap_runner.py",
+        "hybrid-bootstrap": "hybrid_bootstrap_runner.py",
+        "node-api-dns-tls": "node_probe_runner.py",
+    }.get(contract["purpose"])
+    if filename is None or Path(runner_file) != RUNTIME_ROOT / filename:
         raise RunnerRefused("fixed installed wrapper required")
     if file_digest(runner_file) != contract["wrapper_sha256"]:
         raise RunnerRefused("wrapper artifact differs")
@@ -569,7 +722,11 @@ def bounded_execution(action, contract):
     import multiprocessing
     import signal
 
-    limit = BOOTSTRAP_LIMIT if contract["purpose"] == "node-bootstrap" else PROBE_LIMIT
+    limit = (
+        BOOTSTRAP_LIMIT
+        if contract["purpose"] in {"node-bootstrap", "hybrid-bootstrap"}
+        else PROBE_LIMIT
+    )
     seconds = min(limit, deadline(contract) - time.time())
     if seconds <= 0:
         raise RunnerRefused("original deadline expired")

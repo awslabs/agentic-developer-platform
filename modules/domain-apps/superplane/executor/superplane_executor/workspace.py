@@ -148,6 +148,16 @@ class Workspace:
             if (
                 response.status_code != 200
                 or response.json().get("status", {}).get("phase") != "Active"
+                or (
+                    operation.request.parameters.get("registered_spot") == "true"
+                    and (
+                        not target.get("namespace_uid")
+                        or response.json().get("metadata", {}).get("uid")
+                        != target["namespace_uid"]
+                        or response.json().get("metadata", {}).get("name")
+                        != target["namespace"]
+                    )
+                )
             ):
                 raise OperationRefused("workspace namespace unavailable")
         for resource, root in (
@@ -175,6 +185,7 @@ class Workspace:
             "Job": ("/apis/batch/v1", "jobs"),
             "Deployment": ("/apis/apps/v1", "deployments"),
             "Service": ("/api/v1", "services"),
+            "ReplicaSet": ("/apis/apps/v1", "replicasets"),
             "Pod": ("/api/v1", "pods"),
             "Secret": ("/api/v1", "secrets"),
         }
@@ -388,6 +399,8 @@ class Workspace:
             workspace_id = operation.grant.lease.workspace_id
             approved_regions = {binding["region"] for binding in plan.region_bindings}
             expected = {}
+            instance_ids = {}
+            hybrid_uids = {}
             for instance in instances:
                 instance_id = instance["InstanceId"]
                 region = instance["SuperplaneRegion"]
@@ -401,9 +414,20 @@ class Workspace:
                 ):
                     return None
                 provider_id = f"aws:///{zone}/{instance_id}"
+                if "SuperplaneHybridNode" in instance:
+                    hybrid = instance["SuperplaneHybridNode"]
+                    if not isinstance(hybrid, dict):
+                        return None
+                    from .node_inventory import hybrid_provider_id
+
+                    provider_id = hybrid_provider_id(
+                        plan.data["cluster_arn"], hybrid["managed_instance_id"]
+                    )
+                    hybrid_uids[provider_id] = hybrid["node_uid"]
                 if provider_id in expected:
                     return None
                 expected[provider_id] = (region, zone)
+                instance_ids[provider_id] = instance_id
             if (
                 len(expected) != plan.data["node_count"]
                 or len({region for region, _ in expected.values()}) != 1
@@ -457,6 +481,7 @@ class Workspace:
                     or name in names
                     or uid in uids
                     or metadata.get("deletionTimestamp") is not None
+                    or (provider_id in hybrid_uids and uid != hybrid_uids[provider_id])
                 ):
                     return None
                 labels = metadata["labels"]
@@ -484,7 +509,7 @@ class Workspace:
                     provider_id,
                     region,
                     zone,
-                    provider_id.rsplit("/", 1)[1],
+                    instance_ids[provider_id],
                 )
             return names if observed == set(expected) else None
         except (KeyError, TypeError, AttributeError, OperationRefused):
@@ -711,7 +736,15 @@ class Workspace:
         )
         if governed:
             await unchanged()
-        return admitted.status_code == 200
+        if admitted.status_code != 200:
+            return False
+        if governed and operation.request.parameters.get("registered_spot") == "true":
+            from .workload_observation import serving_pod
+
+            return await serving_pod(
+                self, operation, target, plan, obj, authorize, verify_placement
+            )
+        return True
 
     async def delete(
         self, operation, target, plan, authorize, *, known_references=None

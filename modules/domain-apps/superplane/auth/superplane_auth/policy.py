@@ -275,6 +275,10 @@ ENDPOINT_INVENTORY: Mapping[tuple[str, str], Permission] = {
     # Deployments spend money.
     (
         "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/result",
+    ): Permission.READ,
+    (
+        "GET",
         f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments",
     ): Permission.READ,
     (

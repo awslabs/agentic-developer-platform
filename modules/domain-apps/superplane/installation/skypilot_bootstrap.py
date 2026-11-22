@@ -65,6 +65,8 @@ def provider_identity():
             value["regional_binding_guard"] = 1
         if getattr(BaseClient._make_api_call, "_superplane_gpu_limit", False):
             value["capacity_constraints"] = ["physical_gpu_limit"]
+        if getattr(BaseClient._make_api_call, "_superplane_spot_guard", False):
+            value["spot_guard"] = 1
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value))
     temporary.chmod(0o644)

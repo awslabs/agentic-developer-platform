@@ -4122,6 +4122,7 @@
         "--approval-id",
         "--dry-run",
         "--gpu-per-replica",
+        "--handoff-file",
         "--json",
         "--max-model-len",
         "--model",
@@ -4130,6 +4131,7 @@
         "--operation-id",
         "--plan-revision",
         "--precision",
+        "--product-run-id",
         "--profile-id",
         "--replicas",
         "--serving-framework",
@@ -4247,6 +4249,7 @@
       "flags": [
         "--dry-run",
         "--gpu-per-replica",
+        "--handoff-file",
         "--json",
         "--max-model-len",
         "--model",
@@ -4255,6 +4258,7 @@
         "--operation-id",
         "--plan-revision",
         "--precision",
+        "--product-run-id",
         "--profile-id",
         "--replicas",
         "--request-approval",
@@ -4287,6 +4291,27 @@
       "required_capabilities": [
         "superplane.workspace.write"
       ]
+    },
+    {
+      "command": "adp superplane deploy result",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "superplane.workspace.read",
+      "flags": ["--id", "--json", "--workspace"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET"],
+        "paths": ["/superplane/v1/workspaces/{workspace_id}/deployments/{dep_id}/result"],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": ["tests/cli/test_superplane_dispatch.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["superplane.workspace.read"]
     },
     {
       "command": "adp superplane deploy teardown-preview",

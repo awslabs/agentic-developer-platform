@@ -154,6 +154,12 @@ const server = http.createServer(async (req, res) => {
 
   const method = req.method || 'GET';
   const toolsRoute = /^\/tools(?:\/|\?|$)/.test(req.url || '');
+  const deploymentRoute = (req.url || '').startsWith('/superplane/');
+  if (deploymentRoute && (process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' || method !== 'POST' ||
+      !targetUrl.pathname.endsWith('/agent') ||
+      !/^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/deployments(?:\/preview)?$/.test(req.url || ''))) {
+    res.writeHead(404); res.end(); return;
+  }
   if (toolsRoute && (!toolsTargetUrl || process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' ||
       !/^\/tools(?:\/[A-Za-z0-9_-]+)*$/.test((req.url || '').split('?')[0]))) {
     res.writeHead(404); res.end(); return;
@@ -161,6 +167,7 @@ const server = http.createServer(async (req, res) => {
   const upstream = toolsRoute ? toolsTargetUrl! : targetUrl;
   const upstreamPath = toolsRoute
     ? upstream.pathname + (req.url || '').slice('/tools'.length)
+    : deploymentRoute ? targetUrl.pathname.slice(0, -'/agent'.length) + req.url
     : targetUrl.pathname.replace(/\/$/, '') + (req.url || '/');
   const upstreamUrl = `${upstream.protocol}//${upstream.host}${upstreamPath}`;
 

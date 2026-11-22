@@ -12,7 +12,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
@@ -104,6 +104,13 @@ class CurrentIdentityRequest(DomainScope):
     principal_type: Literal["human", "service"]
 
 
+class IssueAdmissionRequest(DomainScope):
+    workspace_id: str = Field(min_length=1, max_length=255)
+    request_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    run_credential: SecretStr
+    workload_token: SecretStr
+
+
 class DispatchRequest(DomainScope):
     observation_continuation: ObservationContinuation | None = None
     expected_version: int | None = Field(default=None, strict=True, ge=1)
@@ -184,6 +191,12 @@ class SettlementRequest(Empty):
     accounting: dict
 
 
+class ServingResultRequest(DomainScope):
+    operation_id: str = Field(min_length=1, max_length=255)
+    workspace_id: str = Field(min_length=1, max_length=255)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 def producer(request, body):
     binding = binding_for(body.domain, body.org_id)
     registry_id = current_registry(request, PRODUCER_SCOPE)
@@ -191,6 +204,29 @@ def producer(request, body):
     if registry_id != binding.producer_registry_id or getattr(principal, "org_id", None) != binding.adp_org_id:
         raise HTTPException(403, "paid domain producer refused")
     return binding
+
+
+@router.post("/serving-result")
+async def serving_result(body: ServingResultRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    from src.internal.domain_serving_results import deliver
+
+    binding = producer(request, body)
+    return await deliver(binding, body, db, bootstrap_store(), authorize=lambda: producer(request, body))
+
+
+@router.post("/issue-admission")
+async def issue_admission(body: IssueAdmissionRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    from src.internal.domain_issue_admission import admit
+    from src.products.work_scope import ProjectScopeError
+
+    binding = producer(request, body)
+    try:
+        result = await admit(binding, body, request, db)
+    except ProjectScopeError:
+        await db.rollback()
+        raise HTTPException(403, "original issue Product attribution unavailable") from None
+    producer(request, body)
+    return result
 
 
 @router.post("/current-identity")
@@ -627,7 +663,7 @@ async def settlement(body: SettlementRequest, request: Request):
 
 
 class ProviderSessionRequest(OperationRequest):
-    region: str = Field(min_length=1, max_length=32)
+    region: str | None = Field(default=None, min_length=1, max_length=32)
     access_entry_arn: str | None = Field(default=None, max_length=2048)
 
 

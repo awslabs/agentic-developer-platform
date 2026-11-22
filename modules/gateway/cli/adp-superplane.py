@@ -38,6 +38,7 @@ import re
 import stat
 import sys
 import urllib.parse
+import urllib.request
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -110,11 +111,24 @@ CREATE_FAILED_STATUSES = {"failed", "error", "cancelled", "canceled"}
 CREATE_RETIRED_STATUSES = {"deleted", "deleting", "teardown"}
 CREATE_SUCCEEDED_STATUSES = {"active", "ready", "created"}
 RECOVERY_CONTEXT_KEYS = ("deployment_id", "gateway", "principal", "tenant")
-REGISTRATION_RESERVED_NAMESPACES = frozenset({
-    "adp", "adp-gateway", "adp-agent-factory", "adp-context", "adp-system",
-    "bedrockgw", "kube-system", "kube-public", "kube-node-lease", "default",
-    "arc-systems", "arc-runners", "kro-system", "ack-system",
-})
+REGISTRATION_RESERVED_NAMESPACES = frozenset(
+    {
+        "adp",
+        "adp-gateway",
+        "adp-agent-factory",
+        "adp-context",
+        "adp-system",
+        "bedrockgw",
+        "kube-system",
+        "kube-public",
+        "kube-node-lease",
+        "default",
+        "arc-systems",
+        "arc-runners",
+        "kro-system",
+        "ack-system",
+    }
+)
 
 # Argument names that would put a secret in argv. Checked before argparse so the
 # error names the real problem instead of "unrecognized arguments".
@@ -227,6 +241,35 @@ class SessionApi:
                 current_recovery_context(self)
             kwargs["token"] = token
         return self._api.request(method, path, body, **kwargs)
+
+
+class IssueRunApi(Api):
+    """Use the existing local signing proxy, never the saved human session."""
+
+    def __init__(self):
+        try:
+            port = int(os.environ["SIGV4_PROXY_PORT"])
+            if not 1 <= port <= 65535 or not os.environ.get("SIGV4_PROXY_TARGET", "").startswith("https://"):
+                raise ValueError("proxy unavailable")
+            with open(os.environ["ADP_RUN_CREDENTIAL_FILE"], encoding="utf-8") as source:
+                raw = source.read(16385).strip()
+            if len(raw) > 16384:
+                raise ValueError("run credential exceeds bound")
+            claims = common._jwt_claims(raw)
+            self.run_id = claims["invocation_id"]
+            if not isinstance(self.run_id, str) or not 1 <= len(self.run_id) <= 255:
+                raise ValueError("run identity missing")
+        except (OSError, KeyError, ValueError, TypeError, IndexError, binascii.Error):
+            raise CliError("Protected issue transport is unavailable; no human login fallback is allowed.", "authentication_required", 2) from None
+        self.base = f"http://127.0.0.1:{port}"
+        self.binding = None
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), common.NoRedirect())
+        self.last_etag = None
+
+    def request(self, method, path, body=None, **kwargs):
+        if method != "POST" or not re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/deployments(?:/preview)?", path):
+            raise CliError("Protected issue transport only submits registered deployment plans.", "usage_error", 1)
+        return super().request(method, path, body, authenticated=False)
 
 
 def segment(value):
@@ -746,8 +789,11 @@ def register_existing_cluster(args, api):
         raise CliError("--region must be a commercial AWS region.", "usage_error", 1)
     if len(args.cluster) > 100 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.cluster):
         raise CliError("--cluster must be a valid EKS cluster name.", "usage_error", 1)
-    if (len(args.namespace) > 63 or not re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", args.namespace)
-            or args.namespace in REGISTRATION_RESERVED_NAMESPACES):
+    if (
+        len(args.namespace) > 63
+        or not re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", args.namespace)
+        or args.namespace in REGISTRATION_RESERVED_NAMESPACES
+    ):
         raise CliError("--namespace must be an existing, non-reserved namespace.", "usage_error", 1)
 
     preview = mutation_guard(
@@ -768,12 +814,15 @@ def register_existing_cluster(args, api):
             raise CliError(
                 f"Registration delivery is uncertain; retry these exact inputs with operation id {operation_id}. "
                 "Do not assume the cluster was registered or select a new identity.",
-                "registration_delivery_uncertain", 4,
+                "registration_delivery_uncertain",
+                4,
             ) from None
         raise CliError(
             f"{exc} {exc.server_message + ' ' if exc.server_message else ''}"
             f"Registration operation id {operation_id} is retained for an unchanged retry.",
-            exc.code, exc.exit_code, status_code=exc.status_code,
+            exc.code,
+            exc.exit_code,
+            status_code=exc.status_code,
         ) from None
     if (
         not isinstance(result, dict)
@@ -792,9 +841,9 @@ def register_existing_cluster(args, api):
         or (receipt.get("resource_id") and receipt["resource_id"] != str(result["workspace_id"]))
     ):
         raise CliError(
-            f"Registration result was not verified. Retry identical inputs with operation id {operation_id}; "
-            "do not assume the target is executable.",
-            "registration_delivery_uncertain", 4,
+            f"Registration result was not verified. Retry identical inputs with operation id {operation_id}; do not assume the target is executable.",
+            "registration_delivery_uncertain",
+            4,
         )
     save_create_recovery({**receipt, "resource_id": str(result["workspace_id"]), "phase": "completed", "status": "registered"})
     return common.envelope("ok", command, result)
@@ -985,6 +1034,33 @@ def deployment_revision(value):
     return value
 
 
+def deployment_handoff(path):
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
+                raise ValueError("handoff must be a bounded regular file")
+            raw = handle.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("handoff exceeds size limit")
+        handoff = json.loads(raw)
+        if (
+            not isinstance(handoff, dict)
+            or set(handoff) != {"status", "task", "model_requirements", "sizing", "operation"}
+            or handoff["status"] != "planned-not-submitted"
+            or not isinstance(handoff["task"], dict)
+            or not isinstance(handoff["operation"], dict)
+        ):
+            raise ValueError("unreviewed handoff")
+        return handoff
+    except (OSError, ValueError, UnicodeError):
+        raise CliError(
+            "Read a bounded planning handoff generated by the installed SkyPilot skill; no operation was submitted.",
+            "invalid_deployment_handoff",
+            1,
+        ) from None
+
+
 def deployment_preview(args, api, identifier, path, body):
     """Review the server's exact plan; requesting approval never records a decision."""
     command = "superplane deploy " + args.subcommand
@@ -993,7 +1069,8 @@ def deployment_preview(args, api, identifier, path, body):
     elif args.plan_revision is not None:
         raise CliError("--plan-revision requires --request-approval on a preview command.", "usage_error", 1)
     if args.dry_run:
-        return mutation_guard(args, command, {"workspace_id": identifier, "request": body}, "")
+        display = {**body, **({"planning": "<contents omitted>"} if "planning" in body else {})}
+        return mutation_guard(args, command, {"workspace_id": identifier, "request": display}, "")
     review = api.request("POST", path, body)
     action = "teardown" if args.subcommand == "teardown-preview" else "provision"
     approval = review.get("approval_request") if isinstance(review, dict) else None
@@ -1042,17 +1119,52 @@ def deployment_preview(args, api, identifier, path, body):
 def deploy(args, api):
     if args.subcommand == "profiles":
         return lifecycle_helper().deployment_profiles(args, api)
-    if args.subcommand != "list":
+    if args.subcommand not in {"list", "result"}:
         operation_id = deployment_uuid(args.operation_id, "--operation-id")
         if args.subcommand in {"delete", "teardown-preview"} and not looks_like_uuid(args.id):
             raise CliError("Use the deployment UUID returned by create or list.", "usage_error", 1)
         if args.subcommand in {"create", "delete"}:
             approval_id = deployment_uuid(args.approval_id, "--approval-id")
             deployment_revision(args.plan_revision)
-    identifier = workspace_id(api, getattr(args, "workspace", None))
+    handoff = None
+    if args.subcommand in {"preview", "create"}:
+        if isinstance(api, IssueRunApi):
+            if not args.handoff_file or args.product_run_id not in (None, api.run_id):
+                raise CliError("The planning handoff must belong to this authenticated issue run.", "usage_error", 1)
+            args.product_run_id = api.run_id
+            if getattr(args, "request_approval", False):
+                raise CliError("Return the preview's approval request for a human decision; this run cannot decide it.", "usage_error", 1)
+        if (args.handoff_file is None) != (args.product_run_id is None):
+            raise CliError("--handoff-file and --product-run-id must be supplied together.", "usage_error", 1)
+        if args.handoff_file is not None:
+            if not 1 <= len(args.product_run_id) <= 255:
+                raise CliError("--product-run-id must contain 1–255 characters.", "usage_error", 1)
+            handoff = deployment_handoff(args.handoff_file)
+    identifier = (
+        deployment_uuid(args.workspace, "--workspace") if isinstance(api, IssueRunApi) else workspace_id(api, getattr(args, "workspace", None))
+    )
     if looks_like_uuid(identifier):
         identifier = str(uuid.UUID(identifier))
     base = f"{API_BASE}/workspaces/{segment(identifier)}/deployments"
+
+    if args.subcommand == "result":
+        deployment_id = deployment_uuid(args.id, "--id")
+        result = api.request("GET", f"{base}/{segment(deployment_id)}/result")
+        if (
+            not isinstance(result, dict)
+            or result.get("workspace_id") != identifier
+            or result.get("deployment_id") != deployment_id
+            or not isinstance(result.get("operation_id"), str)
+            or not result["operation_id"]
+            or result.get("status") not in {"retained", "not_captured"}
+            or (result["status"] == "retained") != isinstance(result.get("result"), dict)
+        ):
+            raise CliError("Serving result identity or capture state is unverified.", "invalid_deployment_result", 4)
+        return common.envelope(
+            "ok" if result["status"] == "retained" else "pending",
+            "superplane deploy result",
+            result,
+        )
 
     if args.subcommand in {"create", "preview"}:
         # `model_name`, not `model`: the server's field name (schemas/proxy.py).
@@ -1064,6 +1176,8 @@ def deploy(args, api):
             "precision": args.precision,
             "profile_id": args.profile_id,
         }
+        if handoff is not None:
+            body.update(planning=handoff, product_run_id=args.product_run_id)
         if getattr(args, "namespace", None) is not None:
             body["expected_namespace"] = args.namespace
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", args.profile_id):
@@ -1085,12 +1199,28 @@ def deploy(args, api):
         preview = mutation_guard(
             args,
             "superplane deploy create",
-            {"workspace_id": identifier, "deployment": {**body, "operation_id": operation_id}},
+            {
+                "workspace_id": identifier,
+                "deployment": {
+                    **body,
+                    **({"planning": "<contents omitted>"} if args.dry_run and handoff is not None else {}),
+                    "operation_id": operation_id,
+                },
+            },
             f"Create deployment {args.name!r} in workspace {identifier}?",
         )
         if preview:
             return preview
         progress(f"Requesting deployment of {args.model} in {args.workspace or 'the selected workspace'}...")
+        if isinstance(api, IssueRunApi):
+            created = api.request("POST", base, {**body, "operation_id": operation_id})
+            return common.envelope(
+                "pending",
+                "superplane deploy create",
+                created,
+                "The original operation owns execution and issue reporting. "
+                "Replay only the same operation ID and approved inputs after response loss.",
+            )
         created = replay_safe_create(
             api,
             "superplane deploy create",
@@ -2001,6 +2131,8 @@ def parser():
         create_deploy.add_argument("--workspace")
         create_deploy.add_argument("--operation-id", required=True, help="Request UUID; reuse unchanged from preview through submission and recovery")
         create_deploy.add_argument("--profile-id", required=True, help="Configured serving profile with reviewed image and authentication")
+        create_deploy.add_argument("--handoff-file", help="Bounded planning handoff from the SkyPilot skill; requires --product-run-id")
+        create_deploy.add_argument("--product-run-id", help="Original Product run identity; requires --handoff-file")
         create_deploy.add_argument("--serving-framework", choices=("vllm", "sglang"), help="Defaults to the server's choice")
         create_deploy.add_argument("--replicas", type=int, help="The current controller supports one replica")
         create_deploy.add_argument("--gpu-per-replica", type=int, help="1-8")
@@ -2015,6 +2147,9 @@ def parser():
             create_deploy.add_argument("--approval-id", required=True, help="Approved operation request UUID")
     list_deploy = leaf(deploy_subcommands, "list", help="List deployments")
     list_deploy.add_argument("--workspace")
+    result_deploy = leaf(deploy_subcommands, "result", help="Read the authorized retained serving result")
+    result_deploy.add_argument("--workspace")
+    result_deploy.add_argument("--id", required=True, help="Original deployment UUID")
     for name, help_text in (
         ("teardown-preview", "Review teardown and optionally request approval"),
         ("delete", "Submit the exact approved deployment teardown"),
@@ -2132,7 +2267,9 @@ def parser():
 
 
 HANDLERS = {
-    "cluster": lambda args, api: register_existing_cluster(args, api) if args.subcommand == "register" else lifecycle_helper().cluster_list(args, api),
+    "cluster": lambda args, api: register_existing_cluster(args, api)
+    if args.subcommand == "register"
+    else lifecycle_helper().cluster_list(args, api),
     "provider-connection": lambda args, api: lifecycle_helper().provider_connection(args, api),
     "workspace": workspace,
     "node": node,
@@ -2149,6 +2286,12 @@ HANDLERS = {
 def run(args, api):
     if args.command in REDIRECTED:
         return redirect(args.command)
+    if (
+        args.command == "deploy"
+        and args.subcommand in {"preview", "create"}
+        and (os.environ.get("ADP_AGENT_AUTHORITY_ENABLED") == "true" or os.environ.get("ADP_RUN_CREDENTIAL_FILE"))
+    ):
+        return deploy(args, IssueRunApi())
     return HANDLERS[args.command](args, SessionApi(api))
 
 

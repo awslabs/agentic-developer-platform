@@ -204,17 +204,19 @@ describe('idempotency transport', () => {
     expect(IDEMPOTENCY_TRANSPORT).toBe('body');
   });
 
-  it('confirms the proxy forwards no client-chosen headers', () => {
+  it('confirms the proxy forwards only explicit identity and content headers', () => {
     // The real reason, asserted against the real proxy source rather than trusted
     // from a comment that could go stale.
     const proxy = readFileSync(
       join(process.cwd(), '..', 'src', 'domain_proxy', 'superplane.py'),
       'utf8',
     );
-    const headerLine = proxy.match(/headers = \{\s*"Authorization": authorization,[\s\S]*?\n    \}/)?.[0];
+    const headerLine = proxy.match(/headers = \{\s*"Content-Type":[\s\S]*?\n    \}/)?.[0];
     expect(headerLine).toBeTruthy();
     expect(headerLine).toContain('Authorization');
     expect(headerLine).toContain('Content-Type');
+    expect(headerLine).toContain('run_headers if issue_run else {"Authorization": authorization}');
+    expect(proxy).toContain('for name in ("X-Adp-Run-Credential", "X-Adp-Workload-Token")');
     expect(headerLine?.toLowerCase()).not.toContain('idempotency');
   });
 });

@@ -147,6 +147,8 @@ async def test_registration_prewrite_observation_and_refusals(tmp_path, monkeypa
         "UserId": "AROA12345678901234567:session-a",
     }
     events = []
+    rotate_role = False
+    failure = None
 
     class Session:
         _session = SimpleNamespace(set_default_client_config=lambda _config: None)
@@ -154,7 +156,14 @@ async def test_registration_prewrite_observation_and_refusals(tmp_path, monkeypa
         def client(self, service, *, region_name):
             events.append((service, region_name))
             if service == "sts":
-                return SimpleNamespace(get_caller_identity=lambda: identity)
+                def read_identity():
+                    if failure is not None:
+                        raise failure
+                    if rotate_role and events.count(("sts", region_name)) > 1:
+                        return {**identity, "UserId": "AROA12345678901234568:session-a"}
+                    return identity
+
+                return SimpleNamespace(get_caller_identity=read_identity)
             if service == "eks":
                 return SimpleNamespace(
                     describe_cluster=lambda **_kwargs: {
@@ -232,6 +241,23 @@ async def test_registration_prewrite_observation_and_refusals(tmp_path, monkeypa
         )
 
     assert (await probe(revalidate=used_connection))["available"] is True
+    events.clear()
+    rotate_role = True
+    assert not (await probe())["available"]
+    rotate_role = False
+    failure = ClientError(
+        {"Error": {"Code": "AccessDenied", "Message": "private-provider-detail"}},
+        "GetCallerIdentity",
+    )
+    refused = await probe()
+    assert refused["available"] is False
+    assert "private-provider-detail" not in json.dumps(refused)
+    failure = None
+    monkeypatch.setattr(registered_readiness, "spot_launch_permission", lambda *_: False)
+    unsupported = await probe()
+    assert unsupported["available"] is False
+    assert "provider_actions" in unsupported["missing"]
+    monkeypatch.setattr(registered_readiness, "spot_launch_permission", lambda *_: True)
 
     for changes in (
         {

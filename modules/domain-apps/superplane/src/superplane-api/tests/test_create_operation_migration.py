@@ -13,7 +13,23 @@ def test_create_operation_migration_is_the_single_head():
 
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["060_existing_cluster_registration"]
+    assert scripts.get_heads() == ["064_serving_result_delivery"]
+    assert (
+        scripts.get_revision("064_serving_result_delivery").down_revision
+        == "063_hybrid_node_command"
+    )
+    assert (
+        scripts.get_revision("063_hybrid_node_command").down_revision
+        == "062_hybrid_activation_journal"
+    )
+    assert (
+        scripts.get_revision("062_hybrid_activation_journal").down_revision
+        == "061_retained_serving_inference"
+    )
+    assert (
+        scripts.get_revision("061_retained_serving_inference").down_revision
+        == "060_existing_cluster_registration"
+    )
     assert (
         scripts.get_revision("060_existing_cluster_registration").down_revision
         == "059_bootstrap_progress"

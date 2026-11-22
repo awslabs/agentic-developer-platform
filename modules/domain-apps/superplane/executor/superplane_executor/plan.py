@@ -283,7 +283,11 @@ class Plan:
             )
 
             node_bootstrap = read_node_bootstrap(request.parameters, data, target)
-            actions = node_actions(request.action, node_bootstrap is not None)
+            actions = node_actions(
+                request.action,
+                node_bootstrap is not None,
+                cleanup=request.parameters.get("registered_retention") == "cleanup",
+            )
             expected = tuple(
                 {
                     "step_id": str(index + 1),
@@ -433,6 +437,8 @@ class Plan:
                 )
                 if (
                     request.parameters.get("registered_spot") != "true"
+                    or request.parameters.get("registered_retention")
+                    not in {"cleanup", "retain"}
                     or not regions
                     or request.parameters.get("registered_regions")
                     != json.dumps(regions, separators=(",", ":"))
@@ -496,9 +502,30 @@ class Plan:
             self.join_path(binding["region"]) == "hybrid"
             for binding in self.region_bindings
         ):
-            raise OperationRefused(
-                "cross-region capacity requires approved hybrid joining"
-            )
+            from .node_command_plan import validate
+
+            try:
+                descriptor = validate(self.node_bootstrap)
+                hybrid = descriptor["hybrid"]
+                account = re.escape(self.data["provider_account_id"])
+                if (
+                    self.network is None
+                    or not {"wrapper_sha256", "nodeadm_commit", "nodeadm_sha256"}
+                    <= hybrid.keys()
+                    or not re.fullmatch(
+                        rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_-]{{1,64}}",
+                        hybrid["role_arn"],
+                    )
+                    or not re.fullmatch(
+                        rf"arn:aws:kms:{re.escape(self.cluster_region)}:{account}:key/[a-f0-9-]{{36}}",
+                        hybrid["secret_key_arn"],
+                    )
+                ):
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError):
+                raise OperationRefused(
+                    "cross-region capacity requires approved hybrid joining"
+                ) from None
 
     @property
     def user_id(self):
@@ -516,7 +543,7 @@ class Plan:
             "SKYPILOT_USER": "superplane-executor",
         }
 
-    def node_config(self, operation):
+    def node_config(self, operation, instance=None):
         data = self.data
         config = {
             "apiVersion": "node.eks.aws/v1alpha1",
@@ -541,6 +568,16 @@ class Plan:
                 },
             },
         }
+        if (
+            instance is not None
+            and self.join_path(instance["SuperplaneRegion"]) == "hybrid"
+        ):
+            config["spec"]["kubelet"]["flags"][0] += (
+                ",topology.kubernetes.io/region="
+                + instance["SuperplaneRegion"]
+                + ",topology.kubernetes.io/zone="
+                + instance["Placement"]["AvailabilityZone"]
+            )
         return config
 
     def task(self, operation):

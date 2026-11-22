@@ -143,7 +143,12 @@ class Cloud:
         }
 
     def describe_access_entry(self, **kwargs):
-        return {"accessEntry": {"type": "EC2_LINUX"}}
+        return {
+            "accessEntry": {
+                "type": "EC2_LINUX",
+                "principalArn": f"arn:aws:iam::{self.data['provider_account_id']}:role/node",
+            }
+        }
 
     def get_paginator(self, method):
         cloud = self
@@ -275,7 +280,16 @@ class Kubernetes(Workspace):
     ):
         self.requests.append((method, path))
         if path == "/api/v1/namespaces/" + self.cloud.data["namespace"]:
-            return httpx.Response(200, json={"status": {"phase": "Active"}})
+            return httpx.Response(
+                200,
+                json={
+                    "metadata": {
+                        "name": self.cloud.data["namespace"],
+                        "uid": "namespace-uid",
+                    },
+                    "status": {"phase": "Active"},
+                },
+            )
         if "/superplane.ai/" in path:
             return httpx.Response(200, json={"items": []})
         if self.node is None and self.cloud.exists and not self.node_deleted:

@@ -121,6 +121,28 @@ def verify_gpu_limit(client, parameters):
         )
 
 
+def verify_spot_only(parameters):
+    tags = [
+        tag["Value"]
+        for spec in parameters.get("TagSpecifications", [])
+        if spec["ResourceType"] == "instance"
+        for tag in spec.get("Tags", [])
+        if tag["Key"] == "superplane-spot-only"
+    ]
+    market = parameters.get("InstanceMarketOptions")
+    spot_options = market.get("SpotOptions", {}) if isinstance(market, dict) else None
+    if tags and (
+        tags != ["true"]
+        or not isinstance(market, dict)
+        or market.get("MarketType") != "spot"
+        or not isinstance(spot_options, dict)
+        or spot_options.get("SpotInstanceType", "one-time") != "one-time"
+        or spot_options.get("InstanceInterruptionBehavior", "terminate") != "terminate"
+        or "LaunchTemplate" in parameters
+    ):
+        raise ValueError("registered allocation requires Spot instances")
+
+
 def selected_account(client):
     import boto3
 
@@ -242,6 +264,7 @@ def install():
         if client.meta.service_model.service_name == "ec2":
             if operation_name == "RunInstances":
                 prepare_instances(api_params)
+                verify_spot_only(api_params)
                 verify_gpu_limit(client, api_params)
                 verify_region_binding(client, api_params)
                 verify_selected_binding(client, api_params)
@@ -258,6 +281,7 @@ def install():
     guarded._superplane_guard = True
     guarded._superplane_gpu_limit = True
     guarded._superplane_regional_binding = True
+    guarded._superplane_spot_guard = True
     BaseClient._make_api_call = guarded
 
 

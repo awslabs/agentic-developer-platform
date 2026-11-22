@@ -435,6 +435,7 @@ def _compose_harness_ports(settings: Any, result: Composition) -> None:
         )
 
         from app.adapters.recovery_settlement_delivery import RecoverySettlementDelivery
+        from app.adapters.serving_result_delivery import ServingResultDelivery
 
         result.dispatcher = OperationDispatcher(
             connect,
@@ -448,6 +449,9 @@ def _compose_harness_ports(settings: Any, result: Composition) -> None:
             ),
         )
         result._closeables.append(result.dispatcher)
+        result.dispatcher.result_delivery = ServingResultDelivery(
+            domain_connect, result.dispatcher.transport, operation_connect=connect
+        )
         execution._verify_run = result.dispatcher.verify_run
 
     async def activation_ready():

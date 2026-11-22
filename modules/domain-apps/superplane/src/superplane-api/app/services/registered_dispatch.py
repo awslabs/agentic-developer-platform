@@ -35,6 +35,15 @@ def _digest(value):
     ).hexdigest()
 
 
+def registered_handoff_digest(handoff):
+    try:
+        return _digest(handoff)
+    except (TypeError, ValueError):
+        raise RegisteredDispatchRefused(
+            "registered planning handoff is invalid"
+        ) from None
+
+
 def _regions(plan):
     regions = plan.get("regions")
     if regions is None:
@@ -159,6 +168,7 @@ def approved_request(
             raise ValueError("Spot handoff exceeds installed limits")
         parameters = {
             "product_run_id": product_run_id,
+            "registered_handoff_sha256": registered_handoff_digest(handoff),
             "provider": "aws",
             "provider_account_id": binding["aws_account_id"],
             "credential_id": binding["credential_reference_id"],
@@ -333,6 +343,8 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             for key in ("cluster_arn", "endpoint", "namespace", "provider_account_id")
         ):
             raise ValueError("registered target changed")
+        if not {"network", "node_bootstrap"} <= controller_profile.keys():
+            raise ValueError("registered joining prerequisites missing")
         preview = build_deployment_preview(
             org_id=scope["principal"].org_id,
             workspace_id=scope["principal"].workspace_id,
@@ -356,6 +368,16 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             if key.startswith("registered_") or key == "product_run_id"
         )
         parameters["controller_profile_sha256"] = document_digest(scope["profile"])
+        from superplane_executor.deployment_plan import execution_steps
+
+        parameters["execution_steps"] = execution_steps(
+            scope["principal"].org_id,
+            scope["principal"].workspace_id,
+            parameters["allocation_id"],
+            "provision",
+            node_bootstrap=True,
+            cleanup=parameters["registered_retention"] == "cleanup",
+        )
         combined = OperationRequest("provision", request.idempotency_key, parameters)
         validate_request(
             combined,

@@ -232,6 +232,10 @@ async def probe_registration_readiness(
                 or not isinstance(identity.get("Arn"), str)
                 or re.fullmatch(expected, identity["Arn"]) is None
                 or not isinstance(identity.get("UserId"), str)
+                or re.fullmatch(
+                    r"AROA[A-Z0-9]{17}", identity["UserId"].split(":", 1)[0]
+                )
+                is None
                 or identity["UserId"].split(":", 1)[-1]
                 != identity["Arn"].rsplit("/", 1)[-1]
                 or (

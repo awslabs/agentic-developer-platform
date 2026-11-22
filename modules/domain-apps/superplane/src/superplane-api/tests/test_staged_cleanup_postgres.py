@@ -222,8 +222,15 @@ async def test_paid_stage_recovery_only_continues_confirmed_original_effects(
     )
 
     @asynccontextmanager
-    async def provider_for(*_):
-        yield worker.finalizer.provider
+    async def provider_for(request, claim):
+        with monkeypatch.context() as current:
+            current.setattr(
+                worker.finalizer.provider,
+                "node_observation_authorize",
+                lambda: routes.claim_context(request, claim),
+                raising=False,
+            )
+            yield worker.finalizer.provider
 
     monkeypatch.setattr(routes, "observation_provider", provider_for)
     original_role = await worker.registry.authority.delivery_role(worker.operation)

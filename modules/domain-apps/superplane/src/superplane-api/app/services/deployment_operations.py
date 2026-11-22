@@ -174,6 +174,8 @@ async def create(request, db, org_id, workspace_id, body):
             "review the deployment preview and supply its human approval and plan revision"
         )
     registered = getattr(body, "planning", None) is not None
+    if not registered and getattr(body, "product_run_id", None) is not None:
+        raise ProvisioningRefused("Product run requires registered planning")
     if registered:
         from app.services.registered_dispatch import registered_destination
 
@@ -207,6 +209,22 @@ async def create(request, db, org_id, workspace_id, body):
     replicas = 1 if batch else body.replicas
     gpu_count = body.batch_options.gpu_count if batch else body.gpu_per_replica
     if intent is not None:
+        if intent.controller_request_payload:
+            from app.services.registered_dispatch import registered_handoff_digest
+
+            original = decode_payload(intent.controller_request_payload)
+            if original.parameters.get("registered_spot") == "true" or registered:
+                original_run = original.parameters.get("product_run_id")
+                original_handoff = original.parameters.get("registered_handoff_sha256")
+                if (
+                    original_run != body.product_run_id
+                    or original_handoff != registered_handoff_digest(body.planning)
+                ):
+                    raise ProvisioningRefused(
+                        "registered operation replay changed its planning handoff or Product run"
+                    )
+        elif registered:
+            raise ProvisioningRefused("original registered operation is unavailable")
         if (
             intent.workspace_id != workspace_id
             or intent.workload_kind != ("batch" if batch else "serving")
@@ -458,6 +476,7 @@ async def progress(owner, db, intent):
     operation_id, state, provider_uid = None, None, intent.provider_uid
     source_operation_id = None
     cancellation_requested = False
+    cleanup_review_required = False
     registrations = (
         await db.scalars(
             select(ControllerDeploymentOperation).where(
@@ -475,7 +494,7 @@ async def progress(owner, db, intent):
         source_operation_id = selected.source_operation_id or selected.operation_id
         async with owner.operation_connect() as connection:
             row = await connection.fetchrow(
-                "SELECT operation_id,state,cancel_requested_at IS NOT NULL AS cancellation_requested "
+                "SELECT operation_id,state,request_payload,cancel_requested_at IS NOT NULL AS cancellation_requested "
                 "FROM harness_operations WHERE operation_id=$1 "
                 "AND org_id=$2 AND workspace_id=$3 AND plan_digest=$4",
                 selected.operation_id,
@@ -489,6 +508,15 @@ async def progress(owner, db, intent):
                 )
             operation_id, state = row["operation_id"], row["state"]
             cancellation_requested = row["cancellation_requested"]
+            original = decode_payload(row["request_payload"])
+            cleanup_review_required = (
+                selected.action == "provision"
+                and original.parameters.get("registered_retention") == "cleanup"
+                and (
+                    state in {"failed", "cancelled", "unknown"}
+                    or cancellation_requested
+                )
+            )
             references = await connection.fetch(
                 "SELECT provider_reference FROM harness_allocation_resource WHERE org_id=$1 "
                 "AND workspace_id=$2 AND allocation_id=$3 AND provider='aws' AND operation_id=$4",
@@ -533,5 +561,11 @@ async def progress(owner, db, intent):
         "cancellation_requested": cancellation_requested,
         "cleanup_status": "not-required"
         if intent.status == "CancelledBeforeDispatch"
-        else ("confirmed" if intent.status == "Deleted" else "unconfirmed"),
+        else (
+            "confirmed"
+            if intent.status == "Deleted"
+            else "review-required"
+            if cleanup_review_required
+            else "unconfirmed"
+        ),
     }

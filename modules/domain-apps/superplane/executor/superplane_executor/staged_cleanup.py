@@ -352,6 +352,18 @@ async def execute(provider, operation, target, plan, call, stage, authorize):
             snapshot["network"][int(stage.split(":")[1])],
             authorize,
         )
+    elif (
+        stage == "inventory"
+        and plan.node_bootstrap is not None
+        and "hybrid" in plan.node_bootstrap
+    ):
+        from .hybrid_inventory import cleanup
+
+        if not await terminated(provider, operation, plan, snapshot, authorize):
+            raise OperationRefused(
+                "hybrid cleanup requires original compute termination"
+            )
+        await cleanup(provider, operation, plan, authorize)
     elif stage not in {"drain", "inventory"}:
         raise OperationRefused("unsupported admitted cleanup stage")
     async with asyncio.timeout(node_cleanup.remaining(operation, 120)):

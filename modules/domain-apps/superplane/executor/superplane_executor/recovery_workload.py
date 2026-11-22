@@ -298,14 +298,16 @@ async def observe(provider, operation, target, plan, call, authorize):
     if plan.node_bootstrap is not None:
         from .node_command_inventory import require_completed
 
-        await require_completed(provider, operation, plan, authorize)
+        await require_completed(provider, operation, plan, authorize, target=target)
     pod_uids = set()
+    placements = []
 
     async def placement(pod):
         proof = await provider.verify_pod_allocation(
             operation, target, plan, pod, authorize
         )
         pod_uids.add(pod["metadata"]["uid"])
+        placements.append(proof)
         return proof
 
     if not await provider.workspace.workload_ready(
@@ -337,6 +339,39 @@ async def observe(provider, operation, target, plan, call, authorize):
             row is None
             or row["pod_uid"] not in pod_uids
             or hashlib.sha256(row["content"].encode()).hexdigest() != row["sha256"]
+        ):
+            return "unknown", None
+    if (
+        plan.data["workload"]["kind"] == "serving"
+        and operation.request.parameters.get("registered_spot") == "true"
+    ):
+        from .serving_inference import admitted_model, placement_document
+
+        async with provider.domain_pool.acquire() as connection:
+            row = await connection.fetchrow(
+                "SELECT * FROM controller_serving_results WHERE operation_id=$1 "
+                "AND org_id=$2::text::uuid AND workspace_id=$3::text::uuid "
+                "AND allocation_id=$4 AND plan_digest=$5 AND deployment_id=$6::text::uuid "
+                "AND deployment_uid=$7",
+                lease.operation_id,
+                lease.org_id,
+                lease.workspace_id,
+                operation.request.parameters["allocation_id"],
+                operation.plan_digest,
+                operation.request.parameters["controller_deployment_id"],
+                observations[0]["metadata"]["uid"],
+            )
+        if (
+            row is None
+            or len(placements) != 2
+            or placements[0] != placements[1]
+            or row["pod_uid"] not in pod_uids
+            or row["placement_json"] != placement_document(placements[0])
+            or row["product_run_id"]
+            != operation.request.parameters.get("product_run_id")
+            or not row["content"]
+            or hashlib.sha256(row["content"].encode()).hexdigest() != row["sha256"]
+            or row["model_name"] != await admitted_model(provider, operation, authorize)
         ):
             return "unknown", None
     await authorize()

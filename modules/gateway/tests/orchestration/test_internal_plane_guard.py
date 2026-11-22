@@ -182,6 +182,8 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/credential-delivery/preflight", "POST"),
     ("/internal/v1/controller-execution/authority", "POST"),
     ("/internal/v1/controller-execution/current-identity", "POST"),
+    ("/internal/v1/controller-execution/serving-result", "POST"),
+    ("/internal/v1/controller-execution/issue-admission", "POST"),
     ("/internal/v1/controller-execution/current-identity/readiness", "POST"),
     ("/internal/v1/controller-execution/provider-session", "POST"),
     ("/internal/v1/controller-execution/provider-preflight", "POST"),

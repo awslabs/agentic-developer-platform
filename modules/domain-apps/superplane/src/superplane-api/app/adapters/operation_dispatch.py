@@ -162,7 +162,12 @@ class ProducerTransport:
             # exception is unchanged. Remove once root-caused.
             logger.warning(
                 "operation producer post refused: route=%s status_code=%s body_len=%s body_excerpt=%r",
-                route, response.status_code, len(response.content), response.content[:2000],
+                route,
+                response.status_code,
+                len(response.content),
+                b"<redacted issue admission>"
+                if route == "/issue-admission"
+                else response.content[:2000],
             )
             raise RuntimeError("operation producer refused or unavailable")
         value = response.json()
@@ -197,6 +202,7 @@ class OperationDispatcher:
         interval=5,
         enabled=True,
         settlement_delivery=None,
+        result_delivery=None,
     ):
         self.connect, self.transport, self.policy_for = connect, transport, policy_for
         self.domain_connect = domain_connect
@@ -206,6 +212,7 @@ class OperationDispatcher:
         self.enabled = enabled
         self.interval = interval
         self.settlement_delivery = settlement_delivery
+        self.result_delivery = result_delivery
         self._task = None
         self._settlement_task = None
         self._recovery_cursor = ""
@@ -226,7 +233,9 @@ class OperationDispatcher:
         # Bounded: a long-running process must not grow this dict without limit
         # as distinct operations churn through recovery over days of uptime.
         if len(self._recent_recovery_dispatch) > 1000:
-            oldest = min(self._recent_recovery_dispatch, key=self._recent_recovery_dispatch.get)
+            oldest = min(
+                self._recent_recovery_dispatch, key=self._recent_recovery_dispatch.get
+            )
             del self._recent_recovery_dispatch[oldest]
             # #10264 diagnostic: this eviction was completely silent, so a dict
             # that is actually hitting the 1000-entry cap -- one of the three
@@ -239,7 +248,8 @@ class OperationDispatcher:
             logger.warning(
                 "Operation recovery cooldown entry evicted (1000-entry cap): "
                 "operation_id=%s dict_size=%s",
-                oldest, len(self._recent_recovery_dispatch) + 1,
+                oldest,
+                len(self._recent_recovery_dispatch) + 1,
             )
 
     async def _policy(self, org_id):
@@ -817,7 +827,10 @@ class OperationDispatcher:
                         candidate["operation_id"],
                     )
                     continue
-                if payload_digest(decode_payload(row["request_payload"])) != row["plan_digest"]:
+                if (
+                    payload_digest(decode_payload(row["request_payload"]))
+                    != row["plan_digest"]
+                ):
                     logger.warning(
                         "Operation recovery skipped (payload digest mismatch): operation_id=%s",
                         candidate["operation_id"],
@@ -889,7 +902,9 @@ class OperationDispatcher:
                     logger.warning(
                         "Operation recovery skipped (policy/binding org mismatch): operation_id=%s "
                         "policy_adp_org_id=%s binding_adp_org_id=%s",
-                        candidate["operation_id"], policy.adp_org_id, binding["adp_org_id"],
+                        candidate["operation_id"],
+                        policy.adp_org_id,
+                        binding["adp_org_id"],
                     )
                     continue
                 request = {
@@ -934,7 +949,9 @@ class OperationDispatcher:
                 # near `RECOVERY_COOLDOWN_SECONDS`).
                 logger.warning(
                     "Operation recovery dispatch deferred: operation_id=%s dispatcher_id=%s",
-                    candidate["operation_id"], id(self), exc_info=True,
+                    candidate["operation_id"],
+                    id(self),
+                    exc_info=True,
                 )
         return tuple(delivered)
 
@@ -1053,7 +1070,9 @@ class OperationDispatcher:
             )
 
     def start_settlement_delivery(self):
-        if self.settlement_delivery is not None and self._settlement_task is None:
+        if (
+            self.settlement_delivery is not None or self.result_delivery is not None
+        ) and self._settlement_task is None:
             self._settlement_task = asyncio.create_task(
                 self._run_settlements(), name="superplane-recovery-settlements"
             )
@@ -1061,9 +1080,14 @@ class OperationDispatcher:
     async def settle_once(self):
         # Native terminal receipts must remain deliverable while paid work is
         # paused. The receiver still checks their closed claim and ownership.
-        if self.settlement_delivery is None:
-            return ()
-        return await self.settlement_delivery.drain_once()
+        settled = ()
+        try:
+            if self.settlement_delivery is not None:
+                settled = await self.settlement_delivery.drain_once()
+        finally:
+            if self.result_delivery is not None:
+                await self.result_delivery.drain_once()
+        return settled
 
     async def _run_settlements(self):
         while True:

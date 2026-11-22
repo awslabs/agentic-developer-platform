@@ -226,6 +226,19 @@ def test_exact_contract_retains_original_identity(purpose):
     assert runner.decode_contract(encode(value), purpose) == value
 
 
+@pytest.mark.parametrize("purpose", ["node-bootstrap", "node-api-dns-tls"])
+def test_native_runner_refuses_remote_cluster_even_with_matching_instance_region(
+    purpose,
+):
+    value = contract(purpose)
+    value["region"] = "us-west-2"
+    value["availability_zone"] = "us-west-2a"
+    with pytest.raises(
+        runner.RunnerRefused, match="node contract unavailable or refused"
+    ):
+        runner.decode_contract(encode(value), purpose)
+
+
 @pytest.mark.parametrize(
     "field,value",
     [

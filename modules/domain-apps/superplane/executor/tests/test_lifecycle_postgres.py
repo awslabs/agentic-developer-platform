@@ -94,7 +94,12 @@ class Cloud:
         }
 
     def describe_access_entry(self, **kwargs):
-        return {"accessEntry": {"type": "EC2_LINUX"}}
+        return {
+            "accessEntry": {
+                "type": "EC2_LINUX",
+                "principalArn": "arn:aws:iam::123456789012:role/node",
+            }
+        }
 
     def get_paginator(self, method):
         cloud = self
@@ -352,6 +357,7 @@ async def system(pool, tmp_path):
                     "account_id": cloud.sky_account,
                     "role_arn": cloud.sky_role,
                     "credential_source": cloud.sky_source,
+                    "spot_guard": 1,
                     "allocation_tags": ["instance", "volume", "network-interface"],
                     **(
                         {
@@ -369,7 +375,22 @@ async def system(pool, tmp_path):
             task = json.loads(payload["task"])
             cloud.cluster_name = task["name"]
             assert "SSM_ACTIVATION" not in payload["task"]
-            assert "nodeadm init" in task["setup"] and "remaining=" in task["run"]
+            assert "remaining=" in task["run"]
+            if getattr(cloud, "node_command_mode", False):
+                assert task["setup"] == "true"
+                from superplane_executor.plan import Plan
+
+                cloud.instance["Tags"] = [
+                    {"Key": key, "Value": value}
+                    for key, value in task["resources"]["labels"].items()
+                ] + [
+                    {
+                        "Key": "ray-cluster-name",
+                        "Value": Plan({}, cloud.cluster_name, ()).cloud_cluster_name,
+                    }
+                ]
+            else:
+                assert "nodeadm init" in task["setup"]
             assert payload["retry_until_up"] is False
             cloud.launches += 1
             cloud.exists = True

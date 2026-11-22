@@ -22,6 +22,18 @@ SOURCE_FILES = (
     "executor/superplane_executor/node_bootstrap_runner.py",
     "executor/superplane_executor/node_probe_runner.py",
 )
+HYBRID_SOURCE_FILES = (
+    "executor/node-command/hybrid-bootstrap-v1",
+    "executor/superplane_executor/hybrid_bootstrap_runner.py",
+    "executor/superplane_executor/hybrid_secret_reader.py",
+    "executor/superplane_executor/hybrid_secret_contract.py",
+)
+
+
+def producer_source_files(plan):
+    return SOURCE_FILES + (HYBRID_SOURCE_FILES if plan["version"] == 3 else ())
+
+
 EVIDENCE = Path("/opt/superplane/image-evidence")
 ENROLLMENT_PATHS = (
     "/run/nodeadm/init",

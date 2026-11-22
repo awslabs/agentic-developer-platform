@@ -1,0 +1,1083 @@
+{
+  "version": 2,
+  "issue": 10281,
+  "updated_at": "2026-11-22T09:46:22.788Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Make authorized targets and prerequisites explicit before provisioning",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "SCN-01-c1",
+        "SCN-01-t1",
+        "AC-01-c2",
+        "AC-01-t2",
+        "R3",
+        "R6",
+        "R3-t1",
+        "R6-t1"
+      ],
+      "completed": 7,
+      "total": 10
+    },
+    {
+      "id": "P2",
+      "title": "Execute and verify GPU inference on the registered target",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3",
+        "AC-02-c-wire",
+        "AC-02-t1",
+        "SCN-02-c1",
+        "SCN-02-t1",
+        "AC-02-t2",
+        "AC-02-t3",
+        "AC-02-t4",
+        "AC-02-t5",
+        "R4",
+        "R5",
+        "R7",
+        "R8",
+        "R9",
+        "R4-t1",
+        "R5-t1",
+        "R7-t1",
+        "R9-t1",
+        "AC-02-t6"
+      ],
+      "completed": 13,
+      "total": 21
+    },
+    {
+      "id": "P3",
+      "title": "Refuse unauthorized or unsafe requests without fallback",
+      "status": "open",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-03-t2",
+        "AC-03-t3",
+        "AC-03-t4",
+        "SCN-03-c1",
+        "SCN-03-t1"
+      ],
+      "completed": 0,
+      "total": 7
+    },
+    {
+      "id": "P4",
+      "title": "Resume operations without duplicate capacity or reports",
+      "status": "open",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1"
+      ],
+      "completed": 0,
+      "total": 2
+    },
+    {
+      "id": "P5",
+      "title": "Clean up owned resources and keep failures recoverable",
+      "status": "in_progress",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 0,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Resolve scoped installation profile and non-mutating readiness from execution context",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; live readiness unverified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "commits": [
+        "9d17243",
+        "1b0cba4",
+        "07d3019",
+        "9675731",
+        "fc403ef",
+        "a3f5cff",
+        "14b75a1",
+        "3974730",
+        "992b9aa",
+        "368436a",
+        "dcb0ca2",
+        "a59d0e8",
+        "f5b44c1",
+        "f9d8717",
+        "21a6d30",
+        "7ed2e13",
+        "7062e8b",
+        "59ff058",
+        "167fa98",
+        "0b94e4c",
+        "7f305a3",
+        "ad39e0b",
+        "bfb9bbc",
+        "835294f",
+        "acdc1b7"
+      ],
+      "started_at": "2026-11-21T22:40:22.923Z",
+      "finished_at": "2026-11-22T00:08:27.198Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; live readiness unverified."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run installer and probe fixtures for repeat rendering, disabled provider and missing authority",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Prior focused-check status retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "commits": [
+        "8ad03d8",
+        "1fd0418",
+        "d3853a4"
+      ],
+      "started_at": "2026-11-22T00:08:27.198Z",
+      "finished_at": "2026-11-22T00:08:27.198Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Prior focused-check status retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Carry actor, target, run and immutable Spot/budget constraints through authorized dispatch",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior helper-level completion retained; selected issue-agent admission remains unfinished.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "commits": [
+        "631bbaa"
+      ],
+      "started_at": "2026-11-22T00:08:27.198Z",
+      "finished_at": "2026-11-22T00:14:11.969Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Prior helper-level completion retained; selected issue-agent admission remains unfinished."
+    },
+    {
+      "id": "AC-02-c2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Allocate Spot capacity and select native or hybrid joining from GPU and EKS regions",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Provider-ID and generated-topology repairs pass executor tests. Installed-runtime execution remains unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "commits": [
+        "56ce62c",
+        "df7e84e",
+        "8c0b56b",
+        "6a02e7c",
+        "a28b4b6",
+        "e12c1f0",
+        "8133af6",
+        "7a815f7",
+        "e93f73b",
+        "fc76420",
+        "04e8611",
+        "755b328",
+        "877e99d",
+        "09e06ed",
+        "1888223",
+        "6071432",
+        "ff33960",
+        "d618aa9",
+        "87260cf",
+        "4eff8c2",
+        "40b48e6",
+        "6b1cf38",
+        "fd8754e",
+        "46d99ea",
+        "258e4a4",
+        "1e550c2",
+        "130441e"
+      ],
+      "started_at": "2026-11-22T09:46:22.788Z",
+      "finished_at": null,
+      "run_id": "1b7ee9c5-e234-5b62-b751-0d1b35bffc76",
+      "attempt": 8,
+      "checkpoint_note": "Provider-ID and generated-topology repairs pass executor tests. Installed-runtime execution remains unverified."
+    },
+    {
+      "id": "AC-02-c3",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Observe the exact GPU node and pinned workload, then deliver verified inference and sizing",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior component-level status retained; complete originating-issue composition is not established.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "commits": [
+        "a3c407e",
+        "f17a8bc",
+        "72b627e",
+        "f675c89"
+      ],
+      "started_at": "2026-11-22T00:22:25.362Z",
+      "finished_at": "2026-11-22T00:34:24.376Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Prior component-level status retained; complete originating-issue composition is not established."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Wire issue, skill, operation API, protected worker and provider through existing interfaces",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Durable report delivery is implemented. Authenticated selected issue-agent admission and real Product-run linkage remain concrete missing integration.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "commits": [
+        "938c00e",
+        "2632921",
+        "25bb1ca",
+        "7a21a3d",
+        "8f6c724",
+        "fbfb8a4",
+        "1305488"
+      ],
+      "started_at": "2026-11-22T09:46:22.788Z",
+      "finished_at": null,
+      "run_id": "1b7ee9c5-e234-5b62-b751-0d1b35bffc76",
+      "attempt": 3,
+      "checkpoint_note": "Durable report delivery is implemented. Authenticated selected issue-agent admission and real Product-run linkage remain concrete missing integration."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run composed external-fixture issue-to-inference test for both placement regions",
+      "status": "open",
+      "covers": [
+        "AC-02-c1",
+        "AC-02-c2",
+        "AC-02-c3",
+        "AC-02-c-wire"
+      ],
+      "files": [],
+      "note": "Regional API failures are cleared; full authenticated originating-issue execution is not proved.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "commits": [
+        "887a493"
+      ],
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Regional API failures are cleared; full authenticated originating-issue execution is not proved."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Reject changed identity, unsupported Spot, budget overruns and incomplete joining before effects or success",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Full composed refusal remains pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Refuse unauthorized or unsafe requests without fallback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Full composed refusal remains pending."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run fixture denial tests for actor, account, namespace and registration incarnation",
+      "status": "open",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Full composed denial remains pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Refuse unauthorized or unsafe requests without fallback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Full composed denial remains pending."
+    },
+    {
+      "id": "AC-03-t2",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run revoked membership, Product and consent refusal fixtures",
+      "status": "open",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Reporting-specific denials pass; the full execution scenario remains pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Refuse unauthorized or unsafe requests without fallback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Reporting-specific denials pass; the full execution scenario remains pending."
+    },
+    {
+      "id": "AC-03-t3",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run unsupported Spot and budget violation fixtures with zero on-demand allocation",
+      "status": "open",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Focused checks do not establish full composed refusal.",
+      "planStep": {
+        "id": "P3",
+        "title": "Refuse unauthorized or unsafe requests without fallback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Focused checks do not establish full composed refusal."
+    },
+    {
+      "id": "AC-03-t4",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run join timeout and activation-secret redaction fixtures",
+      "status": "open",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [],
+      "note": "Full protected execution composition remains pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Refuse unauthorized or unsafe requests without fallback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Full protected execution composition remains pending."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Reconcile launch and reporting by stable operation identity after retries or worker loss",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Durable report reconciliation is implemented; the complete launch-to-report replay scenario remains unfinished.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume operations without duplicate capacity or reports"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Durable report reconciliation is implemented; the complete launch-to-report replay scenario remains unfinished."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run isolated-journal replay, lost-response, independent-issue and report-restart tests",
+      "status": "open",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Reporting restart and response-loss regressions pass; complete execution replay remains pending.",
+      "planStep": {
+        "id": "P4",
+        "title": "Resume operations without duplicate capacity or reports"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Reporting restart and response-loss regressions pass; complete execution replay remains pending."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Stop owned recreation and verify exact cleanup while preserving shared and retained resources",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Regional cleanup regressions pass and reports expose cleanup/retention state. Full registered worker-loss recovery is not newly certified.",
+      "planStep": {
+        "id": "P5",
+        "title": "Clean up owned resources and keep failures recoverable"
+      },
+      "started_at": "2026-11-22T09:46:22.788Z",
+      "finished_at": null,
+      "run_id": "1b7ee9c5-e234-5b62-b751-0d1b35bffc76",
+      "attempt": 2,
+      "checkpoint_note": "Regional cleanup regressions pass and reports expose cleanup/retention state. Full registered worker-loss recovery is not newly certified."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run recovery fixtures for success, failure, worker loss and retained serving",
+      "status": "open",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Full recovery acceptance remains pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Clean up owned resources and keep failures recoverable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Full recovery acceptance remains pending."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Connect installation renderer and execution-context readiness fixture",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Installed positive probe and release-eligibility composition remain pending.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Installed positive probe and release-eligibility composition remain pending."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run repeated-render and removed-authority integration fixtures",
+      "status": "open",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "Composed scenario remains pending.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Composed scenario remains pending."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Compose external provider and Kubernetes fixtures across actual ADP handoffs",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Remaining protected admission handoff is unfinished.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Remaining protected admission handoff is unfinished."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run fixed-model end-to-end issue/worker/inference/result integration fixtures",
+      "status": "open",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Composed acceptance remains unverified.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Composed acceptance remains unverified."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Compose identity, policy and provider fault fixtures against dispatch",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Refuse unauthorized or unsafe requests without fallback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Pending."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run composed fault-injection tests asserting no prohibited effects",
+      "status": "open",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [],
+      "note": "Pending.",
+      "planStep": {
+        "id": "P3",
+        "title": "Refuse unauthorized or unsafe requests without fallback"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Pending."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Compose independent operation journals and retained-serving recovery fixtures",
+      "status": "open",
+      "covers": [],
+      "files": [],
+      "note": "Pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Clean up owned resources and keep failures recoverable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Pending."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Run combined replay, interruption, cleanup and ownership integration fixtures",
+      "status": "open",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Pending.",
+      "planStep": {
+        "id": "P5",
+        "title": "Clean up owned resources and keep failures recoverable"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Pending."
+    },
+    {
+      "id": "AC-01-c2",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Provide authenticated registration readiness before a workspace exists",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Existing status retained; public-route and installed-helper composition are not newly certified.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "commits": [
+        "4ea8136",
+        "f72c4a1"
+      ],
+      "started_at": "2026-11-22T09:46:22.788Z",
+      "finished_at": null,
+      "run_id": "1b7ee9c5-e234-5b62-b751-0d1b35bffc76",
+      "attempt": 6,
+      "checkpoint_note": "Existing status retained; public-route and installed-helper composition are not newly certified."
+    },
+    {
+      "id": "AC-01-t2",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run pre-write registration probe fixtures without workspace or paid lease",
+      "status": "done",
+      "covers": [
+        "AC-01-c2"
+      ],
+      "files": [],
+      "note": "Prior focused-check status retained; public-route proof remains separate.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "started_at": "2026-11-22T00:49:57.026Z",
+      "finished_at": "2026-11-22T00:49:57.026Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Prior focused-check status retained; public-route proof remains separate."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run focused planned-handoff and facade-boundary fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; not end-to-end execution proof.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T00:14:11.969Z",
+      "finished_at": "2026-11-22T00:14:11.969Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; not end-to-end execution proof."
+    },
+    {
+      "id": "AC-02-t3",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run focused Spot launch and native/hybrid refusal fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Executor suite passes; no live or installed-runtime claim.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "commits": [
+        "f77cd23"
+      ],
+      "started_at": "2026-11-22T00:18:15.445Z",
+      "finished_at": "2026-11-22T00:18:15.445Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Executor suite passes; no live or installed-runtime claim."
+    },
+    {
+      "id": "AC-02-t4",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run focused serving Pod placement and admitted-model inference fixtures",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Prior component-level status retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T00:29:29.067Z",
+      "finished_at": "2026-11-22T00:29:29.067Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Prior component-level status retained."
+    },
+    {
+      "id": "AC-02-t5",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run isolated PostgreSQL upgrade preserving rows through registration and serving revisions",
+      "status": "done",
+      "covers": [
+        "AC-02-c3"
+      ],
+      "files": [],
+      "note": "Composed migration tests pass with the added delivery revision.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T00:41:56.364Z",
+      "finished_at": "2026-11-22T00:41:56.364Z",
+      "run_id": "4987f8ae-f582-5a37-9986-273344c5ba94",
+      "attempt": 1,
+      "checkpoint_note": "Composed migration tests pass with the added delivery revision."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Parse documented EKS remote-network objects without dropping shared ranges",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited repair retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "started_at": "2026-11-22T01:55:18.420Z",
+      "finished_at": "2026-11-22T01:55:18.420Z",
+      "run_id": "60240714-ab9e-5879-939c-2458f6d3ab78",
+      "attempt": 1,
+      "checkpoint_note": "Inherited repair retained."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Read serving intent and results from their owning database",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited repair retained.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T01:55:18.420Z",
+      "finished_at": "2026-11-22T01:55:18.420Z",
+      "run_id": "60240714-ab9e-5879-939c-2458f6d3ab78",
+      "attempt": 1,
+      "checkpoint_note": "Inherited repair retained."
+    },
+    {
+      "id": "R5",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Expose retained results through the existing workspace-read authorization chain",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited authorized-read repair retained; reporting also requires current workspace access.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T01:55:18.420Z",
+      "finished_at": "2026-11-22T01:55:18.420Z",
+      "run_id": "60240714-ab9e-5879-939c-2458f6d3ab78",
+      "attempt": 1,
+      "checkpoint_note": "Inherited authorized-read repair retained; reporting also requires current workspace access."
+    },
+    {
+      "id": "R6",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Install profile validation and readiness without importing the API package",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Inherited repair retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "started_at": "2026-11-22T01:55:18.420Z",
+      "finished_at": "2026-11-22T01:55:18.420Z",
+      "run_id": "60240714-ab9e-5879-939c-2458f6d3ab78",
+      "attempt": 1,
+      "checkpoint_note": "Inherited repair retained."
+    },
+    {
+      "id": "R7",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile migration metadata and installer receipts with the existing schema chain",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Registration and serving chain preserved through delivery revision 064; related migration tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T01:55:18.420Z",
+      "finished_at": "2026-11-22T01:55:18.420Z",
+      "run_id": "60240714-ab9e-5879-939c-2458f6d3ab78",
+      "attempt": 1,
+      "checkpoint_note": "Registration and serving chain preserved through delivery revision 064; related migration tests pass."
+    },
+    {
+      "id": "R8",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Exercise native command transport with real join-selection methods",
+      "status": "done",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Prior completion retained; executor suite passes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T01:55:18.420Z",
+      "finished_at": "2026-11-22T01:55:18.420Z",
+      "run_id": "60240714-ab9e-5879-939c-2458f6d3ab78",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; executor suite passes."
+    },
+    {
+      "id": "R9",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Restore maintained Python formatting checks",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Ruff 0.9.6 passes at this checkpoint; additional integration repair remains.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T09:46:22.788Z",
+      "finished_at": null,
+      "run_id": "1b7ee9c5-e234-5b62-b751-0d1b35bffc76",
+      "attempt": 4,
+      "checkpoint_note": "Ruff 0.9.6 passes at this checkpoint; additional integration repair remains."
+    },
+    {
+      "id": "R3-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run botocore-shaped remote-network preservation fixtures",
+      "status": "done",
+      "covers": [
+        "R3"
+      ],
+      "files": [],
+      "note": "Prior completion retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "started_at": "2026-11-22T02:20:11.161Z",
+      "finished_at": "2026-11-22T02:20:11.161Z",
+      "run_id": "4725545f-1330-50e2-a9fd-9ed0824653c8",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained."
+    },
+    {
+      "id": "R6-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Import installed executor wheel without API package",
+      "status": "done",
+      "covers": [
+        "R6"
+      ],
+      "files": [],
+      "note": "Prior installed-wheel check retained.",
+      "planStep": {
+        "id": "P1",
+        "title": "Make authorized targets and prerequisites explicit before provisioning"
+      },
+      "started_at": "2026-11-22T02:20:11.161Z",
+      "finished_at": "2026-11-22T02:20:11.161Z",
+      "run_id": "4725545f-1330-50e2-a9fd-9ed0824653c8",
+      "attempt": 1,
+      "checkpoint_note": "Prior installed-wheel check retained."
+    },
+    {
+      "id": "R4-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run distinct-schema PostgreSQL database-boundary regressions",
+      "status": "done",
+      "covers": [
+        "R4"
+      ],
+      "files": [],
+      "note": "Prior status retained; full API suite passes.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T02:20:11.161Z",
+      "finished_at": "2026-11-22T02:20:11.161Z",
+      "run_id": "4725545f-1330-50e2-a9fd-9ed0824653c8",
+      "attempt": 1,
+      "checkpoint_note": "Prior status retained; full API suite passes."
+    },
+    {
+      "id": "R5-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run Gateway workspace-result authorization and forwarding fixtures",
+      "status": "done",
+      "covers": [
+        "R5"
+      ],
+      "files": [],
+      "note": "Prior focused status retained; broader Gateway suite is running.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T02:20:11.161Z",
+      "finished_at": "2026-11-22T02:20:11.161Z",
+      "run_id": "4725545f-1330-50e2-a9fd-9ed0824653c8",
+      "attempt": 1,
+      "checkpoint_note": "Prior focused status retained; broader Gateway suite is running."
+    },
+    {
+      "id": "R7-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run migration metadata, upgrade-preservation and installer-receipt checks",
+      "status": "done",
+      "covers": [
+        "R7"
+      ],
+      "files": [],
+      "note": "Composed migration checks and 82 migration-contract tests pass.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": "2026-11-22T02:20:11.161Z",
+      "finished_at": "2026-11-22T02:20:11.161Z",
+      "run_id": "4725545f-1330-50e2-a9fd-9ed0824653c8",
+      "attempt": 1,
+      "checkpoint_note": "Composed migration checks and 82 migration-contract tests pass."
+    },
+    {
+      "id": "R9-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run maintained Ruff lint and format checks against the final changed tree",
+      "status": "open",
+      "covers": [
+        "R9"
+      ],
+      "files": [],
+      "note": "Current checkpoint passes; the final assignment tree is not yet complete.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Current checkpoint passes; the final assignment tree is not yet complete."
+    },
+    {
+      "id": "AC-02-t6",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run offline fixtures against the pinned hybrid nodeadm parser, init and SSM-agent restart",
+      "status": "open",
+      "covers": [
+        "AC-02-c2"
+      ],
+      "files": [],
+      "note": "Genuine runtime and transport artifacts are supplied, but installed-runtime execution has not run.",
+      "planStep": {
+        "id": "P2",
+        "title": "Execute and verify GPU inference on the registered target"
+      },
+      "commits": [
+        "e608dcc",
+        "34b022d",
+        "d0227d1"
+      ],
+      "started_at": "2026-11-22T04:16:53.565Z",
+      "finished_at": null,
+      "run_id": "4725545f-1330-50e2-a9fd-9ed0824653c8",
+      "attempt": 1,
+      "checkpoint_note": "Genuine runtime and transport artifacts are supplied, but installed-runtime execution has not run."
+    }
+  ]
+}

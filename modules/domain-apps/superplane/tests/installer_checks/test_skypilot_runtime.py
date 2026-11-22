@@ -2,6 +2,7 @@
 
 import copy
 import json
+from types import SimpleNamespace
 
 import boto3
 import pytest
@@ -12,6 +13,7 @@ from installation.skypilot_runtime import (
     install,
     prepare_instances,
     verify_region_binding,
+    verify_spot_only,
 )
 
 
@@ -30,6 +32,106 @@ def parameters():
             }
         ],
     }
+
+
+@pytest.mark.parametrize(
+    "market,accepted",
+    [
+        ({"MarketType": "spot"}, True),
+        ({"MarketType": "spot", "SpotOptions": {"SpotInstanceType": "one-time"}}, True),
+        (
+            {"MarketType": "spot", "SpotOptions": {"SpotInstanceType": "persistent"}},
+            False,
+        ),
+        (
+            {
+                "MarketType": "spot",
+                "SpotOptions": {"InstanceInterruptionBehavior": "hibernate"},
+            },
+            False,
+        ),
+        ({"MarketType": "spot", "SpotOptions": None}, False),
+        ({"MarketType": "on-demand"}, False),
+        (None, False),
+        ({}, False),
+    ],
+)
+def test_registered_launch_refuses_on_demand_at_ec2_boundary(market, accepted):
+    values = parameters()
+    values["TagSpecifications"][0]["Tags"].append(
+        {"Key": "superplane-spot-only", "Value": "true"}
+    )
+    if market is not None:
+        values["InstanceMarketOptions"] = market
+    if accepted:
+        verify_spot_only(values)
+    else:
+        with pytest.raises(ValueError, match="requires Spot"):
+            verify_spot_only(values)
+
+
+def test_legacy_run_instances_is_not_relabelled_spot():
+    verify_spot_only(parameters())
+
+
+def test_provider_identity_reports_only_installed_spot_guard(monkeypatch, tmp_path):
+    from installation import skypilot_bootstrap, skypilot_runtime
+
+    skypilot_runtime.install()
+    identity_file = tmp_path / "identity.json"
+    monkeypatch.setattr(skypilot_bootstrap, "Path", lambda _: identity_file)
+    for name in (
+        "AWS_ACCESS_KEY_ID",
+        "AWS_SECRET_ACCESS_KEY",
+        "AWS_SESSION_TOKEN",
+        "AWS_PROFILE",
+        "AWS_DEFAULT_PROFILE",
+        "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_ROLE_ARN", "arn:aws:iam::000000000002:role/approved")
+    monkeypatch.setenv("AWS_CONFIG_FILE", "/dev/null")
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
+    monkeypatch.setattr(
+        boto3,
+        "client",
+        lambda _: SimpleNamespace(
+            get_caller_identity=lambda: {
+                "Account": "000000000002",
+                "Arn": "arn:aws:sts::000000000002:assumed-role/approved/session",
+            }
+        ),
+    )
+    skypilot_bootstrap.provider_identity()
+    assert json.loads(identity_file.read_text())["spot_guard"] == 1
+    monkeypatch.setattr(BaseClient._make_api_call, "_superplane_spot_guard", False)
+    skypilot_bootstrap.provider_identity()
+    assert "spot_guard" not in json.loads(identity_file.read_text())
+
+
+def test_pinned_backend_checks_spot_before_ec2_receives_a_run(monkeypatch):
+    monkeypatch.setattr(BaseClient, "_make_api_call", BaseClient._make_api_call)
+    install()
+    client = boto3.client(
+        "ec2",
+        region_name="us-east-1",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+    values = parameters()
+    values["TagSpecifications"][0]["Tags"].append(
+        {"Key": "superplane-spot-only", "Value": "true"}
+    )
+    with Stubber(client) as stub:
+        with pytest.raises(ValueError, match="requires Spot"):
+            client.run_instances(**values)
+        values["InstanceMarketOptions"] = {"MarketType": "spot"}
+        expected = copy.deepcopy(values)
+        prepare_instances(expected)
+        stub.add_response("run_instances", {"Instances": []}, expected)
+        client.run_instances(**values)
+        stub.assert_no_pending_responses()
 
 
 def test_guard_tags_volumes_and_interfaces_in_the_same_run_instances_call(monkeypatch):

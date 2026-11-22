@@ -67,6 +67,57 @@ def test_all_public_routes_come_from_maintained_inventory():
     assert actual == expected | gateway_owned
 
 
+@pytest.mark.parametrize("fault", [None, "missing_pod", "mixed_human", "wrong_route"])
+def test_issue_deployment_proxy_forwards_only_run_identity(client, monkeypatch, fault):
+    path = "/workspaces/00000000-0000-4000-8000-000000000001/deployments/preview"
+    if fault == "wrong_route":
+        path = "/operation-approvals"
+    calls = []
+
+    def upstream(request):
+        calls.append(request)
+        return httpx.Response(200, json={"request_id": "fixture"})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(upstream), **kwargs))
+    headers = {"X-Adp-Run-Credential": "run-proof", "X-Adp-Workload-Token": "pod-proof"}
+    if fault == "missing_pod":
+        headers.pop("X-Adp-Workload-Token")
+    if fault == "mixed_human":
+        headers["Authorization"] = "Bearer borrowed-human"
+    response = client.post("/superplane/v1" + path, headers=headers, json={"planning": {"fixture": True}})
+    if fault:
+        assert response.status_code == 403
+        assert not calls
+    else:
+        assert response.status_code == 200
+        assert calls[0].url.path == path
+        assert calls[0].headers["x-adp-run-credential"] == "run-proof"
+        assert calls[0].headers["x-adp-workload-token"] == "pod-proof"
+        assert "authorization" not in calls[0].headers
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_serving_result_forwarding_preserves_workspace_and_authorization(client, monkeypatch, status):
+    calls = []
+    path = "/workspaces/example/deployments/example-deployment/result"
+
+    def upstream(request):
+        calls.append(request)
+        return httpx.Response(status, json={"status": "retained" if status == 200 else "refused"})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(upstream), **kwargs))
+    route = "/superplane/v1" + path
+    assert client.get(route).status_code == 401
+    assert calls == []
+    response = client.get(route, headers={"Authorization": "Bearer user-token"})
+    assert response.status_code == status
+    assert len(calls) == 1
+    assert calls[0].url.path == path
+    assert calls[0].headers["authorization"] == "Bearer user-token"
+
+
 @pytest.mark.parametrize(
     "method,tail",
     [

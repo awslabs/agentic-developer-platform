@@ -43,6 +43,16 @@ class TaskRegistry(AssignmentRegistry):
             from .deployment_registry import require_deployment_registration
 
             await require_deployment_registration(connection, operation)
+            registered_binding = None
+            if operation.request.parameters.get("registered_spot") == "true":
+                from .registered_target import require_current
+
+                registered_binding = await require_current(
+                    connection,
+                    operation.request,
+                    org_id=lease.org_id,
+                    workspace_id=lease.workspace_id,
+                )
             row = await connection.fetchrow(
                 "SELECT w.id::text AS workspace_id,w.org_id::text AS domain_org_id,"
                 "w.namespace_name AS namespace,c.id::text AS cluster_id,"
@@ -62,6 +72,8 @@ class TaskRegistry(AssignmentRegistry):
         if row is None:
             raise OperationRefused("canonical workspace registration unavailable")
         target = dict(row)
+        if registered_binding is not None:
+            target["namespace_uid"] = registered_binding["namespace_uid"]
         if target.pop("shared_cluster_id") is not None:
             # Paid execution requires Node observation unavailable to shared
             # namespace credentials. Refuse before issuing an assignment or

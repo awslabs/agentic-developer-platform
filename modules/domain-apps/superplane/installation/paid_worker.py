@@ -313,6 +313,28 @@ def project(env, lock, docs):
         for value in pod["volumes"]
         if lifecycle or value["name"] not in {"state", "policy"}
     ]
+    if not lifecycle and env.get("controller_profiles", {}).get("tenants", {}).get(
+        env["org_id"], {}
+    ).get("registered_profiles"):
+        from .controller_profiles import DIRECTORY, FILENAME, PATH, projection
+
+        profiles = projection(env)
+        pod["volumes"].append(
+            {
+                "name": "controller-profiles",
+                "configMap": {
+                    "name": profiles["name"],
+                    "optional": False,
+                    "items": [{"key": FILENAME, "path": FILENAME}],
+                },
+            }
+        )
+        worker["volumeMounts"].append(
+            {"name": "controller-profiles", "mountPath": DIRECTORY, "readOnly": True}
+        )
+        worker["env"].append(
+            {"name": "SUPERPLANE_CONTROLLER_PROFILES_FILE", "value": PATH}
+        )
     for volume in pod["volumes"]:
         if lifecycle and volume["name"] == "state":
             volume["persistentVolumeClaim"]["claimName"] = config[
