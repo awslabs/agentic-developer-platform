@@ -66,6 +66,18 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('explicit DevOps resource and activation setup', () => {
+  it('allows discovery of active setup without exposing mutation controls', async () => {
+    const activeConfig = { ...current, value: { ...configuration, settings: { ...configuration.settings, enabled: true } } };
+    vi.mocked(getDevOpsConfiguration).mockResolvedValue(activeConfig);
+    render(<DevOpsActivationSetup productId="product" projectId="project" configuration={activeConfig} onActivated={vi.fn()} />);
+    await read();
+    expect(await screen.findByRole('button', { name: 'Populate setup' })).toBeVisible();
+    expect(screen.getByText('ADP Agent can inspect this setup without changing your active investigations.')).toBeVisible();
+    expect(screen.queryByLabelText('Resource verification binding')).not.toBeInTheDocument();
+    expect(api.grantResourceConsent).not.toHaveBeenCalled();
+    expect(api.verifyResource).not.toHaveBeenCalled();
+    expect(api.activateInvestigation).not.toHaveBeenCalled();
+  });
   it.each(['populate', 'edited', 'stale_binding'])('populates current workload controls and preserves newer setup (%s)', async mode => {
     const edited = mode === 'edited';
     const values = { binding_id: 'binding', workload_kind: 'lambda', resource_arn: selection.resource_arn,

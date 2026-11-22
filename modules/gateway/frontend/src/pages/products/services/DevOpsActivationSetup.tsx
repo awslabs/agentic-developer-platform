@@ -385,6 +385,10 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     }
     const values = document.values;
     if (!Object.keys(values).length) return false;
+    if (config.settings.enabled) {
+      setMessage('ADP Agent inspected the current setup. Review its discoveries below. Your active configuration is unchanged.');
+      return false;
+    }
     if (selectionEdited.current) {
       setMessage('ADP Agent finished. Your edited workload and access settings were kept.');
       return false;
@@ -408,9 +412,12 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     {!owner?.trim() && <p>Reload the configuration with its owner identity before making setup requests.</p>}
     <button type="button" disabled={blocked} onClick={() => void readSetup()}>Read resource setup and recover receipts</button>
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+    {readBack && !accessDenied && !pending && <>
+      {config.settings.enabled && <p>ADP Agent can inspect this setup without changing your active investigations.</p>}
+      <SetupAgentForm productId={productId} projectId={projectId} tenantId={config.scope.tenant_id}
+        capability="investigation" incident={{ values: incidentValues, onAutofill: populateIncident }} />
+    </>}
     {readBack && !accessDenied && (!config.settings.enabled || pending) && <>
-      {!pending && <SetupAgentForm productId={productId} projectId={projectId} tenantId={config.scope.tenant_id}
-        capability="investigation" incident={{ values: incidentValues, onAutofill: populateIncident }} />}
       <label className="block">Resource verification binding <select value={bindingId} disabled={blocked || pending} onChange={event => { setBindingId(event.target.value); changeSelection(); }}>
         <option value="">Choose the created or adopted binding</option>{bindings.map(item => <option key={item.binding_id} value={item.binding_id}>{item.binding_id} — {item.state}</option>)}
       </select></label>
