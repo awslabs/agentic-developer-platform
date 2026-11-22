@@ -97,6 +97,10 @@
   ],
   [
     "POST",
+    "/workspaces/register-existing-cluster"
+  ],
+  [
+    "POST",
     "/workspaces/{workspace_id}/retirement/preview"
   ],
   [

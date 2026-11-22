@@ -403,6 +403,7 @@ def test_maintained_cli_and_tool_surface_parity():
         "cli:research proposal create", "cli:research proposal approve/reject",
         "cli:onboarding capabilities", "cli:workspace create", "cli:onboarding plan",
         "cli:onboarding create", "cli:onboarding adopt", "cli:workspace list", "cli:cluster list",
+        "cli:cluster register",
         "cli:workspace describe", "cli:node list", "cli:quota show", "cli:workspace kubeconfig",
         "cli:onboarding lifecycle list", "cli:onboarding lifecycle preview", "cli:onboarding lifecycle continue",
         "cli:deploy list", "cli:deploy create", "cli:deploy preview", "cli:deploy delete",
@@ -423,6 +424,7 @@ def test_maintained_cli_and_tool_surface_parity():
     assert '"DELETE" if action == "revoke" else "POST"' in lifecycle
     assert '"DELETE",\n        None,\n        before,' in lifecycle
     for name, route in {
+        "workspace.register_existing_cluster": "POST /workspaces/register-existing-cluster",
         "workspace.retire": "DELETE /workspaces/{workspace_id}",
         "serving.read": "GET /workspaces/{workspace_id}/deployment-profiles",
         "provider_connection.create": "POST /workspaces/{workspace_id}/provider-connections",

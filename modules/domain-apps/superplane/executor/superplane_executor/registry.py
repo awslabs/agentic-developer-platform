@@ -84,16 +84,33 @@ class AssignmentRegistry:
                   JOIN clusters c ON c.id=w.cluster_id AND c.org_id=w.org_id
                   JOIN observation_leases l ON l.scope='controller_management/' || o.id::text
                  WHERE w.id::text=$1 AND o.id::text=$2
-                   AND (w.status IN ('Ready','active') OR ($4='teardown' AND w.status IN ('Teardown','retired')))
-                   AND c.status IN ('Ready','Active')
+                   AND (w.status IN ('Ready','active') OR ($4='teardown' AND w.status IN ('Teardown','retired'))
+                        OR ($5 AND w.status='registered'))
+                   AND (c.status IN ('Ready','Active') OR ($5 AND c.status='registered'))
                    AND l.holder=$3 AND l.expires_at > clock_timestamp()
                 """,
                 lease.workspace_id,
                 lease.org_id,
                 holder,
                 operation.request.action,
+                operation.request.parameters.get("registered_spot") == "true",
             )
             if row is not None:
+                if operation.request.parameters.get("registered_spot") == "true":
+                    from .registered_target import require_current
+
+                    binding = await require_current(
+                        connection,
+                        operation.request,
+                        org_id=lease.org_id,
+                        workspace_id=lease.workspace_id,
+                    )
+                    if (row["cluster_arn"], row["endpoint"], row["namespace"]) != (
+                        binding["cluster_arn"],
+                        binding["endpoint"],
+                        binding["namespace"],
+                    ):
+                        raise OperationRefused("registered execution target changed")
                 row = dict(row)
                 shared = row.pop("shared_cluster_id")
                 if shared is not None:

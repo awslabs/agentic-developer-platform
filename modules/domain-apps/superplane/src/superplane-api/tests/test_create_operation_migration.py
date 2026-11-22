@@ -13,7 +13,11 @@ def test_create_operation_migration_is_the_single_head():
 
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["059_bootstrap_progress"]
+    assert scripts.get_heads() == ["060_existing_cluster_registration"]
+    assert (
+        scripts.get_revision("060_existing_cluster_registration").down_revision
+        == "059_bootstrap_progress"
+    )
     assert (
         scripts.get_revision("054_unstarted_bootstrap").down_revision
         == "053_partial_preparation_refresh"

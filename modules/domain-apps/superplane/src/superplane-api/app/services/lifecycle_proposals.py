@@ -18,6 +18,8 @@ from app.services.provisioning import (
 
 
 async def workspace_scope(db, org_id, workspace_id):
+    from app.services.external_ownership import workspace_has_external_cluster
+
     workspace = await db.scalar(
         select(Workspace).where(
             Workspace.id == workspace_id, Workspace.org_id == org_id
@@ -32,6 +34,8 @@ async def workspace_scope(db, org_id, workspace_id):
     )
     if principal is None or workspace.status in {"Deleted", "Teardown"}:
         raise ProvisioningRefused("workspace lifecycle authority refused")
+    if await workspace_has_external_cluster(db, workspace, lock=True):
+        raise ProvisioningRefused("externally managed cluster cannot enter bootstrap")
     return workspace, principal
 
 

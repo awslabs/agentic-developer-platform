@@ -1,8 +1,9 @@
 """Explicit serving policy projection; no workload or credential defaults."""
 
-import json
 import ipaddress
+import json
 import re
+from urllib.parse import urlsplit
 
 from .config import digest, require
 
@@ -56,6 +57,77 @@ REGIONAL_BINDING_FIELDS = {
 }
 REGIONAL_PROFILE_FIELDS = (GPU_PROFILE_FIELDS - REGIONAL_BINDING_FIELDS) | {"regions"}
 REGIONAL_BINDING_FIELDS |= {"vpc_id", "security_group_id", "subnet_ids"}
+REGISTRATION_FIELDS = {
+    "aws_account_id",
+    "region",
+    "cluster_arn",
+    "endpoint",
+    "namespace",
+    "namespace_uid",
+    "cluster_created_at",
+    "product_id",
+    "project_id",
+    "credential_reference_id",
+    "role_arn",
+}
+SELECTOR_FIELDS = {
+    "aws_account_id",
+    "product_id",
+    "project_id",
+    "credential_reference_id",
+    "role_arn",
+}
+
+
+def valid_registration_selector(selector):
+    if (
+        not isinstance(selector, dict)
+        or set(selector) != SELECTOR_FIELDS
+        or any(not isinstance(value, str) or not value for value in selector.values())
+    ):
+        return False
+    account = selector["aws_account_id"]
+    return bool(
+        re.fullmatch(r"[0-9]{12}", account)
+        and re.fullmatch(
+            rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+",
+            selector["role_arn"],
+        )
+    )
+
+
+def valid_registration_binding(binding):
+    if (
+        not isinstance(binding, dict)
+        or set(binding) != REGISTRATION_FIELDS
+        or any(not isinstance(value, str) or not value for value in binding.values())
+    ):
+        return False
+    account, region = binding["aws_account_id"], binding["region"]
+    try:
+        endpoint = urlsplit(binding["endpoint"])
+    except ValueError:
+        return False
+    return bool(
+        re.fullmatch(r"[0-9]{12}", account)
+        and re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", region)
+        and re.fullmatch(
+            rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+",
+            binding["role_arn"],
+        )
+        and re.fullmatch(
+            rf"arn:aws:eks:{region}:{account}:cluster/[A-Za-z0-9_-]+",
+            binding["cluster_arn"],
+        )
+        and endpoint.scheme == "https"
+        and endpoint.hostname
+        and endpoint.netloc == endpoint.hostname
+        and not endpoint.username
+        and not endpoint.password
+        and endpoint.path in {"", "/"}
+        and not endpoint.query
+        and not endpoint.fragment
+    )
 
 
 def policy(env):
@@ -74,12 +146,57 @@ def policy(env):
     tenant = value["tenants"][env["org_id"]]
     require(
         isinstance(tenant, dict)
-        and set(tenant) == {"adp_org_id", "workspaces"}
+        and set(tenant)
+        in (
+            {"adp_org_id", "workspaces"},
+            {"adp_org_id", "workspaces", "registered_profiles"},
+        )
         and tenant["adp_org_id"] == env.get("adp_org_id")
         and isinstance(tenant["workspaces"], dict)
-        and tenant["workspaces"],
+        and (tenant["workspaces"] or tenant.get("registered_profiles")),
         "controller_profiles requires the canonical ADP organization and explicit workspaces",
     )
+    registered = tenant.get("registered_profiles", {})
+    require(
+        isinstance(registered, dict) and len(registered) <= 128,
+        "registered profiles must be a bounded installation policy",
+    )
+    for profile_id, profile in registered.items():
+        require(
+            isinstance(profile_id, str)
+            and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id)
+            and isinstance(profile, dict)
+            and set(profile) in ({"binding", "plan"}, {"selector", "plan"})
+            and (
+                valid_registration_selector(profile["selector"])
+                if "selector" in profile
+                else valid_registration_binding(profile["binding"])
+            )
+            and isinstance(profile["plan"], dict)
+            and profile["plan"].get("provider") == "aws"
+            and profile["plan"].get("spot") is True
+            and all(
+                type(profile["plan"].get(key)) is int and profile["plan"][key] > 0
+                for key in (
+                    "node_count",
+                    "physical_gpus",
+                    "max_cost_micros",
+                    "max_runtime_seconds",
+                )
+            )
+            and profile["plan"]["node_count"] <= 8
+            and profile["plan"]["physical_gpus"] <= 8
+            and profile["plan"]["max_runtime_seconds"] <= 86400
+            and isinstance(profile["plan"].get("model_options"), dict)
+            and bool(profile["plan"]["model_options"])
+            and isinstance(profile["plan"].get("workload"), dict)
+            and bool(profile["plan"]["workload"])
+            and (
+                bool(profile["plan"].get("regions"))
+                or isinstance(profile["plan"].get("region"), str)
+            ),
+            "registered profile must bind a complete Spot plan to one Product target",
+        )
     for workspace_id, profiles in tenant["workspaces"].items():
         require(
             isinstance(workspace_id, str)
@@ -289,10 +406,11 @@ def validate_profiles(env, *, control_plane_only):
         "Full installation requires explicit controller_profiles; management-only may omit serving policy",
     )
     if encoded is not None and not control_plane_only:
+        tenant = env["controller_profiles"]["tenants"][env["org_id"]]
         require(
-            env["workspace_id"]
-            in env["controller_profiles"]["tenants"][env["org_id"]]["workspaces"],
-            "controller_profiles must include the selected workspace",
+            env["workspace_id"] in tenant["workspaces"]
+            or bool(tenant.get("registered_profiles")),
+            "controller_profiles must include the selected workspace or registered profiles",
         )
         expected = {
             "cluster_id": env["cluster_id"],
@@ -317,9 +435,9 @@ def validate_profiles(env, *, control_plane_only):
 
 
 def selected_profiles(env):
-    return env["controller_profiles"]["tenants"][env["org_id"]]["workspaces"][
-        env["workspace_id"]
-    ]
+    return env["controller_profiles"]["tenants"][env["org_id"]]["workspaces"].get(
+        env["workspace_id"], {}
+    )
 
 
 def verify_cluster_profiles(env, cluster):
@@ -354,6 +472,7 @@ def projection(env):
 # readiness, which require an actual approved API request and provider execution.
 VERIFY_PROGRAM = """import hashlib,json,os
 from pathlib import Path
+from app.services.registered_profiles import valid_profile
 from superplane_executor.deployment_plan import BATCH_FIELDS,build_deployment_preview
 path=os.environ.get("SUPERPLANE_CONTROLLER_PROFILES_FILE")
 if path:
@@ -364,7 +483,7 @@ document=json.loads(raw)
 assert set(document)=={"version","tenants"} and document["version"]==1
 count=0
 for org_id,tenant in document["tenants"].items():
-    assert set(tenant)=={"adp_org_id","workspaces"} and tenant["adp_org_id"]
+    assert set(tenant) in ({"adp_org_id","workspaces"},{"adp_org_id","workspaces","registered_profiles"}) and tenant["adp_org_id"]
     for workspace_id,profiles in tenant["workspaces"].items():
         for profile_id,profile in profiles.items():
             target={key:profile[key] for key in ("cluster_id","cluster_arn","endpoint","namespace","provider_account_id")}
@@ -372,6 +491,9 @@ for org_id,tenant in document["tenants"].items():
             batch={key:profile["workload"][key] for key in BATCH_FIELDS} if kind=="batch" else None
             build_deployment_preview(org_id=org_id,workspace_id=workspace_id,request_id="67f38780-b5ca-5d73-99a3-3e91f43540cd",profile_id=profile_id,profile=profile,target=target,name="installation-validation",model_options=profile["model_options"],workload_kind=kind,batch_options=batch)
             count+=1
+    for profile in tenant.get("registered_profiles",{}).values():
+        assert valid_profile(profile)
+        count+=1
 assert count>0
 encoded=json.dumps(document,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
 print(json.dumps({"sha256":hashlib.sha256(encoded).hexdigest(),"profiles":count,"validated":True,"workload_ready":False}))
@@ -380,12 +502,15 @@ print(json.dumps({"sha256":hashlib.sha256(encoded).hexdigest(),"profiles":count,
 
 def verify_result(result, env):
     expected = projection(env)
+    tenant = env["controller_profiles"]["tenants"][env["org_id"]]
+    profile_count = sum(len(profiles) for profiles in tenant["workspaces"].values())
+    profile_count += len(tenant.get("registered_profiles", {}))
     require(
         isinstance(result, dict)
         and result.get("validated") is True
         and result.get("sha256") == expected["sha256"]
         and type(result.get("profiles")) is int
-        and result["profiles"] > 0
+        and result["profiles"] == profile_count
         and result.get("workload_ready") is False,
         "Pinned API image did not validate the exact installed controller profiles",
     )

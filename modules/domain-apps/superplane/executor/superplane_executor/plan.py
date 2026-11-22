@@ -6,6 +6,7 @@ import json
 import re
 import ssl
 from dataclasses import dataclass
+from datetime import UTC, datetime
 
 from harness_jobs.identity import MAX_PARAMETER_VALUE_LENGTH, OperationRefused
 
@@ -31,10 +32,12 @@ class Plan:
     network: dict | None = None
     node_bootstrap: dict | None = None
     cleanup_graph: dict | None = None
+    spot_only: bool = False
 
     @classmethod
     def read(cls, operation, target):
         try:
+            cls.operation_deadline(operation)
             return cls.validate_request(
                 operation.request,
                 target,
@@ -48,6 +51,23 @@ class Plan:
             raise OperationRefused(
                 "approved controller plan is invalid or unsupported"
             ) from None
+
+    @staticmethod
+    def operation_deadline(operation):
+        deadline = operation.grant.lease.runtime_deadline
+        request = getattr(operation, "request", None)
+        parameters = getattr(request, "parameters", {})
+        if "registered_deadline_utc" in parameters:
+            supplied = parameters["registered_deadline_utc"]
+            parsed = datetime.strptime(supplied, "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=UTC
+            )
+            if getattr(request, "action", None) == "teardown":
+                return deadline
+            if datetime.now(UTC) >= parsed:
+                raise OperationRefused("registered workload deadline expired")
+            return min(deadline, parsed)
+        return deadline
 
     @classmethod
     def validate_request(
@@ -404,7 +424,25 @@ class Plan:
                 else None,
                 allocation_id=allocation,
             )
-            return cls(data, name, expected, network, node_bootstrap, graph)
+            spot_only = any(key.startswith("registered_") for key in request.parameters)
+            if spot_only:
+                regions = (
+                    [binding["region"] for binding in data["regions"]]
+                    if data["version"] == 4
+                    else []
+                )
+                if (
+                    request.parameters.get("registered_spot") != "true"
+                    or not regions
+                    or request.parameters.get("registered_regions")
+                    != json.dumps(regions, separators=(",", ":"))
+                    or network is None
+                    or node_bootstrap is None
+                ):
+                    raise ValueError(
+                        "registered Spot plan requires an exact regional bootstrap"
+                    )
+            return cls(data, name, expected, network, node_bootstrap, graph, spot_only)
         except (KeyError, TypeError, ValueError, AttributeError, ssl.SSLError):
             raise OperationRefused(
                 "approved controller plan is invalid or unsupported"
@@ -447,6 +485,20 @@ class Plan:
     def cluster_region(self):
         """The EKS control plane's own fixed region, independent of compute region."""
         return self.data["cluster_arn"].split(":")[3]
+
+    def join_path(self, region):
+        if region not in {binding["region"] for binding in self.region_bindings}:
+            raise OperationRefused("compute region is outside approval")
+        return "native" if region == self.cluster_region else "hybrid"
+
+    def require_supported_join(self):
+        if self.data["version"] == 4 and any(
+            self.join_path(binding["region"]) == "hybrid"
+            for binding in self.region_bindings
+        ):
+            raise OperationRefused(
+                "cross-region capacity requires approved hybrid joining"
+            )
 
     @property
     def user_id(self):
@@ -503,7 +555,7 @@ class Plan:
             "num_nodes": data["node_count"],
             "resources": {
                 "cloud": "aws",
-                "use_spot": False,
+                "use_spot": self.spot_only,
                 "disk_size": data["disk_size"],
                 "labels": {"superplane-capacity": self.cluster_name},
             },
@@ -511,7 +563,7 @@ class Plan:
             + encoded
             + "' | base64 -d | sudo tee /etc/eks/superplane-node.json >/dev/null\nsudo nodeadm init --config-source file:///etc/eks/superplane-node.json",
             "run": "remaining=$(("
-            + str(int(operation.grant.lease.runtime_deadline.timestamp()))
+            + str(int(self.operation_deadline(operation).timestamp()))
             + ' - $(date +%s))); if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi',
         }
         if self.node_bootstrap is not None:
@@ -524,6 +576,8 @@ class Plan:
                     "superplane-workspace": operation.grant.lease.workspace_id,
                 }
             )
+        if self.spot_only:
+            task["resources"]["labels"]["superplane-spot-only"] = "true"
         if data["version"] == 4:
             # Eligible region x GPU alternatives for this allocation. SkyPilot
             # performs the actual selection; every candidate retains its own
@@ -574,6 +628,8 @@ class Plan:
                     "superplane-disk-gb": str(data["disk_size"]),
                     "superplane-node-count": str(data["node_count"]),
                 }
+                if self.spot_only:
+                    candidate["use_spot"] = True
             task["resources"]["cpus"] = f"{data['cpus']}+"
             task["resources"]["memory"] = f"{data['memory_gb']}+"
         elif data["version"] == 3:

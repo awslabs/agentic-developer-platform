@@ -355,6 +355,7 @@ def test_retained_batch_result_reaches_domain_without_caching(client, monkeypatc
     [
         ("POST", "workspaces/preview"),
         ("POST", "workspaces/adopt"),
+        ("POST", "workspaces/register-existing-cluster"),
         ("GET", "workspaces/ws-1/lifecycle-proposals"),
         ("POST", "workspaces/ws-1/lifecycle-proposals/artifact-1/preview"),
         ("POST", "workspaces/ws-1/lifecycle-proposals/artifact-1/continue"),

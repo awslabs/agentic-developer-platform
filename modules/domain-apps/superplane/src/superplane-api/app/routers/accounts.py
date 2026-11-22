@@ -18,6 +18,7 @@ from app.models.credential import (
     CredentialRegistry,
 )
 from app.models.provider_connection import STATUS_DISABLED, ProviderConnection
+from app.models.workspace import Workspace
 from app.schemas.account import (
     AccountDeleteResponse,
     AccountListResponse,
@@ -210,6 +211,13 @@ async def delete_account(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Account not found"
         )
+
+    if await db.scalar(
+        select(Workspace.id).where(
+            Workspace.aws_account_id == account_id, Workspace.org_id == org_id
+        )
+    ) is not None:
+        raise HTTPException(409, "Account is still referenced by a workspace")
 
     await db.delete(account)
     await db.commit()

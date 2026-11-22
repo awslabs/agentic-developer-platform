@@ -26,6 +26,7 @@ from app.schemas.workspace import (
     WorkspaceListResponse,
     WorkspaceResponse,
 )
+from app.services.external_ownership import is_external_cluster
 from app.services.provisioning import (
     ProvisioningError,
     ProvisioningRefused,
@@ -63,6 +64,8 @@ def _effective_health_status(cluster: Cluster) -> str:
     If the last heartbeat is older than HEARTBEAT_STALE_THRESHOLD, the cluster
     is considered Degraded regardless of the last reported health status.
     """
+    if is_external_cluster(cluster):
+        return "Unknown"
     if cluster.last_heartbeat is None:
         return cluster.health_status or "Unknown"
 
@@ -85,6 +88,7 @@ def _workspace_to_response(
 ) -> WorkspaceResponse:
     """Convert a Workspace model + optional Cluster to a response schema."""
     cluster_health = None
+    external = is_external_cluster(cluster)
     if cluster:
         cluster_health = _effective_health_status(cluster)
 
@@ -103,7 +107,9 @@ def _workspace_to_response(
         name=ws.name,
         isolation_mode=ws.isolation_mode,
         display_name=_make_display_name(ws.name, ws.isolation_mode),
-        status=ws.status,
+        status="registered"
+        if external and ws.status in {"Ready", "Active", "active"}
+        else ws.status,
         provisioning_operation_id=ws.provisioning_operation_id,
         is_default=ws.is_default,
         budget_max_daily_usd=ws.budget_max_daily_usd,
@@ -111,7 +117,7 @@ def _workspace_to_response(
         budget_max_gpus=ws.budget_max_gpus,
         agent_iam_role_arn=ws.agent_iam_role_arn,
         cluster_health=cluster_health,
-        last_heartbeat=cluster.last_heartbeat if cluster else None,
+        last_heartbeat=cluster.last_heartbeat if cluster and not external else None,
         created_at=ws.created_at,
         updated_at=ws.updated_at,
     )
@@ -319,6 +325,12 @@ async def create_workspace(
     from workspace_provisioning.shared_membership import approved_membership
 
     body = normalized_request(body)
+    from app.services.external_ownership import reject_external_adoption
+
+    try:
+        await reject_external_adoption(db, org_id, body)
+    except ProvisioningRefused as error:
+        raise HTTPException(409, str(error)) from None
     operation_request = _operation_request(body)
     existing = await _workspace_for_operation(db, org_id, body, operation_request)
     if existing is not None:
@@ -659,6 +671,11 @@ async def delete_workspace(
         _, snapshot = await workspace_snapshot(db, org_id, workspace_id, lock=True)
         if snapshot["revision"] != expected_revision:
             raise HTTPException(409, "Workspace lifecycle changed; review again")
+
+    from app.services.external_ownership import workspace_has_external_cluster
+
+    if await workspace_has_external_cluster(db, workspace, lock=True):
+        raise HTTPException(409, "Externally managed cluster cannot be torn down")
 
     # Prevent deletion of the platform's default workspace
     if workspace.is_default:

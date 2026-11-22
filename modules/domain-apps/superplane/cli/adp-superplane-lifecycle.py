@@ -44,6 +44,25 @@ def configure(commands, workspaces, deployments, leaf, mutation, events):
     cluster_list.add_argument(
         "--eligible-for", choices=["workspace-sharing"], default="workspace-sharing"
     )
+    register = mutation(
+        leaf(
+            cluster_subs,
+            "register",
+            help="Register an existing EKS cluster without adopting it",
+        )
+    )
+    for flag in (
+        "name",
+        "product",
+        "credential-reference",
+        "account",
+        "region",
+        "cluster",
+        "namespace",
+    ):
+        register.add_argument("--" + flag, required=True)
+    register.add_argument("--project")
+    register.add_argument("--operation-id")
     profiles = leaf(
         deployments,
         "profiles",

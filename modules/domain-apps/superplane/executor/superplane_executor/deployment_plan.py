@@ -379,6 +379,18 @@ def validate_request(request, target, *, org_id, workspace_id):
     )
     if json.loads(request.parameters.get("controller_plan", "{} ")).get("version") == 4:
         fields = fields | {"controller_regions"}
+    if "registered_spot" in request.parameters:
+        fields |= {
+            "registered_binding_sha256",
+            "registered_profile_sha256",
+            "registered_task_sha256",
+            "registered_profile_id",
+            "registered_regions",
+            "registered_spot",
+            "registered_deadline_utc",
+            "registered_retention",
+            "product_run_id",
+        }
     from .network_plan import PARAMETERS
 
     if PARAMETERS & set(request.parameters):

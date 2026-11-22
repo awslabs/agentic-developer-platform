@@ -308,13 +308,16 @@ def test_schema_boundary(environment, release, schema):
         validate(environment, release)
 
 
-def test_reject_stale_image_provenance_and_schema(environment, release):
+@pytest.mark.parametrize(
+    "head", ["013_add_provider_operations", "059_bootstrap_progress"]
+)
+def test_reject_stale_image_provenance_and_schema(environment, release, head):
     stale = copy.deepcopy(release)
     stale["image_sources"]["superplane-api"]["source_revision"] = "unresolved"
     with pytest.raises(Refusal, match="source"):
         validate(environment, stale)
     stale = copy.deepcopy(release)
-    stale["schema"]["observed"]["head"] = "013_add_provider_operations"
+    stale["schema"]["observed"]["head"] = head
     with pytest.raises(Refusal, match="release schema"):
         validate(environment, stale)
 

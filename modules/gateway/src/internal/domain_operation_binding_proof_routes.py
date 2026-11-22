@@ -29,9 +29,10 @@ _QUEUE = re.compile(r"https://sqs\.([a-z0-9-]+)\.amazonaws\.com/(\d{12})/([A-Za-
 
 class BindingProofRequest(DomainScope):
     state: Literal["prepared", "executable", "quiescent"] = "executable"
+    worker_mode: Literal["native-lifecycle", "native-controller"] = "native-lifecycle"
 
 
-def installed_worker(binding, runtime, state="executable"):
+def installed_worker(binding, runtime, state="executable", worker_mode="native-lifecycle"):
     """Read the installed ScaledJob; a zero-replica installation has no pod to review."""
     namespace, name = binding.worker_namespace, binding.worker_scaled_job
     if any(not _NAME.fullmatch(value) for value in (namespace, name, binding.worker_service_account)):
@@ -99,7 +100,8 @@ def installed_worker(binding, runtime, state="executable"):
             or worker.get("command")
             or worker.get("args")
             or environment.get("ADP_AGENT_AUTHORITY_ENABLED") != "true"
-            or environment.get("SUPERPLANE_PAID_WORKER_MODE") != "native-lifecycle"
+            or worker_mode not in {"native-lifecycle", "native-controller"}
+            or environment.get("SUPERPLANE_PAID_WORKER_MODE") != worker_mode
             or environment.get("SUPERPLANE_OPERATION_SCHEMA", binding.database_schema) != binding.database_schema
             or environment.get("SUPERPLANE_DOMAIN_SCHEMA", binding.domain_database_schema) != binding.domain_database_schema
             or len(pod["containers"]) != 1
@@ -166,7 +168,8 @@ async def binding_proof(body: BindingProofRequest, request: Request):
     table = await run_in_threadpool(store.client.describe_table, TableName=store.table)
     if table.get("Table", {}).get("TableStatus") != "ACTIVE":
         raise HTTPException(503, "domain worker authority unavailable")
-    digest, role, queue_arn = await run_in_threadpool(installed_worker, binding, runtime_for(binding), state)
+    worker_mode = getattr(body, "worker_mode", "native-lifecycle")
+    digest, role, queue_arn = await run_in_threadpool(installed_worker, binding, runtime_for(binding), state, worker_mode)
     agent = await run_in_threadpool(get_agent_registry_service().get_current_agent, binding.worker_registry_id, role)
     if (
         agent is None
@@ -188,6 +191,7 @@ async def binding_proof(body: BindingProofRequest, request: Request):
         "version": 1,
         "checked_at": datetime.now(UTC).isoformat(),
         "installed": True,
+        "worker_mode": worker_mode,
         "state": state,
         "quiescent": quiescent,
         "domain_schema": binding.domain_database_schema,

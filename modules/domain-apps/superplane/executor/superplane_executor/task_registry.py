@@ -51,11 +51,13 @@ class TaskRegistry(AssignmentRegistry):
                 "FROM workspaces w JOIN clusters c ON c.id=w.cluster_id AND c.org_id=w.org_id "
                 "JOIN observation_leases l ON l.scope='controller_management/' || w.org_id::text "
                 "WHERE w.id::text=$1 AND w.org_id::text=$2 AND l.expires_at>clock_timestamp() "
-                "AND (w.status IN ('Ready','active') OR ($3='teardown' AND w.status IN ('Teardown','retired'))) "
-                "AND c.status IN ('Ready','Active')",
+                "AND (((w.status IN ('Ready','active') OR ($3='teardown' AND w.status IN ('Teardown','retired'))) "
+                "AND c.status IN ('Ready','Active')) "
+                "OR ($4 AND w.status='registered' AND c.status='registered'))",
                 lease.workspace_id,
                 lease.org_id,
                 operation.request.action,
+                operation.request.parameters.get("registered_spot") == "true",
             )
         if row is None:
             raise OperationRefused("canonical workspace registration unavailable")

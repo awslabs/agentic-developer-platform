@@ -20,6 +20,7 @@ from app.models.credential import (  # noqa: F401
     CredentialAuditLog,
 )
 from app.models.cloud_account import CloudAccount  # noqa: F401
+from app.models.cluster_registration_request import ClusterRegistrationRequest  # noqa: F401
 from app.models.lifecycle import (  # noqa: F401
     WorkspaceLifecycleArtifact,
     WorkspaceLifecycleEffect,

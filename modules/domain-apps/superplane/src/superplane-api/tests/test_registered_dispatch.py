@@ -1,0 +1,379 @@
+"""A planning handoff cannot create or change a paid operation by itself."""
+
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from app.services.registered_dispatch import (
+    RegisteredDispatchRefused,
+    approved_preview,
+    approved_request,
+    dispatch_approved,
+)
+from app.adapters.operation_authority_source import (
+    ActingPrincipal,
+    reset_acting_principal,
+    set_acting_principal,
+)
+from app.services.registered_profiles import render_registered_profiles
+from harness_jobs.identity import ResolvedPrincipal, payload_digest
+
+ACCOUNT = "000000000002"
+
+
+def test_registered_teardown_retains_source_binding_after_workload_deadline(tmp_path):
+    from superplane_executor.deployment_plan import teardown_request, validate_request
+    from superplane_executor.plan import Plan
+
+    preview, _, scope, _, _ = registered_scope(tmp_path)
+    source = preview.request
+    cleanup = teardown_request(
+        source,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+        request_id="62fb8cdb-5671-4aa3-b038-488aece10002",
+        source_operation_id="original-paid-operation",
+    )
+    plan = validate_request(
+        cleanup,
+        preview.deployment_target,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+    )
+    assert plan.spot_only
+    for key, value in source.parameters.items():
+        if key.startswith("registered_") or key in {"allocation_id", "product_run_id"}:
+            assert cleanup.parameters[key] == value
+    assert (
+        cleanup.parameters["controller_source_operation_id"]
+        == "original-paid-operation"
+    )
+    assert cleanup.parameters["max_resource_units"] == "0"
+    assert cleanup.parameters["max_cost_micros"] == "0"
+    deadline = datetime.now(UTC) + timedelta(minutes=5)
+    operation = SimpleNamespace(
+        request=cleanup,
+        grant=SimpleNamespace(lease=SimpleNamespace(runtime_deadline=deadline)),
+    )
+    assert datetime.strptime(
+        cleanup.parameters["registered_deadline_utc"], "%Y-%m-%dT%H:%M:%SZ"
+    ).replace(tzinfo=UTC) < datetime.now(UTC)
+    assert Plan.operation_deadline(operation) == deadline
+
+
+def fixture(tmp_path):
+    binding = {
+        "aws_account_id": ACCOUNT,
+        "region": "us-west-2",
+        "cluster_arn": f"arn:aws:eks:us-west-2:{ACCOUNT}:cluster/existing",
+        "endpoint": "https://existing.example.invalid",
+        "namespace": "models",
+        "namespace_uid": "namespace-uid",
+        "cluster_created_at": "2026-01-01T00:00:00+00:00",
+        "product_id": "product-a",
+        "project_id": "project-a",
+        "credential_reference_id": "credential-a",
+        "role_arn": f"arn:aws:iam::{ACCOUNT}:role/provider-a",
+    }
+    profile = {
+        "selector": {
+            key: binding[key]
+            for key in (
+                "aws_account_id",
+                "product_id",
+                "project_id",
+                "credential_reference_id",
+                "role_arn",
+            )
+        },
+        "plan": {
+            "provider": "aws",
+            "spot": True,
+            "node_count": 1,
+            "physical_gpus": 2,
+            "max_cost_micros": 500_000,
+            "max_runtime_seconds": 900,
+            "model_options": {"model_name": "fixture/model"},
+            "workload": {"kind": "serving"},
+            "regions": ["us-west-2", "us-east-1"],
+        },
+    }
+    path = tmp_path / "profiles.json"
+    path.write_text(render_registered_profiles("org-a", "adp-a", {"gpu": profile}))
+    now = datetime(2026, 1, 1, tzinfo=UTC)
+    regions = profile["plan"]["regions"]
+    handoff = {
+        "status": "planned-not-submitted",
+        "task": {
+            "name": "gpu-node",
+            "num_nodes": 1,
+            "resources": {
+                "use_spot": True,
+                "any_of": [
+                    {"cloud": "aws", "region": region, "accelerators": {"A10G": 2}}
+                    for region in regions
+                ],
+            },
+        },
+        "operation": {
+            "workspace": "workspace-a",
+            "target": "existing",
+            "eks_region": "us-west-2",
+            "provider": "aws",
+            "spot": True,
+            "allowed_regions": regions,
+            "budget_usd": "0.25",
+            "deadline_utc": (now + timedelta(seconds=200)).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            ),
+            "retention": "cleanup",
+            "join_path_by_region": {"us-west-2": "native", "us-east-1": "hybrid"},
+        },
+    }
+    scope = {
+        "principal": ResolvedPrincipal(
+            "org-a", "workspace-a", "human-a", frozenset({"workspace:provision"})
+        ),
+        "operation_id": "operation-a",
+        "product_run_id": "run-a",
+        "credential_label": "connected-product-role",
+        "binding": binding,
+        "profile_id": "gpu",
+        "profile": profile,
+        "profile_path": path,
+        "adp_org_id": "adp-a",
+        "now": now,
+    }
+    return handoff, scope
+
+
+def registered_scope(tmp_path):
+    from tests.test_controller_deployment_plan import native_profile_fixture
+
+    handoff, scope = fixture(tmp_path)
+    installed = native_profile_fixture()
+    binding = scope["binding"]
+    installed.update(
+        cluster_arn=binding["cluster_arn"],
+        endpoint=binding["endpoint"],
+        namespace=binding["namespace"],
+        provider_account_id=binding["aws_account_id"],
+        credential_reference={
+            "credential_id": binding["credential_reference_id"],
+            "credential_service": "aws",
+            "credential_label": scope["credential_label"],
+        },
+    )
+    installed["max_cost_micros"] = 500_000
+    installed["physical_gpus"] = 4
+    scope["operation_id"] = "62fb8cdb-5671-4aa3-b038-488aece10001"
+    scope["profile"]["plan"] = {**installed, "provider": "aws", "spot": True}
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"gpu": scope["profile"]})
+    )
+    handoff["task"]["resources"]["any_of"] = [
+        {"cloud": "aws", "region": region["region"], "accelerators": {gpu: 1}}
+        for region in installed["regions"]
+        for gpu in ("A10G", "L4")
+    ]
+    target = {
+        "cluster_id": installed["cluster_id"],
+        "cluster_arn": binding["cluster_arn"],
+        "endpoint": binding["endpoint"],
+        "namespace": binding["namespace"],
+        "provider_account_id": binding["aws_account_id"],
+    }
+    planned = approved_preview(
+        handoff,
+        target=target,
+        name="model-server",
+        model_options=installed["model_options"],
+        **scope,
+    )
+    return planned, handoff, scope, target, installed
+
+
+def test_installed_registered_profile_produces_canonical_reviewable_plan(tmp_path):
+    planned, handoff, scope, target, installed = registered_scope(tmp_path)
+    assert planned.request.parameters["registered_spot"] == "true"
+    assert (
+        planned.request.parameters["controller_deployment_id"] == planned.deployment_id
+    )
+    assert planned.request.parameters["controller_target_sha256"]
+    assert planned.request.parameters["controller_node_bootstrap"]
+    assert planned.request.parameters["max_cost_micros"] == "250000"
+    assert planned.deployment_target["cluster_arn"] == scope["binding"]["cluster_arn"]
+    assert (
+        planned.deployment_target["controller_plan"]["workload"]["name"]
+        == "model-server"
+    )
+    altered = deepcopy(handoff)
+    altered["task"]["resources"]["any_of"][0]["accelerators"] = {"A10G": 2}
+    with pytest.raises(RegisteredDispatchRefused):
+        approved_preview(
+            altered,
+            target=target,
+            name="model-server",
+            model_options=installed["model_options"],
+            **scope,
+        )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "cluster_arn",
+        "endpoint",
+        "namespace",
+        "provider_account_id",
+        "network_cluster_id",
+    ],
+)
+def test_canonical_id_rebinding_does_not_replace_target_identity(tmp_path, field):
+    from app.services.registered_dispatch import execution_profile
+
+    _, _, scope, _, _ = registered_scope(tmp_path)
+    changed = deepcopy(scope["profile"])
+    if field == "network_cluster_id":
+        changed["plan"]["network"]["cluster"]["cluster_id"] = (
+            "62fb8cdb-5671-4aa3-b038-488aece10002"
+        )
+    else:
+        changed["plan"][field] = "different-target"
+    with pytest.raises(ValueError, match="identity changed"):
+        execution_profile(
+            changed, scope["binding"], "62fb8cdb-5671-4aa3-b038-488aece10003"
+        )
+
+
+def test_planned_spot_handoff_becomes_exact_reviewable_operation(tmp_path):
+    handoff, scope = fixture(tmp_path)
+    request = approved_request(handoff, **scope)
+    parameters = request.parameters
+    assert request.action == "provision"
+    assert request.idempotency_key == "operation-a"
+    assert parameters["product_run_id"] == "run-a"
+    assert parameters["provider_account_id"] == ACCOUNT
+    assert parameters["credential_id"] == "credential-a"
+    assert parameters["registered_regions"] == '["us-west-2","us-east-1"]'
+    assert parameters["registered_spot"] == "true"
+    assert parameters["max_resource_units"] == "2"
+    assert parameters["max_cost_micros"] == "250000"
+    assert parameters["max_runtime_seconds"] == "900"
+    assert payload_digest(
+        approved_request(
+            handoff, **{**scope, "now": scope["now"] + timedelta(seconds=1)}
+        )
+    ) == payload_digest(request)
+    assert parameters["registered_retention"] == "cleanup"
+    assert "actor_id" not in parameters and "workspace_id" not in parameters
+    changed = deepcopy(handoff)
+    changed["operation"]["retention"] = "retain"
+    assert payload_digest(approved_request(changed, **scope)) != payload_digest(request)
+
+
+@pytest.mark.parametrize(
+    "part,key,value",
+    [
+        ("operation", "workspace", "other-workspace"),
+        ("operation", "target", "another-cluster"),
+        ("operation", "eks_region", "us-east-1"),
+        ("operation", "provider", "nebius"),
+        ("operation", "spot", False),
+        ("operation", "allowed_regions", ["us-east-1"]),
+        (
+            "operation",
+            "join_path_by_region",
+            {"us-west-2": "hybrid", "us-east-1": "hybrid"},
+        ),
+        ("operation", "budget_usd", "0.51"),
+        ("operation", "budget_usd", "0.0000001"),
+        ("operation", "budget_usd", "NaN"),
+        ("operation", "deadline_utc", "2026-01-01T01:00:00Z"),
+        ("task", "num_nodes", 2),
+        ("task", "num_nodes", True),
+    ],
+)
+def test_changed_authority_or_limits_refuse_before_facade(tmp_path, part, key, value):
+    handoff, scope = fixture(tmp_path)
+    handoff[part][key] = value
+    with pytest.raises(RegisteredDispatchRefused, match="registered handoff differs"):
+        approved_request(handoff, **scope)
+
+
+def test_uninstalled_profile_and_missing_human_authority_refuse(tmp_path):
+    handoff, scope = fixture(tmp_path)
+    scope["profile"]["plan"]["max_cost_micros"] = 600_000
+    with pytest.raises(RegisteredDispatchRefused):
+        approved_request(handoff, **scope)
+
+
+def test_spot_and_gpu_candidates_cannot_be_substituted(tmp_path):
+    handoff, scope = fixture(tmp_path)
+    for change in (
+        lambda resources: resources.update(use_spot=False),
+        lambda resources: resources.update(cloud="nebius"),
+        lambda resources: resources["any_of"][0].update(region="us-west-1"),
+        lambda resources: resources["any_of"][0].update(accelerators={"A10G": 3}),
+        lambda resources: resources["any_of"][0].update(cloud="nebius"),
+        lambda resources: resources["any_of"][0].update(use_spot=False),
+        lambda resources: resources["any_of"][0].update(use_spot=None),
+        lambda resources: resources["any_of"][0].update(
+            _cluster_config_overrides={"aws": {"remote_identity": "unapproved"}}
+        ),
+    ):
+        changed = deepcopy(handoff)
+        change(changed["task"]["resources"])
+        with pytest.raises(RegisteredDispatchRefused):
+            approved_request(changed, **scope)
+
+
+@pytest.mark.asyncio
+async def test_handoff_uses_authenticated_actor_and_approval_backed_facade(tmp_path):
+    handoff, scope = fixture(tmp_path)
+    facade = AsyncMock()
+    facade.open_operation.return_value = {"status": "pending"}
+    with pytest.raises(RegisteredDispatchRefused):
+        await dispatch_approved(handoff, facade=facade, **scope)
+    facade.open_operation.assert_not_awaited()
+    token = set_acting_principal(ActingPrincipal("human-a", "org-a", "workspace-a"))
+    try:
+        assert await dispatch_approved(handoff, facade=facade, **scope) == {
+            "status": "pending"
+        }
+        kwargs = facade.open_operation.await_args.kwargs
+        assert (kwargs["org_id"], kwargs["workspace_id"], kwargs["permission"]) == (
+            "org-a",
+            "workspace-a",
+            "workspace:provision",
+        )
+        assert kwargs["parameters"] == {
+            **approved_request(handoff, **scope).parameters,
+            "idempotency_key": "operation-a",
+        }
+        facade.open_operation.reset_mock()
+        handoff["operation"]["spot"] = False
+        with pytest.raises(RegisteredDispatchRefused):
+            await dispatch_approved(handoff, facade=facade, **scope)
+        facade.open_operation.assert_not_awaited()
+    finally:
+        reset_acting_principal(token)
+    handoff["operation"]["spot"] = True
+    token = set_acting_principal(
+        ActingPrincipal("different-human", "org-a", "workspace-a")
+    )
+    try:
+        facade.open_operation.reset_mock()
+        with pytest.raises(
+            RegisteredDispatchRefused, match="human operation authority"
+        ):
+            await dispatch_approved(handoff, facade=facade, **scope)
+        facade.open_operation.assert_not_awaited()
+    finally:
+        reset_acting_principal(token)
+    handoff, scope = fixture(tmp_path)
+    scope["principal"] = ResolvedPrincipal("org-a", "workspace-a", "human-a")
+    with pytest.raises(RegisteredDispatchRefused):
+        approved_request(handoff, **scope)

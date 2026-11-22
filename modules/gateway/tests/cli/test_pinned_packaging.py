@@ -196,6 +196,47 @@ def test_the_installed_extension_is_dispatchable(installed) -> None:
     assert "org" in result.stdout
 
 
+def test_installed_cluster_registration_dry_run_needs_no_login(installed) -> None:
+    home, prefix = installed
+    result = run(
+        [
+            str(prefix / "adp"),
+            "superplane",
+            "cluster",
+            "register",
+            "--name",
+            "external-inference",
+            "--product",
+            "example-product",
+            "--credential-reference",
+            "00000000-0000-4000-8000-000000000002",
+            "--account",
+            "123456789012",
+            "--region",
+            "us-east-1",
+            "--cluster",
+            "example-workload-cluster",
+            "--namespace",
+            "inference",
+            "--dry-run",
+            "--json",
+        ],
+        home,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["detail"]["performed"] == "nothing"
+
+
+def test_installed_registration_preview_refuses_tenant_switch(installed) -> None:
+    home, prefix = installed
+    result = run(
+        [str(prefix / "adp"), "--tenant", "other", "superplane", "cluster", "register", "--dry-run", "--json"],
+        home,
+    )
+    assert result.returncode != 0
+    assert "does not support tenant switching" in result.stderr
+
+
 def test_rollback_restores_the_extension_too(installed) -> None:
     """Every CLI_FILES entry rolls back together, or the set is inconsistent."""
     home, prefix = installed

@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import sys
 from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -35,6 +37,7 @@ from tests.auth.test_aws_connect import (  # noqa: F401
     load_credential,
     mock_sm,
 )
+from tests.cli.test_superplane_existing_registration import isolated
 
 
 def in_db(app, callback):
@@ -122,6 +125,203 @@ def create(client, product="product-a", verify=True):
         assert response.status_code == 200, response.text
         assert response.json()["status"] == "verified", response.text
     return credential, result.json()
+
+
+@pytest.fixture
+def registration_domain(monkeypatch):
+    domain = Path(__file__).resolve().parents[3] / "domain-apps/superplane"
+    for relative in ("src/superplane-api", "auth", "contracts", "executor", "."):
+        monkeypatch.syspath_prepend(str(domain / relative))
+    monkeypatch.syspath_prepend(str(domain.parents[1] / "harness/jobs"))
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://localhost/superplane_offline_test")
+    monkeypatch.setenv("SUPERPLANE_DATABASE_ALLOW_UNVERIFIED_LOCAL_TLS", "true")
+    loaded = set(sys.modules)
+    try:
+        yield
+    finally:
+        for name in set(sys.modules) - loaded:
+            if name.split(".")[0] in {
+                "app",
+                "superplane_auth",
+                "superplane_contracts",
+                "superplane_executor",
+                "workspace_provisioning",
+                "harness_jobs",
+            }:
+                sys.modules.pop(name, None)
+
+
+@pytest.mark.usefixtures(isolated.__name__, "registration_domain")
+def test_cli_registration_reaches_product_session_through_gateway_without_false_ready(shared, monkeypatch):
+    import uuid
+    from types import SimpleNamespace
+
+    import httpx
+    from fastapi import FastAPI
+    from httpx import ASGITransport
+
+    from src.auth.dependencies import get_current_user
+    from src.domain_proxy import superplane as proxy
+    from src.products.routes import router as products_router
+    from tests.cli.test_superplane_existing_registration import cli
+
+    gateway, client, assumes = shared
+    credential_id, _ = create(client)
+    assumes.clear()
+    gateway.include_router(products_router)
+    gateway.include_router(proxy.router)
+    gateway.dependency_overrides[get_current_user] = lambda: ALICE
+    monkeypatch.setattr(proxy, "enabled", lambda: True)
+    monkeypatch.setattr(
+        proxy,
+        "registration",
+        lambda: {"namespace": "superplane", "release_id": "a" * 64},
+    )
+
+    from app.config import settings as domain_settings
+    from app.middleware.auth import get_current_org
+    from app.routers import onboarding
+    from app.services import existing_cluster_registration, existing_cluster_target, registration_authority
+
+    domain = FastAPI()
+    domain.include_router(onboarding.router)
+    domain.dependency_overrides[get_current_org] = lambda: uuid.uuid4()
+
+    @domain.middleware("http")
+    async def verified_caller(request, call_next):
+        request.state.caller = SimpleNamespace(principal=SimpleNamespace(account_type="human"))
+        return await call_next(request)
+
+    async def authorized(*_):
+        return None
+
+    async def pinned(_, __, body):
+        return body
+
+    class OfflineSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+    inspections = []
+
+    async def inspected(body, connection, session):
+        inspections.append((body.project_id, connection["id"], session["access_key_id"]))
+        assert session["secret_access_key"] == "temporary-secret"
+        return {"namespace_uid": "existing-uid"}
+
+    monkeypatch.setattr(
+        onboarding,
+        "policy_for",
+        lambda *_: SimpleNamespace(
+            permitted_target_accounts={"123456789012"},
+            permitted_regions={"us-east-1"},
+        ),
+    )
+    monkeypatch.setattr(onboarding, "async_session_factory", OfflineSession)
+    monkeypatch.setattr(registration_authority, "require_registration_authority", authorized)
+    monkeypatch.setattr(existing_cluster_registration, "pinned_registration_request", pinned)
+    monkeypatch.setattr(existing_cluster_target, "inspect_existing_target", inspected)
+    monkeypatch.setattr(domain_settings, "adp_gateway_public_url", "https://gateway.example.invalid")
+
+    outbound = []
+    original_client = httpx.AsyncClient
+
+    async def relay(request):
+        outbound.append((request.method, request.url.path, request.headers.get("authorization")))
+        target = gateway if request.url.host == "gateway.example.invalid" else domain
+        async with original_client(transport=ASGITransport(app=target)) as connection:
+            response = await connection.request(
+                request.method,
+                str(request.url),
+                headers=request.headers,
+                content=request.content,
+            )
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **options: original_client(transport=httpx.MockTransport(relay), **options),
+    )
+
+    class GatewayApi:
+        base = "https://gateway.example.invalid/api"
+        submissions = []
+
+        def request(self, method, path, body=None, **kwargs):
+            self.submissions.append((method, path, body))
+            response = client.request(
+                method,
+                path,
+                json=body,
+                headers={"Authorization": "Bearer " + kwargs["token"]},
+            )
+            result = response.json()
+            if response.status_code >= 400:
+                detail = result.get("detail", {})
+                raise cli.CliError(
+                    "Registration refused",
+                    detail.get("code", "registration_unavailable"),
+                    status_code=response.status_code,
+                    server_message=detail.get("message"),
+                )
+            return result
+
+    from tests.cli.test_superplane_existing_registration import ARGS, OPERATION
+
+    args = cli.parser().parse_args(
+        [
+            *ARGS,
+            "--product",
+            "product-a",
+            "--credential-reference",
+            credential_id,
+            "--operation-id",
+            OPERATION,
+            "--yes",
+        ]
+    )
+    api = GatewayApi()
+    with pytest.raises(cli.CliError, match="execution binding is not installed"):
+        cli.run(args, api)
+    with pytest.raises(cli.CliError, match="execution binding is not installed"):
+        cli.run(args, api)
+    assert len(assumes) == 2
+    assert len(inspections) == 2
+    assert all(
+        method == "POST"
+        and path == "/superplane/v1/workspaces/register-existing-cluster"
+        and body["operation_id"] == OPERATION
+        and body["credential_reference_id"] == credential_id
+        for method, path, body in api.submissions
+    )
+    assert cli.create_recoveries()[OPERATION].get("phase") is None
+    assert all(credential == credential_id for _, credential, _ in inspections)
+    assert all(call["project_id"] == "base-a" for call in assumes)
+    assert [path for _, path, _ in outbound].count(f"/auth/credentials/aws/product/product-a/connections/{credential_id}/session") == 2
+    assert {bearer for _, _, bearer in outbound} == {"Bearer " + cli.common.access_token()}
+    assert "temporary-secret" not in str(cli.create_recoveries())
+
+    before = len(outbound)
+    before_submissions = len(api.submissions)
+    dry_run = cli.parser().parse_args([*ARGS, "--dry-run", "--json"])
+    assert cli.run(dry_run, api)["detail"]["performed"] == "nothing"
+    assert len(outbound) == before
+    assert len(api.submissions) == before_submissions
+
+    async def revoke(db):
+        await db.execute(delete(TeamMembership).where(TeamMembership.user_id == ALICE_DB_ID))
+
+    in_db(gateway, revoke)
+    with pytest.raises(cli.CliError) as denied:
+        cli.run(args, api)
+    assert denied.value.status_code == 404
+    assert len(assumes) == 2
+    assert len(inspections) == 2
+    assert cli.create_recoveries()[OPERATION].get("phase") is None
 
 
 def test_setup_is_product_owned_and_personal_fallback_cannot_find_it(shared):

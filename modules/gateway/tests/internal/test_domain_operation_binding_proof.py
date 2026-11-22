@@ -102,8 +102,11 @@ def installed(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_binding_proof_checks_installed_resources_registry_and_queue(installed, monkeypatch):
+@pytest.mark.parametrize("worker_mode", ["native-lifecycle", "native-controller"])
+async def test_binding_proof_checks_installed_resources_registry_and_queue(installed, monkeypatch, worker_mode):
     binding, responses, calls, runtime = installed
+    responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]["env"][1]["value"] = worker_mode
+    body = proof.BindingProofRequest(domain="superplane", org_id=binding.org_id, worker_mode=worker_mode)
     produced = Mock(return_value=binding)
     monkeypatch.setattr(proof, "producer", produced)
 
@@ -138,8 +141,9 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
     monkeypatch.setattr(proof, "runtime_for", lambda _binding: runtime)
     monkeypatch.setattr(proof, "get_agent_registry_service", lambda: registry)
     monkeypatch.setattr(proof, "aws_client", lambda _service: queue)
-    result = await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+    result = await proof.binding_proof(body, Mock())
     assert result["installed"] is True
+    assert result["worker_mode"] == worker_mode
     assert result["worker_image_digest"] == binding.worker_image_digests[0]
     assert result["worker_role_arn"] == "arn:aws:iam::123456789012:role/paid-worker"
     assert result["operation_schema"] == binding.database_schema
@@ -156,7 +160,7 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
     environment = responses["scaledjobs"]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]["env"]
     environment.append({"name": "SUPERPLANE_OPERATION_SCHEMA", "value": "wrong_schema"})
     with pytest.raises(HTTPException) as mismatched_schema:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert mismatched_schema.value.status_code == 503
     assert mismatched_schema.value.detail == "paid worker installation differs from binding"
     registry._iam.get_role.assert_called_once_with(RoleName="paid-worker")
@@ -164,21 +168,21 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
 
     registry._iam.get_role.return_value["Role"]["RoleId"] = "AROA22222222222222222"
     with pytest.raises(HTTPException) as replaced_role:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert replaced_role.value.status_code == 503
     assert replaced_role.value.detail == "paid worker registration unavailable"
     registry._iam.get_role.return_value["Role"]["RoleId"] = role_id
 
     registry._iam.get_role.side_effect = ClientError({"Error": {"Code": "AccessDenied"}}, "GetRole")
     with pytest.raises(HTTPException) as unavailable_role:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert unavailable_role.value.status_code == 503
     assert unavailable_role.value.detail == "paid worker registration unavailable"
     registry._iam.get_role.side_effect = None
 
     registration["credential_scopes"] = {"SS": []}
     with pytest.raises(HTTPException) as revoked:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert revoked.value.status_code == 503
 
     registration["credential_scopes"] = {"SS": [proof.EXECUTOR_SCOPE, proof.RECOVERY_SCOPE]}
@@ -188,13 +192,13 @@ async def test_binding_proof_checks_installed_resources_registry_and_queue(insta
         lambda _service: SimpleNamespace(get_queue_attributes=lambda **_: {"Attributes": {"QueueArn": "arn:aws:sqs:us-east-1:123456789012:other"}}),
     )
     with pytest.raises(HTTPException) as replaced_queue:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert replaced_queue.value.status_code == 503
 
     monkeypatch.setattr(proof, "aws_client", lambda _service: queue)
     produced.side_effect = [binding, SimpleNamespace(replaced=True)]
     with pytest.raises(HTTPException) as changed_producer:
-        await proof.binding_proof(DomainScope(domain="superplane", org_id=binding.org_id), Mock())
+        await proof.binding_proof(body, Mock())
     assert changed_producer.value.status_code == 403
 
 

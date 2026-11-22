@@ -251,6 +251,10 @@ ENDPOINT_INVENTORY: Mapping[tuple[str, str], Permission] = {
     # workspace yet. Their required permissions are inventoried, but U14 must
     # implement an org-scoped grant path; the workspace composer refuses them.
     ("POST", "/superplane/v1/workspaces"): Permission.PROVISION,
+    (
+        "POST",
+        "/superplane/v1/workspaces/register-existing-cluster",
+    ): Permission.ADMINISTER,
     ("GET", "/superplane/v1/workspaces"): Permission.READ,
     ("GET", f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}"): Permission.READ,
     # Cluster credentials. R6 acc. 1's regression target: this succeeds today for

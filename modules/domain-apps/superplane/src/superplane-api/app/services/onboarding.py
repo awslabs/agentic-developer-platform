@@ -95,6 +95,9 @@ async def preview(db, org_id, body: CreateWorkspaceRequest):
     )
 
     body = normalized_request(body)
+    from app.services.external_ownership import reject_external_adoption
+
+    await reject_external_adoption(db, org_id, body)
     if body.cluster_placement == "shared":
         # Issue #6048: the schema, `cluster_sharing.py`'s eligibility resolver and
         # the canonical bootstrap registration path all support shared placement,

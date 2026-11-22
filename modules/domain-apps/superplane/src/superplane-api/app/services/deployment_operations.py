@@ -17,6 +17,7 @@ from superplane_executor.deployment_registry import registration_values
 from app.config import settings
 from app.models.controller_deployment import ControllerDeploymentOperation
 from app.models.deployment import Deployment
+from app.models.workspace import Workspace
 from app.schemas.proxy import CreateBatchRequest
 from app.services.controller_deployments import (
     admit_controller_deployment,
@@ -24,7 +25,7 @@ from app.services.controller_deployments import (
     require_current_approval,
 )
 from app.services.provisioning import ProvisioningRefused, ProvisioningUnavailable
-from app.services.proxy import get_workspace_cluster
+from app.services.proxy import ProxyError, get_workspace_cluster
 from app.services.quota import reserve_deployment_gpus
 from app.services.workspace_namespace import resolve_workspace_namespace
 
@@ -57,7 +58,16 @@ def request_document(body):
     return {
         "name": body.name,
         "profile_id": body.profile_id,
-        **({"expected_namespace":body.expected_namespace} if body.expected_namespace is not None else {}),
+        **(
+            {"planning": body.planning, "product_run_id": body.product_run_id}
+            if body.planning is not None
+            else {}
+        ),
+        **(
+            {"expected_namespace": body.expected_namespace}
+            if body.expected_namespace is not None and body.planning is None
+            else {}
+        ),
         **{key: getattr(body, key) for key in MODEL_FIELDS},
     }
 
@@ -67,10 +77,25 @@ async def preview_create(db, org_id, workspace_id, body):
         raise ProvisioningUnavailable(
             "select an installed controller deployment profile"
         )
+    if getattr(body, "planning", None) is not None:
+        if isinstance(body, CreateBatchRequest):
+            raise ProvisioningRefused(
+                "registered planning requires a serving deployment"
+            )
+        from app.services.registered_dispatch import preview_registered
+
+        return await preview_registered(db, org_id, workspace_id, body)
+    if getattr(body, "product_run_id", None) is not None:
+        raise ProvisioningRefused("Product run requires registered planning")
     workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
     namespace = resolve_workspace_namespace(workspace)
-    if getattr(body, "expected_namespace", None) is not None and body.expected_namespace != namespace:
-        raise ProvisioningRefused("Requested namespace does not match the workspace-owned namespace")
+    if (
+        getattr(body, "expected_namespace", None) is not None
+        and body.expected_namespace != namespace
+    ):
+        raise ProvisioningRefused(
+            "Requested namespace does not match the workspace-owned namespace"
+        )
     return await preview_controller_deployment(
         db,
         policy_path=settings.superplane_controller_profiles_file,
@@ -148,12 +173,26 @@ async def create(request, db, org_id, workspace_id, body):
         raise ProvisioningRefused(
             "review the deployment preview and supply its human approval and plan revision"
         )
-    workspace, cluster = await get_workspace_cluster(
-        workspace_id, org_id, db, for_update=True
-    )
+    registered = getattr(body, "planning", None) is not None
+    if registered:
+        from app.services.registered_dispatch import registered_destination
+
+        destination, _ = await registered_destination(
+            db, org_id, workspace_id, for_update=True
+        )
+        workspace, cluster = destination[:2]
+    else:
+        workspace, cluster = await get_workspace_cluster(
+            workspace_id, org_id, db, for_update=True
+        )
     namespace = resolve_workspace_namespace(workspace)
-    if getattr(body, "expected_namespace", None) is not None and body.expected_namespace != namespace:
-        raise ProvisioningRefused("Requested namespace does not match the workspace-owned namespace")
+    if (
+        getattr(body, "expected_namespace", None) is not None
+        and body.expected_namespace != namespace
+    ):
+        raise ProvisioningRefused(
+            "Requested namespace does not match the workspace-owned namespace"
+        )
     intent = await db.scalar(
         select(Deployment)
         .where(
@@ -229,9 +268,15 @@ async def create(request, db, org_id, workspace_id, body):
             },
             request=request,
         )
-        workspace, cluster = await get_workspace_cluster(
-            workspace_id, org_id, db, for_update=True
-        )
+        if registered:
+            destination, _ = await registered_destination(
+                db, org_id, workspace_id, for_update=True
+            )
+            workspace, cluster = destination[:2]
+        else:
+            workspace, cluster = await get_workspace_cluster(
+                workspace_id, org_id, db, for_update=True
+            )
         await db.refresh(intent, with_for_update=True)
         require_target(intent, workspace, cluster)
     if payload_digest(review.request) != body.plan_revision:
@@ -280,20 +325,50 @@ async def intent_for(
     return intent
 
 
+async def teardown_destination(
+    db, org_id, workspace_id, deployment_id, *, workload_kind, for_update=False
+):
+    workspace_query = select(Workspace.id).where(
+        Workspace.id == workspace_id, Workspace.org_id == org_id
+    )
+    if for_update:
+        workspace_query = workspace_query.with_for_update()
+    if await db.scalar(workspace_query) is None:
+        raise ProxyError("Workspace not found", status_code=404)
+    intent = await intent_for(
+        db, org_id, workspace_id, deployment_id, workload_kind=workload_kind
+    )
+    original = stored_preview(intent)
+    if original.request.parameters.get("registered_spot") == "true":
+        from app.services.registered_dispatch import registered_destination
+
+        destination, _ = await registered_destination(
+            db, org_id, workspace_id, for_update=for_update
+        )
+        workspace, cluster = destination[:2]
+    else:
+        workspace, cluster = await get_workspace_cluster(
+            workspace_id, org_id, db, for_update=for_update
+        )
+    if for_update:
+        await db.refresh(intent, with_for_update=True)
+        if stored_preview(intent) != original:
+            raise ProvisioningRefused("original deployment source request changed")
+    require_target(intent, workspace, cluster)
+    return intent, original
+
+
 async def preview_delete(
     request, db, org_id, workspace_id, deployment_id, body, *, workload_kind="serving"
 ):
     owner = composition(request)
-    workspace, cluster = await get_workspace_cluster(workspace_id, org_id, db)
-    intent = await intent_for(
+    intent, original = await teardown_destination(
         db, org_id, workspace_id, deployment_id, workload_kind=workload_kind
     )
     if intent.status == "CancelledBeforeDispatch":
         raise ProvisioningRefused(
             "workload was cancelled before dispatch; no teardown is required"
         )
-    original = stored_preview(intent)
-    require_target(intent, workspace, cluster)
     graph = snapshot = None
     async with owner.operation_connect() as connection:
         from superplane_executor.cleanup_binding import source_for, validate
@@ -346,10 +421,7 @@ async def delete(
         raise ProvisioningRefused(
             "review teardown and supply its request ID, human approval and plan revision"
         )
-    workspace, cluster = await get_workspace_cluster(
-        workspace_id, org_id, db, for_update=True
-    )
-    intent = await intent_for(
+    intent, _ = await teardown_destination(
         db,
         org_id,
         workspace_id,
@@ -357,7 +429,6 @@ async def delete(
         for_update=True,
         workload_kind=workload_kind,
     )
-    require_target(intent, workspace, cluster)
     review = await preview_delete(
         request,
         db,

@@ -552,7 +552,16 @@ class OperationDispatcher:
         try:
             policy = await self._policy(org_id)
             proof = await self.transport.post(
-                "/binding-proof", {"domain": "superplane", "org_id": org_id}
+                "/binding-proof",
+                {
+                    "domain": "superplane",
+                    "org_id": org_id,
+                    **(
+                        {"worker_mode": expected["worker_mode"]}
+                        if "worker_mode" in expected
+                        else {}
+                    ),
+                },
             )
             checked_at = datetime.fromisoformat(proof["checked_at"])
             now = datetime.now(UTC)

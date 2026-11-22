@@ -25,6 +25,7 @@ from app.models.cloud_account import CloudAccount
 from app.models.cluster import Cluster
 from app.models.organization import Organization
 from app.models.workspace import Workspace
+from app.services.external_ownership import is_external_cluster
 from app.services.provisioning import (
     ProvisioningRefused,
     ProvisioningUnavailable,
@@ -77,7 +78,10 @@ def profiles_for(path, org_id, workspace_id):
             raise ProvisioningRefused(
                 "no controller profiles are authorized for this organization"
             )
-        if set(tenant) != {"adp_org_id", "workspaces"}:
+        if set(tenant) not in (
+            {"adp_org_id", "workspaces"},
+            {"adp_org_id", "workspaces", "registered_profiles"},
+        ):
             raise ValueError("unsupported organization policy")
         profiles = tenant["workspaces"].get(str(workspace_id), {})
         if not isinstance(profiles, dict) or len(profiles) > 128:
@@ -268,6 +272,10 @@ async def preview_controller_deployment(
             "registered controller deployment destination is unavailable"
         )
     workspace, cluster, account, organization = row
+    if is_external_cluster(cluster):
+        raise ProvisioningUnavailable(
+            "external target execution consumer is not installed"
+        )
     if (
         workspace.status not in {"Ready", "active"}
         or cluster.status not in {"Ready", "Active"}
@@ -328,7 +336,35 @@ async def admit_controller_deployment(
     from app.operation_activation import require_admission_enabled
 
     require_admission_enabled()
-    request = preview.request
+    cluster = await db.scalar(
+        select(Cluster)
+        .join(
+            Workspace,
+            (Workspace.cluster_id == Cluster.id) & (Workspace.org_id == Cluster.org_id),
+        )
+        .where(Workspace.id == workspace_id, Workspace.org_id == org_id)
+    )
+    request = getattr(preview, "request", None)
+    if is_external_cluster(cluster):
+        if request is None or request.parameters.get("registered_spot") != "true":
+            raise ProvisioningRefused(
+                "external target requires a reviewed registered Spot request"
+            )
+        from superplane_executor.registered_target import require_current
+
+        domain_connection = await db.connection()
+        raw_connection = (
+            await domain_connection.get_raw_connection()
+        ).driver_connection
+        try:
+            await require_current(
+                raw_connection,
+                request,
+                org_id=str(org_id),
+                workspace_id=str(workspace_id),
+            )
+        except OperationRefused as error:
+            raise ProvisioningRefused(str(error)) from error
     if payload_digest(request) != revision:
         raise ProvisioningRefused("controller deployment preview revision changed")
     facade = get_operation_facade()

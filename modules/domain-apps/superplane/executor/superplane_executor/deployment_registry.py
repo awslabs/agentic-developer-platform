@@ -35,6 +35,10 @@ async def registration_values(
         org_id,
         workspace_id,
     )
+    request = decode_payload(row["request_payload"]) if row is not None else None
+    registered = (
+        request is not None and request.parameters.get("registered_spot") == "true"
+    )
     intent = await connection.fetchrow(
         "SELECT d.*,w.namespace_name,c.eks_cluster_arn,c.endpoint,c.id::text AS target_cluster_id,"
         "a.account_identifier AS provider_account_id FROM deployments d "
@@ -42,18 +46,25 @@ async def registration_values(
         "JOIN clusters c ON c.id=w.cluster_id AND c.org_id=w.org_id AND c.id=d.cluster_id "
         "JOIN cloud_accounts a ON a.id=w.aws_account_id AND a.org_id=w.org_id "
         "WHERE d.id::text=$1 AND d.org_id::text=$2 AND d.workspace_id::text=$3 "
-        "AND w.status IN ('Ready','active') AND c.status IN ('Ready','Active') "
-        "AND a.provider='aws' AND a.status='Active'",
+        "AND ((w.status IN ('Ready','active') AND c.status IN ('Ready','Active') AND a.status='Active') "
+        "OR ($4 AND w.status='registered' AND c.status='registered' "
+        "AND a.status IN ('registered','Active'))) AND a.provider='aws'",
         deployment_id,
         org_id,
         workspace_id,
+        registered,
     )
     if row is None or intent is None:
         raise OperationRefused(
             "controller deployment paid admission or canonical intent is unavailable"
         )
+    if registered:
+        from .registered_target import require_current
+
+        await require_current(
+            connection, request, org_id=org_id, workspace_id=workspace_id
+        )
     try:
-        request = decode_payload(row["request_payload"])
         parameters = request.parameters
         target = json.loads(intent["operation_target_json"])
         document = json.loads(intent["operation_request_json"])

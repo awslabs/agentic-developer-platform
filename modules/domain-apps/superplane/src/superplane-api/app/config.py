@@ -188,6 +188,15 @@ class Settings(BaseSettings):
     adp_gateway_evidence_auth: str = ""
     adp_gateway_internal_url: str = ""
     adp_gateway_internal_api_key: str = ""
+    adp_gateway_public_url: str = ""
+    superplane_registration_timeout_seconds: float = 30.0
+
+    @field_validator("superplane_registration_timeout_seconds")
+    @classmethod
+    def _registration_timeout_must_be_bounded(cls, value: float) -> float:
+        if not 1 <= value <= 120:
+            raise ValueError("registration timeout must be between 1 and 120 seconds")
+        return value
 
     # How long a credential-evidence read may take before it is abandoned
     # (issue #5535). Configurable because the acceptable bound is a property of the

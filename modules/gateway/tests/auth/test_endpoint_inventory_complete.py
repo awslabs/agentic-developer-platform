@@ -36,6 +36,7 @@ from pathlib import Path
 import pytest
 from superplane_auth.policy import (
     ENDPOINT_INVENTORY,
+    ENDPOINT_SCOPES,
     InventoryError,
     Permission,
     required_permission,
@@ -243,6 +244,12 @@ def test_every_endpoint_the_client_calls_has_a_required_permission():
     assert missing == set(), f"endpoints with no recorded permission: {sorted(missing)}"
 
 
+def test_registration_requires_organization_administration():
+    endpoint = ("POST", "/superplane/v1/workspaces/register-existing-cluster")
+    assert required_permission(*endpoint) is Permission.ADMINISTER
+    assert ENDPOINT_SCOPES[endpoint] == "organization"
+
+
 UNCALLED_BY_DESIGN: set[tuple[str, str]] = set()
 
 
@@ -304,14 +311,11 @@ def test_the_lookup_is_case_insensitive_on_the_method_only():
 # --- the permissions assigned are the intended ones --------------------------
 
 
-def test_no_endpoint_is_recorded_with_administer():
-    """ADMINISTER governs the authorization records themselves, not domain calls.
-
-    If a domain endpoint ever required it, every operator of a workspace would
-    need the authority to change who else can reach it — which is the escalation
-    the permission split exists to avoid.
-    """
-    assert Permission.ADMINISTER not in set(ENDPOINT_INVENTORY.values())
+def test_only_organization_registration_is_recorded_with_administer():
+    """Registering a target requires org administration, not workspace operation."""
+    assert {endpoint for endpoint, permission in ENDPOINT_INVENTORY.items() if permission is Permission.ADMINISTER} == {
+        ("POST", "/superplane/v1/workspaces/register-existing-cluster"),
+    }
 
 
 def test_every_mutating_endpoint_requires_more_than_read():

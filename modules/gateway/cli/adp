@@ -2496,6 +2496,18 @@ main() {
             --help|-h) local_tool_setup=true ;;
         esac
     fi
+    if [ "${command}" = "superplane" ] && [ "${1:-}" = "cluster" ] && [ "${2:-}" = "register" ]; then
+        for registration_argument in "$@"; do
+            if [ "${registration_argument}" = "--dry-run" ]; then
+                if [ -n "${requested_tenant}" ]; then
+                    print_error "Existing-cluster registration does not support tenant switching."
+                    return 1
+                fi
+                local_tool_setup=true
+                break
+            fi
+        done
+    fi
     case "${command}" in
         deployment|help|--help|-h|version|--version|-v|login|logout|import|refresh|update|status|tenant|access|platform|daemon|"")
             if [ -n "${requested_tenant}" ] && [ "${command}" != "tenant" ]; then

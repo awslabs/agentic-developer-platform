@@ -210,6 +210,10 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
     # are equivalent today. Recorded because the previous comment claimed a
     # per-caller filter that no handler performs.
     ("POST", "/workspaces"): (Scope.ORGANIZATION, Permission.PROVISION),
+    ("POST", "/workspaces/register-existing-cluster"): (
+        Scope.ORGANIZATION,
+        Permission.ADMINISTER,
+    ),
     ("GET", "/workspaces"): (Scope.ORGANIZATION, Permission.READ),
     # Issue #6048. Organization-scoped like `GET /workspaces` above: this lists
     # shared-placement eligibility across the caller's whole organization, not

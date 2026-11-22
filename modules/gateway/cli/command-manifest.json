@@ -10658,6 +10658,24 @@
       ]
     },
     {
+      "command": "adp superplane cluster register",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": ["--account", "--cluster", "--credential-reference", "--dry-run", "--json", "--name", "--namespace", "--operation-id", "--product", "--project", "--region", "--yes"],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["POST"],
+        "paths": ["/superplane/v1/workspaces/register-existing-cluster"],
+        "schema": "ExistingClusterRegistrationRequest; no credentials or ownership overrides"
+      },
+      "response": {"stream": "single-json", "schema": "adp_common JSON envelope"},
+      "required_capabilities": ["superplane.workspace.write"],
+      "tests": ["tests/cli/test_superplane_existing_registration.py", "tests/cli/test_pinned_packaging.py"]
+    },
+    {
       "command": "adp chat status",
       "helper": "adp-chat.py",
       "status": "shipped",

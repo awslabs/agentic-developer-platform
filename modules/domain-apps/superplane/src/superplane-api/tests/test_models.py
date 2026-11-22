@@ -195,6 +195,7 @@ def test_all_tables_registered():
         "organization_grant_cluster_scopes",
         "workspaces",
         "clusters",
+        "cluster_registration_requests",
         "node_pools",
         "nodes",
         "deployments",

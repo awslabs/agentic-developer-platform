@@ -110,6 +110,11 @@ CREATE_FAILED_STATUSES = {"failed", "error", "cancelled", "canceled"}
 CREATE_RETIRED_STATUSES = {"deleted", "deleting", "teardown"}
 CREATE_SUCCEEDED_STATUSES = {"active", "ready", "created"}
 RECOVERY_CONTEXT_KEYS = ("deployment_id", "gateway", "principal", "tenant")
+REGISTRATION_RESERVED_NAMESPACES = frozenset({
+    "adp", "adp-gateway", "adp-agent-factory", "adp-context", "adp-system",
+    "bedrockgw", "kube-system", "kube-public", "kube-node-lease", "default",
+    "arc-systems", "arc-runners", "kro-system", "ack-system",
+})
 
 # Argument names that would put a secret in argv. Checked before argparse so the
 # error names the real problem instead of "unrecognized arguments".
@@ -711,6 +716,88 @@ def replay_safe_create(api, command, path, body, *, expected_name, id_field, ope
 
 
 # --- reused: workspace -------------------------------------------------------
+
+
+def register_existing_cluster(args, api):
+    command = "superplane cluster register"
+    path = API_BASE + "/workspaces/register-existing-cluster"
+    body = {
+        "name": args.name,
+        "product_id": args.product,
+        "credential_reference_id": args.credential_reference,
+        "aws_account_id": args.account,
+        "region": args.region,
+        "cluster_name": args.cluster,
+        "namespace": args.namespace,
+    }
+    if args.project is not None:
+        body["project_id"] = args.project
+    for label, value in (("name", args.name), ("product", args.product), ("project", args.project)):
+        if value is not None and (not value.strip() or len(value) > 255):
+            raise CliError(f"--{label} must contain 1–255 characters.", "usage_error", 1)
+    try:
+        body["credential_reference_id"] = str(uuid.UUID(args.credential_reference))
+        operation_id = str(uuid.UUID(args.operation_id)) if args.operation_id else None
+    except ValueError:
+        raise CliError("Credential reference and operation id must be UUIDs.", "usage_error", 1) from None
+    if not re.fullmatch(r"[0-9]{12}", args.account):
+        raise CliError("--account must be a 12-digit AWS account number.", "usage_error", 1)
+    if not re.fullmatch(r"[a-z]{2}-[a-z]+-[1-9][0-9]*", args.region):
+        raise CliError("--region must be a commercial AWS region.", "usage_error", 1)
+    if len(args.cluster) > 100 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", args.cluster):
+        raise CliError("--cluster must be a valid EKS cluster name.", "usage_error", 1)
+    if (len(args.namespace) > 63 or not re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", args.namespace)
+            or args.namespace in REGISTRATION_RESERVED_NAMESPACES):
+        raise CliError("--namespace must be an existing, non-reserved namespace.", "usage_error", 1)
+
+    preview = mutation_guard(
+        args,
+        command,
+        {"request": {**body, "operation_id": operation_id} if operation_id else body},
+        f"Register existing cluster {args.cluster!r} without taking ownership?",
+    )
+    if preview:
+        return preview
+
+    receipt = _prepare_create_recovery(command, path, body, api=api, operation_id=operation_id)
+    operation_id = receipt["operation_id"]
+    try:
+        result = api.request("POST", path, {**body, "operation_id": operation_id}, timeout=35)
+    except CliError as exc:
+        if exc.status_code is None or exc.status_code in {408, 425, 429}:
+            raise CliError(
+                f"Registration delivery is uncertain; retry these exact inputs with operation id {operation_id}. "
+                "Do not assume the cluster was registered or select a new identity.",
+                "registration_delivery_uncertain", 4,
+            ) from None
+        raise CliError(
+            f"{exc} {exc.server_message + ' ' if exc.server_message else ''}"
+            f"Registration operation id {operation_id} is retained for an unchanged retry.",
+            exc.code, exc.exit_code, status_code=exc.status_code,
+        ) from None
+    if (
+        not isinstance(result, dict)
+        or result.get("operation_id") != operation_id
+        or result.get("name") != args.name
+        or result.get("namespace") != args.namespace
+        or result.get("registration_status") != "registered"
+        or result.get("ready_for_execution") is not True
+        or result.get("cluster_arn") != f"arn:aws:eks:{args.region}:{args.account}:cluster/{args.cluster}"
+        or result.get("product_id") != args.product
+        or result.get("credential_reference_id") != body["credential_reference_id"]
+        or not isinstance(result.get("project_id"), str)
+        or not result["project_id"]
+        or (args.project is not None and result["project_id"] != args.project)
+        or not all(looks_like_uuid(str(result.get(key, ""))) for key in ("workspace_id", "cluster_id", "cloud_account_id"))
+        or (receipt.get("resource_id") and receipt["resource_id"] != str(result["workspace_id"]))
+    ):
+        raise CliError(
+            f"Registration result was not verified. Retry identical inputs with operation id {operation_id}; "
+            "do not assume the target is executable.",
+            "registration_delivery_uncertain", 4,
+        )
+    save_create_recovery({**receipt, "resource_id": str(result["workspace_id"]), "phase": "completed", "status": "registered"})
+    return common.envelope("ok", command, result)
 
 
 def workspace(args, api):
@@ -2045,7 +2132,7 @@ def parser():
 
 
 HANDLERS = {
-    "cluster": lambda args, api: lifecycle_helper().cluster_list(args, api),
+    "cluster": lambda args, api: register_existing_cluster(args, api) if args.subcommand == "register" else lifecycle_helper().cluster_list(args, api),
     "provider-connection": lambda args, api: lifecycle_helper().provider_connection(args, api),
     "workspace": workspace,
     "node": node,

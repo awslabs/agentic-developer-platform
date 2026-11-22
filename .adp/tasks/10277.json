@@ -1,0 +1,593 @@
+{
+  "version": 2,
+  "issue": 10277,
+  "updated_at": "2026-11-22T05:19:29.015Z",
+  "node_address": null,
+  "flow_id": null,
+  "plan": [
+    {
+      "id": "P1",
+      "title": "Authorize and validate an existing cluster without changing it",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-t1",
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-04-c1",
+        "AC-04-t1",
+        "SCN-02-c1",
+        "SCN-02-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P2",
+      "title": "Make registration atomic and safe to retry",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1",
+        "AC-07-c1",
+        "AC-07-t1",
+        "SCN-03-c1",
+        "SCN-03-t1",
+        "SCN-05-c1",
+        "SCN-05-t1"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "P3",
+      "title": "Use the registered target without taking ownership of it",
+      "status": "done",
+      "taskIds": [
+        "AC-05-c1",
+        "AC-05-t1",
+        "SCN-01-c1",
+        "SCN-01-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "P4",
+      "title": "Make registration usable and verifiable through the CLI",
+      "status": "done",
+      "taskIds": [
+        "AC-06-c1",
+        "AC-06-t1",
+        "SCN-04-c1",
+        "SCN-04-t1"
+      ],
+      "completed": 4,
+      "total": 4
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Register an authorized existing target through the public API",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation retained; public registration and admission pass in the full API rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize and validate an existing cluster without changing it"
+      },
+      "commits": [
+        "a15d316",
+        "eafea5b",
+        "7c55f05",
+        "7b62876",
+        "745fac1",
+        "2281e66"
+      ],
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 2,
+      "checkpoint_note": "Prior implementation retained; public registration and admission pass in the full API rerun."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Prove real-route registration and admission with offline AWS and Kubernetes fixtures",
+      "status": "done",
+      "covers": [
+        "AC-01-c1"
+      ],
+      "files": [],
+      "note": "Registration, admission and source-bound teardown scenarios pass in the full API rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize and validate an existing cluster without changing it"
+      },
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 1,
+      "checkpoint_note": "Registration, admission and source-bound teardown scenarios pass in the full API rerun."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Enforce bearer, tenant, Product and connection authority before credential delivery",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; authorization and credential-delivery code were not changed.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize and validate an existing cluster without changing it"
+      },
+      "commits": [
+        "19738e0"
+      ],
+      "started_at": "2026-11-21T21:26:52.572Z",
+      "finished_at": "2026-11-21T21:32:01.860Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; authorization and credential-delivery code were not changed."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Test invalid and revoked authorities at the API and session boundary",
+      "status": "done",
+      "covers": [
+        "AC-02-c1"
+      ],
+      "files": [],
+      "note": "Prior completion retained; applicable API denial tests pass in the full rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize and validate an existing cluster without changing it"
+      },
+      "started_at": "2026-11-21T21:32:01.860Z",
+      "finished_at": "2026-11-21T21:32:01.860Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; applicable API denial tests pass in the full rerun."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Commit canonical records, grants, audit and receipts under stable retry locks",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Transactional implementation retained; new PostgreSQL regressions verify commit interruption and durable-replay behavior without a production repair.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make registration atomic and safe to retry"
+      },
+      "commits": [
+        "9ea0e8d"
+      ],
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 2,
+      "checkpoint_note": "Transactional implementation retained; new PostgreSQL regressions verify commit interruption and durable-replay behavior without a production repair."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Test races, aliases, rollback and changed bindings on isolated PostgreSQL",
+      "status": "done",
+      "covers": [
+        "AC-03-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_existing_cluster_registration_postgres.py"
+      ],
+      "note": "Applied the supplied patch exactly. All six PostgreSQL cases pass independently and in the full API suite, covering races, aliases, audit rollback, commit failure, lost acknowledgement, canonical IDs/counts, target incarnation changes and revoked-grant replay.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make registration atomic and safe to retry"
+      },
+      "started_at": "2026-11-22T02:40:22.407Z",
+      "finished_at": "2026-11-22T05:19:29.015Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 2,
+      "checkpoint_note": "Applied the supplied patch exactly. All six PostgreSQL cases pass independently and in the full API suite, covering races, aliases, audit rollback, commit failure, lost acknowledgement, canonical IDs/counts, target incarnation changes and revoked-grant replay."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Check EKS identity, namespace access and actual execution readiness without writes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; readiness implementation is unchanged.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize and validate an existing cluster without changing it"
+      },
+      "commits": [
+        "13e9b35"
+      ],
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; readiness implementation is unchanged."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Test identity, TLS, namespace, consent and runtime failures with offline fixtures",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Readiness and registration-route tests pass in the full API rerun.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize and validate an existing cluster without changing it"
+      },
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 1,
+      "checkpoint_note": "Readiness and registration-route tests pass in the full API rerun."
+    },
+    {
+      "id": "AC-05-c1",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Allow authorized workload effects but exclude external infrastructure from lifecycle cleanup",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Completed the requested source audit across read, adoption, reconciliation, deletion, canonical publication and workload cleanup. External markers override mutable status; paid-task admission retains authority, lease and receipt checks; cleanup remains original-operation-owned. No additional production rewrite was needed.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use the registered target without taking ownership of it"
+      },
+      "commits": [
+        "63ca8c7"
+      ],
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T05:19:29.015Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 2,
+      "checkpoint_note": "Completed the requested source audit across read, adoption, reconciliation, deletion, canonical publication and workload cleanup. External markers override mutable status; paid-task admission retains authority, lease and receipt checks; cleanup remains original-operation-owned. No additional production rewrite was needed."
+    },
+    {
+      "id": "AC-05-t1",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Test external protection and managed-target regressions in lifecycle suites",
+      "status": "done",
+      "covers": [
+        "AC-05-c1"
+      ],
+      "files": [],
+      "note": "Completed the evidence mapping. Full API validation passes, including all 10 external-ownership cases, registered cleanup and managed lifecycle regressions. Canonical publication tests pass 12/12. Retained and inspected the unchanged executor's 74 passing cases. Evidence is isolated/offline, not live acceptance.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use the registered target without taking ownership of it"
+      },
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T05:19:29.015Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 1,
+      "checkpoint_note": "Completed the evidence mapping. Full API validation passes, including all 10 external-ownership cases, registered cleanup and managed lifecycle regressions. Canonical publication tests pass 12/12. Retained and inspected the unchanged executor's 74 passing cases. Evidence is isolated/offline, not live acceptance."
+    },
+    {
+      "id": "AC-06-c1",
+      "kind": "code",
+      "criterion": "AC-06",
+      "title": "Package the login-backed cluster registration CLI with safe retry and local dry-run",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; no CLI implementation changes were made.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make registration usable and verifiable through the CLI"
+      },
+      "commits": [
+        "c449943"
+      ],
+      "started_at": "2026-11-21T21:44:57.055Z",
+      "finished_at": "2026-11-21T21:53:25.876Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; no CLI implementation changes were made."
+    },
+    {
+      "id": "AC-06-t1",
+      "kind": "test",
+      "criterion": "AC-06",
+      "title": "Test packaged CLI JSON, dry-run, retry and denial with API fixtures",
+      "status": "done",
+      "covers": [
+        "AC-06-c1"
+      ],
+      "files": [],
+      "note": "Prior packaging evidence retained; the complete CLI packaging suite was not freshly rerun in this batch.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make registration usable and verifiable through the CLI"
+      },
+      "started_at": "2026-11-21T21:53:25.876Z",
+      "finished_at": "2026-11-21T21:53:25.876Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Prior packaging evidence retained; the complete CLI packaging suite was not freshly rerun in this batch."
+    },
+    {
+      "id": "AC-07-c1",
+      "kind": "code",
+      "criterion": "AC-07",
+      "title": "Initialize creator administrator access and preserve grant/revoke semantics on replay",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; new PostgreSQL coverage confirms replay does not restore a revoked creator grant.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make registration atomic and safe to retry"
+      },
+      "commits": [
+        "beaaf07"
+      ],
+      "started_at": "2026-11-21T21:53:25.876Z",
+      "finished_at": "2026-11-21T21:56:47.376Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; new PostgreSQL coverage confirms replay does not restore a revoked creator grant."
+    },
+    {
+      "id": "AC-07-t1",
+      "kind": "test",
+      "criterion": "AC-07",
+      "title": "Test creator, teammate and stranger access through grant, revoke and replay",
+      "status": "done",
+      "covers": [
+        "AC-07-c1"
+      ],
+      "files": [],
+      "note": "Shared-access and replay scenarios pass in the full API rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make registration atomic and safe to retry"
+      },
+      "started_at": "2026-11-21T21:56:47.376Z",
+      "finished_at": "2026-11-21T21:56:47.376Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Shared-access and replay scenarios pass in the full API rerun."
+    },
+    {
+      "id": "SCN-01-c1",
+      "kind": "code",
+      "criterion": "SCN-01",
+      "title": "Wire registered target resolution into read and workload admission",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; source-bound registered teardown and target resolution were inspected.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use the registered target without taking ownership of it"
+      },
+      "commits": [
+        "a46bf3e"
+      ],
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; source-bound registered teardown and target resolution were inspected."
+    },
+    {
+      "id": "SCN-01-t1",
+      "kind": "test",
+      "criterion": "SCN-01",
+      "title": "Exercise register, read, admit and protect as one integration scenario",
+      "status": "done",
+      "covers": [
+        "SCN-01-c1"
+      ],
+      "files": [],
+      "note": "The composed registration/read/admission/protection scenario, including approved teardown and replay, passes in the full API rerun.",
+      "planStep": {
+        "id": "P3",
+        "title": "Use the registered target without taking ownership of it"
+      },
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 1,
+      "checkpoint_note": "The composed registration/read/admission/protection scenario, including approved teardown and replay, passes in the full API rerun."
+    },
+    {
+      "id": "SCN-02-c1",
+      "kind": "code",
+      "criterion": "SCN-02",
+      "title": "Connect authorization failures and readiness blockers to structured API errors",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; structured refusals and scoped workspace 404 behavior remain intact.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize and validate an existing cluster without changing it"
+      },
+      "commits": [
+        "04d7bf4"
+      ],
+      "started_at": "2026-11-21T22:03:55.411Z",
+      "finished_at": "2026-11-21T22:07:08.724Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; structured refusals and scoped workspace 404 behavior remain intact."
+    },
+    {
+      "id": "SCN-02-t1",
+      "kind": "test",
+      "criterion": "SCN-02",
+      "title": "Exercise identity, provider and runtime denial at the real API route",
+      "status": "done",
+      "covers": [
+        "SCN-02-c1"
+      ],
+      "files": [],
+      "note": "Applicable route tests pass in the full API rerun; assertions were not weakened.",
+      "planStep": {
+        "id": "P1",
+        "title": "Authorize and validate an existing cluster without changing it"
+      },
+      "started_at": "2026-11-21T22:07:08.724Z",
+      "finished_at": "2026-11-21T22:07:08.724Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Applicable route tests pass in the full API rerun; assertions were not weakened."
+    },
+    {
+      "id": "SCN-03-c1",
+      "kind": "code",
+      "criterion": "SCN-03",
+      "title": "Connect receipt locking and transactional registration to PostgreSQL",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; PostgreSQL locking and transaction implementation are unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make registration atomic and safe to retry"
+      },
+      "started_at": "2026-11-22T00:00:38.686Z",
+      "finished_at": "2026-11-22T00:00:38.686Z",
+      "run_id": "388d0742-473e-56dc-afac-edaa3ec8e7e4",
+      "attempt": 2,
+      "checkpoint_note": "Prior completion retained; PostgreSQL locking and transaction implementation are unchanged."
+    },
+    {
+      "id": "SCN-03-t1",
+      "kind": "test",
+      "criterion": "SCN-03",
+      "title": "Exercise synchronized retry and rollback against isolated PostgreSQL",
+      "status": "done",
+      "covers": [
+        "SCN-03-c1"
+      ],
+      "files": [
+        "modules/domain-apps/superplane/src/superplane-api/tests/test_existing_cluster_registration_postgres.py"
+      ],
+      "note": "Synchronized retry, alias and rollback cases pass alongside the four added regression cases, with no skips.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make registration atomic and safe to retry"
+      },
+      "commits": [
+        "8724114"
+      ],
+      "started_at": "2026-11-22T00:00:38.686Z",
+      "finished_at": "2026-11-22T00:00:38.686Z",
+      "run_id": "388d0742-473e-56dc-afac-edaa3ec8e7e4",
+      "attempt": 1,
+      "checkpoint_note": "Synchronized retry, alias and rollback cases pass alongside the four added regression cases, with no skips."
+    },
+    {
+      "id": "SCN-04-c1",
+      "kind": "code",
+      "criterion": "SCN-04",
+      "title": "Wire the packaged CLI request through Gateway to the existing Product session",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; Gateway and CLI registration source are unchanged.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make registration usable and verifiable through the CLI"
+      },
+      "started_at": "2026-11-21T22:09:51.240Z",
+      "finished_at": "2026-11-21T22:14:50.937Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; Gateway and CLI registration source are unchanged."
+    },
+    {
+      "id": "SCN-04-t1",
+      "kind": "test",
+      "criterion": "SCN-04",
+      "title": "Exercise CLI-to-API registration, retry, dry-run and failure fixtures",
+      "status": "done",
+      "covers": [
+        "SCN-04-c1"
+      ],
+      "files": [],
+      "note": "Prior Gateway/CLI evidence retained; final-head CI remains controller-owned.",
+      "planStep": {
+        "id": "P4",
+        "title": "Make registration usable and verifiable through the CLI"
+      },
+      "commits": [
+        "a6e7109"
+      ],
+      "started_at": "2026-11-21T22:14:50.937Z",
+      "finished_at": "2026-11-21T22:14:50.937Z",
+      "run_id": "21fcc605-34cf-5d49-9fd3-617c4e212c37",
+      "attempt": 1,
+      "checkpoint_note": "Prior Gateway/CLI evidence retained; final-head CI remains controller-owned."
+    },
+    {
+      "id": "SCN-05-c1",
+      "kind": "code",
+      "criterion": "SCN-05",
+      "title": "Wire registered workspaces into existing shared-access routes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior completion retained; shared-access routes are unchanged.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make registration atomic and safe to retry"
+      },
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; shared-access routes are unchanged."
+    },
+    {
+      "id": "SCN-05-t1",
+      "kind": "test",
+      "criterion": "SCN-05",
+      "title": "Exercise creator, teammate, stranger and revoked access on one workspace",
+      "status": "done",
+      "covers": [
+        "SCN-05-c1"
+      ],
+      "files": [],
+      "note": "The composed public-registration and shared-access scenarios pass in the full API rerun.",
+      "planStep": {
+        "id": "P2",
+        "title": "Make registration atomic and safe to retry"
+      },
+      "started_at": "2026-11-22T03:54:08.362Z",
+      "finished_at": "2026-11-22T03:54:08.362Z",
+      "run_id": "c7d7254c-8d53-5aaf-bd73-ce0223c725a0",
+      "attempt": 1,
+      "checkpoint_note": "The composed public-registration and shared-access scenarios pass in the full API rerun."
+    }
+  ]
+}
