@@ -196,6 +196,22 @@ class DeployScriptTest(unittest.TestCase):
                                          any(fnmatch.fnmatchcase(resource, pattern) for pattern in resources))
         self.assertFalse(self.log.exists())
 
+    def test_bootstrap_lock_access_is_limited_to_the_insights_backend(self):
+        result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        statements = json.loads(result.stdout)["Statement"]
+        lock = next(s for s in statements if s.get("Sid") == "InsightsStateLock")
+        self.assertEqual(set(lock["Action"]), {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"})
+        self.assertEqual(lock["Resource"], "arn:aws:dynamodb:us-east-1:000000000000:table/adp-terraform-locks")
+        self.assertEqual(lock["Condition"], {"ForAllValues:StringEquals": {"dynamodb:LeadingKeys": [
+            "adp-terraform-state-000000000000/dev/modules/insights/terraform.tfstate",
+            "adp-terraform-state-000000000000/dev/modules/insights/terraform.tfstate-md5",
+        ]}})
+        describe = next(s for s in statements if s.get("Sid") == "InsightsStateLockTable")
+        self.assertEqual(describe["Action"], "dynamodb:DescribeTable")
+        self.assertEqual(describe["Resource"], lock["Resource"])
+        self.assertFalse(self.log.exists())
+
     def test_bootstrap_state_access_excludes_optional_roots_and_platform_writes(self):
         result = self.invoke("--bootstrap-ci", "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)

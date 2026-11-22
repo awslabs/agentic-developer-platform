@@ -136,6 +136,10 @@ authoritative. Bucket-key encryption uses the evidence bucket ARN as KMS context
 the IAM object grants additionally restrict exact evidence namespaces. The worker
 identity can read registry objects but cannot write lake objects.
 
+The [live deployment runbook](../../doc/engineering-insights/live-deployment.md)
+connects the optional deployment identity, protected workflow configuration and
+flow target to the existing module state.
+
 The deployment entrypoint is `deploy.sh`. It supports `--infra`, `--emitter`,
 `--worker`, `--distiller`, `--verify`, `--plan` and policy-only `--bootstrap-ci`. Use a
 confirmed account, region and protected deployment identity; application

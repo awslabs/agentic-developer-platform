@@ -1,0 +1,168 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucketLocation",
+        "s3:GetBucketVersioning",
+        "s3:GetBucketEncryption",
+        "s3:GetBucketPublicAccessBlock",
+        "s3:GetBucketOwnershipControls",
+        "s3:GetBucketTagging",
+        "s3:GetBucketPolicy",
+        "s3:PutBucketPolicy",
+        "s3:PutBucketVersioning",
+        "s3:PutEncryptionConfiguration",
+        "s3:PutBucketPublicAccessBlock",
+        "s3:PutBucketOwnershipControls",
+        "s3:PutBucketTagging",
+        "s3:DeleteBucket",
+        "s3:CreateBucket"
+      ],
+      "Resource": "arn:aws:s3:::adp-${environment}-insights-evidence"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::adp-terraform-state-${aws_account_id}"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::adp-terraform-state-${aws_account_id}/${environment}/modules/insights/terraform.tfstate"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::adp-terraform-state-${aws_account_id}/${environment}/platform/terraform.tfstate"
+    },
+    {
+      "Sid": "InsightsStateLockTable",
+      "Effect": "Allow",
+      "Action": "dynamodb:DescribeTable",
+      "Resource": "arn:aws:dynamodb:${region}:${aws_account_id}:table/adp-terraform-locks"
+    },
+    {
+      "Sid": "InsightsStateLock",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:DeleteItem"
+      ],
+      "Resource": "arn:aws:dynamodb:${region}:${aws_account_id}:table/adp-terraform-locks",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": [
+            "adp-terraform-state-${aws_account_id}/${environment}/modules/insights/terraform.tfstate",
+            "adp-terraform-state-${aws_account_id}/${environment}/modules/insights/terraform.tfstate-md5"
+          ]
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:GetRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRoleTags",
+        "iam:ListInstanceProfilesForRole"
+      ],
+      "Resource": [
+        "arn:aws:iam::${aws_account_id}:role/adp-${environment}-insights-emitter",
+        "arn:aws:iam::${aws_account_id}:role/adp-${environment}-insights-distiller",
+        "arn:aws:iam::${aws_account_id}:role/adp-${environment}-insights-worker-reader"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ecr:CreateRepository",
+        "ecr:DeleteRepository",
+        "ecr:DescribeRepositories",
+        "ecr:DescribeImages",
+        "ecr:PutImageTagMutability",
+        "ecr:PutLifecyclePolicy",
+        "ecr:GetLifecyclePolicy",
+        "ecr:TagResource",
+        "ecr:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:ecr:${region}:${aws_account_id}:repository/adp-${environment}-insights-*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateKey",
+        "kms:ListAliases"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "${region}"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "kms:DescribeKey",
+        "kms:EnableKeyRotation",
+        "kms:GetKeyRotationStatus",
+        "kms:PutKeyPolicy",
+        "kms:GetKeyPolicy",
+        "kms:TagResource",
+        "kms:ListResourceTags"
+      ],
+      "Resource": "arn:aws:kms:${region}:${aws_account_id}:key/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "kms:CreateAlias",
+        "kms:DeleteAlias"
+      ],
+      "Resource": "arn:aws:kms:${region}:${aws_account_id}:alias/adp-${environment}-insights-*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": [
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/platform/account-id",
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-consumer-verification-keys",
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-authority-gateway-url"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Action": "eks:DescribeCluster",
+      "Resource": "arn:aws:eks:${region}:${aws_account_id}:cluster/adp-${environment}-eks-cluster"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribePrefixLists",
+        "ec2:DescribeVpcEndpoints",
+        "ec2:DescribeNetworkInterfaces"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "${region}"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": "sts:GetCallerIdentity",
+      "Resource": "*"
+    }
+  ]
+}
