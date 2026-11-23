@@ -48,6 +48,9 @@ def parser():
             if action == "add":
                 p.add_argument("--operation-id", required=True, help="Stable UUID; retain for same-operation retry")
                 p.add_argument("--service", required=True)
+                p.add_argument(
+                    "--nebius-tenant-id", help="Nebius tenant ID for bearer/config_file credentials; stored as non-secret provider metadata"
+                )
                 p.add_argument("--type", choices=TYPES, required=True)
                 p.add_argument("--scope", choices=("user", "team", "org", "domain_app"), default="user")
                 p.add_argument("--domain-app-id")
@@ -189,6 +192,16 @@ def execute(args, client):
         except ValueError:
             raise common.CliError("--operation-id must be a UUID.", "usage_error", 1) from None
         body = {"service": args.service, "label": args.label, "credential_type": args.type, "scope_hint": args.scope, "strict": args.strict == "true"}
+        if args.nebius_tenant_id is not None:
+            tenant = args.nebius_tenant_id
+            if (
+                args.service != "nebius"
+                or args.type not in {"bearer", "config_file"}
+                or not 1 <= len(tenant) <= 255
+                or not all(char.isascii() and (char.isalnum() or char in "-_") for char in tenant)
+            ):
+                raise common.CliError("--nebius-tenant-id requires service nebius, type bearer/config_file, and a valid tenant ID.", "usage_error", 1)
+            body["scopes"] = {"nebius_tenant_id": tenant}
         if args.domain_app_id:
             body["domain_app_id"] = args.domain_app_id
         if args.scope == "domain_app" and not args.domain_app_id:

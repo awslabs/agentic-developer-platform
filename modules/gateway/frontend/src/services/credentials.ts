@@ -13,6 +13,16 @@ export function registerProfileCredential(operationId: string, data: {
   return apiClient.put<CredentialItem>(`/auth/credentials/${encodeURIComponent(operationId)}`, data);
 }
 
+/** Store Nebius material through the existing idempotent personal vault route. */
+export function registerNebiusCredential(operationId: string, data: {
+  label: string; credential_type: 'config_file' | 'bearer'; value: string; tenant_id: string;
+}) {
+  return apiClient.put<CredentialItem>(`/auth/credentials/${encodeURIComponent(operationId)}`, {
+    service: 'nebius', label: data.label, credential_type: data.credential_type,
+    value: data.value, scope_hint: 'user', scopes: { nebius_tenant_id: data.tenant_id },
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
