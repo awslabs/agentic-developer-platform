@@ -536,6 +536,16 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
             reason = ReleaseReason.FAILED
         elif name and uid and await run_in_threadpool(workloads.has_exited, name=name, uid=uid):
             evidence = f"kubernetes terminated pod:{uid} run:{row.active_run_id}"
+            if "abort_command_id" not in raw:
+                # Retire the protected execution before releasing its claim. Otherwise
+                # its queue redelivery keeps binding to the exited pod and delays the
+                # replacement until SQS dead-letters the obsolete assignment.
+                outcome = await run_in_threadpool(
+                    _retire_unreported_exit, store=store, workloads=workloads, raw=raw, tenant=row.org_id, invocation=row.active_run_id
+                )
+                if outcome is None:
+                    continue
+                reason = ReleaseReason.COMPLETED if outcome == "complete" else ReleaseReason.FAILED
             # The one branch that reaches here on positive container-exit evidence
             # rather than on a report the run wrote, which is precisely the case where
             # an aborted run's terminal row may be missing: the pod died without
@@ -545,11 +555,8 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
             # (`record_abort_intent` leaves the execution ACTIVE on purpose, so the
             # marker alone is acceptance, not quiescence).
             #
-            # Gated on the marker here as well as inside the repair. The duplication is
-            # deliberate: the overwhelmingly common case is an exited run that was never
-            # aborted, and this keeps that case from reaching the events table at all.
-            # The repair re-checks because it must not depend on a caller's filter for a
-            # condition that decides whether a terminal status gets written.
+            # Aborted workers retain their existing outcome repair. Ordinary crashes
+            # use the atomic failed-report/authority repair above, never an abort.
             #
             # Repaired BEFORE the release, and the release is skipped while the repair is
             # still failing transiently. That ordering is load-bearing, not stylistic:
@@ -610,6 +617,47 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
                 )
         released += int(receipt.admitted)
     return ClaimRecoveryReport(released, rows[-1].id if len(rows) == limit else None, repaired)
+
+
+def _retire_unreported_exit(*, store, workloads, raw, tenant: str, invocation: str) -> str | None:
+    """After verified container exit, persist the outcome before releasing work.
+
+    Reuse retained-pod recovery so a write outage does not discard exit evidence.
+    Missing pods, elapsed leases and queue retries never reach this function.
+    """
+    from src.agentauth.exit_retention import ExitRetentionError
+    from src.agentauth.retained_abort_recovery import unreported_exit_transaction
+    from src.agentauth.store import AuthorityStoreError
+
+    hint = dict(name=raw["pod_name"]["S"], uid=raw["workload_binding"]["S"], tenant_id=tenant, invocation_id=invocation)
+    try:
+        if raw.get("invocation_id") != {"S": invocation} or raw.get("tenant_id") != {"S": tenant}:
+            raise AuthorityStoreError("protected exit identity mismatch")
+        try:
+            workloads.exit_retention.retain(**hint)
+        except ExitRetentionError:
+            # Deletion can race the already-verified observation. The atomic repair
+            # is still valid; if it fails too, keep the claim and report the gap.
+            logger.warning("could not retain observed worker exit invocation=%s", invocation)
+        transaction = unreported_exit_transaction(
+            store,
+            raw=raw,
+            tenant=tenant,
+            invocation=invocation,
+            events_table=os.environ.get(WEBHOOK_EVENTS_TABLE_ENV, ""),
+            source="work_claim_verified_exit",
+        )
+        if transaction:
+            store.client.transact_write_items(TransactItems=transaction)
+        current = store._read(f"TENANT#{tenant}", f"EXEC#{invocation}") or {}
+        if current.get("status") != {"S": "completed"} or current.get("workload_binding") != raw["workload_binding"]:
+            raise AuthorityStoreError("protected exit outcome unavailable")
+        # The existing retained-pod sweep removes the finalizer independently,
+        # including when the SQL claim has already moved to the next generation.
+        return current["terminal_outcome"]["S"]
+    except (ClientError, BotoCoreError, AuthorityStoreError, KeyError, TypeError, ValueError):
+        logger.exception("holding work claim until verified exit retirement succeeds invocation=%s", invocation)
+        return None
 
 
 async def _conclude_superseded_continuation(session, *, org_id: str, claim_id: str, claim_generation: int) -> bool:
