@@ -61,6 +61,9 @@ MANAGEMENT_ROUTES = frozenset(
         ("GET", "/operation-approvals/{approval_id}"),
         ("POST", "/operation-approvals/{approval_id}/decision"),
         ("GET", "/workspaces/{workspace_id}"),
+        # Quota configuration retains its READ/SPEND checks while dispatch is paused.
+        ("GET", "/workspaces/{workspace_id}/quota"),
+        ("PATCH", "/workspaces/{workspace_id}/quota"),
         # These routes require paused dispatch and publish only a bounded
         # recovery observer. Workspace authorization and the original expired
         # operation checks still run before Gateway can issue the task.
