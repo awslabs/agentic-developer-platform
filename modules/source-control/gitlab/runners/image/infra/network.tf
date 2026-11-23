@@ -3,9 +3,10 @@
 variable "builder_network" {
   description = "Reviewed EKS VPC and existing endpoint IDs. Set private_ssm_subnet_id to create module-owned SSM/SSMMessages endpoints when absent. Null preserves identity-only installations."
   type = object({
-    vpc_id                 = string
-    interface_endpoint_ids = set(string)
-    private_ssm_subnet_id  = optional(string)
+    vpc_id                       = string
+    interface_endpoint_ids       = set(string)
+    private_ssm_subnet_id        = optional(string)
+    standalone_ingress_group_ids = optional(set(string), [])
   })
   default = null
   validation {
@@ -13,6 +14,7 @@ variable "builder_network" {
       can(regex("^vpc-[0-9a-f]{8,17}$", var.builder_network.vpc_id)) &&
       length(var.builder_network.interface_endpoint_ids) >= (var.builder_network.private_ssm_subnet_id == null ? 4 : 2) &&
       alltrue([for id in var.builder_network.interface_endpoint_ids : can(regex("^vpce-[0-9a-f]{8,17}$", id))]) &&
+      alltrue([for id in var.builder_network.standalone_ingress_group_ids : can(regex("^sg-[0-9a-f]{8,17}$", id))]) &&
       (var.builder_network.private_ssm_subnet_id == null || can(regex("^subnet-[0-9a-f]{8,17}$", var.builder_network.private_ssm_subnet_id)))
     )
     error_message = "Supply the exact VPC and existing endpoints. Existing ECR API/DKR are required; use an exact private subnet only when this module must create absent SSM/SSMMessages endpoints."
@@ -37,6 +39,37 @@ locals {
   builder_existing_endpoint_security_groups = toset(flatten([
     for endpoint in data.aws_vpc_endpoint.builder : endpoint.security_group_ids
   ]))
+  # The platform's ECR endpoints may already use the EKS group's source-owned
+  # VPC-CIDR rule. Do not add redundant standalone ingress to an inline owner.
+  builder_covered_endpoint_security_groups = toset([
+    for id in local.builder_existing_endpoint_security_groups : id if anytrue([
+      for rule in data.aws_vpc_security_group_rule.builder_endpoint :
+      rule.security_group_id == id && !rule.is_egress &&
+      (rule.ip_protocol == "-1" || (rule.ip_protocol == "tcp" && try(rule.from_port <= 443 && rule.to_port >= 443, false))) &&
+      rule.cidr_ipv4 == data.aws_vpc.builder[0].cidr_block
+    ])
+  ])
+  builder_endpoint_groups_needing_ingress = setsubtract(
+    local.builder_existing_endpoint_security_groups, local.builder_covered_endpoint_security_groups
+  )
+}
+
+data "aws_security_group" "builder_endpoint" {
+  for_each = local.builder_existing_endpoint_security_groups
+  id       = each.key
+}
+
+data "aws_vpc_security_group_rules" "builder_endpoint" {
+  for_each = local.builder_existing_endpoint_security_groups
+  filter {
+    name   = "group-id"
+    values = [each.key]
+  }
+}
+
+data "aws_vpc_security_group_rule" "builder_endpoint" {
+  for_each               = toset(flatten([for group in data.aws_vpc_security_group_rules.builder_endpoint : group.ids]))
+  security_group_rule_id = each.key
 }
 
 data "aws_network_interface" "builder_endpoint" {
@@ -76,6 +109,15 @@ resource "aws_security_group" "image_builder" {
 
   lifecycle {
     precondition {
+      condition = alltrue([
+        for id, group in data.aws_security_group.builder_endpoint :
+        group.arn == "arn:aws:ec2:${var.aws_region}:${var.account_id}:security-group/${id}" && group.vpc_id == var.builder_network.vpc_id
+        ]) && length(setsubtract(local.builder_endpoint_groups_needing_ingress,
+        var.builder_network.standalone_ingress_group_ids)) == 0 && length(setsubtract(
+      var.builder_network.standalone_ingress_group_ids, local.builder_existing_endpoint_security_groups)) == 0
+      error_message = "Existing endpoint ingress must already cover this VPC or have an explicit standalone-ingress owner binding. Never add rules to an authoritative inline owner."
+    }
+    precondition {
       condition = (
         data.aws_vpc.builder[0].owner_id == var.account_id &&
         alltrue([for endpoint in data.aws_vpc_endpoint.builder :
@@ -104,7 +146,7 @@ resource "aws_security_group" "image_builder" {
 # These separate rules preserve ownership of existing endpoint groups; the
 # shared groups themselves, their other rules and their endpoints are retained.
 resource "aws_vpc_security_group_ingress_rule" "builder_existing_endpoint" {
-  for_each                     = local.builder_existing_endpoint_security_groups
+  for_each                     = local.builder_endpoint_groups_needing_ingress
   security_group_id            = each.value
   referenced_security_group_id = aws_security_group.image_builder[0].id
   ip_protocol                  = "tcp"

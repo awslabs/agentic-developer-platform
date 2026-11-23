@@ -71,15 +71,19 @@ def validate(config, stage):
     if stage == 'image-builder' and 'builder_network' in config:
         network = config['builder_network']
         require(isinstance(network, dict) and {'vpc_id', 'interface_endpoint_ids'} <= set(network)
-                <= {'vpc_id', 'interface_endpoint_ids', 'private_ssm_subnet_id'},
+                <= {'vpc_id', 'interface_endpoint_ids', 'private_ssm_subnet_id', 'standalone_ingress_group_ids'},
                 'Builder network requires a VPC and exact interface endpoints')
         endpoints = network['interface_endpoint_ids']
         subnet = network.get('private_ssm_subnet_id')
+        ingress = network.get('standalone_ingress_group_ids', [])
         require(re.fullmatch(r'vpc-[0-9a-f]{8,17}', network['vpc_id'])
                 and (subnet is None or re.fullmatch(r'subnet-[0-9a-f]{8,17}', subnet))
                 and isinstance(endpoints, list) and (4 if subnet is None else 2) <= len(endpoints) <= 5
                 and len(endpoints) == len(set(endpoints))
                 and all(re.fullmatch(r'vpce-[0-9a-f]{8,17}', value) for value in endpoints), 'Invalid builder network')
+        require(isinstance(ingress, list) and len(ingress) == len(set(ingress))
+                and all(isinstance(group, str) and re.fullmatch(r'sg-[0-9a-f]{8,17}', group) for group in ingress),
+                'Bind only exact endpoint groups whose source owner supports standalone ingress')
         variables['builder_network'] = network
     return variables
 
@@ -180,7 +184,29 @@ def endpoint_ingress_addresses(plan, variables):
                 'Existing endpoint ownership is not materialized in the full plan')
         groups.update(attrs['security_group_ids'])
     require(all(re.fullmatch(r'sg-[0-9a-f]{8,17}', group) for group in groups), 'Invalid endpoint security group')
-    return {f'aws_vpc_security_group_ingress_rule.builder_existing_endpoint["{group}"]' for group in groups}
+    vpc = rows.get('data.aws_vpc.builder[0]', {})
+    require(vpc.get('id') == network['vpc_id'] and isinstance(vpc.get('cidr_block'), str),
+            'Existing VPC CIDR is not materialized in the full plan')
+    needed = set()
+    for group in groups:
+        attrs = rows.get(f'data.aws_security_group.builder_endpoint["{group}"]', {})
+        require(attrs.get('id') == group and attrs.get('vpc_id') == network['vpc_id']
+                and attrs.get('arn') == f"arn:aws:ec2:{variables['aws_region']}:{variables['account_id']}:security-group/{group}",
+                'Existing endpoint group ownership must be materialized')
+        ids = rows.get(f'data.aws_vpc_security_group_rules.builder_endpoint["{group}"]', {}).get('ids')
+        require(isinstance(ids, list), 'Existing endpoint rules must be materialized')
+        rules = [rows.get(f'data.aws_vpc_security_group_rule.builder_endpoint["{rule_id}"]', {}) for rule_id in ids]
+        require(all(rule.get('security_group_id') == group and isinstance(rule.get('is_egress'), bool) for rule in rules),
+                'Existing endpoint rule ownership must be materialized')
+        covered = any(not rule['is_egress'] and (rule['ip_protocol'] == '-1' or
+                       (rule['ip_protocol'] == 'tcp' and rule['from_port'] <= 443 <= rule['to_port']))
+                      and vpc['cidr_block'] == rule.get('cidr_ipv4') for rule in rules)
+        if not covered:
+            needed.add(group)
+    reviewed = set(network.get('standalone_ingress_group_ids', []))
+    require(needed <= reviewed <= groups,
+            'Missing standalone-ingress owner binding; do not compete with retained inline rules')
+    return {f'aws_vpc_security_group_ingress_rule.builder_existing_endpoint["{group}"]' for group in needed}
 
 
 def check_plan(plan, stage, config, variables):

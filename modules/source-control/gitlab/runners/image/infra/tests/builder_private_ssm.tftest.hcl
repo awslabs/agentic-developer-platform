@@ -1,15 +1,20 @@
 mock_provider "aws" {
-  mock_data "aws_vpc" { defaults = { owner_id = "123456789012" } }
+  mock_data "aws_vpc_security_group_rules" { defaults = { ids = [] } }
+  mock_data "aws_vpc" { defaults = { owner_id = "123456789012", cidr_block = "10.0.0.0/16" } }
   mock_data "aws_prefix_list" { defaults = { id = "pl-00000000" } }
+  mock_data "aws_security_group" {
+    defaults = { arn = "arn:aws:ec2:us-east-1:123456789012:security-group/sg-00000007", vpc_id = "vpc-00000000" }
+  }
 }
 
 variables {
   account_id = "123456789012"
   aws_region = "us-east-1"
   builder_network = {
-    vpc_id                 = "vpc-00000000"
-    interface_endpoint_ids = ["vpce-00000001", "vpce-00000002"]
-    private_ssm_subnet_id  = "subnet-00000001"
+    vpc_id                       = "vpc-00000000"
+    interface_endpoint_ids       = ["vpce-00000001", "vpce-00000002"]
+    private_ssm_subnet_id        = "subnet-00000001"
+    standalone_ingress_group_ids = ["sg-00000007"]
   }
 }
 
@@ -64,7 +69,7 @@ override_resource {
   values = {
     ingress = [{
       description = "HTTPS from the isolated GitLab AMI builder", protocol = "tcp",
-      from_port = 443, to_port = 443, security_groups = ["sg-00000008"],
+      from_port   = 443, to_port = 443, security_groups = ["sg-00000008"],
       cidr_blocks = [], ipv6_cidr_blocks = [], prefix_list_ids = [], self = false
     }]
   }

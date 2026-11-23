@@ -70,12 +70,32 @@ def test_missing_ssm_services_can_be_owned_in_an_exact_private_subnet(config):
 
 
 def test_endpoint_ingress_destinations_come_from_exact_vpc_endpoint_plan_data():
-    variables = {'builder_network': {'vpc_id': 'vpc-00000000', 'interface_endpoint_ids': ['vpce-00000001']}}
+    variables = {'account_id': '123456789012', 'aws_region': 'us-east-1', 'builder_network': {'vpc_id': 'vpc-00000000',
+                 'interface_endpoint_ids': ['vpce-00000001'], 'standalone_ingress_group_ids': ['sg-00000007']}}
     values = {'id': 'vpce-00000001', 'vpc_id': 'vpc-00000000', 'vpc_endpoint_type': 'Interface',
               'state': 'available', 'private_dns_enabled': True, 'security_group_ids': ['sg-00000007']}
+    group = {'id': 'sg-00000007', 'vpc_id': 'vpc-00000000',
+             'arn': 'arn:aws:ec2:us-east-1:123456789012:security-group/sg-00000007'}
+    rule_ids = {'ids': []}
+    rule = {'security_group_id': 'sg-00000007', 'is_egress': False, 'ip_protocol': 'tcp',
+            'from_port': 0, 'to_port': 65535, 'cidr_ipv4': '10.0.0.0/16'}
     p = {'prior_state': {'values': {'root_module': {'resources': [
-        {'mode': 'data', 'address': 'data.aws_vpc_endpoint.builder["vpce-00000001"]', 'values': values}]}}}}
+        {'mode': 'data', 'address': 'data.aws_vpc_endpoint.builder["vpce-00000001"]', 'values': values},
+        {'mode': 'data', 'address': 'data.aws_vpc.builder[0]', 'values': {'id': 'vpc-00000000', 'cidr_block': '10.0.0.0/16'}},
+        {'mode': 'data', 'address': 'data.aws_security_group.builder_endpoint["sg-00000007"]', 'values': group},
+        {'mode': 'data', 'address': 'data.aws_vpc_security_group_rules.builder_endpoint["sg-00000007"]', 'values': rule_ids},
+        {'mode': 'data', 'address': 'data.aws_vpc_security_group_rule.builder_endpoint["sgr-00000001"]', 'values': rule}]}}}}
     assert foundation.endpoint_ingress_addresses(p, variables) == {'aws_vpc_security_group_ingress_rule.builder_existing_endpoint["sg-00000007"]'}
+    variables['builder_network'].pop('standalone_ingress_group_ids')
+    with pytest.raises(ValueError):
+        foundation.endpoint_ingress_addresses(p, variables)
+    rule_ids['ids'] = ['sgr-00000001']
+    assert foundation.endpoint_ingress_addresses(p, variables) == set()
+    for change in ({'is_egress': True}, {'ip_protocol': 'udp'}, {'from_port': 8080}, {'to_port': 442}, {'cidr_ipv4': '10.1.0.0/16'}):
+        original = dict(rule); rule.update(change)
+        with pytest.raises(ValueError):
+            foundation.endpoint_ingress_addresses(p, variables)
+        rule.clear(); rule.update(original)
     values['vpc_id'] = 'vpc-00000099'
     with pytest.raises(ValueError):
         foundation.endpoint_ingress_addresses(p, variables)

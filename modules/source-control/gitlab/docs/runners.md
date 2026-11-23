@@ -321,9 +321,15 @@ builder security group with HTTPS egress only to those IPv4 addresses and the
 regional S3 prefix list. Omitting the input preserves an identity-only setup.
 Use the `builder_security_group_id` output in the private AMI configuration.
 
-The image-builder root adds separate HTTPS ingress rules to the selected
-endpoint security groups from only its own builder group. Existing endpoint
-groups and their other rules retain their original owners. Its optional
+The image-builder root reads the endpoint security groups before adding rules.
+When their existing rules allow HTTPS from the exact VPC CIDR, no retained-group
+rule is added. This includes ECR endpoints using the platform EKS group's
+source-owned VPC rule. Otherwise, bind the exact group IDs in
+`standalone_ingress_group_ids` only after verifying that each original source
+owner supports separate rules. An authoritative inline owner requires a fix
+through its own source; do not bind it to bypass that ownership check. The
+new standalone rule allows HTTPS only from the builder group. Existing groups
+and their other rules retain their original owners. Its optional
 `private_ssm_subnet_id` creates absent SSM/SSMMessages endpoints in one private,
 owned subnet, with an initially closed group and endpoint policies restricted
 to the image-builder role. These endpoints have private DNS disabled so they
@@ -334,10 +340,11 @@ actual regional endpoint DNS names, ownership and policies through AWS. EC2
 user data configures only the disposable builder's `Ssm.Endpoint` and
 `Mgs.Endpoint` before Packer connects. It requires the base image's SSM agent
 to be at least 3.3.40.0, which supports using SSMMessages without EC2Messages.
-The endpoint group omits inline ingress; its single standalone rule retains
-ownership across later plans. The retained platform endpoint group explicitly
-ignores inline ingress in `platform/infra/modules/networking/main.tf`, allowing
-the separate builder rule without competing with its owner.
+The new endpoint group omits inline ingress; its single standalone rule retains
+ownership across later plans. The platform's EKS group and dedicated endpoint
+group have different rule ownership, so always follow the actual endpoint
+attachments. An unrelated group's `ignore_changes` setting is not evidence
+for the group selected by the live plan.
 
 The native execution guard refuses existing
 endpoints outside the original state instead of adopting or replacing them.
