@@ -141,7 +141,12 @@ async def resolve_access_policy(backend, *, project_id, product_id=None, binding
             try:
                 result = access_policy_document(binding, receipt, now=datetime.now(UTC))
             except PolicyUnavailable as exc:
-                raise HTTPException(409, detail={"code": str(exc)}) from None
+                if str(exc) != "access_policy_expired":
+                    raise HTTPException(409, detail={"code": str(exc)}) from None
+                from src.l5_devops_resource_revalidation import revalidate
+
+                readback = await revalidate(db, binding, receipt, configuration.owner_id)
+                result = access_policy_document(binding, receipt, now=datetime.now(UTC), readback=readback)
             if reference is not None and reference != result["policy_ref"]:
                 raise HTTPException(409, detail={"code": "access_policy_changed"})
             resource = result["document"]["resource_observation"]["resource_selection"]

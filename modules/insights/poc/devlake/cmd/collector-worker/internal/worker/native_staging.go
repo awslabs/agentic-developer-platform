@@ -12,6 +12,7 @@ import (
 	"github.com/apache/devlake/core/plugin"
 	argocd "github.com/apache/devlake/plugins/argocd/models"
 	github "github.com/apache/devlake/plugins/github/models"
+	githubtasks "github.com/apache/devlake/plugins/github/tasks"
 	gitlab "github.com/apache/devlake/plugins/gitlab/models"
 	jenkins "github.com/apache/devlake/plugins/jenkins/models"
 	linear "github.com/apache/devlake/plugins/linear/models"
@@ -42,6 +43,22 @@ func stageSpec(source collection.Source, connectionID uint64, record collection.
 	result := stagedNativeRow{record: record, input: []byte(`{}`)}
 	var params any
 	switch source.Tool + ":" + key.Kind {
+	case "github:story_issue":
+		result.table = "_raw_github_api_issues"
+	case "github:story_event":
+		result.table = "_raw_github_api_events"
+	case "github:story_review":
+		result.table = "_raw_github_api_pull_request_reviews"
+	case "github:story_merge":
+		result.table = "_raw_github_api_pull_requests"
+	case "gitlab:story_issue":
+		result.table = "_raw_gitlab_api_issues"
+	case "gitlab:story_event":
+		result.table = "_raw_gitlab_api_issue_state_events"
+	case "gitlab:story_merge":
+		result.table = "_raw_gitlab_api_merge_requests"
+	case "gitlab:story_note":
+		result.table = "_raw_gitlab_api_merge_request_notes"
 	case "sonarqube:project":
 		result.table = "_raw_sonarqube_api_projects"
 	case "sonarqube:issue":
@@ -137,6 +154,13 @@ func stageAndProcessNativeRows(ctx context.Context, writer *sql.DB, source colle
 	authority collection.Authority, records []collection.NativeRecord,
 	process func(context.Context, *sql.Tx, uint64, map[collection.NativeKey]common.RawDataOrigin) error,
 ) (map[collection.NativeKey]common.RawDataOrigin, uint64, error) {
+	return stageAndProcessNativeRowsWithParents(ctx, writer, source, generation, authority, records, nil, process)
+}
+
+func stageAndProcessNativeRowsWithParents(ctx context.Context, writer *sql.DB, source collection.Source, generation int64,
+	authority collection.Authority, records []collection.NativeRecord, parents map[collection.NativeKey]StoryParent,
+	process func(context.Context, *sql.Tx, uint64, map[collection.NativeKey]common.RawDataOrigin) error,
+) (map[collection.NativeKey]common.RawDataOrigin, uint64, error) {
 	if writer == nil || generation < 1 || len(records) == 0 || len(records) > 1000 {
 		return nil, 0, collection.ErrIncomplete
 	}
@@ -155,6 +179,15 @@ func stageAndProcessNativeRows(ctx context.Context, writer *sql.DB, source colle
 			row, err := stageSpec(source, nativeID, record)
 			if err != nil || seen[record.Key] {
 				return collection.ErrIncomplete
+			}
+			if source.Tool == "github" && record.Key.Kind == "story_review" {
+				parent := parents[record.Key]
+				parentID, idErr := strconv.Atoi(parent.ID)
+				parentNumber, numberErr := strconv.Atoi(parent.Number)
+				if idErr != nil || numberErr != nil || parentID < 1 || parentNumber < 1 {
+					return collection.ErrIncomplete
+				}
+				row.input, _ = json.Marshal(githubtasks.SimplePr{GithubId: parentID, Number: parentNumber})
 			}
 			seen[record.Key] = true
 			staged = append(staged, row)

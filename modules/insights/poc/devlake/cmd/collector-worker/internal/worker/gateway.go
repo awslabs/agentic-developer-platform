@@ -37,24 +37,28 @@ type Gateway struct {
 }
 
 type Claim struct {
-	JobID     string            `json:"job_id"`
-	TenantID  string            `json:"tenant_id"`
-	AttemptID string            `json:"attempt_id"`
-	Fence     int               `json:"lease_fence"`
-	Cutoff    time.Time         `json:"cutoff"`
-	WindowEnd time.Time         `json:"window_end"`
-	PageSize  int               `json:"page_size"`
-	PageLimit int               `json:"page_limit"`
-	Contexts  []json.RawMessage `json:"contexts"`
+	JobID              string            `json:"job_id"`
+	TenantID           string            `json:"tenant_id"`
+	AttemptID          string            `json:"attempt_id"`
+	Fence              int               `json:"lease_fence"`
+	Cutoff             time.Time         `json:"cutoff"`
+	WindowEnd          time.Time         `json:"window_end"`
+	PageSize           int               `json:"page_size"`
+	PageLimit          int               `json:"page_limit"`
+	SourceRefresh      bool              `json:"source_refresh"`
+	ContinuationCursor string            `json:"continuation_cursor"`
+	StoryHistory       bool              `json:"story_history"`
+	Contexts           []json.RawMessage `json:"contexts"`
 }
 
 type PickupJob struct {
-	JobID     string `json:"job_id"`
-	TenantID  string `json:"tenant_id"`
-	Recovery  bool   `json:"recovery"`
-	AttemptID string `json:"attempt_id"`
-	Fence     int    `json:"lease_fence"`
-	Receipt   Result `json:"receipt"`
+	JobID        string `json:"job_id"`
+	TenantID     string `json:"tenant_id"`
+	Recovery     bool   `json:"recovery"`
+	AttemptID    string `json:"attempt_id"`
+	Fence        int    `json:"lease_fence"`
+	Receipt      Result `json:"receipt"`
+	StoryHistory bool   `json:"story_history"`
 }
 
 func (gateway *Gateway) Pickup(ctx context.Context, cellID string) (*PickupJob, error) {
@@ -197,12 +201,14 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 		AttemptID string `json:"attempt_id"`
 		Fence     int    `json:"lease_fence"`
 		Receipt   *struct {
-			BatchID        string `json:"batch_id"`
-			ContentDigest  string `json:"content_digest"`
-			Items          *int   `json:"items"`
-			BatchAttemptID string `json:"batch_attempt_id"`
+			BatchID            string `json:"batch_id"`
+			ContentDigest      string `json:"content_digest"`
+			Items              *int   `json:"items"`
+			BatchAttemptID     string `json:"batch_attempt_id"`
+			ContinuationCursor string `json:"continuation_cursor"`
 		} `json:"receipt"`
 		PublicationRequired bool `json:"publication_required"`
+		StoryHistory        bool `json:"story_history"`
 	}
 	path := "/internal/v1/collection-jobs/" + url.PathEscape(tenant) + "/" + url.PathEscape(jobID) + "/receipt"
 	if err := gateway.call(ctx, "POST", path, map[string]string{"claim_key": claimKey}, &stored); err != nil {
@@ -228,9 +234,10 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 		return nil, ErrWork
 	}
 	gateway.JobPath = path[:len(path)-len("/receipt")]
-	gateway.RecoveredClaim = Claim{TenantID: tenant, JobID: jobID, AttemptID: stored.AttemptID, Fence: stored.Fence}
+	gateway.RecoveredClaim = Claim{TenantID: tenant, JobID: jobID, AttemptID: stored.AttemptID, Fence: stored.Fence, StoryHistory: stored.StoryHistory}
 	gateway.PublicationRequired = stored.PublicationRequired
-	return &Result{BatchID: receipt.BatchID, ContentDigest: receipt.ContentDigest, Items: *receipt.Items, BatchAttemptID: receipt.BatchAttemptID}, nil
+	return &Result{BatchID: receipt.BatchID, ContentDigest: receipt.ContentDigest, Items: *receipt.Items,
+		BatchAttemptID: receipt.BatchAttemptID, ContinuationCursor: receipt.ContinuationCursor}, nil
 }
 
 type ExportContinuation struct {
@@ -249,7 +256,7 @@ func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportConti
 	}
 	destination, err := url.Parse(continuation.PublicationURL)
 	if err != nil || destination.Scheme != "https" || destination.Host == "" || destination.User != nil || destination.RawQuery != "" || destination.Fragment != "" ||
-		destination.Path != "/internal/v1/pipelines/publish" {
+		destination.Path != gateway.publicationPath() {
 		return ExportContinuation{}, nil, ErrWork
 	}
 	contexts := make(map[collection.Source]SourceContext)
@@ -293,6 +300,9 @@ func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportConti
 	}
 	bindings := make(map[string]bool, len(sources))
 	for _, source := range sources {
+		if gateway.Claim.StoryHistory && source.Tool != "github" && source.Tool != "gitlab" {
+			return ExportContinuation{}, nil, ErrWork
+		}
 		if source.CellID != sources[0].CellID || source.ProjectID != sources[0].ProjectID ||
 			source.TenantID != sources[0].TenantID || source.Consumer != sources[0].Consumer || bindings[source.BindingID] {
 			return ExportContinuation{}, nil, ErrWork
@@ -315,7 +325,10 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 	if gateway.Claim.JobID != jobID || gateway.Claim.TenantID != tenant || gateway.Claim.AttemptID == "" || gateway.Claim.Fence < 1 || len(gateway.Claim.Contexts) < 1 || len(gateway.Claim.Contexts) > 20 {
 		return collection.Job{}, ErrWork
 	}
-	job := collection.Job{Cutoff: gateway.Claim.Cutoff, PageSize: gateway.Claim.PageSize, PageLimit: gateway.Claim.PageLimit}
+	job := collection.Job{Cutoff: gateway.Claim.Cutoff, PageSize: gateway.Claim.PageSize, PageLimit: gateway.Claim.PageLimit, StoryHistory: gateway.Claim.StoryHistory}
+	if gateway.Claim.ContinuationCursor != "" && !gateway.Claim.SourceRefresh {
+		return collection.Job{}, ErrWork
+	}
 	contexts := make(map[collection.Source]SourceContext)
 	handles := make(map[string]bool)
 	scopeKinds := map[string]string{
@@ -409,7 +422,7 @@ func (gateway *Gateway) CurrentSource(ctx context.Context, source collection.Sou
 
 func (gateway *Gateway) Publish(ctx context.Context, destination, token string, generation int64, pages []collection.AuthorizedExportPage) error {
 	endpoint, err := url.Parse(destination)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Path != "/internal/v1/pipelines/publish" {
+	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Path != gateway.publicationPath() {
 		return ErrWork
 	}
 	query := endpoint.Query()
@@ -454,6 +467,13 @@ func (gateway *Gateway) Publish(ctx context.Context, destination, token string, 
 	return nil
 }
 
+func (gateway *Gateway) publicationPath() string {
+	if gateway.Claim.StoryHistory {
+		return "/internal/v1/stories/publish"
+	}
+	return "/internal/v1/pipelines/publish"
+}
+
 type Page struct {
 	Payload  []byte `json:"payload"`
 	Complete bool   `json:"complete"`
@@ -461,6 +481,21 @@ type Page struct {
 }
 
 func (gateway *Gateway) Page(ctx context.Context, source collection.Source, kind string, page, limit int) (Page, error) {
+	return gateway.page(ctx, source, kind, page, limit, nil)
+}
+
+type StoryParent struct {
+	ID, Number, StoryID, StoryNumber string
+}
+
+func (gateway *Gateway) StoryPage(ctx context.Context, source collection.Source, kind string, page, limit int, parent StoryParent) (Page, error) {
+	if parent.ID == "" || parent.Number == "" || parent.StoryID == "" || parent.StoryNumber == "" {
+		return Page{}, ErrWork
+	}
+	return gateway.page(ctx, source, kind, page, limit, &parent)
+}
+
+func (gateway *Gateway) page(ctx context.Context, source collection.Source, kind string, page, limit int, parent *StoryParent) (Page, error) {
 	current, exists := gateway.Contexts[source]
 	if !exists || current.Handle == "" || kind == "" || page < 1 || limit < 1 || limit > gateway.Claim.PageSize {
 		return Page{}, ErrWork
@@ -471,6 +506,12 @@ func (gateway *Gateway) Page(ctx context.Context, source collection.Source, kind
 		Private  *bool  `json:"private"`
 	}
 	query := url.Values{"kind": {kind}, "page": {jsonNumber(page)}, "limit": {jsonNumber(limit)}}
+	if parent != nil {
+		query.Set("parent_id", parent.ID)
+		query.Set("parent_number", parent.Number)
+		query.Set("story_id", parent.StoryID)
+		query.Set("story_number", parent.StoryNumber)
+	}
 	err := gateway.call(ctx, "GET", "/internal/v1/connector-contexts/"+url.PathEscape(current.Handle)+"/page?"+query.Encode(), nil, &result)
 	if err != nil || result.Complete == nil || result.Private == nil || len(result.Payload) == 0 {
 		return Page{}, ErrWork
@@ -489,6 +530,9 @@ func (gateway *Gateway) Finish(ctx context.Context, state string, receipt Result
 		body["items"] = receipt.Items
 		if receipt.BatchAttemptID != "" {
 			body["batch_attempt_id"] = receipt.BatchAttemptID
+		}
+		if receipt.ContinuationCursor != "" {
+			body["continuation_cursor"] = receipt.ContinuationCursor
 		}
 	}
 	var result map[string]any

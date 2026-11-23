@@ -2,7 +2,7 @@
 
 ## Check capability availability first
 
-As checked on **2026-11-22**, the [Release testing guide][testing] announces
+As rechecked on **2026-11-23**, the [Release testing guide][testing] announces
 removal on **December 2, 2026**, including deprecation of its GitHub Action;
 historical reports remain available. The [Region table][regions] instead says
 **December 1, 2026** and lists `us-east-1` only. Report this one-day conflict,

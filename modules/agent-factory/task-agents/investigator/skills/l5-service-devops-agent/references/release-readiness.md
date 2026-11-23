@@ -1,5 +1,8 @@
 # Release readiness: Code Change Risk Analysis
 
+Capability guide rechecked against AWS on 2026-11-23. The pinned sample below
+establishes only the particular API behavior described, not all console fields.
+
 AWS renamed release readiness code review to **Code Change Risk Analysis**.
 The [capability overview][overview] and [review procedure][reviews] describe
 standards, dependency, access-control and production-risk analysis. The current
@@ -114,6 +117,12 @@ does not prove a complete review: AWS says failed, canceled and timed-out review
 can pass the status with a manual-review comment. Read the task and full report.
 
 ## Map into today's ADP setup contract
+
+For a capability card, separate the source change from review policy. Repository,
+AWS environment and Agent Space belong to common setup; the requested change,
+automatic-review filters, review depth, verification-testing switch and optional
+private build environment belong to this capability. Build/test commands are
+repository evidence for AWS verification, not guessed mandatory API fields.
 
 Populate `branch`, `head_revision`, evidenced `base_revision`, selected `pipeline`
 and evidenced `deployment_target`. Keep mode, depth, native association and

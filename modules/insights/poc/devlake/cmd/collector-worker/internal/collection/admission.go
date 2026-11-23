@@ -29,10 +29,11 @@ type Source struct {
 }
 
 type Job struct {
-	Sources   []Source
-	Cutoff    time.Time
-	PageSize  int
-	PageLimit int
+	Sources      []Source
+	Cutoff       time.Time
+	PageSize     int
+	PageLimit    int
+	StoryHistory bool
 }
 
 type CurrentSource struct {
@@ -78,6 +79,7 @@ func Admit(ctx context.Context, job Job, authority Authority, migration Migratio
 	grants := make(map[string]bool, len(job.Sources))
 	for _, source := range job.Sources {
 		if !supportedEvidenceTool(source.Tool) || bindings[source.BindingID] || grants[source.GrantID] ||
+			job.StoryHistory && source.Tool != "github" && source.Tool != "gitlab" ||
 			source.TenantID == "" || source.ProjectID == "" || source.CellID == "" ||
 			source.CellID != cell || source.TenantID != job.Sources[0].TenantID ||
 			source.ProjectID != job.Sources[0].ProjectID || source.Consumer != job.Sources[0].Consumer ||

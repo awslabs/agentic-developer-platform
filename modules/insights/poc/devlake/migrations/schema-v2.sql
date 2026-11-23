@@ -580,6 +580,66 @@ CREATE TABLE IF NOT EXISTS public._raw_github_api_pull_requests (
     PRIMARY KEY ("id")
 );
 
+CREATE TABLE IF NOT EXISTS public._raw_github_api_events (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_github_api_pull_request_reviews (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_gitlab_api_issues (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_gitlab_api_issue_state_events (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_gitlab_api_merge_requests (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public._raw_gitlab_api_merge_request_notes (
+    "id" bigserial,
+    "params" varchar(255),
+    "data" bytea,
+    "url" text,
+    "input" json,
+    "created_at" timestamptz,
+    PRIMARY KEY ("id")
+);
+
 CREATE TABLE IF NOT EXISTS public._raw_github_api_runs (
     "id" bigserial,
     "params" varchar(255),
@@ -864,6 +924,368 @@ CREATE TABLE IF NOT EXISTS public._tool_github_pull_requests (
     "_raw_data_id" bigint,
     "_raw_data_remark" text,
     PRIMARY KEY ("connection_id", "github_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_issue_events (
+    "connection_id" bigint,
+    "github_id" bigint,
+    "issue_id" bigint,
+    "type" varchar(255),
+    "author_username" varchar(255),
+    "github_created_at" timestamptz,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "github_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_pull_request_reviews (
+    "connection_id" bigint,
+    "github_id" bigint,
+    "pull_request_id" bigint,
+    "body" text,
+    "author_username" varchar(255),
+    "author_user_id" bigint,
+    "commit_sha" text,
+    "github_submit_at" timestamptz,
+    "state" text,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "github_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_repo_accounts (
+    "connection_id" bigint,
+    "account_id" bigint,
+    "repo_github_id" bigint,
+    "login" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "account_id", "repo_github_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_accounts (
+    "connection_id" bigint,
+    "id" bigint,
+    "login" varchar(255),
+    "name" text,
+    "company" text,
+    "email" varchar(255),
+    "avatar_url" varchar(255),
+    "url" varchar(255),
+    "html_url" varchar(255),
+    "type" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_issue_labels (
+    "connection_id" bigint,
+    "issue_id" bigint,
+    "label_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "issue_id", "label_name")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_issue_assignees (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigint,
+    "issue_id" bigint,
+    "repo_id" bigint,
+    "assignee_id" bigint,
+    "assignee_name" varchar(255),
+    PRIMARY KEY ("connection_id", "issue_id", "repo_id", "assignee_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_issue_field_values (
+    "connection_id" bigint,
+    "issue_id" bigint,
+    "field_id" bigint,
+    "field_name" varchar(255),
+    "data_type" varchar(50),
+    "value" text,
+    "raw_value" text,
+    "option_color" varchar(50),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "issue_id", "field_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_pull_request_labels (
+    "connection_id" bigint,
+    "pull_id" bigint,
+    "label_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "pull_id", "label_name")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_github_reviewers (
+    "connection_id" bigint,
+    "reviewer_id" bigint,
+    "pull_request_id" bigint,
+    "name" varchar(255),
+    "username" varchar(255),
+    "state" varchar(255),
+    "avatar_url" varchar(255),
+    "web_url" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "reviewer_id", "pull_request_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_issues (
+    "connection_id" bigint,
+    "gitlab_id" bigint,
+    "project_id" bigint,
+    "number" bigint,
+    "state" varchar(255),
+    "title" text,
+    "body" text,
+    "priority" varchar(255),
+    "type" varchar(100),
+    "std_type" varchar(100),
+    "status" varchar(255),
+    "creator_id" bigint,
+    "creator_name" varchar(255),
+    "assignee_id" bigint,
+    "assignee_name" varchar(255),
+    "lead_time_minutes" bigint,
+    "url" varchar(255),
+    "closed_at" timestamptz,
+    "gitlab_created_at" timestamptz,
+    "gitlab_updated_at" timestamptz,
+    "severity" varchar(255),
+    "component" text,
+    "time_estimate" bigint,
+    "total_time_spent" bigint,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "gitlab_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_issue_labels (
+    "connection_id" bigint,
+    "issue_id" bigint,
+    "label_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "issue_id", "label_name")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_issue_assignees (
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "connection_id" bigint,
+    "gitlab_id" bigint,
+    "project_id" bigint,
+    "assignee_id" bigint,
+    "assignee_name" varchar(255),
+    PRIMARY KEY ("connection_id", "gitlab_id", "project_id", "assignee_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_accounts (
+    "connection_id" bigint,
+    "gitlab_id" bigint,
+    "username" varchar(255),
+    "email" varchar(255),
+    "name" varchar(255),
+    "state" varchar(255),
+    "membership_state" varchar(255),
+    "avatar_url" varchar(255),
+    "web_url" varchar(255),
+    "created_user_at" timestamptz,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "gitlab_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_merge_requests (
+    "connection_id" bigint,
+    "gitlab_id" bigint,
+    "iid" bigint,
+    "project_id" bigint,
+    "source_project_id" bigint,
+    "target_project_id" bigint,
+    "state" varchar(255),
+    "title" text,
+    "web_url" varchar(255),
+    "user_notes_count" bigint,
+    "work_in_progress" boolean,
+    "is_detail_required" boolean,
+    "source_branch" varchar(255),
+    "target_branch" varchar(255),
+    "merge_commit_sha" varchar(255),
+    "squash_commit_sha" varchar(255),
+    "diff_head_sha" varchar(255),
+    "merged_at" timestamptz,
+    "gitlab_created_at" timestamptz,
+    "gitlab_updated_at" timestamptz,
+    "closed_at" timestamptz,
+    "type" varchar(255),
+    "merged_by_username" varchar(255),
+    "description" text,
+    "author_username" varchar(255),
+    "author_user_id" bigint,
+    "component" varchar(255),
+    "additions" bigint,
+    "deletions" bigint,
+    "commit_updated_at" timestamptz,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "gitlab_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_mr_labels (
+    "connection_id" bigint,
+    "mr_id" bigint,
+    "label_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "mr_id", "label_name")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_reviewers (
+    "connection_id" bigint,
+    "reviewer_id" bigint,
+    "merge_request_id" bigint,
+    "project_id" bigint,
+    "name" varchar(255),
+    "username" varchar(255),
+    "state" varchar(255),
+    "avatar_url" varchar(255),
+    "web_url" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "reviewer_id", "merge_request_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_assignees (
+    "connection_id" bigint,
+    "assignee_id" bigint,
+    "merge_request_id" bigint,
+    "project_id" bigint,
+    "name" varchar(255),
+    "username" varchar(255),
+    "state" varchar(255),
+    "avatar_url" varchar(255),
+    "web_url" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "assignee_id", "merge_request_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_mr_notes (
+    "connection_id" bigint,
+    "gitlab_id" bigint,
+    "merge_request_id" bigint,
+    "merge_request_iid" bigint,
+    "noteable_type" varchar(100),
+    "author_user_id" bigint,
+    "author_username" varchar(255),
+    "body" text,
+    "gitlab_created_at" timestamptz,
+    "confidential" boolean,
+    "resolvable" boolean,
+    "is_system" boolean,
+    "type" text,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "gitlab_id")
+);
+
+CREATE TABLE IF NOT EXISTS public._tool_gitlab_mr_comments (
+    "connection_id" bigint,
+    "gitlab_id" bigint,
+    "merge_request_id" bigint,
+    "merge_request_iid" bigint,
+    "body" text,
+    "author_username" varchar(255),
+    "author_user_id" bigint,
+    "gitlab_created_at" timestamptz,
+    "resolvable" boolean,
+    "type" text,
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("connection_id", "gitlab_id")
 );
 
 CREATE TABLE IF NOT EXISTS public._tool_github_runs (
@@ -1533,6 +1955,65 @@ CREATE TABLE IF NOT EXISTS public.pull_requests (
     PRIMARY KEY ("id")
 );
 
+CREATE TABLE IF NOT EXISTS public.pull_request_comments (
+    "id" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    "pull_request_id" text,
+    "body" text,
+    "account_id" varchar(255),
+    "created_date" timestamptz,
+    "commit_sha" varchar(255),
+    "type" varchar(255),
+    "review_id" varchar(255),
+    "status" varchar(255),
+    PRIMARY KEY ("id")
+);
+
+CREATE TABLE IF NOT EXISTS public.pull_request_assignees (
+    "pull_request_id" varchar(255),
+    "assignee_id" varchar(255),
+    "name" varchar(255),
+    "user_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("pull_request_id", "assignee_id")
+);
+
+CREATE TABLE IF NOT EXISTS public.pull_request_reviewers (
+    "pull_request_id" varchar(255),
+    "reviewer_id" varchar(255),
+    "name" varchar(255),
+    "user_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("pull_request_id", "reviewer_id")
+);
+
+CREATE TABLE IF NOT EXISTS public.pull_request_labels (
+    "pull_request_id" varchar(255),
+    "label_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("pull_request_id", "label_name")
+);
+
 CREATE TABLE IF NOT EXISTS public.cq_projects (
     "id" varchar(500),
     "created_at" timestamptz,
@@ -1746,6 +2227,18 @@ CREATE TABLE IF NOT EXISTS public.board_issues (
     PRIMARY KEY ("board_id", "issue_id")
 );
 
+CREATE TABLE IF NOT EXISTS public.issue_labels (
+    "issue_id" varchar(255),
+    "label_name" varchar(255),
+    "created_at" timestamptz,
+    "updated_at" timestamptz,
+    "_raw_data_params" varchar(255),
+    "_raw_data_table" varchar(255),
+    "_raw_data_id" bigint,
+    "_raw_data_remark" text,
+    PRIMARY KEY ("issue_id", "label_name")
+);
+
 CREATE TABLE IF NOT EXISTS public.issue_assignees (
     "issue_id" varchar(255),
     "assignee_id" varchar(255),
@@ -1760,6 +2253,90 @@ CREATE TABLE IF NOT EXISTS public.issue_assignees (
 );
 
 -- END PINNED DEVLAKE MODELS
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_repo_accounts;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_repo_accounts
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_accounts;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_accounts
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_issue_labels;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_issue_labels
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_issue_assignees;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_issue_assignees
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_issue_field_values;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_issue_field_values
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_pull_request_labels;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_pull_request_labels
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_reviewers;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_reviewers
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_gitlab_api_issue_state_events;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_gitlab_api_issue_state_events
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_github_api_events;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_github_api_events
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_github_api_pull_request_reviews;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_github_api_pull_request_reviews
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_gitlab_api_issues;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_gitlab_api_issues
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_gitlab_api_merge_requests;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_gitlab_api_merge_requests
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_gitlab_api_merge_request_notes;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_gitlab_api_merge_request_notes
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_issue_events;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_issue_events
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_github_pull_request_reviews;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_github_pull_request_reviews
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_issues;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_issues
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_issue_labels;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_issue_labels
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_issue_assignees;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_issue_assignees
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_accounts;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_accounts
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_merge_requests;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_merge_requests
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_mr_labels;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_mr_labels
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_reviewers;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_reviewers
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_assignees;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_assignees
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_mr_notes;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_mr_notes
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public._tool_gitlab_mr_comments;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._tool_gitlab_mr_comments
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 
 DROP TRIGGER IF EXISTS collection_generation_guard ON public._raw_github_scopes;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public._raw_github_scopes
@@ -1929,6 +2506,9 @@ FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public.board_issues;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.board_issues
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.issue_labels;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.issue_labels
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public.issue_assignees;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.issue_assignees
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
@@ -1943,6 +2523,18 @@ CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON 
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public.pull_requests;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pull_requests
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.pull_request_comments;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pull_request_comments
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.pull_request_assignees;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pull_request_assignees
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.pull_request_reviewers;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pull_request_reviewers
+FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
+DROP TRIGGER IF EXISTS collection_generation_guard ON public.pull_request_labels;
+CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.pull_request_labels
 FOR EACH ROW EXECUTE FUNCTION devlake_meta.require_current_generation();
 DROP TRIGGER IF EXISTS collection_generation_guard ON public.cq_projects;
 CREATE TRIGGER collection_generation_guard BEFORE INSERT OR UPDATE OR DELETE ON public.cq_projects

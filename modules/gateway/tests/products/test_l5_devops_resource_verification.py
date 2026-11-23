@@ -216,6 +216,50 @@ async def begin_verification(client, db, fixture):
     return grant, accepted.json()
 
 
+async def test_unchanged_expired_receipt_uses_explicit_fresh_provider_readback(test_client, db_session, resource_setup, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import AsyncMock
+
+    from l5_services.devops.access_policy import PolicyUnavailable, access_policy_document
+
+    from src import l5_devops_resource_revalidation as revalidation
+
+    item, setup = resource_setup, resource_setup.setup
+    await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    binding = await db_session.get(Binding, (setup.tenant, item.operation["binding_id"]), populate_existing=True)
+    receipt = await db_session.get(DevopsSpaceIntent, (setup.tenant, item.operation["operation_id"]), populate_existing=True)
+    original = deepcopy(receipt.resource_observation)
+    initial = access_policy_document(binding, receipt, now=datetime.now(UTC))
+    future = datetime.now(UTC) + timedelta(minutes=20)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return future
+
+    monkeypatch.setattr(revalidation, "datetime", Clock)
+    clients = {"devops-agent": setup.native, "iam": item.iam, "lambda": item.function, "logs": item.logs}
+    monkeypatch.setattr(revalidation.DevopsService, "selected_provider", AsyncMock(return_value=SimpleNamespace(client=lambda name: clients[name])))
+    with pytest.raises(PolicyUnavailable):
+        access_policy_document(binding, receipt, now=future)
+    before = (item.iam.get_role.call_count, setup.native.get_association.call_count, item.function.get_function.call_count)
+    proof = await revalidation.revalidate(db_session, binding, receipt, binding.scope["owner_id"])
+    after = (item.iam.get_role.call_count, setup.native.get_association.call_count, item.function.get_function.call_count)
+    assert all(a > b for a, b in zip(after, before))
+    assert access_policy_document(binding, receipt, now=future, readback=proof) == initial
+    for invalid in (
+        replace(proof, observation_digest="other"),
+        replace(proof, generation=proof.generation + 1),
+        replace(proof, valid_until=future),
+        replace(proof, verified_at=future + timedelta(seconds=1)),
+    ):
+        with pytest.raises(PolicyUnavailable):
+            access_policy_document(binding, receipt, now=future, readback=invalid)
+    assert receipt.resource_observation == original
+    assert setup.native.associate_service.call_count == 1
+
+
 async def test_ecs_managed_reader_uses_api_consent_and_installed_worker(test_client, db_session, resource_setup, monkeypatch):
     from botocore.exceptions import ClientError
 

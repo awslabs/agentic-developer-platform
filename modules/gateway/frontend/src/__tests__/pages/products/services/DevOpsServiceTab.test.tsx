@@ -1,3 +1,4 @@
+vi.mock('@/pages/products/services/DevOpsIncidentSetup', () => ({ default: () => null }));
 vi.mock('@/pages/products/services/DevOpsReleaseSetup', () => ({ default: () => null }));
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';

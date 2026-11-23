@@ -207,6 +207,16 @@ class S3Admission:
                 return None
             raise
 
+    def read_sealed_upload_object(self, session, index, max_bytes):
+        key = self._upload_prefix(session["tenant_id"], session["project_id"]) + \
+            "objects/{}/{}".format(self._part(session["session_id"]), index)
+        try:
+            return self.client.get_object(Bucket=self.bucket, Key=key)["Body"].read(max_bytes + 1)
+        except ClientError as error:
+            if _missing(error):
+                return None
+            raise
+
     def upload_manifest(self, tenant_id, project_id, session_id):
         prefix = self._upload_prefix(tenant_id, project_id)
         manifest = self._read(prefix + "manifests/{}.json".format(self._part(session_id)))

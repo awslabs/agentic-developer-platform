@@ -122,6 +122,7 @@ async def test_admin_can_select_native_permission_but_policy_writer_does_not_con
     monkeypatch.setattr(tool_routes, "write_admin_audit", AsyncMock())
     monkeypatch.setattr(tool_routes, "mark_admin_effects", Mock())
     store = Mock()
+    store.get.return_value = None
     store.put_allowed.return_value = {
         "allowed_tools": ["credentials.assume_role"],
         "consented_tools": [],

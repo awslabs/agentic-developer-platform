@@ -57,7 +57,7 @@ Unknown values remain absent, with explanatory notes. The browser downloads the
 artifact through the authenticated Task API and verifies its content digest.
 The agent cannot save settings, invoke shell tools or create native jobs.
 
-The capability procedures were checked against AWS documentation on 2026-11-22.
+The capability procedures were rechecked against AWS documentation on 2026-11-23.
 AWS now calls release readiness **Code Change Risk Analysis**. Its optional
 automatic verification testing builds/tests changes in an AWS-managed review
 environment. The existing ADP `release_verification` fields describe the separate
@@ -68,6 +68,51 @@ says December 2, 2026, while the
 says December 1. The skill records this conflict and the documented migration
 direction; it does not silently change the selected capability. Native activation
 still requires the corresponding ADP implementation and verified AWS behavior.
+
+## Sources for shared setup and capability cards
+
+The skill separates common repository/branch, AWS environment and Agent Space
+context from capability-specific settings. Every proposed value needs Product,
+repository or live AWS evidence. Documentation examples establish behavior, not
+a Product's resource identities or alarm thresholds.
+
+For incident response, the procedure follows the
+[AWS webhook guide and signing examples](https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-invoking-devops-agent-through-webhook.html)
+and pinned AWS samples for
+[direct CloudWatch alarm delivery](https://github.com/aws-samples/sample-aws-devops-agent-cloudwatch/tree/620602324f57118acf8e2c5690aaa3cc8f4324b9)
+and [SNS delivery](https://github.com/aws-samples/sample-automated-incident-lifecycle-with-aws-devops-agent/tree/d0e0a1c8981ea26a8df57a89eb922bda1101bc56).
+It explains matching alarms to deployed workloads, metric-math/composite coverage,
+scaling alarms, secret handling, durable incident identity and actual result
+collection. The samples' failure injection and delivery shortcuts are not ADP
+setup steps. AWS's outgoing investigation events are distinct from incoming
+CloudWatch alarms.
+
+The incident card accepts typed `alarm_arns` and `investigation_guidance` from
+the setup Task, retaining user edits. The owner selects alarms and saves routing
+through the Product API. The shared receiver in the selected AWS account and
+Region sends CloudWatch ALARM transitions through EventBridge and IAM-authenticated
+ADP admission into the existing AWS investigation executor. It preserves current
+owner permission, pause, maintenance, concurrency and Product investigation
+allowance checks. Permission expires within 24 hours and is never renewed silently.
+
+The Product binding `/alarms` API discovers workload alarms and can create a
+tagged Lambda/ECS alarm from explicit metric settings. `/alarms/test` sends one
+controlled state transition for an ADP-owned alarm; it does not inject a workload
+failure. Both writes use retained idempotency keys and setup-operation receipts.
+Interrupted test responses reconcile from CloudWatch history without sending a
+second transition. Delivery identity is alarm ARN plus state timestamp, so an
+EventBridge retry cannot create another investigation for that transition.
+
+Discovery supports direct and bounded metric-math alarms for the selected Lambda
+or ECS workload. Scaling-control alarms, composite alarms and dynamic/cross-account
+metric expressions require additional evidence and are excluded. The receiver
+must be installed in the selected account and Region; cross-account receiver
+installation is a separate prerequisite. Failed transport deliveries retain a
+failure-queue record. Admitted investigations use the existing live run and findings
+views; a delivery acknowledgment alone is not native completion.
+
+Automatic-review filters, review depth and optional verification testing belong
+to the Code Change Risk Analysis card and still require their own adapters.
 
 ## Deployment and acceptance
 

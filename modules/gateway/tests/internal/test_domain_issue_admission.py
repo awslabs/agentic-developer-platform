@@ -40,7 +40,8 @@ kubernetes = paid_fixtures.kubernetes
         "ambiguous_owner",
     ],
 )
-async def test_first_registered_issue_uses_protected_invocation_and_current_authority(paid, source_context, monkeypatch, fault):
+@pytest.mark.parametrize("with_compute", [False, True])
+async def test_first_registered_issue_uses_protected_invocation_and_current_authority(paid, source_context, monkeypatch, fault, with_compute):
     context = source_context
     if fault in {"placed_owner", "unverified_owner", "ambiguous_owner"}:
         from src.shared.identity.workspaces import PLACEMENT_VERIFICATION
@@ -185,6 +186,29 @@ async def test_first_registered_issue_uses_protected_invocation_and_current_auth
         "run_credential": "wrong" if fault == "credential" else "verified-run-token",
         "workload_token": "wrong" if fault == "pod" else "verified-pod-token",
     }
+    if with_compute:
+        from src.shared.models.vault import UserCredential
+
+        payload["compute_connection"] = {
+            "provider": "nebius",
+            "credential_id": "90000000-0000-0000-0000-000000000001",
+            "tenant_id": "tenant-fixture0001",
+            "project_id": "project-fixture0001",
+        }
+        context.db.add(
+            UserCredential(
+                id=payload["compute_connection"]["credential_id"],
+                org_id="tenant",
+                user_id="owner",
+                service="nebius",
+                credential_type="config_file",
+                label="compute",
+                secret_arn="never-read-compute-secret",
+                agent_consent=True,
+                scopes={"nebius_tenant_id": "tenant-fixture0001"},
+            )
+        )
+        await context.db.commit()
     assert (await paid.post("/issue-admission", payload, role="worker")).status_code == 403
     response = await paid.post("/issue-admission", payload, role="producer")
     if fault not in {None, "conflict", "placed_owner"}:
@@ -201,6 +225,15 @@ async def test_first_registered_issue_uses_protected_invocation_and_current_auth
     assert response.json()["user_id"] == "owner"
     assert response.json()["product_run_id"] == "original-run"
     assert response.json()["source"]["issue"] == 27
+    if with_compute:
+        assert response.json()["compute_connection"] == {
+            **payload["compute_connection"],
+            "owner_user_id": "owner",
+            "org_id": "tenant",
+        }
+        assert "never-read-compute-secret" not in response.text
+    else:
+        assert "compute_connection" not in response.json()
     attributed = await context.db.get(ProjectRun, ("tenant", "original-run"))
     assert (attributed.owner_user_id, attributed.product_id, attributed.project_id, attributed.flow_id) == ("owner", "product-a", "project-a", None)
     assert attributed.parent_run_id is None

@@ -4,6 +4,126 @@
     "SetupValues": {
       "additionalProperties": false,
       "properties": {
+        "binding_id": {
+          "anyOf": [
+            {
+              "maxLength": 36,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Binding Id"
+        },
+        "workload_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "lambda",
+                "ecs"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Workload Kind"
+        },
+        "resource_arn": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resource Arn"
+        },
+        "telemetry_arn": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Telemetry Arn"
+        },
+        "reader_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "managed",
+                "existing"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reader Mode"
+        },
+        "role_arn": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Role Arn"
+        },
+        "alarm_arns": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 10,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alarm Arns"
+        },
+        "investigation_guidance": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Investigation Guidance"
+        },
         "branch": {
           "anyOf": [
             {
@@ -164,6 +284,7 @@
     },
     "capability": {
       "enum": [
+        "investigation",
         "release_readiness",
         "release_verification"
       ],
@@ -199,83 +320,5 @@
     "notes"
   ],
   "title": "AutofillDocument",
-  "type": "object",
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "capability": {
-            "const": "release_readiness"
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "values": {
-            "propertyNames": {
-              "enum": [
-                "branch",
-                "base_revision",
-                "head_revision",
-                "pipeline",
-                "deployment_target"
-              ]
-            }
-          },
-          "sources": {
-            "propertyNames": {
-              "enum": [
-                "branch",
-                "base_revision",
-                "head_revision",
-                "pipeline",
-                "deployment_target"
-              ]
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "capability": {
-            "const": "release_verification"
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "values": {
-            "propertyNames": {
-              "enum": [
-                "branch",
-                "head_revision",
-                "deployment_target",
-                "target_url",
-                "test_profile_id",
-                "test_profile_version",
-                "credential_reference",
-                "scenario_paths"
-              ]
-            }
-          },
-          "sources": {
-            "propertyNames": {
-              "enum": [
-                "branch",
-                "head_revision",
-                "deployment_target",
-                "target_url",
-                "test_profile_id",
-                "test_profile_version",
-                "credential_reference",
-                "scenario_paths"
-              ]
-            }
-          }
-        }
-      }
-    }
-  ]
+  "type": "object"
 }

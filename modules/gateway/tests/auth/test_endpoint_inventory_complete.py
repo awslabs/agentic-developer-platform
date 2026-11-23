@@ -70,12 +70,12 @@ def _normalize(path_template: str) -> str:
     return "".join(out)
 
 
-def _module_constants(tree: ast.Module) -> dict[str, str]:
-    constants: dict[str, str] = {}
+def _module_constants(tree: ast.Module) -> dict[str, set[str]]:
+    constants: dict[str, set[str]] = {}
     for node in tree.body:
         if isinstance(node, ast.Assign):
             value = _render(node.value, {}, constants)
-            if value is None:
+            if not value:
                 continue
             for target in node.targets:
                 if isinstance(target, ast.Name):
@@ -83,34 +83,36 @@ def _module_constants(tree: ast.Module) -> dict[str, str]:
     return constants
 
 
-def _render(node: ast.expr, scope: dict[str, str], constants: dict[str, str]) -> str | None:
-    """Render a path expression to a template, or ``None`` if it is not a path.
+def _render(node: ast.expr, scope: dict[str, set[str]], constants: dict[str, set[str]]) -> set[str]:
+    """Retain every literal path alternative; unknown parameters stay placeholders.
 
     Any interpolated value that is not itself a path fragment becomes the
     placeholder — that is exactly the path-parameter case.
     """
     if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else None
+        return {node.value} if isinstance(node.value, str) else set()
     if isinstance(node, ast.Name):
-        return scope.get(node.id) or constants.get(node.id)
+        return scope.get(node.id, constants.get(node.id, set()))
+    if isinstance(node, ast.IfExp):
+        return (_render(node.body, scope, constants) or {PLACEHOLDER}) | (_render(node.orelse, scope, constants) or {PLACEHOLDER})
     if isinstance(node, ast.JoinedStr):
-        rendered = ""
+        rendered = {""}
         for part in node.values:
             if isinstance(part, ast.Constant) and isinstance(part.value, str):
-                rendered += part.value
+                rendered = {prefix + part.value for prefix in rendered}
             elif isinstance(part, ast.FormattedValue):
-                inner = _render(part.value, scope, constants)
-                rendered += inner if inner and inner.startswith("/") else PLACEHOLDER
+                values = _render(part.value, scope, constants) or {PLACEHOLDER}
+                rendered = {prefix + value for prefix in rendered for value in values}
         return rendered
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left = _render(node.left, scope, constants)
         right = _render(node.right, scope, constants)
-        return None if left is None or right is None else left + right
+        return {prefix + suffix for prefix in left for suffix in right}
     if isinstance(node, ast.Call):
         # `query(path, params)` wraps a path in a querystring builder.
         if isinstance(node.func, ast.Name) and node.func.id == "query" and node.args:
             return _render(node.args[0], scope, constants)
-    return None
+    return set()
 
 
 def cli_endpoints() -> set[tuple[str, str]]:
@@ -135,7 +137,7 @@ def cli_endpoints() -> set[tuple[str, str]]:
     for function in ast.walk(tree):
         if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        scope: dict[str, str] = {}
+        scope: dict[str, set[str]] = {}
         body = sorted(
             (n for n in ast.walk(function) if isinstance(n, ast.Assign | ast.Call)),
             key=lambda n: (n.lineno, n.col_offset),
@@ -143,15 +145,16 @@ def cli_endpoints() -> set[tuple[str, str]]:
         for node in body:
             if isinstance(node, ast.Assign):
                 rendered = _render(node.value, scope, constants)
-                if rendered and "/" in rendered:
-                    for target in node.targets:
-                        if isinstance(target, ast.Name):
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        if rendered:
                             scope[target.id] = rendered
+                        else:
+                            scope.pop(target.id, None)
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "request" and len(node.args) >= 2:
                 method = _render(node.args[0], scope, constants)
                 path = _render(node.args[1], scope, constants)
-                if method and path and path.startswith(API_PREFIX):
-                    found.add((method, _normalize(path)))
+                found.update((verb, _normalize(value)) for verb in method for value in path if value.startswith(API_PREFIX))
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 # Both helpers forward their caller-selected path as a POST.
                 # Resolve that argument at the callsite, not in the helper's
@@ -159,8 +162,7 @@ def cli_endpoints() -> set[tuple[str, str]]:
                 path_index = {"replay_safe_create": 2, "deployment_preview": 3}.get(node.func.id)
                 if path_index is not None and len(node.args) > path_index:
                     path = _render(node.args[path_index], scope, constants)
-                    if path and path.startswith(API_PREFIX):
-                        found.add(("POST", _normalize(path)))
+                    found.update(("POST", _normalize(value)) for value in path if value.startswith(API_PREFIX))
     return found
 
 
@@ -199,6 +201,13 @@ def test_the_extractor_resolves_a_local_alias_and_a_path_parameter():
     collapsing work.
     """
     assert ("DELETE", f"{API_PREFIX}/workspaces/{PLACEHOLDER}/deployments/{PLACEHOLDER}") in cli_endpoints()
+
+
+def test_the_extractor_retains_both_literal_collection_branches():
+    endpoints = cli_endpoints()
+    for collection in ("deployments", "batch-jobs"):
+        assert ("POST", f"{API_PREFIX}/workspaces/{PLACEHOLDER}/{collection}/preview") in endpoints
+    assert ("POST", f"{API_PREFIX}/workspaces/{PLACEHOLDER}/{PLACEHOLDER}/preview") not in endpoints
 
 
 def test_the_extractor_distinguishes_two_locals_with_the_same_name():

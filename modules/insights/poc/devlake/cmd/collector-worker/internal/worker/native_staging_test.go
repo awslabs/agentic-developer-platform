@@ -14,6 +14,34 @@ import (
 	"github.com/apache/devlake/core/models/common"
 )
 
+func TestStoryStagingRetainsBytesInPinnedRawTables(t *testing.T) {
+	for _, scenario := range []struct {
+		tool, kind, table string
+	}{
+		{"github", "story_issue", "_raw_github_api_issues"},
+		{"github", "story_event", "_raw_github_api_events"},
+		{"github", "story_review", "_raw_github_api_pull_request_reviews"},
+		{"github", "story_merge", "_raw_github_api_pull_requests"},
+		{"gitlab", "story_issue", "_raw_gitlab_api_issues"},
+		{"gitlab", "story_event", "_raw_gitlab_api_issue_state_events"},
+		{"gitlab", "story_merge", "_raw_gitlab_api_merge_requests"},
+		{"gitlab", "story_note", "_raw_gitlab_api_merge_request_notes"},
+	} {
+		source := collection.Source{Tool: scenario.tool, TenantID: "tenant", ProjectID: "project", CellID: "cell", ConnectionID: "binding", Scope: "42"}
+		key := collection.NativeKey{Tool: source.Tool, TenantID: source.TenantID, ProjectID: source.ProjectID, CellID: source.CellID,
+			ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: scenario.kind, NativeID: "19"}
+		payload := []byte(`{"id":19,"state":"closed"}`)
+		row, err := stageSpec(source, 17, collection.NativeRecord{Key: key, Revision: "revision-1", Payload: payload})
+		if err != nil || row.table != scenario.table || string(row.record.Payload) != string(payload) {
+			t.Fatalf("incorrect scoped story staging for %s/%s: %+v, %v", scenario.tool, scenario.kind, row, err)
+		}
+		key.ProjectID = "foreign"
+		if _, err := stageSpec(source, 17, collection.NativeRecord{Key: key, Revision: "revision-1", Payload: payload}); err == nil {
+			t.Fatalf("foreign %s story accepted", scenario.tool)
+		}
+	}
+}
+
 func TestStageSpecPinsNativeTablesAndScopes(t *testing.T) {
 	for _, scenario := range []struct {
 		tool, kind, scope, table, params string

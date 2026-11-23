@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from src.auth.vault_routes import get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
-from src.internal.connector_source_broker import jira_auth, jira_boards, provider_page
+from src.internal.connector_source_broker import gitlab_collection_page, jira_auth, jira_boards, provider_page
 from src.products.connector_policy import descriptor_digest
 from src.products.models import ConnectorCollectionGrant, ConnectorOperationContext, ConnectorPolicyRealm, ProductOperation, ProductSourceBinding
 from src.products.verification import observe_binding
@@ -25,8 +25,8 @@ from tests.products.test_managed_gitlab_source import managed_gitlab_source, man
 two_sources = shared_sources
 
 
-async def native_page_context(test_client, db_session, source_member, native_source, monkeypatch, app):
-    selected = await managed_native_collection_job(test_client, db_session, source_member, native_source, monkeypatch)
+async def native_page_context(test_client, db_session, source_member, native_source, monkeypatch, app, *, story_history=False):
+    selected = await managed_native_collection_job(test_client, db_session, source_member, native_source, monkeypatch, story_history=story_history)
     realm = await db_session.get(ConnectorPolicyRealm, (source_member.org_id, selected["binding"].project_id, "native-collection-realm", 1))
     descriptor = {
         "version": 1,
@@ -63,6 +63,165 @@ async def native_page_context(test_client, db_session, source_member, native_sou
     context = await test_client.post("/internal/v1/connector-contexts/resolve", json=context_request)
     assert context.status_code == 201, context.text
     return selected, f"/internal/v1/connector-contexts/{context.json()['handle']}/page?kind=pipeline&page=1&limit=100"
+
+
+@pytest.mark.asyncio
+async def test_managed_gitlab_story_issue_page_uses_selected_numeric_project(
+    test_client,
+    db_session,
+    source_member,
+    managed_gitlab_source,  # noqa: F811
+    monkeypatch,
+    app,
+):
+    _, path = await native_page_context(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app, story_history=True)
+    requests = []
+    payload = b'[ { "id": 7, "project_id": 5, "iid": 3, "state": "opened", "updated_at": "2026-10-02T00:00:00Z" } ]'
+
+    async def provider(request):
+        requests.append(request)
+        if request.url.path.endswith("/issues"):
+            return httpx.Response(
+                200,
+                content=payload,
+                headers={"X-Page": "1", "X-Per-Page": "100", "X-Next-Page": ""},
+            )
+        return httpx.Response(200, json=managed_gitlab_source["repository"])
+
+    managed_gitlab_source["state"]["provider_request"] = provider
+    result = await test_client.get(path.replace("kind=pipeline", "kind=story_issue"))
+    assert result.status_code == 200, result.text
+    assert base64.b64decode(result.json()["payload"]) == payload
+    assert json.loads(base64.b64decode(result.json()["payload"])) == [
+        {"id": 7, "project_id": 5, "iid": 3, "state": "opened", "updated_at": "2026-10-02T00:00:00Z"}
+    ]
+    assert result.json()["complete"] is True
+    assert [request.url.path for request in requests] == [
+        "/gitlab/api/v4/projects/5",
+        "/gitlab/api/v4/projects/5/issues",
+        "/gitlab/api/v4/projects/5",
+    ]
+    assert requests[1].url.params["order_by"] == "updated_at"
+    original = base64.b64decode(result.json()["payload"])
+    payload = payload.replace(b'"state": "opened"', b'"state":"opened"')
+    replay = await test_client.get(path.replace("kind=pipeline", "kind=story_issue"))
+    assert replay.status_code == 200, replay.text
+    retained = base64.b64decode(replay.json()["payload"])
+    assert retained == payload and retained != original
+    assert json.loads(retained) == json.loads(original)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing_header", ["X-Next-Page", "X-Page", "X-Per-Page"])
+async def test_managed_gitlab_story_issue_refuses_missing_pagination(
+    test_client,
+    db_session,
+    source_member,
+    managed_gitlab_source,  # noqa: F811
+    monkeypatch,
+    app,
+    missing_header,
+):
+    _, path = await native_page_context(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app, story_history=True)
+
+    async def provider(request):
+        if request.url.path.endswith("/issues"):
+            headers = {"X-Page": "1", "X-Per-Page": "100", "X-Next-Page": ""}
+            del headers[missing_header]
+            return httpx.Response(200, content=b"[ ]", headers=headers)
+        return httpx.Response(200, json=managed_gitlab_source["repository"])
+
+    managed_gitlab_source["state"]["provider_request"] = provider
+    result = await test_client.get(path.replace("kind=pipeline", "kind=story_issue"))
+    assert result.status_code == 409, result.text
+    assert result.json()["detail"]["code"] == "source_read_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_managed_gitlab_story_event_requires_selected_context_and_verified_parent(
+    test_client,
+    db_session,
+    source_member,
+    managed_gitlab_source,  # noqa: F811
+    monkeypatch,
+    app,
+):
+    selected, path = await native_page_context(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app, story_history=True)
+    requests = []
+
+    async def provider(request):
+        requests.append(request.url.path)
+        if request.url.path.endswith("/issues/3"):
+            return httpx.Response(200, json={"id": 7, "project_id": 5, "iid": 3})
+        if request.url.path.endswith("/related_merge_requests"):
+            return httpx.Response(200, json=[], headers={"X-Next-Page": ""})
+        if request.url.path.endswith("/resource_state_events"):
+            return httpx.Response(
+                200, json=[{"id": 9, "state": "closed", "issue_id": 7}], headers={"X-Page": "1", "X-Per-Page": "100", "X-Next-Page": ""}
+            )
+        return httpx.Response(200, json=managed_gitlab_source["repository"])
+
+    managed_gitlab_source["state"]["provider_request"] = provider
+    linked = path.replace("kind=pipeline", "kind=story_event") + "&parent_id=7&parent_number=3&story_id=7&story_number=3"
+    denied = await test_client.get(linked.replace("parent_id=7", "parent_id=8"))
+    assert denied.status_code in (404, 409), (denied.text, requests)
+    result = await test_client.get(linked)
+    assert result.status_code == 200, result.text
+    assert json.loads(base64.b64decode(result.json()["payload"])) == {"parent_id": "7", "records": [{"id": 9, "state": "closed", "issue_id": 7}]}
+    assert requests[-3:] == [
+        "/gitlab/api/v4/projects/5/issues/3/related_merge_requests",
+        "/gitlab/api/v4/projects/5/issues/3/resource_state_events",
+        "/gitlab/api/v4/projects/5",
+    ]
+    job = await db_session.get(ProductOperation, (source_member.org_id, selected["job_id"]), populate_existing=True)
+    assert job.request["story_nested_reserved"] == 40
+    reads = len(requests)
+    malformed = await test_client.get(linked.replace("parent_id=7", "parent_id=0"))
+    assert malformed.status_code == 409
+    assert len(requests) == reads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["non_story_kind", "forged_pipeline", "revoked_grant", "foreign_binding", "foreign_home"])
+async def test_story_page_denies_unselected_kind_or_source_before_provider(
+    test_client,
+    db_session,
+    source_member,
+    managed_gitlab_source,  # noqa: F811
+    monkeypatch,
+    app,
+    change,
+):
+    selected, path = await native_page_context(
+        test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app, story_history=change != "non_story_kind"
+    )
+    reads = []
+
+    async def provider(request):
+        reads.append(request.url.path)
+        return httpx.Response(200, json=managed_gitlab_source["repository"])
+
+    managed_gitlab_source["state"]["provider_request"] = provider
+    if change == "forged_pipeline":
+        denied_path = path
+    else:
+        denied_path = path.replace("kind=pipeline", "kind=story_issue")
+    if change == "revoked_grant":
+        grant = await db_session.get(ConnectorCollectionGrant, (source_member.org_id, selected["native_grant"]))
+        grant.state = "revoked"
+    elif change == "foreign_binding":
+        selected["binding"].namespace = "49"
+    elif change == "foreign_home":
+        managed_gitlab_source["home"].group_id = 49
+    await db_session.commit()
+
+    denied = await test_client.get(denied_path)
+    assert denied.status_code in (404, 409), denied.text
+    assert "payload" not in denied.text and reads == []
+    child = await db_session.scalar(
+        select(ProductOperation).where(ProductOperation.binding_id == selected["binding"].id, ProductOperation.operation == "collectConnectorSource")
+    )
+    assert child.request.get("read_count", 0) == 0
 
 
 @pytest.mark.asyncio
@@ -334,6 +493,208 @@ async def test_github_installation_identity_and_redirect_denial():
     ) as client:
         with pytest.raises(HTTPException):
             await provider_page(binding, connection, None, "issue", 1, 100, client=client, github_client=github)
+
+
+@pytest.mark.asyncio
+async def test_story_issue_page_retains_native_github_issue_bytes_and_incomplete_cap():
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    repository = {"id": 42, "owner": {"id": 27}, "private": False}
+    github = SimpleNamespace(
+        get_installation_repository=AsyncMock(return_value=repository),
+        get_installation_token=AsyncMock(return_value="fixture-only"),
+    )
+    requests = []
+
+    payload = b'[ {"id":7,"number":3}, {"id":8,"number":4,"pull_request":{}} ]'
+
+    def provider(request):
+        requests.append(request)
+        return httpx.Response(200, content=payload, headers={"link": '<next>; rel="next"'})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        result = await provider_page(binding, connection, None, "story_issue", 5, 2, client=client, github_client=github)
+        assert base64.b64decode(result["payload"]) == payload
+        assert result["complete"] is False
+        assert requests[0].url.params["state"] == "all"
+        assert requests[0].url.params["sort"] == "updated"
+        assert requests[0].url.params["direction"] == "asc"
+        assert requests[0].url.params["page"] == "5"
+        github.get_installation_repository.return_value = {**repository, "owner": {"id": 99}}
+        with pytest.raises(HTTPException):
+            await provider_page(binding, connection, None, "story_issue", 1, 2, client=client, github_client=github)
+        assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_story_issue_page_rejects_foreign_gitlab_project(monkeypatch):
+    monkeypatch.setattr(
+        "src.product_onboarding.expanded_provider.material",
+        AsyncMock(return_value=("https://gitlab.example.test/api/v4", "fixture-only", "revision")),
+    )
+    credential = SimpleNamespace(id="credential", org_id="tenant", secret_arn="fixture")
+    binding = SimpleNamespace(
+        provider="gitlab",
+        native_id="42",
+        namespace="27",
+        tenant_id="tenant",
+        credential_id="credential",
+        observed={"credential_version": "revision"},
+    )
+    secrets = SimpleNamespace(current_version_id=Mock(return_value="revision"))
+    requests = []
+
+    def provider(request):
+        requests.append(request)
+        if request.url.path.endswith("/issues"):
+            return httpx.Response(200, json=[{"id": 7, "project_id": 42, "iid": 3}], headers={"x-page": "5", "x-per-page": "1", "x-next-page": "6"})
+        return httpx.Response(200, json={"id": 42, "namespace": {"kind": "group", "id": 27}, "visibility": "private"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        result = await gitlab_collection_page(binding, credential, secrets, "story_issue", 5, 1, client=client)
+        assert json.loads(base64.b64decode(result["payload"])) == [{"id": 7, "project_id": 42, "iid": 3}]
+        assert result["complete"] is False and result["private"] is False
+        assert requests[1].url.params["order_by"] == "updated_at"
+        assert requests[1].url.path == "/api/v4/projects/42/issues"
+
+    def foreign(request):
+        if request.url.path.endswith("/issues"):
+            return httpx.Response(200, json=[{"id": 7, "project_id": 43, "iid": 3}], headers={"x-page": "1", "x-per-page": "1", "x-next-page": ""})
+        return provider(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(foreign)) as client:
+        with pytest.raises(HTTPException) as refused:
+            await gitlab_collection_page(binding, credential, secrets, "story_issue", 1, 1, client=client)
+        assert refused.value.detail == {"code": "source_read_unavailable"}
+
+
+@pytest.mark.asyncio
+async def test_github_story_linked_pages_keep_native_reviews_and_merged_sha():
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    repository = {"id": 42, "owner": {"id": 27}, "private": True}
+    github = SimpleNamespace(
+        get_installation_repository=AsyncMock(return_value=repository), get_installation_token=AsyncMock(return_value="fixture-only")
+    )
+    parent = ("101", "3", "101", "3")
+    merge = ("201", "4", "101", "3")
+    pull = {
+        "id": 201,
+        "number": 4,
+        "state": "closed",
+        "head": {"sha": "a" * 40},
+        "merge_commit_sha": "b" * 40,
+        "merged_at": "2026-11-21T14:03:00Z",
+        "base": {"repo": {"id": 42}},
+    }
+    timeline = [
+        {"id": 301, "event": "closed", "created_at": "2026-10-01T00:00:00Z"},
+        {"id": 302, "event": "reopened", "created_at": "2026-10-02T00:00:00Z"},
+        {"id": 303, "event": "cross-referenced", "source": {"issue": {"number": 4, "pull_request": {}, "repository": {"id": 42}}}},
+    ]
+    reviews = (
+        b'[ {"id":401,"state":"APPROVED","commit_id":"' + b"a" * 40 + b'","submitted_at":"2026-11-20T00:00:00Z"},'
+        b' {"id": 402,"state":"APPROVED","commit_id":"' + b"a" * 40 + b'","submitted_at":"2026-11-21T00:00:00Z"} ]'
+    )
+    paths = []
+    root_is_pull = False
+
+    def provider(request):
+        paths.append(request.url.path)
+        if request.url.path.endswith("/issues/3"):
+            return httpx.Response(200, json={"id": 101, "number": 3, **({"pull_request": {}} if root_is_pull else {})})
+        if request.url.path.endswith("/issues/3/timeline"):
+            return httpx.Response(200, json=timeline)
+        if request.url.path.endswith("/pulls/4"):
+            return httpx.Response(200, json=pull)
+        if request.url.path.endswith("/pulls/4/reviews"):
+            return httpx.Response(200, content=reviews)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        for kind, selected, expected in (("story_event", parent, 2), ("story_merge", parent, 1), ("story_review", merge, 2)):
+            page = await provider_page(binding, connection, None, kind, 1, 100, client=client, github_client=github, parent=selected)
+            assert page["complete"] is True
+            assert page["private"] is False
+            assert len(json.loads(base64.b64decode(page["payload"]))["records"]) == expected
+            if kind == "story_review":
+                assert b'{"id": 402' in base64.b64decode(page["payload"])
+        assert all(path.startswith("/repositories/42/") for path in paths)
+        with pytest.raises(HTTPException):
+            await provider_page(
+                binding, connection, None, "story_review", 1, 100, client=client, github_client=github, parent=("999", "4", "101", "3")
+            )
+        root_is_pull = True
+        with pytest.raises(HTTPException):
+            await provider_page(binding, connection, None, "story_event", 1, 100, client=client, github_client=github, parent=parent)
+
+
+@pytest.mark.asyncio
+async def test_gitlab_story_linked_pages_keep_issue_and_merge_request_scope(monkeypatch):
+    monkeypatch.setattr(
+        "src.product_onboarding.expanded_provider.material",
+        AsyncMock(return_value=("https://gitlab.example.test/api/v4", "fixture-only", "revision")),
+    )
+    credential = SimpleNamespace(id="credential", org_id="tenant", secret_arn="fixture")
+    binding = SimpleNamespace(
+        provider="gitlab", native_id="42", namespace="27", tenant_id="tenant", credential_id="credential", observed={"credential_version": "revision"}
+    )
+    secrets = SimpleNamespace(current_version_id=Mock(return_value="revision"))
+    parent = ("101", "3", "101", "3")
+    merge = ("201", "4", "101", "3")
+    headers = {"x-page": "1", "x-per-page": "100", "x-next-page": ""}
+
+    def provider(request):
+        path = request.url.path
+        if path.endswith("/user"):
+            return httpx.Response(200, json={"id": 27})
+        if path.endswith("/projects/42"):
+            return httpx.Response(200, json={"id": 42, "namespace": {"kind": "group", "id": 27}, "visibility": "private"})
+        if path.endswith("/issues/3"):
+            return httpx.Response(200, json={"id": 101, "iid": 3, "project_id": 42})
+        if path.endswith("/related_merge_requests"):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": 201,
+                        "iid": 4,
+                        "project_id": 42,
+                        "state": "merged",
+                        "sha": "a" * 40,
+                        "merge_commit_sha": "b" * 40,
+                        "merged_at": "2026-11-21T14:03:00Z",
+                    }
+                ],
+                headers=headers,
+            )
+        if path.endswith("/resource_state_events"):
+            return httpx.Response(200, json=[{"id": 301, "state": "closed", "issue_id": 101}], headers=headers)
+        if path.endswith("/merge_requests/4"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": 201,
+                    "iid": 4,
+                    "project_id": 42,
+                    "state": "merged",
+                    "sha": "a" * 40,
+                    "merge_commit_sha": "b" * 40,
+                    "merged_at": "2026-11-21T14:03:00Z",
+                },
+            )
+        if path.endswith("/merge_requests/4/notes"):
+            return httpx.Response(200, json=[{"id": 401, "noteable_id": 201, "body": "Approved"}], headers=headers)
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        for kind, selected in (("story_event", parent), ("story_merge", parent), ("story_note", merge)):
+            page = await gitlab_collection_page(binding, credential, secrets, kind, 1, 100, client=client, parent=selected)
+            assert page["complete"] is True
+            assert page["private"] is False
+            assert len(json.loads(base64.b64decode(page["payload"]))["records"]) == 1
+        with pytest.raises(HTTPException):
+            await gitlab_collection_page(binding, credential, secrets, "story_note", 1, 100, client=client, parent=("201", "4", "999", "3"))
 
 
 @pytest.mark.asyncio

@@ -21,6 +21,8 @@ class SetupValues(BaseModel):
     telemetry_arn: str | None = Field(default=None, min_length=1, max_length=2048)
     reader_mode: Literal["managed", "existing"] | None = None
     role_arn: str | None = Field(default=None, min_length=1, max_length=2048)
+    alarm_arns: list[Annotated[str, Field(min_length=1, max_length=2048)]] | None = Field(default=None, max_length=10)
+    investigation_guidance: str | None = Field(default=None, min_length=1, max_length=2000)
     branch: str | None = Field(default=None, min_length=1, max_length=255)
     base_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
     head_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{40}$")
@@ -62,6 +64,7 @@ class SetupValues(BaseModel):
 FIELDS = {
     "investigation": (
         "binding_id", "workload_kind", "resource_arn", "telemetry_arn", "reader_mode", "role_arn",
+        "alarm_arns", "investigation_guidance",
     ),
     "release_readiness": (
         "branch",
@@ -161,10 +164,19 @@ def validate_document(document: dict, context: dict) -> dict:
             required.add("role_arn")
         if not required.issubset(values) or not any(
             item.get("kind") == "investigation_target"
-            and all(item.get("value", {}).get(key) == value and parsed.sources[key] == item["id"] for key, value in values.items())
+            and all(item.get("value", {}).get(key) == value and parsed.sources[key] == item["id"]
+                    for key, value in values.items() if key not in {"alarm_arns", "investigation_guidance"})
             for item in context["evidence"]
         ):
             raise ValueError("Investigation values must match one complete evidenced workload and its logs")
+        if "alarm_arns" in values and (len(values["alarm_arns"]) != len(set(values["alarm_arns"])) or not any(
+            item.get("kind") == "workload_alarms" and parsed.sources["alarm_arns"] == item["id"]
+            and item.get("value", {}).get("resource_arn") == values["resource_arn"]
+            and item.get("value", {}).get("complete") is True
+            and set(values["alarm_arns"]) <= {a["alarm_arn"] for a in item["value"].get("alarms", [])}
+            for item in context["evidence"]
+        )):
+            raise ValueError("Alarm selection must match a complete read of the selected workload's alarms")
     repository = next(
         (
             item.get("value", {})

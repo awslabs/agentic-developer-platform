@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 from pathlib import Path
 import sys
 import unittest
@@ -119,6 +120,30 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
                 "devlake_meta.collection_checkpoints, devlake_meta.github_attempt_snapshots, "
                 "devlake_meta.github_attempt_raw_snapshots CASCADE"
             )
+
+    def test_story_tables_are_pinned_and_generation_guarded(self):
+        names = ("_raw_github_api_events", "_raw_github_api_pull_request_reviews",
+                 "_raw_gitlab_api_issues", "_raw_gitlab_api_issue_state_events", "_raw_gitlab_api_merge_requests",
+                 "_raw_gitlab_api_merge_request_notes", "_tool_github_issue_events",
+                 "_tool_github_pull_request_reviews", "_tool_gitlab_issues",
+                 "_tool_gitlab_issue_labels", "_tool_gitlab_issue_assignees",
+                 "_tool_gitlab_mr_labels", "_tool_gitlab_reviewers", "_tool_gitlab_assignees",
+                 "_tool_gitlab_merge_requests", "_tool_gitlab_mr_notes", "_tool_gitlab_accounts",
+                 "_tool_gitlab_mr_comments", "issue_labels", "pull_request_comments",
+                 "pull_request_assignees", "pull_request_reviewers", "pull_request_labels")
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            for name in names:
+                self.assertIn(name, self.manifest["staging"]["generation_guards"])
+                row = migration.execute(
+                    "SELECT tgenabled, tgtype & 31 FROM pg_catalog.pg_trigger "
+                    "WHERE tgrelid=pg_catalog.to_regclass(%s) "
+                    "AND tgfoid='devlake_meta.require_current_generation()'::regprocedure",
+                    ("public." + name,),
+                ).fetchone()
+                self.assertEqual(row, ("O", 31))
+        with self.pg.connect(self.dsns["reader"]) as reader:
+            for name in names:
+                reader.execute(self.sql.SQL("SELECT 1 FROM public.{} LIMIT 1").format(self.sql.Identifier(name)))
 
     def test_registration_uses_visible_postgres_role_and_membership_catalog(self):
         roles = self.roles
@@ -504,6 +529,99 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_story_native_conversion(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresStoryNativeConversion$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"]},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_story_source_isolation_sql(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresStorySourceIsolation$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"], "DEVLAKE_S03_READER_DSN": self.dsns["reader"]},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_story_page_six_restart_checkpoint_sql(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        result = subprocess.run(
+            [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresStoryPageSixRestartCheckpoint$", "-test.v"],
+            env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"], "DEVLAKE_S03_READER_DSN": self.dsns["reader"]},
+            capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_provider_history(self):
+        from modules.insights.tests.test_story_runtime import StoryPublicationTest
+
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+        with tempfile.TemporaryDirectory(prefix="story-history-") as directory:
+            result = subprocess.run(
+                [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresStoryProviderToAdmissionFixture$", "-test.v"],
+                env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"],
+                     "DEVLAKE_S03_READER_DSN": self.dsns["reader"], "DEVLAKE_SCN01_EXPORT_DIR": directory},
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for tool, expected in (("github", ("101", "301", "201", "401", "402")),
+                                   ("gitlab", ("111", "311", "211", "411", "412"))):
+                with self.subTest(tool=tool):
+                    exported = json.loads((Path(directory) / (tool + ".json")).read_text())
+                    fixture = StoryPublicationTest()
+                    fixture.setUp()
+                    try:
+                        source = exported["source"]
+                        fixture.source = {field: source[field] for field in
+                                          ("CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope")}
+                        fixture.scope.update(tenant_id=source["TenantID"], project_id=source["ProjectID"],
+                                             cell_id=source["CellID"], receipt=exported["receipt"])
+                        source_key = json.dumps(fixture.source, separators=(",", ":"))
+                        fixture.scope["source_keys"] = [source_key]
+                        fixture.scope["source_bindings"] = {source_key: {"id": source["BindingID"],
+                                                                          "generation": 1, "revision": 1}}
+                        body = {"generation": exported["generation"], "pages": exported["pages"]}
+                        admitted = fixture.publish(body, tenant_id=source["TenantID"])
+                        self.assertEqual(admitted.status_code, 200, admitted.text)
+                        manifests = list(Path(fixture.directory.name).rglob("uploads/manifests/*.json"))
+                        self.assertEqual(len(manifests), 5)
+                        records = [json.loads(fixture.store.get_object(Key=json.loads(path.read_text())["objects"][0]["key"])["Body"].read())
+                                   for path in manifests]
+                        by_id = {record["native_id"]: record for record in records}
+                        self.assertEqual(set(by_id), set(expected))
+                        self.assertTrue(all(record["historical_membership"] == "unknown" and
+                                            record["source_scope"] == "42" and record["source_system"] == tool
+                                            for record in records))
+                        self.assertEqual(by_id[expected[0]]["created_at"], "2026-10-01T00:00:00Z")
+                        self.assertIn("earlier_body_unavailable", by_id[expected[0]]["gaps"])
+                        self.assertEqual(by_id[expected[1]]["event_time"], "2026-10-03T00:00:00Z")
+                        self.assertEqual(by_id[expected[2]]["merge_sha"], "b" * 40)
+                        self.assertEqual(by_id[expected[2]]["head_sha"], "a" * 40)
+                        self.assertEqual(by_id[expected[2]]["merged_at"], "2026-10-05T00:00:00Z")
+                        self.assertEqual(by_id[expected[3]]["parent_native_id"], expected[2])
+                        self.assertEqual(by_id[expected[4]]["parent_native_id"], expected[2])
+                        if tool == "github":
+                            self.assertEqual([by_id[identifier]["reviewed_sha"] for identifier in expected[-2:]], ["a" * 40] * 2)
+                            self.assertEqual([by_id[identifier]["state"] for identifier in expected[-2:]],
+                                             ["APPROVED", "CHANGES_REQUESTED"])
+                        else:
+                            self.assertIn("approval_history_unavailable", by_id[expected[2]]["gaps"])
+                            self.assertIn("reviewed_commit_unavailable", by_id[expected[3]]["gaps"])
+                    finally:
+                        fixture.doCleanups()
 
     def test_payload_contract_upgrade_preserves_old_sealed_bytes(self):
         first = self.batch()

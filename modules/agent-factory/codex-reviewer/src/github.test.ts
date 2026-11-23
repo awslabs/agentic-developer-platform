@@ -5,6 +5,7 @@ import {
   formatIssueReviewComment,
   formatReviewComment,
   GitHubClient,
+  GitHubRequestError,
 } from "./github.js";
 
 test("merge and queue mutations carry the exact reviewed head", async t => {
@@ -451,4 +452,81 @@ test("cancellation stops a read retry during backoff", async t => {
   };
   await assert.rejects(new GitHubClient("org/repo", async () => "test-token").getIssue(7), { name: "AbortError" });
   assert.equal(calls, 1);
+});
+
+
+for (const status of [403, 429]) {
+  test(`quota ${status} waits then retries the same read without credential substitution`, async t => {
+    let calls = 0, tokens = 0;
+    const waits: number[] = [];
+    t.mock.method(globalThis, "fetch", async (url: string) => {
+      assert.equal(url, "https://api.github.com/repos/org/repo/pulls/7");
+      return ++calls === 1 ? new Response("rate limit", { status,
+        headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000)) } })
+        : Response.json({ number: 7 });
+    });
+    const client = new GitHubClient("org/repo", async force => {
+      assert.ok(!force); tokens++; return "fixture";
+    }, { waiting: until => waits.push(until) });
+    assert.equal((await client.getPullRequest(7)).number, 7);
+    assert.equal(calls, 2); assert.equal(tokens, 2); assert.equal(waits.length, 1);
+  });
+}
+
+test("quota wait respects the later Retry-After and reset, and worker cancellation", async t => {
+  const control = new AbortController();
+  let calls = 0;
+  const now = Date.now();
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++;
+    return new Response("rate limit", { status: 403, headers: {
+      "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.ceil(now / 1000) + 300),
+      "retry-after": "60",
+    } });
+  });
+  const client = new GitHubClient("org/repo", async () => "fixture", {
+    signal: control.signal, waiting: until => {
+      assert.ok(until >= now + 300_000); control.abort();
+    },
+  });
+  await assert.rejects(client.getPullRequest(7), { name: "AbortError" });
+  assert.equal(calls, 1);
+});
+
+test("quota exhaustion remains visible in legacy status reads instead of being treated as missing permission", async t => {
+  t.mock.method(globalThis, "fetch", async (url: string) => String(url).includes("/check-runs")
+    ? Response.json({ check_runs: [] })
+    : new Response("rate limit", { status: 403, headers: { "x-ratelimit-remaining": "0",
+      "x-ratelimit-reset": String(Math.ceil(Date.now() / 1000) + 7200) } }));
+  await assert.rejects(new GitHubClient("org/repo", async () => "fixture").checks("a".repeat(40)),
+    error => error instanceof GitHubRequestError && error.retryable);
+});
+
+test("a rate-limited write is returned for reconciliation without transport replay", async t => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++; return new Response("rate limit", { status: 403, headers: { "retry-after": "60" } });
+  });
+  await assert.rejects(new GitHubClient("org/repo", async () => "fixture").comment(7, "review"),
+    error => error instanceof GitHubRequestError && error.retryable);
+  assert.equal(calls, 1);
+});
+
+test("malformed quota headers cannot cause an unbounded wait or reclassify permission denial", () => {
+  const denied = new GitHubRequestError(403, "denied", new Headers({ "retry-after": "invalid", "x-ratelimit-reset": "NaN" }));
+  assert.equal(denied.retryable, false); assert.equal(denied.retryAt, undefined);
+  const limited = new GitHubRequestError(403, "limited", new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "invalid" }));
+  assert.equal(limited.retryable, true);
+  assert.ok(limited.retryAt! >= Date.now() + 59_000);
+});
+
+
+test("persistent quota rejection exhausts three same-read retries", async t => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    calls++; return new Response("rate limit", { status: 429, headers: { "retry-after": "0" } });
+  });
+  await assert.rejects(new GitHubClient("org/repo", async () => "fixture").getIssue(7),
+    error => error instanceof GitHubRequestError && error.retryable);
+  assert.equal(calls, 4);
 });

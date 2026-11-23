@@ -1,80 +1,73 @@
 ---
 name: l5-service-devops-agent
-description: Investigate AWS DevOps Agent setup using the selected Product repository, connected AWS deployment and capability-specific AWS documentation. Prepare evidenced incident or release settings and identify actual setup gaps.
+description: Investigate AWS DevOps Agent setup using selected Product code, connected AWS deployment and capability-specific AWS documentation. Prepare evidenced incident or release settings and identify setup gaps.
 ---
 
 # AWS DevOps Agent setup
 
-Use this skill for the selected DevOps capability, alongside the host's typed
-`l5-setup` contract. Ground the procedure in AWS documentation; ground actual
-field values in the selected Product's evidence. Documentation examples never
-establish this Product's account, repository, deployment or credentials.
+Use the host's typed `l5-setup` contract. Ground procedures in AWS documentation
+and actual values in the selected Product's evidence. Sample accounts, names,
+resources and thresholds are never Product defaults.
 
 ## Select the documented capability
 
-| ADP selection | AWS capability | Procedure |
-| --- | --- | --- |
-| `investigation` | **Autonomous incident response**, started from a manual incident description | [Incident response](references/incident-response.md) |
-| `release_readiness` | **Code Change Risk Analysis**, previously release readiness code review; static analysis or optional automatic verification testing | [Release readiness](references/release-readiness.md) |
-| `release_verification` | Existing ADP fields describe standalone **Release testing** against a deployed application; AWS has announced its retirement | [Release verification and migration](references/release-verification.md) |
+| ADP selection | AWS capability and procedure |
+| --- | --- |
+| `investigation` | [Autonomous incident response](references/incident-response.md), manual or authenticated event delivery; check ADP support |
+| `release_readiness` | [Code Change Risk Analysis](references/release-readiness.md), static analysis or optional automatic verification testing |
+| `release_verification` | [Standalone Release testing and migration](references/release-verification.md); AWS has announced retirement |
 
-Read only the selected procedure. The Task host loads it with this skill. Keep
-these workflows distinct: automatic verification builds/tests the change in an
-AWS-managed environment; standalone Release testing uses an application test
-profile and target URL. A test-profile ID is not a verification environment ID.
+The host loads only the selected procedure. Automatic verification builds/tests
+code in an AWS-managed environment. Standalone testing uses a deployed target
+URL and test profile. A test-profile ID is not a verification environment ID.
 
-## Work from the selected Product
+## Common context and capability fields
 
-1. Keep the Product, Project, repository binding, AWS environment binding and
-   requested capability from `inputs.l5_setup`. Resolve multiple choices from
-   the user's selection. A shared AWS account does not identify a deployment.
-2. Match each field to current evidence: repository branch/commit, pipeline,
-   actual deployment target, and capability-specific native association or
-   profile. Use the capability procedure to identify which observations matter.
-3. Fill supported, evidenced values and preserve user edits. Report what each
-   missing field needs and whether an ADP read, native setup operation, or user
-   choice supplies it. Do not ask users to look up information that a supported
-   Product/connection read can supply.
-4. Distinguish **missing Product evidence**, **AWS prerequisites**, and **ADP
-   integration gaps** in concise notes. An unavailable ADP executor, absent
-   discovery adapter, or unqualified report reader is implementation work; a
-   user entering another value cannot repair it. AWS does not require ADP's
-   internal signed-deployment envelope or typed-draft schema.
-5. Return the ordinary `setup-autofill.json` document with evidence IDs in
-   `sources`. Keep documentation URLs in explanatory notes where helpful.
-   Unsupported proposed settings, such as review depth, belong in notes until
-   ADP exposes a typed field; never put them in an unrelated field.
+Reuse selected repository/branch, AWS environment and existing Agent Space as
+common context. Each capability has separate settings and one Task. Preserve
+other capabilities and user edits. Follow the selected procedure's AWS sources
+for its fields. Return only fields supported by the host schema; place missing
+settings and required adapters in notes, never in unrelated fields.
 
-## Task and execution boundaries
+Cite each value's source: Product profile, repository path/commit, live AWS
+observation or explicit user choice. An account does not identify a deployment.
+A repository can describe any AWS service; do not substitute a Lambda/ECS demo
+when ADP lacks the actual resource adapter. Use supported reads before asking
+the user to look up a value.
 
-For incident setup with `discovery.version=1`, the host exposes
-`l5_setup.inspect`: repository directories/files at the selected commit, live
-Lambda/ECS deployment metadata and alarms on selected workload metrics. Choose
-the reads that resolve the setup question; follow repository references and
-compare code with live evidence. Read the incident procedure for query shapes
-and coverage limits. Credentials stay in Gateway, which checks the original
-prepared request and current Product/connection access on every read.
+Automatic enablement, maintenance windows and run limits are ADP policy, not AWS
+webhook fields. Preserve saved policy. Discovery does not authorize changing it.
+Distinguish missing evidence, AWS prerequisites and ADP implementation gaps;
+an unavailable executor/reader cannot be repaired by entering another user value.
+AWS does not require ADP's internal deployment envelope or typed-draft schema.
 
-Older incident Tasks and release Tasks receive a bounded evidence packet only.
-Check the supplied contract before claiming a tool is available. Shell, general
-AWS calls, setup writes and unrestricted web research are not exposed here.
-Identify a missing adapter precisely when it prevents a necessary observation.
+## Tools and completion
 
-Use existing ADP APIs when implementing the missing host adapters. The UI/CLI
-must share that path. Saving a draft, configuring AWS, and starting a native
-review/test are separate operations under existing authorization. Continue
-updates and follow-up instructions on the same Task. Do not create additional
-agents, automatically rerun reviews, or alter budgets as part of setup.
+Incident `discovery.version=1` exposes `l5_setup.inspect`: pinned repository
+files/directories, Lambda/ECS deployment metadata and workload metric/metric-math alarms.
+Choose reads from code references and compare code with AWS. The incident
+procedure defines query shapes and limits. Gateway retains credentials and
+checks the prepared request and current Product/connection access on every read.
 
-Mark populated fields as populated. Describe complete setup only after the
-required native associations/settings have been read back. Describe successful
-execution only after the selected native job and its actual report are verified.
+Older incident Tasks and release Tasks receive bounded evidence only. Shell,
+setup writes and unrestricted web research are not exposed. Do not claim a
+missing tool is available. Return `setup-autofill.json` with evidence IDs in
+`sources`, missing values absent, and concise notes with useful documentation links.
+
+For adapter implementation use ADP APIs shared by UI/CLI. Read the
+[AWS delivery examples](references/incident-delivery.md) when implementing alarm
+routing; the read-only Task does not load that additional reference or gain its
+APIs. Draft saving, AWS setup and execution retain existing authorization.
+Use the same Task for follow-ups; do not add agents, rerun reviews or alter budgets.
+
+Field population is not complete setup. Read back required native associations
+and settings before claiming setup success; verify the native job and actual
+report before claiming successful execution.
 
 ## Documentation currency
 
-The procedures were checked on **2026-11-22** with ADP Web Search and Web Answer,
-then against the linked English AWS pages and a pinned AWS sample. The direct
-sources take precedence over stale search excerpts or synthesized answers.
-Refresh capability names, Region support, retirement notices and API examples
-when implementing or enabling native execution. Preserve documented conflicts
-instead of treating a sample or generic API shape as a missing specification.
+Initial research used ADP Web Search and Web Answer on 2026-11-22. Incident
+delivery, CloudWatch discovery and capability guides were rechecked against AWS
+pages and pinned samples on 2026-11-23. Direct sources take precedence over search
+summaries. Recheck capability names, Regions, retirement notices and API examples
+before enabling execution; preserve documented conflicts instead of guessing.

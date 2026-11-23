@@ -5,7 +5,7 @@ import re
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from insights.datasets import catalog, publisher
+from insights.datasets import catalog, publisher, story_trace
 
 
 class Publication(BaseModel):
@@ -14,6 +14,7 @@ class Publication(BaseModel):
     product_id: str = Field(min_length=1)
     admission_ids: list[str] = Field(min_length=1, max_length=100)
     generation: int = Field(ge=1)
+    include_history: bool = False
 
 
 def dataset_router(authority, sink, *, enabled):
@@ -58,7 +59,8 @@ def dataset_router(authority, sink, *, enabled):
             publisher.reconcile(sink.client, sink.bucket, sink,
                                 tenant_id=payload.tenant_id, project_id=payload.project_id,
                                 product_id=payload.product_id, authorize=authorized)
-            content, manifest = catalog.build(
+            builder = story_trace if payload.include_history else catalog
+            content, manifest = builder.build(
                 sink.client, sink.bucket, sink, tenant_id=payload.tenant_id,
                 project_id=payload.project_id, product_id=payload.product_id,
                 admission_ids=payload.admission_ids, generation=payload.generation)

@@ -67,7 +67,7 @@ class FakeAWS:
         self.prefix = "adp-dev-l5" + ("" if service == "security" else "-" + service.replace("_", "-"))
         self.calls = []
         self.code = {f"{self.prefix}-worker": "old-code", f"{self.prefix}-repair": "old-code"}
-        self.auxiliary = tuple(f"{self.prefix}-{kind}" for kind in ("native", "readback")) if service == "devops" else ()
+        self.auxiliary = tuple(f"{self.prefix}-{kind}" for kind in ("native", "readback", "alarms")) if service == "devops" else ()
         self.code.update({name: "old-code" for name in self.auxiliary})
         self.event_rules = {name: "ENABLED" for name in self.auxiliary}
         self.foreign_event_target = False
@@ -247,6 +247,10 @@ class FakeAWS:
                 if name in self.auxiliary:
                     document["Statement"].insert(3, {"Effect": "Allow", "Action": ["execute-api:Invoke"],
                         "Resource": f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/*/internal/*"})
+                    if name.endswith("-alarms"):
+                        document["Statement"][3]["Resource"] = f"arn:aws:execute-api:{region}:{ACCOUNT}:testapi/*/POST/internal/v1/l5/devops/alarm-admissions"
+                        document["Statement"].append({"Effect": "Allow", "Action": ["sqs:SendMessage"],
+                            "Resource": f"arn:aws:sqs:{region}:{ACCOUNT}:{name}-failures"})
                 if name.endswith("-repair") and self.repair_policy_fault != "missing":
                     suffix = {
                         "security": "l5-contributions", "devops": "l5-devops-contributions",
@@ -762,10 +766,10 @@ def test_resume_keeps_consumers_paused_if_factory_owns_another_service(monkeypat
 
 def installed_runtime_probes(fake, monkeypatch):
     """Use the installed entrypoint contract, with no database or provider methods."""
-    from l5_services.workers import devops_events, devops_readback, execution, recovery
+    from l5_services.workers import devops_alarms, devops_events, devops_readback, execution, recovery
 
     handlers = {"worker": execution, "repair": recovery,
-                "native": devops_events, "readback": devops_readback}
+                "native": devops_events, "readback": devops_readback, "alarms": devops_alarms}
 
     def aws(*args):
         if (args[:2] == ("lambda", "invoke")
@@ -1036,7 +1040,7 @@ def test_all_database_probes_pass_before_any_consumer_is_enabled(monkeypatch, tm
               if call[:2] == ("lambda", "invoke") and json.loads(call[call.index("--payload") + 1]) == REQUEST]
     enabled = [index for index, call in enumerate(fake.calls) if call[:2] == ("events", "enable-rule")
                or (call[:2] == ("lambda", "update-event-source-mapping") and "--enabled" in call)]
-    assert len(probes) == 4 and max(probes) < min(enabled)
+    assert len(probes) == 5 and max(probes) < min(enabled)
 
 
 def test_absent_second_probe_body_cannot_reuse_first_functions_success(monkeypatch, tmp_path):

@@ -6,7 +6,7 @@ import { extractJsonObject, InvalidAgentOutputError } from './report.js';
 import { type StartFrame } from './protocol.js';
 
 const fields: Record<string, readonly string[]> = {
-  investigation: ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode', 'role_arn'],
+  investigation: ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode', 'role_arn', 'alarm_arns', 'investigation_guidance'],
   release_readiness: ['branch', 'base_revision', 'head_revision', 'pipeline', 'deployment_target'],
   release_verification: ['branch', 'head_revision', 'deployment_target', 'target_url', 'test_profile_id',
     'test_profile_version', 'credential_reference', 'scenario_paths'],
@@ -16,7 +16,7 @@ const capabilityGuides: Record<string, string> = {
   release_readiness: 'release-readiness.md',
   release_verification: 'release-verification.md',
 };
-const valueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+const valueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 interface Evidence { id: string; kind: string; value: unknown }
 interface Context { schema_version: string; context_id: string; capability: string; evidence: Evidence[]; current_values: Record<string, unknown>; discovery?: { version: number } }
@@ -34,7 +34,9 @@ export function validateSetupDocument(raw: unknown, context: Context): Document 
     || Object.keys(d.values).sort().join() !== Object.keys(d.sources).sort().join()) return fail();
   for (const [key, value] of Object.entries(d.values)) {
     if (!fields[context.capability]?.includes(key) || !context.evidence.some(e => e.id === d.sources[key])) return fail();
-    if (key === 'scenario_paths') {
+    if (key === 'alarm_arns') {
+      if (!Array.isArray(value) || value.length > 10 || new Set(value).size !== value.length || value.some(a => typeof a !== 'string' || !a || a.length > 2048)) return fail();
+    } else if (key === 'scenario_paths') {
       if (!Array.isArray(value) || value.length > 20 || value.some(v => typeof v !== 'string' || !v || v.length > 512 || v.startsWith('/') || v.split('/').includes('..'))) return fail();
     } else if (typeof value !== 'string' || !value || value.length > (valueLimits[key] || 0)) return fail();
     if (key.endsWith('_revision') && (typeof value !== 'string' || !/^[a-f0-9]{40}$/.test(value))) return fail();
@@ -49,8 +51,14 @@ export function validateSetupDocument(raw: unknown, context: Context): Document 
     if (required.some(key => !d.values[key])) return fail();
   }
   if (context.capability === 'investigation' && Object.keys(d.values).length && !context.evidence.some(e =>
-    e.kind === 'investigation_target' && Object.entries(d.values).every(([key, value]) =>
+    e.kind === 'investigation_target' && Object.entries(d.values).filter(([key]) => !['alarm_arns', 'investigation_guidance'].includes(key)).every(([key, value]) =>
       (e.value as Record<string, unknown>)?.[key] === value && d.sources[key] === e.id))) return fail();
+  if (d.values.alarm_arns !== undefined && !context.evidence.some(e => {
+    const value = e.value as { resource_arn?: string; complete?: boolean; alarms?: { alarm_arn: string }[] };
+    return e.kind === 'workload_alarms' && e.id === d.sources.alarm_arns
+      && value.resource_arn === d.values.resource_arn && value.complete === true
+      && (d.values.alarm_arns as string[]).every(a => value.alarms?.some(row => row.alarm_arn === a));
+  })) return fail();
   const repository = context.evidence.find(e => e.id === 'repository' && e.kind === 'repository')?.value as Record<string, unknown> | undefined;
   for (const field of ['branch', 'head_revision']) {
     if (d.values[field] !== undefined && d.values[field] !== repository?.[field]) return fail();

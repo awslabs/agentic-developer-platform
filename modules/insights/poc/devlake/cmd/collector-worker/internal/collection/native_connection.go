@@ -13,7 +13,7 @@ func ResolveNativeConnection(ctx context.Context, db NativeConnectionQuerier, so
 	if err := CheckFlags(); err != nil {
 		return 0, err
 	}
-	if db == nil || !expandedEvidenceTool(source.Tool) || source.CellID == "" ||
+	if db == nil || !(expandedEvidenceTool(source.Tool) || source.Tool == "github") || source.CellID == "" ||
 		source.TenantID == "" || source.ProjectID == "" || source.ConnectionID == "" || generation < 1 {
 		return 0, ErrUnauthorized
 	}

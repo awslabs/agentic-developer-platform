@@ -1,13 +1,21 @@
 # Superplane authoritative design
 
-The original issue agent can reuse the maintained
+The original issue agent reuses the maintained
 [hybrid node scripts](agent/skills/skypilot/references/hybrid-node-scripts.md)
-for nodeadm, NVIDIA runtime and WireGuard/DNAT configuration on an already owned
-GPU node and selected existing gateway. These package assets preserve the
-upstream topology and explicit nodeadm compatibility selections. The original
-agent owns launch, private activation delivery, exact CSR review, CUDA/logs/exec
-verification and teardown. This source port does not add a worker or establish
-live provider support; the current execution API remains AWS-only.
+for nodeadm, NVIDIA runtime and WireGuard/DNAT configuration on its owned GPU
+nodes and the selected existing gateway. The execution API sequences these fixed
+scripts through existing SkyPilot and SSM requests. The agent reviews exact
+serving CSRs and verifies actual CUDA, inference or NCCL workloads and teardown.
+
+An installation configures the selected Nebius account through the existing owner
+installation path using [Nebius connection setup](installation/NEBIUS-CONNECTION.md).
+Private local or native-vault-delivered service-account JSON is projected only
+to SkyPilot's standard credential directory. Normal rendering preserves the
+explicit credential, tenant and project binding for authentication and the
+pre-create guard. Credential projection alone does not prove provider execution,
+hybrid joining or workload success; the integrated original-issue path and its
+independent acceptance checks are described below. No new broker or paid worker
+is introduced.
 
 Original issue-agent execution can be enabled through the existing
 [paused runtime maintenance](installation/RUNTIME-MAINTENANCE.md) plan with

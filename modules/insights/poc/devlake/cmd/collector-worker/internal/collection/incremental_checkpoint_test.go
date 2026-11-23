@@ -101,6 +101,9 @@ func TestPersistedIncrementalReopensCommittedCheckpointAfterLostAcknowledgement(
 	defer reader.Close()
 	openWriter := func() *sql.DB { return sql.OpenDB(persistedReplayConnector{fixture}) }
 	writer := openWriter()
+	if cursor, err := ReadVerifiedCheckpoint(context.Background(), writer, reader, sources[0]); err != nil || cursor != nil {
+		t.Fatalf("uncommitted continuation exposed: %v %v", cursor, err)
+	}
 	updates := make([]CheckpointUpdate, len(sources))
 	for index, source := range sources {
 		current := Reconciled{Allowed: []NativeRecord{{Key: first.Items[index].Key,
@@ -119,6 +122,10 @@ func TestPersistedIncrementalReopensCommittedCheckpointAfterLostAcknowledgement(
 	writer.Close()
 	writer = openWriter()
 	defer writer.Close()
+	if cursor, err := ReadVerifiedCheckpoint(context.Background(), writer, reader, sources[0]); err != nil ||
+		cursor == nil || *cursor != "cursor-1" {
+		t.Fatalf("sealed continuation was not readable after restart: %v %v", cursor, err)
+	}
 	if _, err := SealPreparedBatch(context.Background(), writer, sources, &fixtureAuthority{}, first, updates); err != nil {
 		t.Fatalf("lost acknowledgement replay rejected: %v", err)
 	}
@@ -141,6 +148,9 @@ func TestPersistedIncrementalReopensCommittedCheckpointAfterLostAcknowledgement(
 		}
 	}
 	fixture.domain.batches = nil
+	if cursor, err := ReadVerifiedCheckpoint(context.Background(), writer, reader, sources[0]); !errors.Is(err, ErrIncomplete) || cursor != nil {
+		t.Fatalf("orphaned continuation accepted without sealed batch: %v %v", cursor, err)
+	}
 	if _, _, err := plan(); !errors.Is(err, ErrIncomplete) {
 		t.Fatalf("committed cursor advanced without independently readable sealed batch: %v", err)
 	}

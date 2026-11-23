@@ -272,6 +272,15 @@ ENDPOINT_INVENTORY: Mapping[tuple[str, str], Permission] = {
         "GET",
         f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/nodes",
     ): Permission.READ,
+    # Match the mounted domain inventory: observing is READ; execution spends.
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/execution",
+    ): Permission.READ,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/execution",
+    ): Permission.SPEND,
     # Deployments spend money.
     (
         "GET",
@@ -296,6 +305,31 @@ ENDPOINT_INVENTORY: Mapping[tuple[str, str], Permission] = {
     (
         "POST",
         f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/teardown-preview",
+    ): Permission.SPEND,
+    # Batch paths use the same explicit READ/SPEND decisions as the domain API.
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs/{{deployment}}/result",
+    ): Permission.READ,
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs",
+    ): Permission.READ,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs",
+    ): Permission.SPEND,
+    (
+        "DELETE",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs/{{deployment}}",
+    ): Permission.SPEND,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs/preview",
+    ): Permission.SPEND,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/batch-jobs/{{deployment}}/teardown-preview",
     ): Permission.SPEND,
     # Quota. Reading a limit is READ; raising one is the authority to spend more.
     (

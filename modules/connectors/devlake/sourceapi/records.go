@@ -19,6 +19,7 @@ type Record struct {
 	Raw                                             []byte
 	Created, Updated, Merged                        *time.Time
 	Private                                         bool
+	Story                                           *StoryProvenance
 }
 
 func decode(payload []byte, value any) error {
@@ -63,6 +64,9 @@ func SelectedBoardID(scope string) string {
 func DecodePage(tool, kind, scope string, payload []byte, limit int, private bool) ([]Record, error) {
 	if len(payload) == 0 || len(payload) > 8*1024*1024 || limit < 1 || limit > 100 {
 		return nil, ErrSource
+	}
+	if strings.HasPrefix(kind, "story_") {
+		return decodeStoryPage(tool, kind, scope, payload, limit, private)
 	}
 	if tool == "linear" {
 		return decodeLinearPage(kind, scope, payload, limit, private)

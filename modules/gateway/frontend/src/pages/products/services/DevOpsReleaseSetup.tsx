@@ -20,14 +20,10 @@ const explain = (error: unknown) => {
 interface Props { productId: string; projectId: string; tenantId: string }
 
 export default function DevOpsReleaseSetup(props: Props) {
-  const [capability, setCapability] = useState<ReleaseCapability>('release_readiness');
-  return <section className="devops-panel devops-release-setup" aria-label="Release setup">
-    <h3>Release setup</h3>
-    <label>Capability <select value={capability} onChange={event => setCapability(event.target.value as ReleaseCapability)}>
-      <option value="release_readiness">Release readiness</option><option value="release_verification">Release verification</option>
-    </select></label>
-    <ReleaseForm key={`${props.tenantId}:${props.productId}:${props.projectId}:${capability}`} {...props} capability={capability} />
-  </section>;
+  return <section aria-label="Release setup">{(['release_readiness', 'release_verification'] as ReleaseCapability[]).map(capability =>
+    <details key={capability} className="devops-panel devops-release-setup"><summary><strong>{capability === 'release_readiness' ? 'Release readiness' : 'Release verification'}</strong></summary>
+      <ReleaseForm key={`${props.tenantId}:${props.productId}:${props.projectId}:${capability}`} {...props} capability={capability} />
+    </details>)}</section>;
 }
 
 export function ReleaseForm({ productId, projectId, capability, incident }: Props & { capability: SetupCapability;

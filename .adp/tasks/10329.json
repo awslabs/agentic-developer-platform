@@ -1,0 +1,503 @@
+{
+  "version": 2,
+  "issue": 10329,
+  "updated_at": "2026-11-23T05:56:44.726Z",
+  "node_address": "adp-10182/epic-10182/w1/source-refresh",
+  "flow_id": "4bc2b7b5-baa3-4296-8587-298e87050d26",
+  "plan": [
+    {
+      "id": "refresh",
+      "title": "Refresh selected sources without duplicating work",
+      "status": "done",
+      "taskIds": [
+        "AC-01-c1",
+        "AC-01-c-wire",
+        "AC-01-t1"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "backfill",
+      "title": "Resume bounded history without losing or repeating records",
+      "status": "done",
+      "taskIds": [
+        "AC-02-c1",
+        "AC-02-t1",
+        "AC-02-c-wire",
+        "AC-02-t2"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "recovery",
+      "title": "Recover missed responses without bypassing authority",
+      "status": "done",
+      "taskIds": [
+        "AC-03-c1",
+        "AC-03-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "freshness",
+      "title": "Report freshness and hand off completed work safely",
+      "status": "done",
+      "taskIds": [
+        "AC-04-c1",
+        "AC-04-t1",
+        "AC-04-t2"
+      ],
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "repair",
+      "title": "Repair continuation, recovery, and retry correctness",
+      "status": "done",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6"
+      ],
+      "completed": 6,
+      "total": 6
+    },
+    {
+      "id": "ci-verification",
+      "title": "Verify the integrated revision before merge",
+      "status": "in_progress",
+      "taskIds": [
+        "CI-recheck"
+      ],
+      "completed": 0,
+      "total": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "AC-01-c1",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Select authorized source slots and admit native jobs once per slot",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/source_refresh.py"
+      ],
+      "note": "Prior implementation retained; current source-slot scenario passed.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh selected sources without duplicating work"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation retained; current source-slot scenario passed."
+    },
+    {
+      "id": "AC-01-c-wire",
+      "kind": "code",
+      "criterion": "AC-01",
+      "title": "Mount the protected tick through the existing worker packaging",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/tests/test_worker_image.py"
+      ],
+      "note": "Merged image expectations retain both source-refresh and story-publication routes; focused image tests passed.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh selected sources without duplicating work"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Merged image expectations retain both source-refresh and story-publication routes; focused image tests passed."
+    },
+    {
+      "id": "AC-01-t1",
+      "kind": "test",
+      "criterion": "AC-01",
+      "title": "Run mounted-route slot and daily-regression fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-01-c1",
+        "AC-01-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_source_refresh.py",
+        "modules/insights/tests/test_worker_image.py"
+      ],
+      "note": "Current slot/default-off and mounted-route checks passed; prior daily-specific evidence retained.",
+      "planStep": {
+        "id": "refresh",
+        "title": "Refresh selected sources without duplicating work"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Current slot/default-off and mounted-route checks passed; prior daily-specific evidence retained."
+    },
+    {
+      "id": "AC-02-c1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Persist bounded backfill cursor and completion state without watermark gaps",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+      ],
+      "note": "Combined traversal preserves refresh cursors, reconciliation and the base's story-history error readback.",
+      "planStep": {
+        "id": "backfill",
+        "title": "Resume bounded history without losing or repeating records"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Combined traversal preserves refresh cursors, reconciliation and the base's story-history error readback."
+    },
+    {
+      "id": "AC-02-t1",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run capped-history continuation fixture and checkpoint readback tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c1",
+        "R2"
+      ],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/native_page_test.go"
+      ],
+      "note": "Pinned collection/worker tests passed, including equal-timestamp continuation and mutable-page reconciliation. PostgreSQL capped-story restart also passed.",
+      "planStep": {
+        "id": "backfill",
+        "title": "Resume bounded history without losing or repeating records"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Pinned collection/worker tests passed, including equal-timestamp continuation and mutable-page reconciliation. PostgreSQL capped-story restart also passed."
+    },
+    {
+      "id": "AC-02-c-wire",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Carry bounded continuation through native admission and the live collector",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/gateway.go"
+      ],
+      "note": "Merged claim fields preserve both collection modes and continuation handoff. No live deployment performed.",
+      "planStep": {
+        "id": "backfill",
+        "title": "Resume bounded history without losing or repeating records"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Merged claim fields preserve both collection modes and continuation handoff. No live deployment performed."
+    },
+    {
+      "id": "AC-02-t2",
+      "kind": "test",
+      "criterion": "AC-02",
+      "title": "Run integrated capped-job and complete-manifest readback tests",
+      "status": "done",
+      "covers": [
+        "AC-02-c-wire",
+        "R1"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_jobs.py",
+        "modules/insights/tests/test_source_refresh.py"
+      ],
+      "note": "Mounted continuation bounds, completion readback and SCN-02 passed on the integrated tree.",
+      "planStep": {
+        "id": "backfill",
+        "title": "Resume bounded history without losing or repeating records"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Mounted continuation bounds, completion readback and SCN-02 passed on the integrated tree."
+    },
+    {
+      "id": "AC-03-c1",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Recover original admission after restart and reauthorize each source",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Preserved current-authority checks and restored compatibility with requests predating either collection-mode field.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover missed responses without bypassing authority"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved current-authority checks and restored compatibility with requests predating either collection-mode field."
+    },
+    {
+      "id": "AC-03-t1",
+      "kind": "test",
+      "criterion": "AC-03",
+      "title": "Run durable restart, lost-response and revocation fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-03-c1",
+        "R3",
+        "R4"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_jobs.py",
+        "modules/insights/tests/test_source_refresh.py"
+      ],
+      "note": "Legacy replay, profile-change recovery, revocation and all three real Go-to-Gateway lost-response cases passed.",
+      "planStep": {
+        "id": "recovery",
+        "title": "Recover missed responses without bypassing authority"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Legacy replay, profile-change recovery, revocation and all three real Go-to-Gateway lost-response cases passed."
+    },
+    {
+      "id": "AC-04-c1",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Bound transient retries and expose per-feed freshness and backlog",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/source_refresh.py"
+      ],
+      "note": "Prior retry/freshness implementation retained; current focused regressions passed.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Report freshness and hand off completed work safely"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Prior retry/freshness implementation retained; current focused regressions passed."
+    },
+    {
+      "id": "AC-04-t1",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run injected-clock retry, denial and consumer-boundary fixture tests",
+      "status": "done",
+      "covers": [
+        "AC-04-c1",
+        "R5",
+        "R6"
+      ],
+      "files": [
+        "modules/insights/tests/test_source_refresh.py"
+      ],
+      "note": "SCN-04, readback isolation, bounded retries and persisted-deadline regressions passed.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Report freshness and hand off completed work safely"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "SCN-04, readback isolation, bounded retries and persisted-deadline regressions passed."
+    },
+    {
+      "id": "AC-04-t2",
+      "kind": "test",
+      "criterion": "AC-04",
+      "title": "Run final applicable CI checks and publish a ready pull request",
+      "status": "done",
+      "covers": [
+        "AC-04-c1"
+      ],
+      "files": [],
+      "note": "Prior ready-PR completion retained only. Fresh integrated-head CI and publication remain controller-owned under CI-recheck.",
+      "planStep": {
+        "id": "freshness",
+        "title": "Report freshness and hand off completed work safely"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Prior ready-PR completion retained only. Fresh integrated-head CI and publication remain controller-owned under CI-recheck."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Allow authorized continuation pages without increasing job budgets",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/internal/connector_source_broker.py"
+      ],
+      "note": "Preserved continuation bounds alongside story parent validation and nested-call limits; mounted regressions passed.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair continuation, recovery, and retry correctness"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Preserved continuation bounds alongside story parent validation and nested-call limits; mounted regressions passed."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "AC-02",
+      "title": "Reconcile mutable history before reporting a complete window",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/runtime.go"
+      ],
+      "note": "Refresh reconciliation remains intact after combining traversal modes; current Go regressions passed.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair continuation, recovery, and retry correctness"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Refresh reconciliation remains intact after combining traversal modes; current Go regressions passed."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Preserve replay compatibility for pre-upgrade jobs",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/gateway/tests/products/test_collection_jobs.py"
+      ],
+      "note": "Fixed the newly introduced default-field hash mismatch. Eight legacy-field/order combinations pass while changed requests remain rejected.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair continuation, recovery, and retry correctness"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Fixed the newly introduced default-field hash mismatch. Eight legacy-field/order combinations pass while changed requests remain rejected."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-03",
+      "title": "Recover matching receipts after unrelated profile changes",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/products/collection_jobs.py"
+      ],
+      "note": "Existing repair retained; current profile-change and authority regressions passed.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair continuation, recovery, and retry correctness"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair retained; current profile-change and authority regressions passed."
+    },
+    {
+      "id": "R5",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Isolate readback failures and retain bounded feed retries",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/source_refresh.py"
+      ],
+      "note": "Existing repair retained; current readback-isolation and retry tests passed.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair continuation, recovery, and retry correctness"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair retained; current readback-isolation and retry tests passed."
+    },
+    {
+      "id": "R6",
+      "kind": "code",
+      "criterion": "AC-04",
+      "title": "Stop expired retries before issuing another request",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/worker/source_refresh.py"
+      ],
+      "note": "Existing repair retained; persisted-deadline regression passed.",
+      "planStep": {
+        "id": "repair",
+        "title": "Repair continuation, recovery, and retry correctness"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": "2026-11-23T05:56:44.726Z",
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Existing repair retained; persisted-deadline regression passed."
+    },
+    {
+      "id": "CI-recheck",
+      "kind": "test",
+      "criterion": "Current-head integration and required CI",
+      "title": "Verify failing checks after current-main integration",
+      "status": "in_progress",
+      "covers": [],
+      "files": [],
+      "note": "Conflict repair and affected local checks are complete. Workflow selection was re-evaluated against the full change set. Independent inspection, publication, final-head CI and merge remain with the controller; prior 36 successful checks apply only to the earlier head.",
+      "planStep": {
+        "id": "ci-verification",
+        "title": "Verify the integrated revision before merge"
+      },
+      "started_at": "2026-11-23T05:56:44.726Z",
+      "finished_at": null,
+      "run_id": "a1621118-8c40-5572-9697-7b2ad0fc954b",
+      "attempt": 1,
+      "checkpoint_note": "Conflict repair and affected local checks are complete. Workflow selection was re-evaluated against the full change set. Independent inspection, publication, final-head CI and merge remain with the controller; prior 36 successful checks apply only to the earlier head."
+    }
+  ]
+}

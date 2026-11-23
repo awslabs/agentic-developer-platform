@@ -112,11 +112,31 @@ async def resource_options(db, *, tenant_id, project_id, owner_id, settings, bin
 
         if environments(settings) != environments(original.settings):
             continue
+        # A fresh AWS read can renew availability of unchanged proof, never
+        # legitimize references to a receipt whose contents were changed.
+        from l5_services.devops_configuration import _references
+
+        observation = receipt.resource_observation or {}
+        identities = {observation.get("resource_arn"), observation.get("telemetry_arn")}
+        if any(
+            ref.get("record_revision") != policy_digest(observation)
+            for ref in _references(selected)
+            if ref.get("record_type") in {"resource", "telemetry"} and ref.get("record_id") in identities
+        ):
+            continue
         try:
             policy = access_policy_document(binding, receipt, now=datetime.now(UTC), admitted_at=admitted_at)
             refs = workload_refs(policy["document"])
-        except PolicyUnavailable:
-            continue
+        except PolicyUnavailable as error:
+            if str(error) != "access_policy_expired":
+                continue
+            from src.l5_devops_resource_revalidation import revalidate
+
+            # Revalidate the same immutable scope with real provider reads. Do
+            # not extend timestamps or create a replacement association.
+            readback = await revalidate(db, binding, receipt, owner_id)
+            policy = access_policy_document(binding, receipt, now=datetime.now(UTC), readback=readback)
+            refs = workload_refs(policy["document"])
         resource = policy["document"]["resource_observation"]["resource_selection"]
         if (
             resource["connection_ref"] != {**binding.connection_ref, "record_type": "credential"}

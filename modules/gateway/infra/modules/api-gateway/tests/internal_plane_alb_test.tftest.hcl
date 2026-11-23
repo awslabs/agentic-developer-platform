@@ -13,12 +13,25 @@
 #     create, which is exactly the kind of failure the issue warned "must be
 #     tested, not assumed".
 
+mock_provider "aws" {
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+}
+
+override_resource {
+  target          = aws_apigatewayv2_vpc_link.main
+  override_during = plan
+  values          = { id = "fixture-link" }
+}
+
 variables {
-  environment        = "dev"
-  name_prefix        = "bedrockgw-dev"
-  aws_region         = "us-east-1"
-  vpc_id             = "vpc-0123456789abcdef0"
-  private_subnet_ids = ["subnet-0aaa", "subnet-0bbb"]
+  environment            = "dev"
+  name_prefix            = "bedrockgw-dev"
+  aws_region             = "us-east-1"
+  vpc_id                 = "vpc-0123456789abcdef0"
+  private_subnet_ids     = ["subnet-0aaa", "subnet-0bbb"]
+  edge_provenance_secret = "fixture-provenance-01234567890123456789012345678901"
 
   internal_alb_arn = "arn:aws:elasticloadbalancing:us-east-1:879318057152:loadbalancer/app/edge-alb/abc123"
   internal_alb_dns = "internal-edge-alb-1.us-east-1.elb.amazonaws.com"
@@ -69,6 +82,16 @@ run "internal_route_targets_internal_plane_alb_when_set" {
   assert {
     condition     = local.internal_plane_alb_arn != var.internal_alb_arn
     error_message = "Internal-plane and edge ALB ARN must differ — otherwise the #4010 separation does not exist."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-auth"].type == "AWS_IAM" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].integrationTarget == var.internal_plane_alb_arn &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].uri == "http://${var.internal_plane_alb_dns}/service/v1/insights/export" &&
+      jsondecode(aws_api_gateway_rest_api.main.body).paths["/service/v1/insights/export"]["x-amazon-apigateway-any-method"]["x-amazon-apigateway-integration"].requestParameters["integration.request.header.X-Caller-Identity"] == "context.identity.userArn"
+    )
+    error_message = "Lineage export must use signed, identity-verified access to the private ALB."
   }
 }
 

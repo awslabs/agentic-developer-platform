@@ -21,6 +21,7 @@ for required in \
     l5_services/_provider_metadata/eks.py \
     l5_services/_provider_metadata/_source.json \
     l5_services/workers/devops_events.py \
+    l5_services/workers/devops_alarms.py \
     l5_services/workers/devops_readback.py \
     l5_services/adapters/devops/aws_access.py \
     boto3/__init__.py botocore/__init__.py \

@@ -104,11 +104,21 @@ class CurrentIdentityRequest(DomainScope):
     principal_type: Literal["human", "service"]
 
 
+class IssueComputeConnection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider: Literal["nebius"]
+    credential_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    tenant_id: str = Field(pattern=r"^tenant-[a-zA-Z0-9]{8,64}$")
+    project_id: str = Field(pattern=r"^project-[a-zA-Z0-9]{8,64}$")
+
+
 class IssueAdmissionRequest(DomainScope):
     workspace_id: str = Field(min_length=1, max_length=255)
     request_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     run_credential: SecretStr
     workload_token: SecretStr
+    compute_connection: IssueComputeConnection | None = None
 
 
 class DispatchRequest(DomainScope):

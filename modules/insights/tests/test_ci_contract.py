@@ -68,6 +68,23 @@ class InsightsCiContractTest(unittest.TestCase):
                 for command in commands:
                     self.assertIn(command, match.group("body"))
 
+    def test_history_scenarios_fail_ci_if_missing_or_skipped(self):
+        workflow = (ROOT / ".github/workflows/insights-ci.yml").read_text()
+        self.assertIn('scripts/check-required-history-tests.py "$RUNNER_TEMP/insights-tests.json"', workflow)
+        spec = importlib.util.spec_from_file_location("history_check", ROOT / "modules/insights/scripts/check-required-history-tests.py")
+        history_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(history_check)
+        selection = ["test_story_trace_dataset.StoryTraceDatasetTest." + name
+                     for name in history_check.REQUIRED]
+        report = {"selection": selection,
+                  "results": [{"test_id": test_id, "outcome": "passed"} for test_id in selection]}
+        history_check.check(report)
+        with self.assertRaisesRegex(ValueError, "required history scenarios"):
+            history_check.check({**report, "selection": selection[1:]})
+        with self.assertRaisesRegex(ValueError, "required history scenarios"):
+            history_check.check({**report, "results": [*report["results"][1:],
+                                             {"test_id": selection[0], "outcome": "skipped"}]})
+
     def test_image_build_uses_cloud_free_transport_on_arc(self):
         source = (ROOT / ".github/workflows/insights-ci.yml").read_text()
         build = source.split("  build-images:\n", 1)[1].split("  verify:\n", 1)[0]

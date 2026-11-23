@@ -4,6 +4,7 @@ No provider I/O, consumer enablement or paid submission occurs while saving the
 configuration. Run admission still requires fresh consent for the new revision.
 """
 
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
@@ -40,6 +41,17 @@ async def authorize_activation(backend, configuration_id, settings):
     if config is None or config.service_id != "devops":
         raise HTTPException(404, detail={"code": "not_found"})
     config, previous = await _owner(backend, config.product_id, config.project_id, "devops")
+    # Stopping existing automatic sources must remain available when AWS reads
+    # fail. Only exact false/absent -> true pause changes qualify for this path.
+    paused = deepcopy(previous.settings)
+    changed = False
+    for saved, incoming in zip(paused.get("devops", {}).get("trigger_policies", []), settings.get("devops", {}).get("trigger_policies", [])):
+        if saved.get("kind") == "native_event" and incoming.get("paused") is True and not saved.get("paused"):
+            saved["paused"] = True
+            changed = True
+    if changed and paused == settings:
+        await backend.authorize_settings(settings, config.project_id, "devops", provider_readback=False)
+        return
     await backend.authorize_settings(settings, config.project_id, "devops")
     selected = settings["devops"]
     connection = selected.get("hosting_connection_ref") or {}
@@ -75,6 +87,15 @@ async def authorize_activation(backend, configuration_id, settings):
         ) from None
     selection = SpaceSelection(tenant, config.product_id, config.project_id, binding.binding_id, identity["account_id"], identity["region"])
     observed = setup.prevention_observation or {}
+    if selected.get("incident_sources") and previous.state == "ready":
+        from l5_services.adapters.devops.prevention import PreventionAdapter
+        from starlette.concurrency import run_in_threadpool
+
+        from src.l5_backend_devops import DevopsService
+
+        provider = await DevopsService(backend).selected_provider(binding)
+        adapter = PreventionAdapter(provider.client("devops-agent"), account_id=identity["account_id"], region=identity["region"])
+        observed = await run_in_threadpool(adapter.read, selection, setup.native_space_id, previous.revision)
     schedule = observed.get("native_schedule") or {}
     goals = schedule.get("goals")
     try:
@@ -106,3 +127,6 @@ async def authorize_activation(backend, configuration_id, settings):
             "native_goal_readback_stale",
             "Activation requires a native readback from the last 15 minutes confirming every goal is disabled for this exact space.",
         )
+    from src.l5_devops_alarms import verify_alarm_activation
+
+    await verify_alarm_activation(backend, binding, settings, previous)

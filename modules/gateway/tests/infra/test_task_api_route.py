@@ -272,6 +272,7 @@ class TestTheRouteDoesNotShadowGatewayRoutes:
             "/agent/tools",
             "/agent/tools/{proxy+}",
             "/internal/{proxy+}",
+            "/service/v1/insights/export",
             "/auth/github/{proxy+}",
             "/v1/tasks",
             "/tools/validation",

@@ -13,7 +13,9 @@ from insights import results as results
 from registry_runtime import GatewayAuthority, registry_router
 from dataset_runtime import dataset_router
 from schedule_runtime import schedule_router
+from source_refresh import source_router
 from pipeline_runtime import pipeline_router
+from story_runtime import story_router
 from s3_admission import S3Admission
 
 
@@ -44,11 +46,18 @@ install_read_routes()
 app.include_router(pipeline_router(os.environ["INSIGHTS_GATEWAY_URL"],
                                    boto3.client("s3", region_name=os.environ["AWS_REGION"]),
                                    os.environ["L5_INSIGHTS_EVIDENCE_BUCKET"]))
+app.include_router(story_router(os.environ["INSIGHTS_GATEWAY_URL"], store(),
+                                enabled=lambda: os.environ.get("INSIGHTS_ADMISSION_ENABLED") == "true"))
 app.include_router(dataset_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_DATASET_PUBLICATION_ENABLED") == "true"))
 app.include_router(schedule_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_DATASET_SCHEDULE_ENABLED") == "true",
     selection=lambda: json.loads(os.environ["INSIGHTS_DATASET_SCHEDULE_SELECTION"]),
+    clock=lambda: datetime.now(UTC), opener=urlopen))
+app.include_router(source_router(authority(), store(),
+    enabled=lambda: os.environ.get("INSIGHTS_SOURCE_REFRESH_ENABLED") == "true",
+    interval_seconds=lambda: os.environ.get("INSIGHTS_SOURCE_REFRESH_INTERVAL_SECONDS", "600"),
+    selection=lambda: json.loads(os.environ["INSIGHTS_SOURCE_REFRESH_SELECTION"]),
     clock=lambda: datetime.now(UTC), opener=urlopen))
 
 

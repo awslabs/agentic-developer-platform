@@ -2,6 +2,7 @@ import { sameConsentScope } from '@/services/l5OwnerConsent';
 import DevOpsSavedSetup, { DevOpsSavedReferences } from './DevOpsSavedSetup';
 import DevOpsSetupPanel from './DevOpsSetupPanel';
 import DevOpsReleaseSetup from './DevOpsReleaseSetup';
+import DevOpsIncidentSetup from './DevOpsIncidentSetup';
 import DevOpsAccessSummary from './DevOpsAccessSummary';
 import { DevOpsBadge } from './DevOpsPresentation';
 import L5OwnerConsent from './L5OwnerConsent';
@@ -247,6 +248,8 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
           if ((!hasEdits && !stale) || window.confirm('Refresh saved setup? Any unsaved setup edits will be discarded.')) { closePanel(); void load(); }
         }}>Refresh setup</button>
       </div>
+    {!loading && !revoked && configuration && <DevOpsIncidentSetup key={configuration.value.revision} productId={productId} projectId={projectId}
+      tenantId={tenantId} configuration={configuration} onSaved={() => void load()} onManageAccess={() => setPanel('access')} />}
     {!loading && !revoked && <DevOpsReleaseSetup productId={productId} projectId={projectId} tenantId={tenantId} />}
     </ServiceSection>
     <DevOpsSetupPanel title="Edit DevOps setup" open={panel === 'edit'} onClose={closePanel} busy={saving}>
