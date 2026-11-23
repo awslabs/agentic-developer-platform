@@ -385,3 +385,16 @@ def install():
 
 if os.environ.get("SUPERPLANE_SKYPILOT_GOVERNED") == "true":
     install()
+    # Only the explicit installed Nebius connection opts into the pinned path.
+    from pathlib import Path
+
+    if Path("/skypilot-bootstrap/nebius-connection.json").is_file():
+        try:
+            from skypilot_nebius_guard import install as install_nebius_guard
+
+            install_nebius_guard()
+        except Exception as exc:
+            # Python otherwise logs sitecustomize errors and continues unguarded.
+            raise SystemExit(
+                "Nebius provisioning guard could not be installed"
+            ) from exc

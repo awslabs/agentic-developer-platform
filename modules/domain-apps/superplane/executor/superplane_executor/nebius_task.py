@@ -25,6 +25,8 @@ def task(plan, operation):
         "superplane-node-count": str(data["node_count"]),
         "superplane-max-gpus-per-node": str(data["max_gpus_per_node"]),
         "superplane-disk-gb": str(data["disk_size"]),
+        "superplane-cpus": str(data["cpus"]),
+        "superplane-memory-gb": str(data["memory_gb"]),
         "superplane-spot-only": str(data["spot"]).lower(),
         "superplane-deadline": str(deadline),
     }
@@ -39,6 +41,8 @@ def task(plan, operation):
                 "cpus": f"{data['cpus']}+",
                 "memory": f"{data['memory_gb']}+",
                 "disk_size": data["disk_size"],
+                "disk_tier": "medium",
+                "network_tier": "standard",
                 "use_spot": data["spot"],
                 "labels": labels,
             },
