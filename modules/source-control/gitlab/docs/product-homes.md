@@ -56,6 +56,15 @@ resource deletion/replacement. If prerequisites are provisioned by the account
 owner, import only those reviewed resources into this module's original backend
 and obtain a fresh plan; temporary operator policies never belong in its state.
 
+Backup task registration also depends on the account-shared
+`AWSServiceRoleForAmazonSSM`. Plan-only reads its exact IAM identity and lists
+`iam:CreateServiceLinkedRole` for the `ssm.amazonaws.com` service only when the
+role is absent. The apply preflight checks that scoped permission before any
+infrastructure changes and rechecks the role if the account owner supplied it
+after planning. Terraform's normal maintenance-window registration remains the
+creation path; the installer never creates, imports or deletes this shared IAM
+role itself. A denied role read or denied creation prerequisite stops deployment.
+
 The installer performs host setup over SSM, stores the generated break-glass
 credential directly in Secrets Manager, installs both browser and CLI handlers,
 checks authenticated GitLab API readiness and reconciles Product memberships.

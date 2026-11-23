@@ -198,6 +198,42 @@ def planned_iam_checks(plan, account, environment, gateway_role):
     return checks
 
 
+def service_linked_requirements(plan, account):
+    """Account-shared IAM dependencies hidden behind the planned service APIs."""
+    registrations = [item["address"] for item in changed_resources(plan)
+                     if item["type"] == "aws_ssm_maintenance_window_task"
+                     and "create" in item["change"]["actions"]
+                     and not (item["change"].get("after") or {}).get("service_role_arn")]
+    if not registrations:
+        return []
+    # RegisterTaskWithMaintenanceWindow creates this role implicitly when no
+    # service role is supplied. It is account-shared and must never be imported
+    # into, created directly by, or deleted with this GitLab Terraform state.
+    return [{"service": "ssm.amazonaws.com", "role_name": "AWSServiceRoleForAmazonSSM",
+             "role_arn": f"arn:aws:iam::{account}:role/aws-service-role/ssm.amazonaws.com/AWSServiceRoleForAmazonSSM",
+             "required_by": registrations}]
+
+
+def discover_service_linked_roles(iam, requirements):
+    from botocore.exceptions import ClientError
+    checks, roles = [], []
+    for requirement in requirements:
+        try:
+            role = iam.get_role(RoleName=requirement["role_name"])["Role"]
+        except ClientError as error:
+            # A denied read is not evidence that the role is absent.
+            if error.response["Error"]["Code"] != "NoSuchEntity":
+                raise
+            exists = False
+        else:
+            require(role.get("Arn") == requirement["role_arn"], "Shared service-linked role has an unexpected ARN; reconcile its account ownership before apply")
+            exists = True
+        roles.append({**requirement, "exists": exists, "terraform_owned": False})
+        if not exists:
+            checks.append({"action": "iam:CreateServiceLinkedRole", "resource": requirement["role_arn"], "context": {"iam:AWSServiceName": requirement["service"]}})
+    return {"roles": roles, "checks": checks}
+
+
 class Installer:
     def __init__(self, args, config):
         import boto3
@@ -374,9 +410,15 @@ asyncio.run(main())
         plan.chmod(0o600)
         document = json.loads(self.terraform(root, ["show", "-json", plan], "gitlab-plan-json"))
         private_json(self.work / "gitlab.plan.json", document)
-        private_json(self.work / "iam-prerequisites.json", iam_manifest(document, self.account, self.args.region, self.args.env, self.principal))
         guard_plan(document)
-        self.iam_checks = planned_iam_checks(document, self.account, self.args.env, self.variables["gateway_role_name"])
+        self.base_iam_checks = planned_iam_checks(document, self.account, self.args.env, self.variables["gateway_role_name"])
+        self.required_service_linked_roles = service_linked_requirements(document, self.account)
+        shared = discover_service_linked_roles(self.client("iam"), self.required_service_linked_roles)
+        private_json(self.work / "service-linked-prerequisites.json", shared)
+        manifest = iam_manifest(document, self.account, self.args.region, self.args.env, self.principal)
+        manifest["shared_service_linked_roles"] = shared["roles"]
+        private_json(self.work / "iam-prerequisites.json", manifest)
+        self.iam_checks = self.base_iam_checks + shared["checks"]
         private_json(self.work / "iam-access-request.json", {"principal_arn": self.principal, "checks": self.iam_checks})
         self.record("infrastructure-plan", {"status": "passed", "plan_sha256": digest(plan), "resource_changes": len(changed_resources(document))})
         return plan
@@ -384,8 +426,14 @@ asyncio.run(main())
     def apply_module(self, plan):
         require(digest(plan) == self.receipt["stages"]["infrastructure-plan"]["plan_sha256"], "Saved module plan changed")
         iam = self.client("iam")
+        # The account owner may have supplied the shared prerequisite since
+        # planning. Re-read it before apply; an existing role needs no creation
+        # grant. A newly missing role must not slip past the earlier snapshot.
+        shared = discover_service_linked_roles(iam, getattr(self, "required_service_linked_roles", []))
+        private_json(self.work / "service-linked-prerequisites-before-apply.json", shared)
+        checks = getattr(self, "base_iam_checks", self.iam_checks) + shared["checks"]
         results = []
-        for check in self.iam_checks:
+        for check in checks:
             # IAM simulation does not populate request time automatically. Use
             # the real current UTC instant for each check so temporary grants
             # work within their window and expired grants still fail closed.

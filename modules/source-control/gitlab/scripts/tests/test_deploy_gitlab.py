@@ -177,6 +177,107 @@ def test_imported_unchanged_iam_needs_no_write_grant():
     assert not deploy.planned_iam_checks({"resource_changes": [unchanged]}, "123456789012", "dev", "gateway")
 
 
+def backup_registration_plan(service_role_arn=None, actions=("create",)):
+    return {"resource_changes": [resource("aws_ssm_maintenance_window_task.gitlab_backup[0]", None,
+                                         {"task_type": "RUN_COMMAND", "service_role_arn": service_role_arn},
+                                         actions, "aws_ssm_maintenance_window_task")]}
+
+
+def test_backup_registration_exposes_exact_implicit_ssm_role():
+    requirements = deploy.service_linked_requirements(backup_registration_plan(), "123456789012")
+    assert requirements == [{"service": "ssm.amazonaws.com", "role_name": "AWSServiceRoleForAmazonSSM",
+                             "role_arn": "arn:aws:iam::123456789012:role/aws-service-role/ssm.amazonaws.com/AWSServiceRoleForAmazonSSM",
+                             "required_by": ["aws_ssm_maintenance_window_task.gitlab_backup[0]"]}]
+
+
+@pytest.mark.parametrize("plan", [{"resource_changes": []}, backup_registration_plan(actions=("no-op",)), backup_registration_plan("arn:aws:iam::123456789012:role/existing-task-role")])
+def test_no_implicit_role_check_without_default_role_registration(plan):
+    assert deploy.service_linked_requirements(plan, "123456789012") == []
+
+
+def test_absent_service_linked_role_is_a_scoped_creation_prerequisite():
+    from botocore.exceptions import ClientError
+    requirements = deploy.service_linked_requirements(backup_registration_plan(), "123456789012")
+    iam = mock.Mock()
+    iam.get_role.side_effect = ClientError({"Error": {"Code": "NoSuchEntity", "Message": "missing"}}, "GetRole")
+    proof = deploy.discover_service_linked_roles(iam, requirements)
+    assert proof["roles"][0]["exists"] is False
+    assert proof["roles"][0]["terraform_owned"] is False
+    assert proof["checks"] == [{"action": "iam:CreateServiceLinkedRole", "resource": requirements[0]["role_arn"], "context": {"iam:AWSServiceName": "ssm.amazonaws.com"}}]
+    iam.create_service_linked_role.assert_not_called()
+
+
+def test_present_service_linked_role_needs_no_creation_grant():
+    requirements = deploy.service_linked_requirements(backup_registration_plan(), "123456789012")
+    iam = mock.Mock()
+    iam.get_role.return_value = {"Role": {"Arn": requirements[0]["role_arn"]}}
+    proof = deploy.discover_service_linked_roles(iam, requirements)
+    assert proof["roles"][0]["exists"] is True
+    assert not proof["checks"]
+    iam.create_service_linked_role.assert_not_called()
+
+
+def test_denied_service_linked_role_read_is_not_treated_as_absence():
+    from botocore.exceptions import ClientError
+    iam = mock.Mock()
+    iam.get_role.side_effect = ClientError({"Error": {"Code": "AccessDenied", "Message": "denied"}}, "GetRole")
+    with pytest.raises(ClientError):
+        deploy.discover_service_linked_roles(iam, deploy.service_linked_requirements(backup_registration_plan(), "123456789012"))
+    iam.simulate_principal_policy.assert_not_called()
+    iam.create_service_linked_role.assert_not_called()
+
+
+def test_same_name_outside_service_linked_path_is_rejected():
+    iam = mock.Mock()
+    iam.get_role.return_value = {"Role": {"Arn": "arn:aws:iam::123456789012:role/AWSServiceRoleForAmazonSSM"}}
+    with pytest.raises(deploy.InstallError, match="unexpected ARN"):
+        deploy.discover_service_linked_roles(iam, deploy.service_linked_requirements(backup_registration_plan(), "123456789012"))
+
+
+@pytest.mark.parametrize("present,decision,applies", [(False, "allowed", True), (False, "explicitDeny", False), (True, "implicitDeny", True)])
+def test_service_linked_prerequisite_is_rechecked_before_any_apply(tmp_path, present, decision, applies):
+    from botocore.exceptions import ClientError
+    installer = object.__new__(deploy.Installer)
+    installer.work = tmp_path
+    plan = tmp_path / "plan"
+    plan.write_text("approved")
+    installer.receipt = {"stages": {"infrastructure-plan": {"plan_sha256": deploy.digest(plan)}}}
+    installer.principal = "arn:aws:iam::123456789012:role/operator"
+    installer.base_iam_checks = []
+    installer.required_service_linked_roles = deploy.service_linked_requirements(backup_registration_plan(), "123456789012")
+    role_arn = installer.required_service_linked_roles[0]["role_arn"]
+    # Planning previously found a missing role; an account-owner change before
+    # apply must be recognized without requiring an unused creation grant.
+    installer.iam_checks = [{"action": "iam:CreateServiceLinkedRole", "resource": role_arn, "context": {"iam:AWSServiceName": "ssm.amazonaws.com"}}]
+    iam = mock.Mock()
+    if present:
+        iam.get_role.return_value = {"Role": {"Arn": role_arn}}
+    else:
+        iam.get_role.side_effect = ClientError({"Error": {"Code": "NoSuchEntity", "Message": "missing"}}, "GetRole")
+    iam.simulate_principal_policy.return_value = {"EvaluationResults": [{"EvalDecision": decision}]}
+    installer.client = mock.Mock(return_value=iam)
+    outputs = {"instance_id": {"value": "i-gitlab"}, "backup_bucket_name": {"value": "gitlab-backups"}}
+    installer.terraform = mock.Mock(side_effect=["", json.dumps(outputs)])
+    installer.record = mock.Mock()
+    if applies:
+        installer.apply_module(plan)
+        assert installer.terraform.call_args_list[0].args[1][0] == "apply"
+    else:
+        with pytest.raises(deploy.InstallError, match="no infrastructure applied"):
+            installer.apply_module(plan)
+        installer.terraform.assert_not_called()
+    iam.create_service_linked_role.assert_not_called()
+    if present:
+        iam.simulate_principal_policy.assert_not_called()
+    else:
+        request = iam.simulate_principal_policy.call_args.kwargs
+        assert request["ActionNames"] == ["iam:CreateServiceLinkedRole"]
+        assert request["ResourceArns"] == [role_arn]
+        context = {entry["ContextKeyName"]: entry for entry in request["ContextEntries"]}
+        assert context["iam:AWSServiceName"] == {"ContextKeyName": "iam:AWSServiceName", "ContextKeyValues": ["ssm.amazonaws.com"], "ContextKeyType": "string"}
+        assert context["aws:CurrentTime"]["ContextKeyType"] == "date"
+
+
 def test_unresolved_distribution_set_fails_closed():
     after = routed()
     after["origin"] = None
