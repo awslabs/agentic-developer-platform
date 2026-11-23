@@ -116,6 +116,18 @@ resource "aws_iam_policy" "runner_runtime_evidence" {
         Condition = { StringEquals = { "s3:x-amz-server-side-encryption" = "AES256", "s3:if-none-match" = "*" } }
       },
       {
+        Sid      = "ReadAuthenticatedRunnerContext", Effect = "Allow", Action = "s3:GetObject"
+        Resource = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${var.account_id}/deployment-evidence/v1/${var.runner_runtime.repository_id}/*/*/context/gitlab-runners-apply.yml.json"
+      },
+      {
+        Sid      = "FindAuthenticatedRunnerContext", Effect = "Allow", Action = "s3:ListBucket"
+        Resource = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${var.account_id}"
+        Condition = {
+          StringLike            = { "s3:prefix" = "deployment-evidence/v1/${var.runner_runtime.repository_id}/*/*/context/gitlab-runners-apply.yml.json" }
+          NumericLessThanEquals = { "s3:max-keys" = 1 }
+        }
+      },
+      {
         Sid       = "PublishImmutableRunnerContext", Effect = "Allow", Action = "s3:PutObject"
         Resource  = "arn:aws:s3:::adp-${var.environment}-deployment-evidence-${var.account_id}/deployment-evidence/v1/${var.runner_runtime.repository_id}/*/*/context/gitlab-runners-apply.yml.json"
         Condition = { StringEquals = { "s3:if-none-match" = "*" } }
