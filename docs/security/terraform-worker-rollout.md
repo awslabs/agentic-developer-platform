@@ -264,6 +264,33 @@ on resume. Retain this directory; do not start a fresh run to lose the original
 operator pause state. Admission and security inputs are retained in Terraform's
 release configuration for subsequent source and published-release upgrades.
 
+### First admission of a prepared installation
+
+A fresh installation starts with worker admission paused. After completing the
+same live qualification above, the reviewer can explicitly select initial
+admission in the qualification record with an `initial_admission` object:
+
+| Field | Required value |
+| --- | --- |
+| `mode` | `admit-prepared-workers` |
+| `state_lineage` | Exact original webhook Terraform state lineage |
+| `state_serial` | Integer serial of that same original state snapshot |
+| `scaledjob_uid` | Observed UID of `adp-agents/agent-scaledjob` |
+
+This records reviewed admission intent; it supplies no qualification results.
+The same `--update --migrate-workers` command verifies the original state and
+live paused worker before beginning. Its rollout must be prepared, inactive and
+paused, using the original legacy service account and role. The canonical
+cutover still requires all compatibility, image, credential-renewal, drain,
+source-isolation and runtime checks before removing this one initial pause.
+No readiness or deployment permission follows from merely adding the object.
+
+An ordinary operator pause remains closed when this object is absent. The
+helper rejects an already protected or unpaused original snapshot, a replaced
+ScaledJob, or additional pause controls. Initial admission intent cannot be
+added or changed while resuming an existing migration; retain its reviewed
+record and original state snapshot through the full run.
+
 Native Terraform tests cover preparation, region/environment scoping, incomplete
 activation, mutable-image refusal, protected identity selection and legacy IAM
 retirement. Provider-free expression tests cover dev/staging/prod tick wiring and
