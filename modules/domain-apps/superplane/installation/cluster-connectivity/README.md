@@ -251,6 +251,40 @@ They do not establish that a live Lattice/EKS connection has been deployed. The
 first deployment must qualify account permissions, RAM/DNS readiness, both caller
 pods and repeated no-change planning before this is treated as a proven recipe.
 
+## Gateway API return-path diagnostic
+
+`probe_hybrid_api_return.py` tests private EKS API replies using an explicitly
+reserved tunnel `/32` on the existing WireGuard gateway. Use it only after the
+original allocation is closed and that address has no live peer or other owner.
+The installation operator reviews the helper and inputs before running it on
+the selected gateway; it requires root for the temporary loopback address.
+
+Supply a private JSON file with `account_id`, `region`, `gateway_instance_id`,
+`gateway_eni_id`, `gateway_mac`, `source_cidr`, `api_hostname`,
+`api_backend_ips` and `api_ca_pem`. Read the gateway identity/interface and
+current private API backend addresses from AWS, and use the actual EKS hostname
+and certificate authority. No authentication token or AWS credentials belong in
+this file. Invoke `python3 probe_hybrid_api_return.py --input /private/probe.json`
+on that gateway through the existing authorized installation path.
+
+The helper checks instance/ENI identity using IMDSv2 identity metadata, refuses
+existing interface addresses or any overlapping WireGuard peer, and adds only
+the selected loopback alias. Each backend receives a TLS-verified `/version`
+request from that source with a five-second total deadline. HTTP 200, 401 or 403
+proves transport reachability without credentials. The result lists every
+backend; exit code 1 means at least one failed. Normal cleanup deletes only the
+created alias and independently verifies absence, including after failed TLS.
+
+No route, peer, NAT or security-group changes occur. If the address-add command
+times out and the alias exists, ownership is uncertain: the helper refuses
+success and requires the operator to verify/remove that exact alias before
+proceeding. Independently verify absence after any interrupted execution; a
+process killed without cleanup cannot certify its own restoration.
+
+This diagnostic proves only the gateway's tunnel-source API return path. It
+does not prove ordinary Pod networking, ClusterFirst DNS, GPU scheduling or model
+inference. Those require a subsequent real workload on the selected remote node.
+
 References: [Lattice resource configurations](https://docs.aws.amazon.com/vpc-lattice/latest/ug/resource-configuration.html),
 [resource endpoints](https://docs.aws.amazon.com/vpc/latest/privatelink/privatelink-access-resources.html).
 
