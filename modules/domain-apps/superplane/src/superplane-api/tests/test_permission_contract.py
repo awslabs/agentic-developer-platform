@@ -407,6 +407,7 @@ def test_maintained_cli_and_tool_surface_parity():
         "cli:workspace describe", "cli:node list", "cli:quota show", "cli:workspace kubeconfig",
         "cli:onboarding lifecycle list", "cli:onboarding lifecycle preview", "cli:onboarding lifecycle continue",
         "cli:deploy list", "cli:deploy create", "cli:deploy preview", "cli:deploy delete",
+        "cli:deploy execution", "cli:deploy execution --action",
         "cli:deploy teardown-preview", "cli:quota set", "cli:cost --workspace", "cli:cost --org",
         "cli:onboarding operation show", "cli:onboarding operation recover",
         "cli:onboarding approval request", "cli:deploy preview --request-approval",
