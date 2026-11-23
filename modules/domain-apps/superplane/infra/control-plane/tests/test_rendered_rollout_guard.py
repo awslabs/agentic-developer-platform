@@ -112,12 +112,31 @@ def test_target_gpu_prerequisite_is_separate_and_still_refused_by_management_gua
     document = yaml.safe_load(target.read_text())
     assert document["kind"] == "DaemonSet"
     assert document["metadata"]["namespace"] == "kube-system"
-    assert (
-        document["spec"]["template"]["spec"]["nodeSelector"][
-            "node.kubernetes.io/instance-type"
+    pod_spec = document["spec"]["template"]["spec"]
+    assert pod_spec["nodeSelector"] == {
+        "kubernetes.io/os": "linux",
+        "kubernetes.io/arch": "amd64",
+    }
+    # Native AWS and hybrid GPUs use separate alternatives; both must remain
+    # restricted to capacity registered by Superplane, never management nodes.
+    terms = pod_spec["affinity"]["nodeAffinity"][
+        "requiredDuringSchedulingIgnoredDuringExecution"
+    ]["nodeSelectorTerms"]
+    assert len(terms) == 2
+    for term in terms:
+        assert {"key": "superplane.ai/capacity", "operator": "Exists"} in term[
+            "matchExpressions"
         ]
-        == "g4dn.xlarge"
-    )
+    assert terms[0]["matchExpressions"][1] == {
+        "key": "node.kubernetes.io/instance-type",
+        "operator": "In",
+        "values": ["g4dn.xlarge"],
+    }
+    assert terms[1]["matchExpressions"][1] == {
+        "key": "eks.amazonaws.com/compute-type",
+        "operator": "In",
+        "values": ["hybrid"],
+    }
     result = _run_guard(_write(tmp_path, document))
     assert result.returncode != 0
     assert "DaemonSet" in result.stdout

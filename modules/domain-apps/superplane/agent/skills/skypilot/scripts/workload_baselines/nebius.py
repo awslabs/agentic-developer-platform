@@ -17,7 +17,9 @@ QWEN_CODE = (
     + MODEL_REVISION
     + " --host 127.0.0.1 --port 8000 --max-model-len 32768 --gpu-memory-utilization .90 --dtype auto --enforce-eager --enable-auto-tool-choice --tool-call-parser qwen3_coder >/tmp/vllm.log 2>&1 & p=$!;"
     "trap 'kill $p 2>/dev/null; wait $p 2>/dev/null' EXIT;"
-    "for i in $(seq 1 360);do kill -0 $p || exit 1;test ! -f /tmp/adp-model-verification.ok || exit 0;sleep 5;done;exit 1"
+    "for i in $(seq 1 360);do if ! kill -0 $p 2>/dev/null;then "
+    "printf '%s\\n' 'ADP_QWEN_SERVER_EXITED' >&2;tail -c 16384 /tmp/vllm.log >&2;exit 1;fi;"
+    "test ! -f /tmp/adp-model-verification.ok || exit 0;sleep 5;done;exit 1"
 )
 NCCL_CODE = """import os,json,time,socket,datetime as t,torch,torch.distributed as d
 os.environ['NCCL_IB_DISABLE']='1';os.environ['NCCL_SOCKET_IFNAME']='eth0'
@@ -204,8 +206,8 @@ def rendezvous_command(value):
 def qwen_probe_command():
     """Ship reviewed probe source through exec, outside the sealed Job plan."""
     import base64
-    from pathlib import Path
     import zlib
+    from pathlib import Path
 
     source = Path(__file__).with_name("qwen_probe.py").read_bytes()
     encoded = base64.b64encode(zlib.compress(source, 9)).decode()

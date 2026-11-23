@@ -231,6 +231,12 @@ class Workspace:
             # CUDA batch images can default to root. Supply a numeric identity so
             # kubelet can enforce runAsNonRoot without relying on image metadata.
             container["securityContext"].update(runAsUser=65532, runAsGroup=65532)
+            # Numeric UID 65532 need not have a passwd entry in workload images.
+            # PyTorch cache initialization resolves getpass.getuser() at import.
+            container["env"] = [
+                {"name": "USER", "value": "superplane"},
+                {"name": "LOGNAME", "value": "superplane"},
+            ]
         pod = {
             "automountServiceAccountToken": False,
             "securityContext": {"fsGroup": 65532},
