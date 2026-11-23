@@ -421,10 +421,17 @@ def wrapping_key(public):
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
     # SkyPilot persists this existing allocation-user SSH key across API restarts.
-    # Read only; never generate keys or persist activation plaintext here.
+    # Restore only the existing DB key after a Pod replacement; never generate
+    # a replacement key or persist activation plaintext here.
     user_hash = hashlib.sha256(public["cluster_name"].encode()).hexdigest()[:8]
     key = Path.home() / ".sky" / "clients" / user_hash / "ssh" / "sky-key"
-    fd = os.open(key, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(key, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        from sky.utils import auth_utils
+
+        require(auth_utils.create_ssh_key_files_from_db(str(key)) is True)
+        fd = os.open(key, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         require(

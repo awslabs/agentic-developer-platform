@@ -467,3 +467,54 @@ async def test_aws_native_request_is_encrypted_idempotent_and_bound(
     with pytest.raises(common.Refusal):
         common.execute_hybrid_request(changed, body.sealed_input)
     assert len(received) == 1
+
+
+@pytest.mark.parametrize("db_key_exists", [True, False])
+def test_original_encrypted_request_survives_local_key_loss(
+    plugins, monkeypatch, tmp_path, db_key_exists
+):
+    common, aws = plugins
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    scope = selection()
+    user_hash = hashlib.sha256(scope["cluster_name"].encode()).hexdigest()[:8]
+    key = tmp_path / ".sky/clients" / user_hash / "ssh/sky-key"
+    key.parent.mkdir(parents=True)
+    original = b"original-existing-database-private-key"
+    key.write_bytes(original)
+    key.chmod(0o600)
+    public = {**scope, "binding": selected()}
+    ciphertext = common.seal_input(
+        {"activation_code": "original-private-value"}, public
+    )
+    key.unlink()  # Pod replacement loses local files while request DB survives.
+    restored = []
+
+    def restore_only(path):
+        restored.append(path)
+        if not db_key_exists:
+            return False
+        Path(path).write_bytes(original)
+        Path(path).chmod(0o600)
+        return True
+
+    # The pinned SkyPilot restore-only API reads global_user_state.get_ssh_keys;
+    # no get_or_generate_keys API is made available to this adapter.
+    monkeypatch.setitem(
+        sys.modules,
+        "sky.utils",
+        NS(auth_utils=NS(create_ssh_key_files_from_db=restore_only)),
+    )
+    if db_key_exists:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        raw = base64.b64decode(ciphertext)
+        plaintext = AESGCM(aws.wrapping_key(public)).decrypt(
+            raw[:12], raw[12:], common.associated_data(public)
+        )
+        assert json.loads(plaintext) == {"activation_code": "original-private-value"}
+        assert key.read_bytes() == original
+    else:
+        with pytest.raises(common.Refusal):
+            aws.wrapping_key(public)
+        assert not key.exists()
+    assert restored == [str(key)]
