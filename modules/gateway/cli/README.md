@@ -873,3 +873,32 @@ Authorized tenant selection and concurrent terminal isolation: [Tenant CLI](../.
 documented in [access and sessions](../../../docs/adp-cli/access-and-sessions.md).
 
 `adp onboard start --product PRODUCT_ID --project PROJECT_ID --revision N --idempotency-key KEY --json` starts or resumes the actor's saved session. `adp onboard resume --product PRODUCT_ID --project PROJECT_ID --session SESSION_ID --json` reads a known session without mutation; omit `--session` and pass `--revision` and `--idempotency-key` to find the active session. `adp onboard step --product PRODUCT_ID --project PROJECT_ID --session SESSION_ID --section financials --revision N --idempotency-key KEY --input FILE --json` saves a typed step update (`{"action":"later"}`, for example). Keep the same key, revision and input after an uncertain write. Use `adp onboard guide --product PRODUCT_ID --project PROJECT_ID --session SESSION_ID --revision N --idempotency-key KEY --input FILE --json` with a JSON guidance request such as `{"message":"What is missing?","mode":"deterministic"}`. Pass `--mode model` (or set `"mode":"model"` in the input file) to explicitly request one metered turn when a permitted model is configured; its suggestions are review-only, never applied. This returns at most two hints from the current authorized profile without changing its fields; `adp onboard step` and direct Product edits still work independently. All commands use the selected ADP deployment and existing sign-in.
+
+### Store Nebius credentials
+
+In **My Credentials**, choose **Add Nebius credential**. Store either the Nebius
+service-account `credentials.json` used by SkyPilot or an IAM access token, along
+with the Nebius tenant ID. These use ADP's existing encrypted personal vault.
+Agent consent remains controlled by the credential's **Available to agents**
+switch; storing a credential does not enable it automatically.
+
+The existing CLI can register the same credential from a private local file:
+
+```sh
+adp credential add --service nebius --label gpu-cloud \
+  --type config_file --nebius-tenant-id tenant-example \
+  --operation-id 77777777-8888-4999-8aaa-bbbbbbbbbbbb \
+  --value-file /private/credentials.json --yes
+```
+
+Use a fresh operation UUID for a new registration and retain that UUID for an
+identical retry. The file must be owned by the caller with mode `0600`. For an
+IAM access token, use `--type bearer` and supply it through a private file,
+`--value-stdin`, or the hidden prompt; never put the token in a command argument.
+`--dry-run` reports metadata without reading the secret. The tenant ID is stored
+in existing `scopes.nebius_tenant_id`; the secret value is stored unchanged.
+
+Registration is the storage step. Nebius credential delivery to the selected
+SkyPilot runtime and provider verification must also be configured before a
+provisioning run; the unavailable generic file-materialization route is not a
+fallback. No Nebius connection is shared with Product members by this command.
