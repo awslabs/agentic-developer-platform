@@ -1,5 +1,14 @@
 # Superplane authoritative design
 
+The original issue agent can reuse the maintained
+[hybrid node scripts](agent/skills/skypilot/references/hybrid-node-scripts.md)
+for nodeadm, NVIDIA runtime and WireGuard/DNAT configuration on an already owned
+GPU node and selected existing gateway. These package assets preserve the
+upstream topology and explicit nodeadm compatibility selections. The original
+agent owns launch, private activation delivery, exact CSR review, CUDA/logs/exec
+verification and teardown. This source port does not add a worker or establish
+live provider support; the current execution API remains AWS-only.
+
 Original issue-agent execution can be enabled through the existing
 [paused runtime maintenance](installation/RUNTIME-MAINTENANCE.md) plan with
 `direct_execution: true`. Only the API mounts the existing SkyPilot service token;
@@ -1510,3 +1519,42 @@ for independent AWS and EKS observations. It reports capacity and Node absence;
 the agent separately applies the returned approved workload manifest and records
 its actual workload UID, CUDA results, logs and cleanup. Capacity success is not
 a claim that the workload ran successfully.
+
+
+### Original-issue Nebius hybrid execution
+
+Version 5 profiles keep the registered AWS EKS account/credential separate from
+an explicit Nebius credential, tenant, project and region. The current issue
+admission checks the personal credential owner's consent before quota reservation
+and on every execution request. Installed profile and reviewed request seal Spot
+choice, physical GPUs per node, node count, runtime, budget and public hybrid
+inputs. A backend pre-create guard validates the effective provider configuration
+and selected physical preset before security-group or compute creation.
+
+The original issue agent sequences launch, node WireGuard, gateway WireGuard,
+SSM activation/join, node finalization, down and exact hybrid cleanup through the
+existing execution API. Long node steps submit to SkyPilot's existing native LONG
+request machinery; the API stores their preselected request UUID before sending
+and returns promptly. Only public metadata and authenticated ciphertext enter
+SkyPilot request storage. Private activation material is decrypted in the backend
+and delivered to the fixed reviewed script through SSH stdin. There is no new ADP
+worker, service, queue or database table. Gateway actions use the exact installed
+EC2 gateway via SSM and contain public script inputs only.
+
+Existing provider-call journals and controller execution accounting retain the
+public request handles, activation IDs, per-node bindings and cumulative provider
+resource IDs. The API independently correlates node name/UID, SSM activation,
+provider instance, advertised IP and GPU readiness. The original agent applies
+UID-fenced allocation labels and the approved workload; it verifies actual logs,
+inference or both distributed-training ranks rather than treating capacity as a
+workload result. Request `observed` distinguishes confirmed effects from a native
+provider request that has merely reached `SUCCEEDED`.
+
+Cleanup observes instances, disks, GPU clusters and managed security groups,
+with static public IP creation disabled. It also observes original Kubernetes
+node absence, exact gateway cleanup command receipts and SSM activation/managed
+registration absence before shared inventory sealing and settlement. Existing
+shared networking and unrelated objects remain outside this allocation. Follow
+[the packaged execution procedure](agent/skills/skypilot/references/nebius-issue-execution.md)
+within the original authorization and retain its terminal receipt. Source tests
+are separate from actual cloud provisioning and workload acceptance.

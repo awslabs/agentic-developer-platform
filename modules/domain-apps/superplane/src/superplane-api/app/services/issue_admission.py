@@ -146,7 +146,11 @@ async def candidate(request, db, *, compute_connection=None):
             if (
                 not isinstance(body, dict)
                 or set(body) != {"action"}
-                or body["action"] not in {"launch", "down"}
+                or not isinstance(body["action"], str)
+                or not re.fullmatch(
+                    r"(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-[0-7])",
+                    body["action"],
+                )
             ):
                 raise HTTPException(403, "unsupported original issue execution action")
     elif request.method == "POST":

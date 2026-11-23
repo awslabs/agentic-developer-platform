@@ -222,3 +222,16 @@ def test_qwen_failed_probe_never_marks_job_success(monkeypatch, tmp_path, failur
     with pytest.raises(ValueError):
         qwen_probe.main()
     assert not marker.exists()
+
+
+def test_original_agent_receives_exact_pinned_workload_helpers():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    manifest = json.loads((root / "agent/package-manifest.json").read_text())
+    for name in ("nebius.py", "qwen_probe.py"):
+        asset = "skills/skypilot/scripts/workload_baselines/" + name
+        assert asset in manifest["assets"]
+        assert (root / "agent" / asset).read_bytes() == (
+            root / "executor/workload_baselines" / name
+        ).read_bytes()

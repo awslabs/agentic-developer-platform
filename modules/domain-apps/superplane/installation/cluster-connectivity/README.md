@@ -278,9 +278,45 @@ access or create the AWS role/access entry. Verify the selected cluster and
 namespace identities against the registration before applying.
 
 For the stock EKS NVIDIA AMI and the qualified `g4dn.xlarge` profile, the optional
-`../../k8s/registered-gpu-device-plugin.yaml` supplies GPU device discovery. Apply
+`k8s/registered-gpu-device-plugin.yaml` supplies GPU device discovery. This optional
+target prerequisite is separate from the management-cluster rollout manifests. Apply
 it to the target cluster with the existing owner. Its DaemonSet selects only
 Linux/amd64 `g4dn.xlarge` nodes carrying `superplane.ai/capacity`; it leaves
 HyperPod's existing device plugin unchanged. It needs no Kubernetes API token.
 A zero-node DaemonSet is only installed configuration: verify its Pod's actual
 owner UID, Ready status, and the node's `nvidia.com/gpu` allocation after launch.
+
+### Optional hybrid execution access
+
+For the hybrid join path, select `--profile hybrid` on the same renderer. This
+adds `create pods/exec` only in the selected workspace namespace and cluster-wide
+CSR `get/list` for discovery. Existing Node and Pod inventory permissions cover
+placement and cleanup checks. CNI and GPU device-plugin installation remain
+separate target-owner prerequisites; this profile cannot install or modify them.
+
+Nodeadm assigns unpredictable CSR names after joining. The hybrid profile alone
+cannot approve any CSR. First verify the original Node identity, the CSR's
+`kubernetes.io/kubelet-serving` signer, authenticated username, subject and SANs
+against the recorded allocation. Then render the same profile with an explicit
+`--csr-name` for each verified request:
+
+```bash
+python execution_rbac.py --namespace models --profile hybrid \
+  --group adp-superplane-registration-00000000000000000000 \
+  --csr-name csr-example > hybrid-access.json
+kubectl --kubeconfig "$TARGET_OWNER_KUBECONFIG" diff -f hybrid-access.json
+kubectl --kubeconfig "$TARGET_OWNER_KUBECONFIG" apply -f hybrid-access.json
+```
+
+This adds approval-subresource `update/patch` only for those exact CSR names and
+signer approval only for `kubernetes.io/kubelet-serving`. It does not approve the
+requests itself. RBAC cannot validate a CSR's ownership or SANs; the original
+execution path must repeat those checks before approving. Do not grant wildcard
+CSR approvals or include unrelated pending requests.
+
+After the specific requests are handled, render and apply the hybrid profile
+without `--csr-name` to remove approval authority. The renderer uses the same
+Role/ClusterRole names for all profiles, so reapplying the default batch profile
+also removes hybrid exec and CSR-discovery grants. Other independently installed
+RBAC grants remain additive and require their own review. This source profile is
+not evidence of a successful node join, workload, or logs/exec connection.

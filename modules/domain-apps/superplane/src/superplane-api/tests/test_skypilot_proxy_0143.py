@@ -165,3 +165,52 @@ async def test_client_reports_terminal_failures_through_private_guard(
         sky = SkyPilot("https://sky.example", token_file, client)
         assert await sky.status(request_id) == status
         assert not await sky.complete(request_id, lambda: asyncio.sleep(0))
+
+
+def test_nebius_plugin_routes_require_service_token_and_exact_paths(monkeypatch):
+    monkeypatch.setenv("SKYPILOT_SERVICE_TOKEN", "s" * 48)
+    monkeypatch.setenv("SKYPILOT_HEALTH_TOKEN", "h" * 48)
+    forwarded = []
+
+    def backend(request):
+        forwarded.append(request)
+        return httpx.Response(200, json={"complete": True})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(
+        skypilot_proxy.httpx,
+        "AsyncClient",
+        lambda **options: original(transport=httpx.MockTransport(backend), **options),
+    )
+    with TestClient(skypilot_proxy.app) as client:
+        path = "/internal/nebius/hybrid-action"
+        assert client.post(path, json={}).status_code == 401
+        assert (
+            client.post(
+                path, json={}, headers={"Authorization": "Bearer " + "h" * 48}
+            ).status_code
+            == 403
+        )
+        headers = {"Authorization": "Bearer " + "s" * 48}
+        assert (
+            client.post(path + "/arbitrary", json={}, headers=headers).status_code
+            == 404
+        )
+        assert (
+            client.post(
+                path + "?command=arbitrary", json={}, headers=headers
+            ).status_code
+            == 404
+        )
+        assert not forwarded
+        assert (
+            client.post(
+                path,
+                json={"input": {"activation_code": "private-example"}},
+                headers=headers,
+            ).status_code
+            == 200
+        )
+        assert len(forwarded) == 1 and forwarded[0].url.path == path
+        assert "authorization" not in forwarded[0].headers
+        assert b"private-example" in forwarded[0].content

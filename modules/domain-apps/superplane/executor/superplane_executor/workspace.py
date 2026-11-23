@@ -118,6 +118,8 @@ class Workspace:
             return response
 
     async def verify(self, operation, target):
+        from .registered_target import is_registered_request
+
         ns = quote(target["namespace"], safe="")
         membership = target.get("membership_credential")
         if membership is not None:
@@ -157,7 +159,7 @@ class Workspace:
                 response.status_code != 200
                 or response.json().get("status", {}).get("phase") != "Active"
                 or (
-                    operation.request.parameters.get("registered_spot") == "true"
+                    is_registered_request(operation.request)
                     and (
                         not target.get("namespace_uid")
                         or response.json().get("metadata", {}).get("uid")
@@ -168,7 +170,7 @@ class Workspace:
                 )
             ):
                 raise OperationRefused("workspace namespace unavailable")
-        if operation.request.parameters.get("registered_spot") == "true":
+        if is_registered_request(operation.request):
             # Registered execution uses the scoped RPC controller and native
             # Kubernetes objects. Its target has no resident Superplane manager
             # and does not need that manager's legacy inventory CRDs.
@@ -268,29 +270,60 @@ class Workspace:
                 "superplane.io/approved-request": operation.plan_digest,
             }
         if spec["kind"] == "batch":
-            return [
-                {
-                    "apiVersion": "batch/v1",
-                    "kind": "Job",
-                    "metadata": metadata,
-                    "spec": {
-                        "backoffLimit": 0,
-                        "activeDeadlineSeconds": max(
-                            1,
-                            min(
-                                operation.max_runtime_seconds,
-                                int(
-                                    (
-                                        operation.grant.lease.runtime_deadline
-                                        - datetime.now(UTC)
-                                    ).total_seconds()
-                                ),
+            if plan.data.get("version") == 5 and spec["gpu_count"]:
+                # vLLM and distributed CUDA use shared memory. This is charged
+                # to the Pod's existing memory limit and allocated on demand.
+                pod["volumes"] = [
+                    {
+                        "name": "gpu-shm",
+                        "emptyDir": {"medium": "Memory", "sizeLimit": "16Gi"},
+                    }
+                ]
+                container["volumeMounts"] = [
+                    {"name": "gpu-shm", "mountPath": "/dev/shm"}
+                ]
+            job = {
+                "apiVersion": "batch/v1",
+                "kind": "Job",
+                "metadata": metadata,
+                "spec": {
+                    "backoffLimit": 0,
+                    "activeDeadlineSeconds": max(
+                        1,
+                        min(
+                            operation.max_runtime_seconds,
+                            int(
+                                (
+                                    operation.grant.lease.runtime_deadline
+                                    - datetime.now(UTC)
+                                ).total_seconds()
                             ),
                         ),
-                        "template": template,
-                    },
+                    ),
+                    "template": template,
+                },
+            }
+            if (
+                plan.data.get("version") == 5
+                and plan.data.get("batch_parallelism", 1) > 1
+            ):
+                parallelism = plan.data["batch_parallelism"]
+                job["spec"].update(
+                    completionMode="Indexed",
+                    completions=parallelism,
+                    parallelism=parallelism,
+                )
+                pod["affinity"] = {
+                    "podAntiAffinity": {
+                        "requiredDuringSchedulingIgnoredDuringExecution": [
+                            {
+                                "labelSelector": {"matchLabels": labels},
+                                "topologyKey": "kubernetes.io/hostname",
+                            }
+                        ]
+                    }
                 }
-            ]
+            return [job]
         pod["volumes"] = [
             {
                 "name": "auth",

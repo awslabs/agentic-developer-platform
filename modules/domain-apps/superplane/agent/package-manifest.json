@@ -5,9 +5,15 @@
     "personas/superplane-researcher.md",
     "skills/skypilot/SKILL.md",
     "skills/skypilot/scripts/capacity_task.py",
+    "skills/skypilot/scripts/hybrid_node.py",
+    "skills/skypilot/scripts/hybrid_wireguard.py",
     "skills/skypilot/references/eks-hybrid.md",
+    "skills/skypilot/references/hybrid-node-scripts.md",
+    "skills/skypilot/references/nebius-issue-execution.md",
     "skills/skypilot/references/model-workload.json",
     "skills/superplane/SKILL.md",
-    "skills/superplane/PORT-NOTES.md"
+    "skills/superplane/PORT-NOTES.md",
+    "skills/skypilot/scripts/workload_baselines/nebius.py",
+    "skills/skypilot/scripts/workload_baselines/qwen_probe.py"
   ]
 }

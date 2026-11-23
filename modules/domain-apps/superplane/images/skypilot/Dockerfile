@@ -93,3 +93,16 @@ RUN --network=none python /opt/adp-skypilot/protect_request_state.py
 
 COPY high-maintenance/distrust_system_root.py /opt/adp-system-ca-security/distrust_system_root.py
 RUN --network=none python /opt/adp-system-ca-security/distrust_system_root.py
+
+# Bounded native SkyPilot plugin: provider metadata and reviewed hybrid steps.
+COPY nebius_backend.py /opt/adp-skypilot/nebius_backend.py
+COPY hybrid/ /opt/adp-skypilot/hybrid/
+COPY plugins.yaml /opt/adp-skypilot/plugins.yaml
+RUN --network=none python - <<'PYTHON'
+import hashlib, json, pathlib, site
+root = pathlib.Path('/opt/adp-skypilot')
+for name, expected in json.loads((root/'hybrid/manifest.json').read_text()).items():
+    assert hashlib.sha256((root/'hybrid'/(name+'.py')).read_bytes()).hexdigest() == expected
+pathlib.Path(site.getsitepackages()[0], 'adp-skypilot-plugin.pth').write_text(str(root)+'\n')
+PYTHON
+ENV SKYPILOT_SERVER_PLUGINS_CONFIG=/opt/adp-skypilot/plugins.yaml

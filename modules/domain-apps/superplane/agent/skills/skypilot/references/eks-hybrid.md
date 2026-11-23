@@ -9,11 +9,13 @@ Source topology: `aws-innovate/AISuperPlane` at
 - `poc/eks-hybrid-skypilot/08-setup-wireguard.sh`: connects hybrid peers and
   forwards EKS-to-kubelet traffic through the gateway.
 
-These are historical integration references, not bundled executable commands.
-The source listed here was not fetched during this worker run; its availability
-and the installed hybrid executor must be checked separately. Do not fetch and
-execute historical scripts to bypass missing runtime capabilities. Preview
-validates the selected installed execution profile against the registered target.
+The nodeadm/NVIDIA and existing-gateway WireGuard stages are now ported into the
+bundled [hybrid node scripts](hybrid-node-scripts.md). They run on one independently
+verified owned node and one explicit existing gateway under the original agent.
+They do not create capacity, provide a Nebius execution profile, or establish live
+acceptance. Do not fetch and execute the old orchestration script: it creates a
+gateway and performs broad node/CSR cleanup. Preview still validates the selected
+installed execution profile against the registered target.
 
 ## Allocation to workload
 
@@ -25,8 +27,9 @@ validates the selected installed execution profile against the registered target
 3. For EC2 in the workload EKS region use native EKS joining. For EC2 in another
    approved region use the selected SSM/nodeadm hybrid join path, if that path is
    installed and authorized. Do not activate hybrid joining for every AWS node.
-4. Only the installed execution adapter may deliver hybrid activation secrets
-   through its private channel. For native issue-agent execution, the original
+4. Deliver hybrid activation material only through the installed private channel;
+   the bundled node script accepts it on authenticated SSH stdin and gives
+   nodeadm a private memory file. For native issue-agent execution, the original
    agent checks the exact launched node and workload and verifies cleanup using
    the registered connection. Task JSON, handoff, process arguments and issue
    logs must not contain activation codes or keys.

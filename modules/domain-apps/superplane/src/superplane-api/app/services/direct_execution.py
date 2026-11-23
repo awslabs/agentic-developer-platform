@@ -367,6 +367,10 @@ async def execute(request, db, org_id, workspace_id, deployment_id, action=None)
     await context.activate()
     if context.terminal:
         return await terminal_report(context)
+    if context.original.request.parameters.get("provider") == "nebius":
+        from app.services.nebius_execution import execute as execute_nebius
+
+        return await execute_nebius(context, action)
     sky = SkyPilot(
         settings.superplane_direct_skypilot_url,
         settings.superplane_direct_skypilot_token_file,

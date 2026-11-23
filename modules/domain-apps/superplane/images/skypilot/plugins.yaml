@@ -1,0 +1,2 @@
+plugins:
+  - class: nebius_backend.NebiusBackendPlugin

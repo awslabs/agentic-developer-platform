@@ -75,6 +75,10 @@ async def forward(path: str, request: Request):
             raise HTTPException(503, "Provider identity unavailable") from None
         return identity
     if (request.method, path) not in {
+        ("GET", "internal/nebius/identity"),
+        ("POST", "internal/nebius/inventory"),
+        ("POST", "internal/nebius/hybrid-action"),
+        ("POST", "internal/nebius/hybrid-action-status"),
         ("GET", "api/health"),
         ("GET", "api/status"),
         ("GET", "api/get"),
@@ -90,7 +94,9 @@ async def forward(path: str, request: Request):
         body.extend(chunk)
         if len(body) > 2 * 1024 * 1024:
             raise HTTPException(413, "Request too large")
-    if request.method == "POST":
+    if path.startswith("internal/nebius/") and request.url.query:
+        raise HTTPException(404, "Not found")
+    if request.method == "POST" and not path.startswith("internal/nebius/"):
         try:
             data = json.loads(body)
             if not isinstance(data, dict) or set(data.get("env_vars", {})) - {
@@ -108,7 +114,11 @@ async def forward(path: str, request: Request):
                 raise ValueError("server config override refused")
         except (ValueError, TypeError, AttributeError):
             raise HTTPException(403, "Provider request configuration refused") from None
-    client = httpx.AsyncClient(timeout=120, follow_redirects=False, trust_env=False)
+    client = httpx.AsyncClient(
+        timeout=20 if path.startswith("internal/nebius/") else 120,
+        follow_redirects=False,
+        trust_env=False,
+    )
     try:
         upstream = await client.send(
             client.build_request(

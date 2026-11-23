@@ -2166,7 +2166,7 @@ def parser():
     execution_deploy = mutation(leaf(deploy_subcommands, "execution", help="Observe or execute an original approved issue deployment"))
     execution_deploy.add_argument("--workspace", required=True, help="Registered workspace UUID")
     execution_deploy.add_argument("--id", required=True, help="Original deployment UUID")
-    execution_deploy.add_argument("--action", choices=("launch", "down"), help="Omit to observe; actions remain bound to the original approval")
+    execution_deploy.add_argument("--action", choices=("launch", "down", *(f"{kind}-{i}" for kind in ("wireguard-node", "wireguard-gateway", "join-node", "finalize-node", "cleanup-node") for i in range(8))), help="Omit to observe; actions remain bound to the original approval")
     for name, help_text in (
         ("preview", "Review a model deployment and optionally request approval"),
         ("create", "Submit the exact approved model deployment"),

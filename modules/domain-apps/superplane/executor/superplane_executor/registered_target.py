@@ -11,9 +11,29 @@ from superplane_contracts.registered_profiles import (
 )
 
 
+def is_registered_request(request):
+    if request is None:
+        return False
+    if request.parameters.get("registered_spot") == "true":
+        return True
+    try:
+        return (
+            request.parameters.get("provider") == "nebius"
+            and request.parameters.get("registered_spot") == "false"
+            and request.parameters.get("registered_execution_mode") == "issue-agent"
+            and request.parameters.get("registered_bootstrap") == "skypilot-hybrid"
+            and json.loads(request.parameters["controller_plan"])["version"] == 5
+            and bool(request.parameters.get("registered_compute_connection"))
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 async def require_current(connection, request, *, org_id, workspace_id):
-    if request.parameters.get("registered_spot") != "true":
-        raise OperationRefused("registered target requires approved Spot operation")
+    if not is_registered_request(request):
+        raise OperationRefused(
+            "registered target requires an approved compute operation"
+        )
     row = await connection.fetchrow(
         "SELECT row_to_json(w) AS workspace, row_to_json(c) AS cluster, "
         "row_to_json(a) AS account, row_to_json(o) AS organization "

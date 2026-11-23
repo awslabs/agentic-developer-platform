@@ -51,7 +51,12 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
         "credential_reference",
     ):
         plan[key] = previous[key]
-    plan.update(provider="nebius", bootstrap_mode="skypilot-hybrid", physical_gpus=1)
+    plan.update(
+        provider="nebius",
+        bootstrap_mode="skypilot-hybrid",
+        physical_gpus=1,
+        batch_parallelism=2,
+    )
     account = plan["provider_account_id"]
     plan["hybrid"]["role_arn"] = f"arn:aws:iam::{account}:role/hybrid-node"
     trust = {
@@ -227,6 +232,7 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
             {
                 "Attachment": {"InstanceId": gateway["instance_id"]},
                 "MacAddress": gateway["eni_mac"],
+                "SourceDestCheck": False,
                 "PrivateIpAddresses": [
                     {"PrivateIpAddress": n["gateway_vpc_ip"]}
                     for n in plan["hybrid"]["nodes"]
@@ -590,6 +596,35 @@ async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(nebius_ru
             await c.invoke(action)
     ready = await c.invoke()
     assert len(ready["nodes"]) == 2
+    job_spec = ready["workload"][0]["spec"]
+    assert job_spec["completionMode"] == "Indexed"
+    assert job_spec["parallelism"] == job_spec["completions"] == 2
+    pod_spec = job_spec["template"]["spec"]
+    assert pod_spec["volumes"] == [
+        {"name": "gpu-shm", "emptyDir": {"medium": "Memory", "sizeLimit": "16Gi"}}
+    ]
+    assert pod_spec["containers"][0]["volumeMounts"] == [
+        {"name": "gpu-shm", "mountPath": "/dev/shm"}
+    ]
+    anti = job_spec["template"]["spec"]["affinity"]["podAntiAffinity"][
+        "requiredDuringSchedulingIgnoredDuringExecution"
+    ]
+    assert anti == [
+        {
+            "labelSelector": {
+                "matchLabels": {"superplane.ai/capacity": ready["cluster_name"]}
+            },
+            "topologyKey": "kubernetes.io/hostname",
+        }
+    ]
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT desired_replicas * gpu_per_replica FROM deployments WHERE id=$1",
+                c.deployment_id,
+            )
+            == 2
+        )
     # Original issue agent adds allocation labels using these exact observedUIDs.
     for node in ready["nodes"]:
         actual = c.kube.nodes[node["name"]]
@@ -694,3 +729,30 @@ async def test_revoked_consent_and_foreign_issue_cannot_observe_allocation(nebiu
             await c.invoke(**options)
     assert len(c.provider_calls) == count
     assert c.cloud.exists
+
+
+async def test_failed_gateway_action_can_remove_owned_effects(nebius_run):
+    c = nebius_run
+    await c.invoke("launch")
+    await c.invoke("wireguard-node-0")
+    original_send = c.cloud.send_command
+
+    def failed_send(**kwargs):
+        response = original_send(**kwargs)
+        c.cloud.commands[response["Command"]["CommandId"]]["Status"] = "Failed"
+        return response
+
+    c.cloud.send_command = failed_send
+    failed = await c.invoke("wireguard-gateway-0")
+    assert failed["requests"][-1]["status"] == "FAILED"
+    assert failed["requests"][-1]["observed"] is False
+    c.cloud.send_command = original_send
+    await c.invoke("down")
+    await c.invoke()
+    cleaned = await c.invoke("cleanup-node-0")
+    assert cleaned["requests"][-1]["observed"] is True
+    assert not c.cloud.exists and not c.cloud.activations and not c.cloud.managed
+    assert c.cloud.actions.count("create_activation") == 0
+    assert c.provider_calls.count("/down") == 1
+    # Cleanup never turns failed or omitted provisioning steps into a passed test.
+    assert cleaned["operation_state"] == "running"
