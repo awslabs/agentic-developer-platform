@@ -18,6 +18,7 @@ from product_profile_inputs import live_setting
 ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "adp-gateway"
 FLAG = "BG_PRODUCT_PROFILE_ENABLED"
+ONBOARDING_FLAG = "BG_PRODUCT_ONBOARDING_ENABLED"
 CLI_FILES = ("command-manifest.json", "adp", "adp_common.py", "adp-product.py", "adp-onboard.py", "install.sh")
 PROOF = ("import asyncio,json,os; from src.products.runtime_proof_routes import process_proof; "
          "print(json.dumps({**asyncio.run(process_proof()),'source_revision':os.getenv('GATEWAY_RELEASE')}))")
@@ -121,13 +122,42 @@ def check_proof(proof, source, head, cli_hash, expected_flags):
             "Product schema, image, CLI contract or admissions differ from the selected release")
 
 
-def activation_patch(deployment):
+def activation_patch(deployment, desired=None):
+    desired = desired if desired is not None else {FLAG: "true"}
+    require(set(desired) <= {FLAG, ONBOARDING_FLAG} and all(value in ("true", "false") for value in desired.values()),
+            "Invalid Product admission patch")
     target = container(deployment)
     index = deployment["spec"]["template"]["spec"]["containers"].index(target)
-    env_index = next(i for i, entry in enumerate(target["env"]) if entry["name"] == FLAG)
-    return [{"op": "test", "path": "/metadata/uid", "value": deployment["metadata"]["uid"]},
-            {"op": "test", "path": "/metadata/resourceVersion", "value": deployment["metadata"]["resourceVersion"]},
-            {"op": "replace", "path": f"/spec/template/spec/containers/{index}/env/{env_index}/value", "value": "true"}]
+    before = flags(target)
+    patch = [{"op": "test", "path": "/metadata/uid", "value": deployment["metadata"]["uid"]},
+             {"op": "test", "path": "/metadata/resourceVersion", "value": deployment["metadata"]["resourceVersion"]}]
+    for name, value in desired.items():
+        if before[name] != value:
+            env_index = next(i for i, entry in enumerate(target["env"]) if entry["name"] == name)
+            patch.append({"op": "replace", "path": f"/spec/template/spec/containers/{index}/env/{env_index}/value", "value": value})
+    return patch
+
+
+def selected_onboarding(args, before, profile_selected, run):
+    path = Path(str(args.checkpoint) + ".product-onboarding.json")
+    require(path.exists() or not getattr(args, "require_onboarding_selection", False),
+            "Product onboarding requires its canonical selection receipt")
+    if not path.exists():
+        # Older profile-only callers may preserve an already-running setting.
+        # They cannot turn onboarding on without a bound selection receipt.
+        return before[ONBOARDING_FLAG] == "true"
+    selection = json.loads(path.read_text())
+    require(all(selection.get("binding", {}).get(key) == getattr(args, key)
+                for key in ("account", "region", "environment"))
+            and selection.get("binding", {}).get("product_profile_selected") == str(profile_selected).lower(),
+            "Product onboarding selection belongs to a different target or Product profile selection")
+    name = f"/adp/{args.environment}/gateway/product-onboarding-enabled"
+    setting = live_setting(json.loads(run(["aws", "ssm", "get-parameters", "--region", args.region,
+                                          "--names", name, "--output", "json"])), name)
+    require(type(setting) is bool and setting is selection.get("selected"),
+            "Product onboarding setting changed after its selected Terraform apply")
+    require(not setting or profile_selected, "Product onboarding requires Product profile admission")
+    return setting
 
 
 def activate(args, *, run=command, get=kubectl, read=download):
@@ -146,10 +176,12 @@ def activate(args, *, run=command, get=kubectl, read=download):
     require(type(setting) is bool and setting is selection.get("selected"), "Product setting changed after its selected Terraform apply")
     deployment = get("get", "deployment", "bedrockgateway")
     before = check_deployment(deployment, args.image)
+    onboarding = selected_onboarding(args, before, setting, run)
+    desired = {FLAG: str(setting).lower(), ONBOARDING_FLAG: str(onboarding).lower()}
     result = {"source_revision": args.source, "image": args.image, "product_profile_enabled": setting,
-              "product_onboarding_enabled": before["BG_PRODUCT_ONBOARDING_ENABLED"] == "true", "status": "verified"}
+              "product_onboarding_enabled": onboarding, "status": "verified"}
     if not setting:
-        require(before[FLAG] == "false", "Product profile admission differs from the disabled selection")
+        require(before == desired, "Product admission differs from the disabled selection")
         return result
     require(all(checkpoint.get("phases", {}).get(phase) == "complete" for phase in ("gateway", "frontend")),
             "Product activation requires completed Gateway and frontend checkpoints")
@@ -173,16 +205,17 @@ def activate(args, *, run=command, get=kubectl, read=download):
     require(re.fullmatch(r"[a-z0-9]+\.cloudfront\.net", domain), "Product client origin is not the selected CloudFront domain")
     assets = client_assets(args.root, "https://" + domain)
     verify_clients(assets, read=read)
-    if before[FLAG] == "false":
-        # A single bounded field update; concurrency tests refuse changed deployments.
+    if before != desired:
+        # Atomically update the two bounded admission fields; concurrency tests
+        # refuse changed deployments and every other setting is preserved.
         # On an unknown outcome the checkpoint fails instead of replaying the patch.
         run(["kubectl", "-n", NAMESPACE, "patch", "deployment", "bedrockgateway", "--type=json",
-             "-p", json.dumps(activation_patch(deployment))])
+             "-p", json.dumps(activation_patch(deployment, desired))])
         run(["kubectl", "-n", NAMESPACE, "rollout", "status", "deployment/bedrockgateway", "--timeout=300s"], timeout=330)
     after = get("get", "deployment", "bedrockgateway")
     observed = check_deployment(after, args.image)
-    require(after["metadata"]["uid"] == deployment["metadata"]["uid"] and observed == {**before, FLAG: "true"},
-            "Product activation readback or preserved onboarding setting differs")
+    require(after["metadata"]["uid"] == deployment["metadata"]["uid"] and observed == desired,
+            "Product activation readback differs from the selected admission settings")
     result.update(migration_head=head, cli_manifest_sha256=cli_hash, client_artifact_count=len(assets))
     return result
 
@@ -193,6 +226,7 @@ if __name__ == "__main__":
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--checkpoint", required=True, type=Path)
     parser.add_argument("--root", default=ROOT, type=Path)
+    parser.add_argument("--require-onboarding-selection", action="store_true")
     args = parser.parse_args()
     try:
         result = activate(args)

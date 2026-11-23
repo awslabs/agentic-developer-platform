@@ -45,6 +45,7 @@ output "release_configuration" {
     model_probe_evidence_ttl_hours               = var.model_probe_evidence_ttl_hours
     native_credentials_enabled                   = var.native_credentials_enabled
     product_profile_enabled                      = var.product_profile_enabled
+    product_onboarding_enabled                   = var.product_onboarding_enabled
     model_root_bindings                          = var.model_root_bindings
     gitlab_automation_table                      = var.gitlab_automation_table
     gitlab_origin_dns                            = var.gitlab_origin_dns

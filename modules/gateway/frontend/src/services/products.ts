@@ -218,11 +218,11 @@ export interface OnboardingSession {
     cursor?: string; binding_ids?: string[]; adapter?: 'native' | 'devlake' }[];
 }
 
-export const startOnboarding = (productId: string, projectId: string, revision: number, receipt = productReceipt()) =>
+export const startOnboarding = (productId: string, projectId: string, revision: number, receipt = productReceipt(), mode?: 'direct' | 'guided') =>
   apiClient.request<OnboardingSession>(`/v1${productPath(productId, projectId)}/onboarding-sessions`, {
     method: 'POST',
     headers: { 'Idempotency-Key': receipt, 'If-Profile-Revision': String(revision) },
-    body: {},
+    body: mode ? { mode } : {},
   });
 
 export const getOnboarding = (productId: string, projectId: string, sessionId: string) =>

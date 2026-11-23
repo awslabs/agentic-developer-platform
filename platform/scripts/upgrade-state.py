@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import capacity_subnets  # noqa: E402
 from native_credential_inputs import native_credential_settings  # noqa: E402
 from product_profile_inputs import retained_settings as product_profile_settings  # noqa: E402
+from product_onboarding_inputs import retained_settings as product_onboarding_settings  # noqa: E402
 from product_dispatch_inputs import gitlab_flow_settings, product_dispatch_settings  # noqa: E402
 from teardown import instances as teardown_instances, protected as teardown_protected  # noqa: E402
 
@@ -153,7 +154,7 @@ def legacy_chat_settings(state, saved):
 
 def release_settings(state, module):
     """Retain account-local inputs; never import platform dev activation flags."""
-    native = {**native_credential_settings(state), **product_profile_settings(state)} if module == "gateway" else {}
+    native = {**native_credential_settings(state), **product_profile_settings(state), **product_onboarding_settings(state)} if module == "gateway" else {}
     dispatch = {**product_dispatch_settings(state), **gitlab_flow_settings(state)} if module == "gateway" else {}
     if os.environ.get("ADP_PORTABLE_RELEASE_CONFIG") != "true":
         # Security cutovers remain authoritative on subsequent source updates,

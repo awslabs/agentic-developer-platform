@@ -189,13 +189,20 @@ terraform_update_apply {module} original.tfvars -var product_profile_enabled=fal
 
 
 class ActivationTests(unittest.TestCase):
-    def scenario(self, directory, *, enabled=True, onboarding=False):
+    def scenario(self, directory, *, enabled=True, onboarding=False, selected_onboarding=None):
         args = argparse.Namespace(account="123456789012", region="us-east-1", environment="dev", source="a" * 40,
                                   image="123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-gateway@sha256:" + "b" * 64,
                                   root=ROOT, checkpoint=directory / "checkpoint.json")
         binding = {key: getattr(args, key) for key in ("account", "region", "environment", "source")}
         args.checkpoint.write_text(json.dumps({"binding": binding, "phases": {"gateway": "complete", "frontend": "complete"}}))
         Path(str(args.checkpoint) + ".product-profile.json").write_text(json.dumps({"selected": enabled}))
+        if selected_onboarding is not None:
+            args.require_onboarding_selection = True
+            Path(str(args.checkpoint) + ".product-onboarding.json").write_text(json.dumps({
+                "selected": selected_onboarding,
+                "binding": {**{key: getattr(args, key) for key in ("account", "region", "environment")},
+                            "product_profile_selected": str(enabled).lower()},
+            }))
         deployment = {"kind": "Deployment", "metadata": {"name": "bedrockgateway", "namespace": "adp-gateway", "uid": "owned", "resourceVersion": "1", "generation": 1},
                       "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "bedrockgateway", "image": args.image,
                                "env": [{"name": activation.FLAG, "value": "false"}, {"name": "BG_PRODUCT_ONBOARDING_ENABLED", "value": str(onboarding).lower()}, {"name": "OTHER", "value": "preserved"}]}]}}},
@@ -208,15 +215,21 @@ class ActivationTests(unittest.TestCase):
         def run(argv, **kwargs):
             calls.append(argv)
             if argv[:3] == ["aws", "ssm", "get-parameters"]:
-                return json.dumps({"Parameters": [{"Name": "/adp/dev/gateway/product-profile-enabled", "Type": "String", "Value": str(enabled).lower()}]})
+                name = argv[argv.index("--names") + 1]
+                value = selected_onboarding if name.endswith("product-onboarding-enabled") else enabled
+                return json.dumps({"Parameters": [{"Name": name, "Type": "String", "Value": str(value).lower()}]})
             if argv[:3] == ["aws", "ssm", "get-parameter"]:
                 return json.dumps({"Parameter": {"Value": "example.cloudfront.net"}})
             if "exec" in argv:
                 return json.dumps(proof)
             if "patch" in argv:
                 operations = json.loads(argv[-1])
-                self.assertEqual(operations, activation.activation_patch(deployment))
-                deployment["spec"]["template"]["spec"]["containers"][0]["env"][0]["value"] = "true"
+                desired = {activation.FLAG: str(enabled).lower(), activation.ONBOARDING_FLAG: str(onboarding if selected_onboarding is None else selected_onboarding).lower()}
+                self.assertEqual(operations, activation.activation_patch(deployment, desired))
+                for operation in operations:
+                    if operation["op"] == "replace":
+                        index = int(operation["path"].split("/")[-2])
+                        deployment["spec"]["template"]["spec"]["containers"][0]["env"][index]["value"] = operation["value"]
             return ""
         def get(*argv):
             if "pods" in argv:
@@ -283,6 +296,44 @@ class ActivationTests(unittest.TestCase):
             proof["product_profile_enabled"] = "true"
             self.activate(args, run, get)
             self.assertEqual(sum("patch" in call for call in calls), 1)
+
+    def test_canonical_activation_opens_both_selected_flags_atomically(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args, deployment, proof, calls, run, get = self.scenario(Path(temporary), selected_onboarding=True)
+            result = self.activate(args, run, get)
+            self.assertTrue(result["product_onboarding_enabled"])
+            patches = [json.loads(call[-1]) for call in calls if "patch" in call]
+            self.assertEqual(len(patches), 1)
+            self.assertEqual([item["op"] for item in patches[0]], ["test", "test", "replace", "replace"])
+            self.assertEqual(activation.flags(activation.container(deployment)), {activation.FLAG: "true", activation.ONBOARDING_FLAG: "true"})
+
+    def test_canonical_onboarding_selection_is_required_and_bound(self):
+        for failure in ("absent", "wrong-target", "wrong-profile", "changed-selection", "profile-disabled"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temporary:
+                args, deployment, proof, calls, run, get = self.scenario(
+                    Path(temporary), enabled=failure != "profile-disabled", selected_onboarding=True)
+                path = Path(str(args.checkpoint) + ".product-onboarding.json")
+                selection = json.loads(path.read_text())
+                if failure == "absent":
+                    path.unlink()
+                else:
+                    if failure == "wrong-target":
+                        selection["binding"]["account"] = "000000000000"
+                    if failure == "wrong-profile":
+                        selection["binding"]["product_profile_selected"] = "false"
+                    if failure == "changed-selection":
+                        selection["selected"] = False
+                    path.write_text(json.dumps(selection))
+                with self.assertRaises(ValueError):
+                    self.activate(args, run, get)
+                self.assertFalse(any("patch" in call for call in calls))
+
+    def test_disabled_onboarding_is_preserved_with_profiles_enabled(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            args, deployment, proof, calls, run, get = self.scenario(Path(temporary), selected_onboarding=False)
+            result = self.activate(args, run, get)
+            self.assertFalse(result["product_onboarding_enabled"])
+            self.assertEqual(activation.flags(activation.container(deployment)), {activation.FLAG: "true", activation.ONBOARDING_FLAG: "false"})
 
 
 if __name__ == "__main__":

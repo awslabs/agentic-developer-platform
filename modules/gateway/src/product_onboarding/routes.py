@@ -13,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth.dependencies import get_current_user
+from src.features.routes import _is_enabled_strict
 from src.product_onboarding.guidance import (
     deterministic_hints,
     metered_model_call,
@@ -51,6 +52,12 @@ from src.shared.models.base import utcnow
 from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/onboarding-sessions", tags=["products"], route_class=ProductRoute)
+
+
+def require_onboarding_admission():
+    require_profile_admission()
+    if not _is_enabled_strict("BG_PRODUCT_ONBOARDING_ENABLED"):
+        raise HTTPException(503, detail={"code": "product_onboarding_disabled"})
 
 
 class SessionStart(BaseModel):
@@ -284,7 +291,7 @@ async def scoped_session(db, actor, product_id, project_id, session_id):
     return member, product, project, session
 
 
-@router.post("", status_code=201, operation_id="startOnboarding", dependencies=[Depends(require_profile_admission)])
+@router.post("", status_code=201, operation_id="startOnboarding", dependencies=[Depends(require_onboarding_admission)])
 async def start_onboarding(
     product_id: str,
     project_id: str,
@@ -430,7 +437,7 @@ async def list_onboarding_receipts(
     }
 
 
-@router.post("/{session_id}/guidance", operation_id="guideOnboarding", dependencies=[Depends(require_profile_admission)])
+@router.post("/{session_id}/guidance", operation_id="guideOnboarding", dependencies=[Depends(require_onboarding_admission)])
 async def guide_onboarding(
     product_id: str,
     project_id: str,
@@ -562,7 +569,7 @@ async def guide_onboarding(
     }
 
 
-@router.post("/{session_id}/discoveries", status_code=202, operation_id="discoverSources", dependencies=[Depends(require_profile_admission)])
+@router.post("/{session_id}/discoveries", status_code=202, operation_id="discoverSources", dependencies=[Depends(require_onboarding_admission)])
 async def discover_sources(
     product_id: str,
     project_id: str,
@@ -757,7 +764,7 @@ async def discover_sources(
     return result
 
 
-@router.put("/{session_id}/steps/{step_id}", operation_id="updateStep", dependencies=[Depends(require_profile_admission)])
+@router.put("/{session_id}/steps/{step_id}", operation_id="updateStep", dependencies=[Depends(require_onboarding_admission)])
 async def update_step(
     product_id: str,
     project_id: str,
@@ -1012,7 +1019,7 @@ class SourceEnrichmentRequest(BaseModel):
     operation_id: str = Field(min_length=1, max_length=36)
 
 
-@router.post("/{session_id}/source-enrichment", operation_id="applySourceEnrichment", dependencies=[Depends(require_profile_admission)])
+@router.post("/{session_id}/source-enrichment", operation_id="applySourceEnrichment", dependencies=[Depends(require_onboarding_admission)])
 async def apply_source_enrichment(
     product_id: str,
     project_id: str,

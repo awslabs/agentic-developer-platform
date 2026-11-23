@@ -58,6 +58,7 @@
     "persona_model_probe_destination_enabled",
     "persona_model_probe_external_id",
     "product_profile_enabled",
+    "product_onboarding_enabled",
     "rds_allocated_storage",
     "rds_instance_class",
     "redis_node_type",
