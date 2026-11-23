@@ -76,6 +76,10 @@ async def forward(path: str, request: Request):
             raise HTTPException(503, "Provider identity unavailable") from None
         return identity
     if (request.method, path) not in {
+        ("POST", "internal/aws-hybrid/identity"),
+        ("POST", "internal/aws-hybrid/inventory"),
+        ("POST", "internal/aws-hybrid/hybrid-action"),
+        ("POST", "internal/aws-hybrid/hybrid-action-status"),
         ("GET", "internal/nebius/identity"),
         ("POST", "internal/nebius/inventory"),
         ("POST", "internal/nebius/hybrid-action"),
@@ -90,14 +94,17 @@ async def forward(path: str, request: Request):
         # In particular, never admit per-user credential uploads or server config
         # updates which could invalidate the attested credential source.
         raise HTTPException(404, "Not found")
+    internal_provider_route = path.startswith(
+        ("internal/nebius/", "internal/aws-hybrid/")
+    )
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
         if len(body) > 2 * 1024 * 1024:
             raise HTTPException(413, "Request too large")
-    if path.startswith("internal/nebius/") and request.url.query:
+    if internal_provider_route and request.url.query:
         raise HTTPException(404, "Not found")
-    if request.method == "POST" and not path.startswith("internal/nebius/"):
+    if request.method == "POST" and not internal_provider_route:
         try:
             data = json.loads(body)
             if not isinstance(data, dict) or set(data.get("env_vars", {})) - {
@@ -139,7 +146,7 @@ async def forward(path: str, request: Request):
         except (ValueError, TypeError, AttributeError):
             raise HTTPException(403, "Provider request configuration refused") from None
     client = httpx.AsyncClient(
-        timeout=20 if path.startswith("internal/nebius/") else 120,
+        timeout=20 if internal_provider_route else 120,
         follow_redirects=False,
         trust_env=False,
     )
