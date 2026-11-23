@@ -1,11 +1,26 @@
 """Explicit serving policy projection; no workload or credential defaults."""
 
 import ipaddress
+import importlib.util
 import json
 import re
+from functools import lru_cache
 from urllib.parse import urlsplit
 
-from .config import digest, require
+from .config import MODULE, digest, require
+
+
+@lru_cache(maxsize=1)
+def registered_contract():
+    """Load the pure shared validator from this checkout in a bare installer."""
+    source = MODULE / "contracts/superplane_contracts/registered_profiles.py"
+    spec = importlib.util.spec_from_file_location(
+        "_installed_registration_contract", source
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.valid_profile
+
 
 DIRECTORY = "/etc/superplane/controller-profiles"
 FILENAME = "profiles.json"
@@ -162,6 +177,18 @@ def policy(env):
         "registered profiles must be a bounded installation policy",
     )
     for profile_id, profile in registered.items():
+        if (
+            isinstance(profile, dict)
+            and isinstance(profile.get("plan"), dict)
+            and profile["plan"].get("provider") == "nebius"
+        ):
+            require(
+                isinstance(profile_id, str)
+                and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id)
+                and registered_contract()(profile),
+                "registered Nebius profile must bind an exact shared capacity contract to one Product target",
+            )
+            continue
         require(
             isinstance(profile_id, str)
             and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id)
