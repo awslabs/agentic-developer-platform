@@ -8,6 +8,7 @@ Verbose JSON plans establish actions/native IDs, not just rendered source text.
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -70,7 +71,14 @@ def overrides(frontend=None, alb=None, rule=NATIVE_RULE):
 
 @unittest.skipUnless(shutil.which("terraform"), "Terraform is required (installed by upgrade CI)")
 class AlbIngressOwnershipTests(unittest.TestCase):
-    def test_ownership_and_real_legacy_state_migrations(self):
+    def test_edge_ownership_and_real_legacy_state_migrations(self):
+        self.check_ownership_and_real_legacy_state_migrations("edge")
+
+    def test_internal_ownership_and_real_legacy_state_migrations(self):
+        self.check_ownership_and_real_legacy_state_migrations("internal")
+
+    def check_ownership_and_real_legacy_state_migrations(self, plane):
+        rule_name = "internal_plane_alb_from_vpc_link" if plane == "internal" else "alb_from_vpc_link"
         with tempfile.TemporaryDirectory(prefix="adp-alb-test-") as temporary:
             root = Path(temporary)
             legacy = root / "legacy"
@@ -81,8 +89,19 @@ class AlbIngressOwnershipTests(unittest.TestCase):
                     shutil.copy2(source, legacy / source.name)
             old_main = (legacy / "main.tf").read_text()
             old_main = old_main.replace("for_each = local.alb_owned_ingress_groups", "count = length(var.alb_security_group_ids)")
-            old_main = old_main.replace("security_group_id        = each.value", "security_group_id        = var.alb_security_group_ids[count.index]")
+            old_main = old_main.replace("for_each = local.internal_plane_owned_ingress_groups", "count = length(local.internal_plane_only_sg_ids)")
+            edge, internal = old_main.split('resource "aws_security_group_rule" "internal_plane_alb_from_vpc_link"', 1)
+            edge = edge.replace("security_group_id        = each.value", "security_group_id        = var.alb_security_group_ids[count.index]")
+            internal = internal.replace("security_group_id        = each.value", "security_group_id        = local.internal_plane_only_sg_ids[count.index]")
+            old_main = edge + 'resource "aws_security_group_rule" "internal_plane_alb_from_vpc_link"' + internal
             (legacy / "main.tf").write_text(old_main)
+            # Exercise the provider selected by the real gateway, not whichever
+            # AWS release happens to be newest when this fixture initializes.
+            versions = (MODULE.parents[1] / "versions.tf").read_text()
+            aws_version = re.search(r'aws\s*=\s*\{.*?version\s*=\s*"([^"]+)"', versions, re.S)[1]
+            (root / "test-provider.tf").write_text(
+                'terraform {\n required_providers {\n aws = { source = "hashicorp/aws", version = '
+                + json.dumps(aws_version) + ' }\n }\n}\n')
             header = '''mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{\\"Version\\":\\"2012-10-17\\",\\"Statement\\":[]}" }
@@ -143,6 +162,23 @@ override_resource {
 }}''')
                 expected_migrations[f"migrate_{name}"] = (groups, frontend is not None)
 
+            # Once the redundant frontend rule is absent, a second plan must
+            # never recreate it. Keep the backend's original native identity.
+            for name, command in (("settle_pair", "apply"), ("steady_pair", "plan")):
+                runs.append(f'''run "{name}" {{
+  command = {command}
+  state_key = "pair"
+  {overrides(FRONTEND, ALB)}
+}}''')
+            runs.append(f'''run "fresh_controller_frontend" {{
+  command = plan
+  {overrides(FRONTEND, ALB)}
+  assert {{
+    condition = keys(aws_security_group_rule.alb_from_vpc_link) == ["1"]
+    error_message = "A fresh install must never create the competing frontend rule."
+  }}
+}}''')
+
             # Missing/non-Auto ownership preserves all existing Terraform rules.
             for name, tags in [("untagged", {}), ("other_controller", {"elbv2.k8s.aws/cluster": CLUSTER})]:
                 runs.append(f'''run "{name}" {{
@@ -201,7 +237,60 @@ override_resource {
 }''')
             tests = root / "tests"
             tests.mkdir()
-            (tests / "ownership.tftest.hcl").write_text(header + "\n".join(runs))
+            rendered = header + "\n".join(runs)
+            if plane == "internal":
+                for old, new in (("alb_security_group_ids", "internal_plane_alb_security_group_ids"),
+                                 ("internal_alb_arn", "internal_plane_alb_arn"),
+                                 ("internal_alb_dns", "internal_plane_alb_dns"),
+                                 ("alb_from_vpc_link", "internal_plane_alb_from_vpc_link"),
+                                 ("edge_ingress", "internal_ingress"), ("edge_frontend", "internal_frontend"),
+                                 (STACK, STACK + "-internal")):
+                    rendered = rendered.replace(old, new)
+                shared_groups = [GROUPS[-1], *GROUPS[:2]]
+                shared_variables = {
+                    "alb_security_group_ids": [GROUPS[-1]],
+                    "internal_alb_arn": VARIABLES["internal_alb_arn"],
+                    "internal_plane_alb_security_group_ids": shared_groups,
+                }
+                internal_overrides = overrides(FRONTEND, {**ALB, "security_groups": shared_groups})
+                internal_overrides = internal_overrides.replace("edge_ingress", "internal_ingress")
+                internal_overrides = internal_overrides.replace("edge_frontend", "internal_frontend")
+                internal_overrides = internal_overrides.replace(STACK, STACK + "-internal")
+                rendered += f'''\nrun "legacy_shared" {{
+  command = apply
+  state_key = "shared"
+  module {{ source = "./legacy" }}
+  variables {{
+    {attributes(shared_variables)}
+  }}
+}}
+run "migrate_shared" {{
+  command = plan
+  state_key = "shared"
+  variables {{
+    {attributes(shared_variables)}
+  }}
+  {internal_overrides}
+  {overrides(alb={**ALB, "security_groups": [GROUPS[-1]]})}
+  assert {{
+    condition = keys(aws_security_group_rule.internal_plane_alb_from_vpc_link) == ["1"] && aws_security_group_rule.internal_plane_alb_from_vpc_link["1"].security_group_id == {json.dumps(GROUPS[1])}
+    error_message = "Internal indexes must come from the unique list, not the full attachment list."
+  }}
+}}
+'''
+                expected_migrations["migrate_shared"] = (GROUPS[:2], True)
+                for name, command in (("settle_shared", "apply"), ("steady_shared", "plan")):
+                    rendered += f'''run "{name}" {{
+  command = {command}
+  state_key = "shared"
+  variables {{
+    {attributes(shared_variables)}
+  }}
+  {internal_overrides}
+  {overrides(alb={**ALB, "security_groups": [GROUPS[-1]]})}
+}}
+'''
+            (tests / "ownership.tftest.hcl").write_text(rendered)
             environment = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
             environment.update(AWS_EC2_METADATA_DISABLED="true", AWS_CONFIG_FILE=os.devnull,
                                AWS_SHARED_CREDENTIALS_FILE=os.devnull, TF_IN_AUTOMATION="true")
@@ -210,16 +299,27 @@ override_resource {
                 process = subprocess.run(command, cwd=root, env=environment, text=True,
                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
                 self.assertEqual(process.returncode, 0, process.stdout[-25000:])
-            events = [json.loads(line) for line in process.stdout.splitlines() if line.startswith("{")]
-            plans = {event["@testrun"]: event["test_plan"] for event in events if event.get("type") == "test_plan"}
+            # Keep only the plans under assertion; verbose mock plans contain
+            # large API definitions that need not all remain decoded in memory.
+            plans = {}
+            wanted = set(expected_migrations) | {"steady_pair", "steady_shared"}
+            run_count = 0
+            for line in process.stdout.splitlines():
+                if not line.startswith("{"):
+                    continue
+                event = json.loads(line)
+                if event.get("type") == "test_run" and event.get("test_run", {}).get("status") == "pass":
+                    run_count += 1
+                if event.get("type") == "test_plan" and event.get("@testrun") in wanted:
+                    plans[event["@testrun"]] = event["test_plan"]
             for name, (groups, retire_frontend) in expected_migrations.items():
                 with self.subTest(migration=name):
                     changes = {row["address"]: row for row in plans[name]["resource_changes"]
-                               if row["type"] == "aws_security_group_rule"}
+                               if row["address"].startswith(f"aws_security_group_rule.{rule_name}[")}
                     self.assertEqual(len(changes), len(groups))
                     for index, group in enumerate(groups):
-                        row = changes[f'aws_security_group_rule.alb_from_vpc_link["{index}"]']
-                        self.assertEqual(row["previous_address"], f"aws_security_group_rule.alb_from_vpc_link[{index}]")
+                        row = changes[f'aws_security_group_rule.{rule_name}["{index}"]']
+                        self.assertEqual(row["previous_address"], f"aws_security_group_rule.{rule_name}[{index}]")
                         before, after = row["change"]["before"], row["change"]["after"]
                         self.assertEqual(before["security_group_id"], group)
                         self.assertTrue(before["security_group_rule_id"])
@@ -229,6 +329,33 @@ override_resource {
                         else:
                             self.assertEqual(row["change"]["actions"], ["no-op"])
                             self.assertEqual(after, before)
+                    if name == "migrate_shared":
+                        network = [row for row in plans[name]["resource_changes"]
+                                   if row["address"] in {'aws_security_group_rule.alb_from_vpc_link["0"]',
+                                                         "aws_security_group.vpc_link"}]
+                        self.assertEqual(len(network), 2)
+                        self.assertTrue(all(row["change"]["actions"] == ["no-op"] for row in network), network)
+                        self.assertTrue(all(row["change"]["before"] == row["change"]["after"] for row in network))
+            steady = [row for row in plans["steady_pair"]["resource_changes"]
+                      if row["type"] in {"aws_security_group_rule", "aws_security_group"}]
+            self.assertTrue(steady)
+            self.assertTrue(all(row["change"]["actions"] == ["no-op"] for row in steady), steady)
+            self.assertEqual([row["address"] for row in steady if row["type"] == "aws_security_group_rule"],
+                             [f'aws_security_group_rule.{rule_name}["1"]'])
+            if plane == "internal":
+                steady_shared = [row for row in plans["steady_shared"]["resource_changes"]
+                                 if row["type"] in {"aws_security_group_rule", "aws_security_group"}]
+                self.assertEqual(len(steady_shared), 3)
+                self.assertTrue(all(row["change"]["actions"] == ["no-op"] for row in steady_shared), steady_shared)
+            if evidence := os.environ.get("ADP_ALB_TEST_EVIDENCE_DIR"):
+                destination = Path(evidence)
+                destination.mkdir(parents=True, exist_ok=True)
+                (destination / f"{plane}-mock-network-plans.json").write_text(json.dumps({
+                    "provider_version": aws_version, "passed_runs": run_count,
+                    "plans": {name: [row for row in plan["resource_changes"]
+                                     if row["type"] in {"aws_security_group_rule", "aws_security_group"}]
+                              for name, plan in plans.items()},
+                }, indent=2) + "\n")
 
 
 if __name__ == "__main__":

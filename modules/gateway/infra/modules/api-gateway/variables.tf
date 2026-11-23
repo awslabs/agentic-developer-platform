@@ -115,9 +115,13 @@ variable "internal_plane_alb_dns" {
 # connection is dropped, surfacing as a ~10s timeout then 503. (The spike hit
 # exactly this failure when only one direction was opened.)
 variable "internal_plane_alb_security_group_ids" {
-  description = "Security group IDs of the internal-plane ALB. The VPC Link v2 SG gets egress to these, and these get an ingress rule from the VPC Link SG. Set dynamically by wire-gateway-alb.sh. (Issue #4010)"
+  description = "Attached internal-plane ALB security groups. VPC Link egress targets all; Terraform manages ingress on unique groups except a verified redundant Auto Mode frontend rule. Set dynamically by wire-gateway-alb.sh."
   type        = list(string)
   default     = []
+  validation {
+    condition     = length(var.internal_plane_alb_security_group_ids) <= 16 && length(distinct(var.internal_plane_alb_security_group_ids)) == length(var.internal_plane_alb_security_group_ids)
+    error_message = "Internal-plane ALB security groups must be distinct and within the EC2 network-interface maximum of 16 attachments."
+  }
 }
 
 # =============================================================================

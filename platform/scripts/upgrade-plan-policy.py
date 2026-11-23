@@ -485,7 +485,10 @@ def auto_mode_frontend_ingress_retirement(resource, plan, account):
     source SG and every adjacent retained rule must agree in this saved plan.
     """
     prefix = 'module.api_gateway[0].'
-    rule_prefix = prefix + 'aws_security_group_rule.alb_from_vpc_link'
+    internal = resource['address'].startswith(prefix + 'aws_security_group_rule.internal_plane_alb_from_vpc_link[')
+    rule_name = 'internal_plane_alb_from_vpc_link' if internal else 'alb_from_vpc_link'
+    rule_prefix = prefix + 'aws_security_group_rule.' + rule_name
+    plane = 'internal' if internal else 'edge'
     provider = 'registry.terraform.io/hashicorp/aws'
     changes = plan['resource_changes']
 
@@ -545,16 +548,27 @@ def auto_mode_frontend_ingress_retirement(resource, plan, account):
     variables = plan.get('variables', {})
     value = lambda key: variables.get(key, {}).get('value')
     region, environment = value('aws_region'), value('environment')
-    groups, alb_arn = value('alb_security_group_ids'), value('internal_alb_arn')
+    attachments = value('internal_plane_alb_security_group_ids' if internal else 'alb_security_group_ids')
+    alb_arn = value('internal_plane_alb_arn' if internal else 'internal_alb_arn')
+
+    def valid_groups(groups, minimum=0):
+        return (isinstance(groups, list) and minimum <= len(groups) <= 16
+                and all(isinstance(group, str) and re.fullmatch(r'sg-[0-9a-f]{8}(?:[0-9a-f]{9})?', group)
+                        for group in groups) and len(set(groups)) == len(groups))
+
     if (not re.fullmatch(r'[0-9]{12}', account or '')
             or not re.fullmatch(r'[a-z]{2}-[a-z]+-[0-9]', region or '')
             or environment not in ('dev', 'staging', 'prod')
-            or not isinstance(groups, list) or not 1 <= len(groups) <= 16
-            or any(not isinstance(group, str) or not re.fullmatch(r'sg-[0-9a-f]{8}(?:[0-9a-f]{9})?', group)
-                   for group in groups) or len(set(groups)) != len(groups)
+            or not valid_groups(attachments, 1)
             or not isinstance(alb_arn, str)
             or not re.fullmatch(rf'arn:aws:elasticloadbalancing:{region}:{account}:loadbalancer/app/[^/]+/[0-9a-f]+', alb_arn)):
         return False
+    edge_groups = value('alb_security_group_ids') if internal else []
+    if not valid_groups(edge_groups):
+        return False
+    # Legacy internal count indexes were already deduplicated against edge.
+    # Filtering the frontend must preserve those indexes, not attachment indexes.
+    groups = [group for group in attachments if group not in edge_groups]
     match = re.fullmatch(re.escape(rule_prefix) + r'\["(0|[1-9]|1[0-5])"\]', resource['address'])
     change = resource['change']
     before = change.get('before') or {}
@@ -578,18 +592,19 @@ def auto_mode_frontend_ingress_retirement(resource, plan, account):
             or not isinstance(cluster, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,99}', cluster)
             or not isinstance(vpc, str) or not re.fullmatch(r'vpc-[0-9a-f]{8}(?:[0-9a-f]{9})?', vpc)):
         return False
-    alb = data(prefix + 'data.aws_lb.edge_ingress[0]', 'aws_lb')
-    owner_tags = {'eks:eks-cluster-name': cluster, 'ingress.eks.amazonaws.com/stack': 'adp-gateway/bedrockgateway'}
+    alb = data(prefix + f'data.aws_lb.{plane}_ingress[0]', 'aws_lb')
+    stack = 'adp-gateway/bedrockgateway-internal' if internal else 'adp-gateway/bedrockgateway'
+    owner_tags = {'eks:eks-cluster-name': cluster, 'ingress.eks.amazonaws.com/stack': stack}
     if (alb.get('arn') != alb_arn or alb.get('internal') is not True
             or alb.get('load_balancer_type') != 'application' or alb.get('vpc_id') != vpc
             or alb.get('region') not in (None, region)
             or not isinstance(alb.get('security_groups'), list)
-            or sorted(alb['security_groups']) != sorted(groups)
+            or sorted(alb['security_groups']) != sorted(attachments)
             or any((alb.get('tags') or {}).get(key) != val for key, val in owner_tags.items())):
         return False
     group_data = {}
-    for group in groups:
-        current = data(prefix + f'data.aws_security_group.edge_ingress["{group}"]', 'aws_security_group')
+    for group in attachments:
+        current = data(prefix + f'data.aws_security_group.{plane}_ingress["{group}"]', 'aws_security_group')
         if (current.get('id') != group or current.get('vpc_id') != vpc
                 or current.get('arn') != f'arn:aws:ec2:{region}:{account}:security-group/{group}'
                 or current.get('region') not in (None, region)):
@@ -600,7 +615,7 @@ def auto_mode_frontend_ingress_retirement(resource, plan, account):
             'ingress.eks.amazonaws.com/resource') == 'ManagedLBSecurityGroup'] != [retired_group]
             or any((frontend.get('tags') or {}).get(key) != val for key, val in owner_tags.items())):
         return False
-    inventory = data(prefix + f'data.aws_vpc_security_group_rules.edge_frontend["{retired_group}"]',
+    inventory = data(prefix + f'data.aws_vpc_security_group_rules.{plane}_frontend["{retired_group}"]',
                      'aws_vpc_security_group_rules')
     native_ids = inventory.get('ids')
     if (inventory.get('filter') != [{'name': 'group-id', 'values': [retired_group]}]
@@ -611,7 +626,7 @@ def auto_mode_frontend_ingress_retirement(resource, plan, account):
         return False
     public_ingress, native_rules = [], {}
     for native_id in native_ids:
-        rule = data(prefix + f'data.aws_vpc_security_group_rule.edge_frontend["{native_id}"]',
+        rule = data(prefix + f'data.aws_vpc_security_group_rule.{plane}_frontend["{native_id}"]',
                     'aws_vpc_security_group_rule')
         if (rule.get('id') != native_id or rule.get('security_group_rule_id') != native_id
                 or rule.get('arn') != f'arn:aws:ec2:{region}:{account}:security-group-rule/{native_id}'
@@ -630,7 +645,7 @@ def auto_mode_frontend_ingress_retirement(resource, plan, account):
     source_group = source[0]['change']['before']
     source_id = source_group.get('id')
     if (not isinstance(source_id, str) or not re.fullmatch(r'sg-[0-9a-f]{8}(?:[0-9a-f]{9})?', source_id)
-            or source_id in groups or source_group.get('vpc_id') != vpc
+            or source_id in set(attachments + edge_groups) or source_group.get('vpc_id') != vpc
             or source_group.get('owner_id') != account
             or source_group.get('region') not in (None, region)
             or source_group.get('arn') != f'arn:aws:ec2:{region}:{account}:security-group/{source_id}'):
@@ -657,22 +672,40 @@ def auto_mode_frontend_ingress_retirement(resource, plan, account):
             and native_retired.get('referenced_security_group_id') == source_id
             and all(native_retired.get(key) in (None, '') for key in ('cidr_ipv4', 'cidr_ipv6', 'prefix_list_id'))):
         return False
-    edge_rules = [item for item in changes if item['address'].startswith(rule_prefix + '[')]
-    if len(edge_rules) != len(groups) or len({item['address'] for item in edge_rules}) != len(groups):
+    plane_rules = [item for item in changes if item['address'].startswith(rule_prefix + '[')]
+    if len(plane_rules) != len(groups) or len({item['address'] for item in plane_rules}) != len(groups):
         return False
     for index, group in enumerate(groups):
         if group == retired_group:
             continue
-        retained = [item for item in edge_rules if item['address'] == f'{rule_prefix}["{index}"]']
+        retained = [item for item in plane_rules if item['address'] == f'{rule_prefix}["{index}"]']
         if (len(retained) != 1 or retained[0].get('type') != 'aws_security_group_rule' or not original(retained[0])
                 or retained[0].get('previous_address') not in (None, f'{rule_prefix}[{index}]')
                 or not tuple_matches(retained[0]['change']['before'], group)):
             return False
+    if internal:
+        shared = [group for group in attachments if group in edge_groups]
+        if shared:
+            edge_alb = data(prefix + 'data.aws_lb.edge_ingress[0]', 'aws_lb')
+            if (edge_alb.get('arn') != value('internal_alb_arn') or edge_alb.get('vpc_id') != vpc
+                    or edge_alb.get('internal') is not True or edge_alb.get('load_balancer_type') != 'application'
+                    or edge_alb.get('region') not in (None, region)
+                    or not isinstance(edge_alb.get('security_groups'), list)
+                    or sorted(edge_alb['security_groups']) != sorted(edge_groups)):
+                return False
+        for group in shared:
+            index = edge_groups.index(group)
+            edge_prefix = prefix + 'aws_security_group_rule.alb_from_vpc_link'
+            retained = [item for item in changes if item['address'] == f'{edge_prefix}["{index}"]']
+            if (len(retained) != 1 or retained[0].get('type') != 'aws_security_group_rule' or not original(retained[0])
+                    or retained[0].get('previous_address') not in (None, f'{edge_prefix}[{index}]')
+                    or not tuple_matches(retained[0]['change']['before'], group)):
+                return False
     # A retained rule's refreshed ID cannot hide replacement/drift, and an
     # adjacent rule cannot add CIDRs or change permissions in this exception.
     network_types = {'aws_security_group', 'aws_security_group_rule',
                      'aws_vpc_security_group_ingress_rule', 'aws_vpc_security_group_egress_rule'}
-    involved = set(groups) | {source_id}
+    involved = set(attachments) | {source_id}
     retained_ids = set(native_ids) | {before['security_group_rule_id']}
     for item in changes + plan.get('resource_drift', []):
         if item is resource or item.get('mode') != 'managed' or item.get('type') not in network_types:
