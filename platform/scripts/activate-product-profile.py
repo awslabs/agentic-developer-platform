@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NAMESPACE = "adp-gateway"
 FLAG = "BG_PRODUCT_PROFILE_ENABLED"
 ONBOARDING_FLAG = "BG_PRODUCT_ONBOARDING_ENABLED"
-CLI_FILES = ("command-manifest.json", "adp", "adp_common.py", "adp-product.py", "adp-onboard.py", "install.sh")
+CLI_FILES = ("command-manifest.json", "adp", "adp_common.py", "adp-login.py", "adp-admin.py", "adp-product.py", "adp-onboard.py", "install.sh")
 PROOF = ("import asyncio,json,os; from src.products.runtime_proof_routes import process_proof; "
          "print(json.dumps({**asyncio.run(process_proof()),'source_revision':os.getenv('GATEWAY_RELEASE')}))")
 

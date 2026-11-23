@@ -289,10 +289,27 @@ def owner_session(binding, opener):
     return session
 
 
+def login_gateway(value):
+    """Validate an explicit human sign-in target before sending any credentials."""
+    if crew_binding() is not None:
+        raise CliError("Human sign-in requires a local ADP installation.", "authentication_required", 2)
+    parsed = urllib.parse.urlsplit(value)
+    local = parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+    if (not parsed.hostname or (parsed.scheme != "https" and not (parsed.scheme == "http" and local))
+            or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path.rstrip("/") not in {"", "/api"}):
+        raise CliError("Use the selected deployment's HTTPS gateway URL.", "gateway_not_configured", 2)
+    normalized = value.rstrip("/")
+    normalized = normalized if normalized.endswith("/api") else normalized + "/api"
+    resolved = deployment()
+    if resolved and resolved.gateway_url and gateway_url() != normalized:
+        raise CliError("Sign-in URL differs from the selected deployment. Select that deployment before signing in.", "deployment_mismatch", 2)
+    return normalized
+
+
 class Api:
-    def __init__(self):
+    def __init__(self, *, gateway=None):
         self.binding = crew_binding()
-        self.base = gateway_url()
+        self.base = gateway_url() if gateway is None else login_gateway(gateway)
         self.opener = urllib.request.build_opener(NoRedirect())
         self.last_etag = None
 
@@ -748,7 +765,7 @@ def state_lock(name, busy_message, timeout=30):
     return file_lock(state_path(name).with_suffix(".lock"), busy_message, timeout)
 
 
-def save_session(result):
+def save_session(result, *, gateway=None):
     directory = private_directory(config_path().parent)
     lock = directory / "refresh.lock"
     deadline = time.monotonic() + 30
@@ -761,7 +778,9 @@ def save_session(result):
                 raise CliError("A token refresh is still running. Retry adp admin login.") from None
             time.sleep(0.1)
     try:
-        config = json.loads(config_path().read_text()) if config_path().exists() else {"gateway_url": gateway_url()}
+        config = json.loads(config_path().read_text()) if config_path().exists() else {"gateway_url": gateway or gateway_url()}
+        if gateway is not None:
+            config["gateway_url"] = login_gateway(gateway)
         config.update({key: result[key] for key in ("client_id", "user_pool_id", "region")})
         config.update(refresh_via="gateway", identity_pool_id="")
         tokens = {key: result[key] for key in ("access_token", "id_token", "refresh_token")}

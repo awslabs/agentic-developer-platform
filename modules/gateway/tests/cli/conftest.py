@@ -271,6 +271,7 @@ def adp_bin(cli_dir: Path, tmp_path: Path) -> Path:
         "adp-mcp.py",
         "adp_mcp_config.py",
         "adp-admin.py",
+        "adp-login.py",
         "adp-bedrock.py",
         "adp-aws.py",
         "adp-github.py",

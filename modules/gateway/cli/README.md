@@ -77,6 +77,7 @@ separate gateway integration.
 curl -fsSL https://<CLOUDFRONT_DOMAIN>/api/cli/install.sh | sh -s -- \
     --gateway-url https://<CLOUDFRONT_DOMAIN>/api
 adp login          # approve once in the browser
+adp login --method password  # email/password accounts: hidden prompts, optional MFA
 adp status         # confirm you are signed in
 adp claude         # or: adp codex — connects adp-tools automatically
 ```
@@ -100,6 +101,25 @@ on login, refresh or logout, so scripts should use the reported profile name.
 
 Reinstalling against a different gateway refuses before changing binaries or
 session files. Use `adp deployment add <name> --url <gateway>` to add that gateway.
+
+For an ordinary email/password account, `adp login --method password` uses the
+gateway's native sign-in and challenge endpoints. It does not require AWS CLI,
+AWS credentials or administrator access. Browser approval remains the default
+for supported provider identities. Use `adp admin login` when you specifically
+need administrator setup; signing in does not grant a new role.
+
+For scripted password sign-in, supply a private JSON object through stdin:
+
+```bash
+adp login --method password --credentials-stdin --json < "$PRIVATE_LOGIN_INPUT"
+```
+
+The object contains `username` and `password`, plus any explicitly requested MFA
+or initial-password challenge response. Keep the input private and never put a
+password on the command line. `--credentials-file` accepts an owned mode-0600
+JSON file. Failed authentication or identity checks preserve the existing CLI
+session. The successful session uses the same gateway refresh path as the other
+ADP tools.
 
 **One login is shared by every tool.** `adp login` seeds `~/.bedrock-gateway/`
 once; both `setup` verbs only write config and never authenticate, so adding a

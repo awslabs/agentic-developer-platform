@@ -124,13 +124,12 @@ export default function ClaudeSetup() {
               adp login fails — web sign-in not enabled
             </h4>
             <p className="mt-1">
-              This deployment has not provisioned the CLI sign-in backend yet (an administrator
-              needs to apply the gateway infrastructure). Until then, use the headless fallback in
-              the Sign in step:{' '}
+              If you sign in with an email and password, run{' '}
               <code className="bg-gray-100 dark:bg-gray-700 px-1 rounded font-mono">
-                adp import
+                adp login --method password
               </code>{' '}
-              with a revealed refresh token.
+              in your terminal. If the deployment reports that native CLI login is unavailable,
+              an administrator needs to apply the gateway infrastructure.
             </p>
           </div>
           <div>

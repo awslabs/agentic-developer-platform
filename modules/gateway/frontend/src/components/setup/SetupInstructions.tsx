@@ -242,6 +242,12 @@ function SignInStep() {
     <>
       <p>Run this, then click Approve in the browser tab it opens:</p>
       <CodeSnippet>{'adp login'}</CodeSnippet>
+      <p>
+        For an email and password account, use the password method instead. Enter your password
+        at the hidden prompt and complete any requested verification:
+      </p>
+      <CodeSnippet>{'adp login --method password'}</CodeSnippet>
+      <p>No local AWS credentials, AWS CLI or administrator role are needed for password sign-in.</p>
       <p className="text-gray-500 dark:text-gray-400">
         The approval page shows the same short code as your terminal — confirm they match and
         approve. Your machine receives a short-lived credential that refreshes itself in the
@@ -266,6 +272,7 @@ function SignInStep() {
           </p>
           <CodeSnippet>{'adp login --no-browser'}</CodeSnippet>
           <p>No local AWS credentials or token copying are needed.</p>
+          <p>Email and password accounts can run <code className={CODE}>adp login --method password</code> directly in the SSH terminal.</p>
           <details>
             <summary className={SUMMARY}>Compatibility fallback: import a browser refresh token</summary>
             <p className="mt-2">

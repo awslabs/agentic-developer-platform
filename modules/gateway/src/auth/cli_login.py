@@ -488,8 +488,7 @@ async def approve_cli_login(
             detail={
                 "error": "password_login_required",
                 "message": "Browser CLI approval requires a supported provider sign-in. "
-                "Platform administrators can run adp admin login, then adp admin setup. "
-                "Other users should ask their administrator which CLI sign-in method is enabled.",
+                "For an email and password account, run adp login --method password in your terminal.",
             },
         )
 
