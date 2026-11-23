@@ -607,6 +607,9 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                     backend[probe]["exec"] = {
                         "command": [
                             "python3",
+                            # Health uses only stdlib. Avoid loading the provider
+                            # guard and SkyPilot on every short-lived probe.
+                            "-S",
                             "-c",
                             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:46580/api/health', timeout=5)",
                         ]
