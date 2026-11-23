@@ -286,3 +286,45 @@ def test_installed_nebius_gpu_count_is_per_node_before_request_total():
     assert valid_profile(installed)
     plan["physical_gpus"] = 2
     assert not valid_profile(installed)
+
+
+@pytest.mark.parametrize("parallelism", [1, 2, 0, 3, True, "2"])
+def test_optional_nebius_batch_parallelism_is_approval_bound(parallelism):
+    from harness_jobs.identity import payload_digest
+    from superplane_executor.deployment_plan import build_deployment_preview
+
+    profile = nebius_profile(count=2)
+    profile["batch_parallelism"] = parallelism
+    if type(parallelism) is not int or parallelism not in (1, 2):
+        with pytest.raises(OperationRefused):
+            preview_for(profile)
+        return
+    preview, values = preview_for(profile)
+    plan = parsed(preview, values)
+    assert plan.data["batch_parallelism"] == parallelism
+    # Same allocation, target, workload and envelope; only parallelism changes.
+    profile.pop("batch_parallelism")
+    original = build_deployment_preview(**values)
+    assert payload_digest(preview.request) != payload_digest(original.request)
+    assert "batch_parallelism" not in parsed(original, values).data
+
+
+def test_registered_execution_preserves_optional_batch_parallelism():
+    from app.services.registered_dispatch import execution_profile
+
+    plan = nebius_profile(count=2)
+    plan.update(provider="nebius", physical_gpus=1, batch_parallelism=2)
+    binding = {
+        "cluster_arn": plan["cluster_arn"],
+        "endpoint": plan["endpoint"],
+        "namespace": plan["namespace"],
+        "aws_account_id": plan["provider_account_id"],
+        "credential_reference_id": plan["credential_reference"]["credential_id"],
+    }
+    selected = execution_profile({"plan": plan}, binding, plan["cluster_id"])
+    assert selected["batch_parallelism"] == 2
+    assert selected["physical_gpus"] == 2
+    plan.pop("batch_parallelism")
+    assert "batch_parallelism" not in execution_profile(
+        {"plan": plan}, binding, plan["cluster_id"]
+    )

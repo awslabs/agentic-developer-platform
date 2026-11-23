@@ -123,6 +123,14 @@ def valid_nebius_capacity(plan):
         and valid_compute_connection(plan.get("compute_connection"))
         and isinstance(plan.get("region"), str)
         and re.fullmatch(r"[a-z]{2}-[a-z]+[0-9]", plan["region"])
+        and (
+            "batch_parallelism" not in plan
+            or (
+                type(plan["batch_parallelism"]) is int
+                and type(plan.get("node_count")) is int
+                and 1 <= plan["batch_parallelism"] <= plan["node_count"]
+            )
+        )
         and type(plan.get("spot")) is bool
         and type(plan.get("node_count")) is int
         and 1 <= plan["node_count"] <= 2

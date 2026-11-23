@@ -133,6 +133,8 @@ class Plan:
                         fields
                         - {"image_id", "instance_profile", "vpc_name", "security_group"}
                     ) | {"compute_connection", "spot"}
+                    if "batch_parallelism" in data:
+                        fields |= {"batch_parallelism"}
                 if set(data) != fields:
                     raise ValueError("unsupported versioned plan")
                 ca = request.parameters["controller_certificate_authority"]
@@ -223,6 +225,11 @@ class Plan:
                     r"\d{12}", data["provider_account_id"]
                 ):
                     raise ValueError("unbounded Nebius resources")
+                if "batch_parallelism" in data and (
+                    type(data["batch_parallelism"]) is not int
+                    or not 1 <= data["batch_parallelism"] <= data["node_count"]
+                ):
+                    raise ValueError("unbounded batch parallelism")
             elif (
                 not re.fullmatch(r"\d{12}", data["provider_account_id"])
                 or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d", data["region"])
@@ -385,8 +392,15 @@ class Plan:
                 "auth_secret",
             }:
                 raise ValueError("unsupported workload")
-            if data["version"] == 5 and workload["kind"] != "batch":
-                raise ValueError("Nebius currently supports batch workloads")
+            if data["version"] == 5:
+                if workload["kind"] != "batch":
+                    raise ValueError("Nebius currently supports batch workloads")
+                if (
+                    type(workload["gpu_count"]) is not int
+                    or data.get("batch_parallelism", 1) * workload["gpu_count"]
+                    > max_resource_units
+                ):
+                    raise ValueError("parallel workload exceeds approved physical GPUs")
             if workload["kind"] not in ("batch", "serving") or not re.fullmatch(
                 r"[a-z][a-z0-9-]{0,50}", workload["name"]
             ):

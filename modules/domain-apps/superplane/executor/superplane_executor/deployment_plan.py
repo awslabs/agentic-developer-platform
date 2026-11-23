@@ -219,6 +219,7 @@ def build_deployment_preview(
             GPU_PROFILE_FIELDS,
             REGIONAL_PROFILE_FIELDS,
             NEBIUS_PROFILE_FIELDS,
+            NEBIUS_PROFILE_FIELDS | {"batch_parallelism"},
             REGIONAL_PROFILE_FIELDS | {"network"},
         ) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id):
             raise ValueError("unsupported profile")
@@ -331,6 +332,8 @@ def build_deployment_preview(
         )
         data = {key: profile[key] for key in shared_fields}
         certificate = data.pop("certificate_authority")
+        if is_nebius and "batch_parallelism" in profile:
+            data["batch_parallelism"] = profile["batch_parallelism"]
         if is_regional:
             data["regions_sha256"] = document_digest(profile["regions"])
         data.update(
