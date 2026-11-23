@@ -1,5 +1,13 @@
 # Superplane authoritative design
 
+Original issue-agent execution can be enabled through the existing
+[paused runtime maintenance](installation/RUNTIME-MAINTENANCE.md) plan with
+`direct_execution: true`. Only the API mounts the existing SkyPilot service token;
+its installed service URL and discovered management endpoint are explicit runtime
+settings. The original agent sequences the approved launch, workload and cleanup.
+The paid worker and dispatch flag remain paused, and existing scoped NetworkPolicy
+is preserved. This mode may retain the independently sourced worker unchanged.
+
 A new workspace can receive its own lifecycle policy through the maintained
 [paused installation extension](installation/WORKSPACE-POLICY-EXTENSION.md). The
 owner reviews one added workspace policy, a new immutable ConfigMap and exactly

@@ -21,6 +21,36 @@ preserves the worker image, exact binding bytes and all worker configuration. Th
 normal installation and maintenance defaults still require the worker's source to
 match the release. API build-context and clean-checkout verification remain in force.
 
+To enable the original issue agent's direct SkyPilot path, set
+`direct_execution: true` in the reviewed environment and add `--direct-execution`
+when planning. This composes with `--retain-worker`: the paused worker image,
+binding and configuration remain unchanged. The API receives
+`SUPERPLANE_DIRECT_EXECUTION_ENABLED=true`, the installed SkyPilot service URL,
+`SUPERPLANE_DIRECT_SKYPILOT_TOKEN_FILE=/direct-skypilot/token`, and the management
+API endpoint discovered by target preflight. The existing
+`superplane-skypilot-auth` Secret's `token` key is projected read-only into only
+the API container; no token value enters the plan or agent image. This is the
+existing service credential, not the health-only credential.
+
+The selected plan additionally permits changes to exactly the API environment,
+volume and mount lists for this projection. All original entries are preserved;
+an incompatible existing projection refuses. Replay recomputes the exact change
+and JSON Patch tests the original lists before replacement. Actual serving pods
+must have the reviewed configuration and token projection as well as the selected
+image. This does not enable the paid-worker dispatch flag or unpause KEDA.
+`SUPERPLANE_MANAGEMENT_ONLY` also remains unchanged; compatible API code admits
+only the direct issue routes under its separate setting. Existing NetworkPolicy
+already permits the authenticated SkyPilot proxy on TCP 46581 to installation-owned
+pods in its namespace (the service exposes 46580); this option does not widen or
+rewrite networking. The operator still verifies actual service connectivity before
+running a workload.
+
+For example, use `--plan --retain-worker --direct-execution` with the same
+environment/release-lock/output arguments below. Keep the retained worker's actual
+source revision and digest in that release lock. As with worker selections, the
+direct-execution option is plan-only; apply and observation reuse the saved plan.
+This rollout verifies configuration and readiness, not a GPU launch or CUDA result.
+
 Optionally include `--worker-active-deadline-seconds` when creating the same plan.
 The value must equal the reviewed environment's `paid_worker.active_deadline_seconds`
 and satisfy its mode-specific bounds. The maintained worker projection supplies the

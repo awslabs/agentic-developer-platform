@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from . import paid_worker
-from .config import LABEL, Refusal, digest, image, load, require, validate
+from .config import LABEL, Refusal, digest, https_origin, image, load, require, validate
 from .lifecycle_worker import expected_binding
 from .runner import Installer, atomic, local_lock
 
@@ -252,6 +252,30 @@ def verify_rollout(installer, value):
         pods = api_pods(installer, value["after"][0])
     require(bool(pods), "No actual API pod was observed after rollout")
     for pod in pods:
+        if value.get("direct_execution", False):
+            expected_pod = value["after"][0]["spec"]["template"]["spec"]
+            desired = container(expected_pod, "superplane-api")
+            actual_primary = container(pod["spec"], "superplane-api")
+            for field in ("env", "volumeMounts"):
+                names = {
+                    v["name"]
+                    for v in desired[field]
+                    if v["name"].startswith("SUPERPLANE_DIRECT_")
+                    or v["name"]
+                    in {"SUPERPLANE_MANAGEMENT_API_SERVER", "direct-skypilot"}
+                }
+                require(
+                    [v for v in actual_primary[field] if v["name"] in names]
+                    == [v for v in desired[field] if v["name"] in names],
+                    "Actual API direct execution projection differs from reviewed configuration",
+                )
+            require(
+                [v for v in pod["spec"]["volumes"] if v["name"] == "direct-skypilot"]
+                == [
+                    v for v in expected_pod["volumes"] if v["name"] == "direct-skypilot"
+                ],
+                "Actual API SkyPilot token projection differs from reviewed configuration",
+            )
         actual = {c["name"]: c["image"] for c in pod["spec"]["containers"]}
         states = {
             c["name"]: c for c in pod.get("status", {}).get("containerStatuses", [])
@@ -312,8 +336,10 @@ def plan(
     *,
     retain_worker=False,
     worker_active_deadline_seconds=None,
+    direct_execution=False,
 ):
     require(type(retain_worker) is bool, "retain_worker must be a boolean")
+    require(type(direct_execution) is bool, "direct_execution must be a boolean")
     projected = {}
     if retain_worker or worker_active_deadline_seconds is not None:
         require(
@@ -370,6 +396,14 @@ def plan(
     variable(primary, "SUPERPLANE_RELEASE_ID")["value"] = installer.release
     if transport_mode == "matched-api":
         container(pod, "recovery-transport")["image"] = primary["image"]
+    if direct_execution:
+        from .manifests import project_direct_execution
+
+        require(
+            https_origin(installer.network_environment.get("management_api_server")),
+            "Direct execution requires the discovered management API endpoint",
+        )
+        project_direct_execution(installer.network_environment, pod)
     native = container(
         worker["spec"]["jobTargetRef"]["template"]["spec"], "paid-worker"
     )
@@ -435,10 +469,27 @@ def plan(
         result["retain_worker"] = True
     if worker_active_deadline_seconds is not None:
         result["worker_active_deadline_seconds"] = worker_active_deadline_seconds
+    if direct_execution:
+        result["direct_execution"] = True
     return result
 
 
-def replacements(before, after, path=""):
+def direct_projection_paths(value):
+    """Only the reviewed API env/mount/volume lists may gain projection entries."""
+    if not value.get("direct_execution", False):
+        return ()
+    pod = value["before"][0]["spec"]["template"]["spec"]
+    primary = container(pod, "superplane-api")
+    index = pod["containers"].index(primary)
+    root = "/spec/template/spec"
+    return (
+        root + "/volumes",
+        f"{root}/containers/{index}/env",
+        f"{root}/containers/{index}/volumeMounts",
+    )
+
+
+def replacements(before, after, path="", *, replace_lists=()):
     """Generate only replacements; maintenance never adds or removes a field."""
     if before == after:
         return []
@@ -449,14 +500,28 @@ def replacements(before, after, path=""):
         result = []
         for key in before:
             escaped = key.replace("~", "~0").replace("/", "~1")
-            result.extend(replacements(before[key], after[key], path + "/" + escaped))
+            result.extend(
+                replacements(
+                    before[key],
+                    after[key],
+                    path + "/" + escaped,
+                    replace_lists=replace_lists,
+                )
+            )
         return result
     if isinstance(before, list) and isinstance(after, list):
+        if path in replace_lists:
+            return [
+                {"op": "test", "path": path, "value": before},
+                {"op": "replace", "path": path, "value": after},
+            ]
         require(len(before) == len(after), "Maintenance cannot change list membership")
         return [
             p
             for i, (a, b) in enumerate(zip(before, after, strict=True))
-            for p in replacements(a, b, path + "/" + str(i))
+            for p in replacements(
+                a, b, path + "/" + str(i), replace_lists=replace_lists
+            )
         ]
     return [
         {"op": "test", "path": path, "value": before},
@@ -475,6 +540,7 @@ def reviewed(installer, value, approved):
             value["transport_qualification_sha256"],
             retain_worker=value.get("retain_worker", False),
             worker_active_deadline_seconds=value.get("worker_active_deadline_seconds"),
+            direct_execution=value.get("direct_execution", False),
         ),
         "Maintenance plan differs from the closed image/binding change",
     )
@@ -542,7 +608,11 @@ def apply(installer, value, approved):
                     "path": "/metadata/labels/" + LABEL.replace("/", "~1"),
                     "value": installer.owner,
                 },
-                *replacements(value["before"][index], value["after"][index]),
+                *replacements(
+                    value["before"][index],
+                    value["after"][index],
+                    replace_lists=direct_projection_paths(value) if index == 0 else (),
+                ),
             ]
             journal[name] = {
                 "state": "write-pending",
@@ -612,6 +682,11 @@ def main(argv=None):
     parser.add_argument("--transport-qualification-sha256")
     parser.add_argument("--retain-worker", action="store_true")
     parser.add_argument("--worker-active-deadline-seconds", type=int)
+    parser.add_argument(
+        "--direct-execution",
+        action="store_true",
+        help="Project the reviewed issue-agent API settings; paid worker remains paused",
+    )
     args = parser.parse_args(argv)
     try:
         env, lock = load(args.environment), load(args.release_lock)
@@ -625,8 +700,9 @@ def main(argv=None):
                 )
                 require(
                     not args.retain_worker
-                    and args.worker_active_deadline_seconds is None,
-                    "Worker selections are plan-only; replay uses the exact saved plan",
+                    and args.worker_active_deadline_seconds is None
+                    and not args.direct_execution,
+                    "Runtime selections are plan-only; replay uses the exact saved plan",
                 )
             validate(
                 env,
@@ -652,6 +728,7 @@ def main(argv=None):
                     args.transport_qualification_sha256,
                     retain_worker=args.retain_worker,
                     worker_active_deadline_seconds=args.worker_active_deadline_seconds,
+                    direct_execution=args.direct_execution,
                 )
                 atomic(path, value)
                 installer.receipt["runtime_maintenance"] = {

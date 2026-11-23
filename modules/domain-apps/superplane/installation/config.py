@@ -265,6 +265,7 @@ def validate(
         "dedicated_readers",
         "api_adapters",
         "require_distinct_approver",
+        "direct_execution",
         "paid_worker",
         "lifecycle_foundations",
         "api_producer_role",
@@ -296,6 +297,10 @@ def validate(
     require(
         type(env.get("require_distinct_approver", False)) is bool,
         "require_distinct_approver must be a boolean",
+    )
+    require(
+        type(env.get("direct_execution", False)) is bool,
+        "direct_execution must be a boolean",
     )
     validate_api_adapters(env)
     from .paid_worker import validate as validate_paid_worker

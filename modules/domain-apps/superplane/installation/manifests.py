@@ -15,7 +15,60 @@ from .config import (
     identity,
     image,
     skypilot_ssh_peers,
+    require,
 )
+
+
+def project_direct_execution(env: dict, pod: dict) -> None:
+    """Give only the API the existing SkyPilot service credential projection."""
+    require(
+        env.get("direct_execution") is True,
+        "Direct execution must be explicitly selected",
+    )
+    primary = next(c for c in pod["containers"] if c["name"] == "superplane-api")
+    values = {
+        "SUPERPLANE_DIRECT_EXECUTION_ENABLED": "true",
+        "SUPERPLANE_DIRECT_SKYPILOT_URL": f"http://skypilot-api.{env['skypilot_namespace']}.svc.cluster.local:46580",
+        "SUPERPLANE_DIRECT_SKYPILOT_TOKEN_FILE": "/direct-skypilot/token",
+        "SUPERPLANE_MANAGEMENT_API_SERVER": env.get("management_api_server", ""),
+    }
+    for name in values:
+        require(
+            sum(e["name"] == name for e in primary["env"]) <= 1,
+            "Duplicate direct execution setting",
+        )
+    primary["env"] = [e for e in primary["env"] if e["name"] not in values]
+    primary["env"].extend({"name": k, "value": v} for k, v in values.items())
+    volume = {
+        "name": "direct-skypilot",
+        "secret": {
+            "secretName": "superplane-skypilot-auth",
+            "defaultMode": 288,
+            "optional": False,
+            "items": [{"key": "token", "path": "token"}],
+        },
+    }
+    mount = {
+        "name": "direct-skypilot",
+        "mountPath": "/direct-skypilot",
+        "readOnly": True,
+    }
+    for rows, expected in ((pod["volumes"], volume), (primary["volumeMounts"], mount)):
+        existing = [v for v in rows if v["name"] == expected["name"]]
+        require(
+            not existing or existing == [expected],
+            "Existing direct SkyPilot projection differs",
+        )
+        if not existing:
+            rows.append(expected)
+    require(
+        all(
+            not any(m["name"] == "direct-skypilot" for m in c.get("volumeMounts", []))
+            for c in pod["containers"]
+            if c is not primary
+        ),
+        "Direct SkyPilot credential must be mounted only by the API",
+    )
 
 
 def dns_egress(env: dict) -> dict:
@@ -778,6 +831,8 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
     from .recovery_transport import render as render_recovery_transport
 
     render_recovery_transport(env, lock, docs)
+    if env.get("direct_execution"):
+        project_direct_execution(env, api_pod)
     return docs
 
 
