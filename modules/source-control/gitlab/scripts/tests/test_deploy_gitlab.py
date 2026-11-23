@@ -2,6 +2,7 @@
 
 import argparse
 import copy
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import json
 from pathlib import Path
@@ -199,6 +200,52 @@ def test_denied_iam_stops_before_any_infrastructure_apply(tmp_path):
         installer.apply_module(plan)
     installer.terraform.assert_not_called()
     assert json.loads((tmp_path / "iam-access-check.json").read_text())["checks"][0]["allowed"] is False
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_temporary_iam_window_uses_actual_utc_and_keeps_action_contexts(tmp_path, expired):
+    installer = object.__new__(deploy.Installer)
+    installer.work = tmp_path
+    plan = tmp_path / "plan"
+    plan.write_text("approved")
+    installer.receipt = {"stages": {"infrastructure-plan": {"plan_sha256": deploy.digest(plan)}}}
+    installer.principal = "arn:aws:iam::123456789012:role/operator"
+    installer.iam_checks = [
+        {"action": "iam:AttachRolePolicy", "resource": "arn:aws:iam::123456789012:role/gitlab", "context": {"iam:PolicyARN": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"}},
+        {"action": "iam:PassRole", "resource": "arn:aws:iam::123456789012:role/gitlab", "context": {"iam:PassedToService": "ec2.amazonaws.com"}},
+    ]
+    started = datetime.now(timezone.utc)
+    deadline = started + timedelta(minutes=-1 if expired else 1)
+    observed = []
+    def simulate(**kwargs):
+        context = {entry["ContextKeyName"]: entry for entry in kwargs["ContextEntries"]}
+        assert context["aws:CurrentTime"]["ContextKeyType"] == "date"
+        instant = datetime.fromisoformat(context["aws:CurrentTime"]["ContextKeyValues"][0].replace("Z", "+00:00"))
+        assert instant.tzinfo == timezone.utc
+        assert started <= instant <= datetime.now(timezone.utc)
+        for key, value in installer.iam_checks[len(observed)]["context"].items():
+            assert context[key] == {"ContextKeyName": key, "ContextKeyValues": [value], "ContextKeyType": "string"}
+        observed.append(instant)
+        # Model the reviewed DateLessThan condition against the provided request
+        # time. Missing or fabricated time cannot make this fixture pass.
+        return {"EvaluationResults": [{"EvalDecision": "allowed" if instant < deadline else "implicitDeny"}]}
+    iam = mock.Mock()
+    iam.simulate_principal_policy.side_effect = simulate
+    installer.client = mock.Mock(return_value=iam)
+    outputs = {"instance_id": {"value": "i-gitlab"}, "backup_bucket_name": {"value": "gitlab-backups"}}
+    installer.terraform = mock.Mock(side_effect=["", json.dumps(outputs)])
+    installer.record = mock.Mock()
+    if expired:
+        with pytest.raises(deploy.InstallError, match="no infrastructure applied"):
+            installer.apply_module(plan)
+        installer.terraform.assert_not_called()
+    else:
+        installer.apply_module(plan)
+        assert installer.terraform.call_args_list[0].args[1][0] == "apply"
+    assert len(observed) == 2
+    proof = json.loads((tmp_path / "iam-access-check.json").read_text())
+    assert all(row["allowed"] is not expired for row in proof["checks"])
+    assert [row["simulated_at"] for row in proof["checks"]] == [instant.isoformat().replace("+00:00", "Z") for instant in observed]
 
 
 def test_host_command_binding_survives_poll_timeout_and_is_reused(tmp_path):

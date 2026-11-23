@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import base64
 import copy
+from datetime import datetime, timezone
 import fcntl
 import hashlib
 import importlib.util
@@ -385,9 +386,15 @@ asyncio.run(main())
         iam = self.client("iam")
         results = []
         for check in self.iam_checks:
-            result = iam.simulate_principal_policy(PolicySourceArn=self.principal, ActionNames=[check["action"]], ResourceArns=[check["resource"]], ContextEntries=[{"ContextKeyName": key, "ContextKeyValues": [value], "ContextKeyType": "string"} for key, value in check["context"].items()])
+            # IAM simulation does not populate request time automatically. Use
+            # the real current UTC instant for each check so temporary grants
+            # work within their window and expired grants still fail closed.
+            current_time = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            context_entries = [{"ContextKeyName": key, "ContextKeyValues": [value], "ContextKeyType": "string"} for key, value in check["context"].items() if key != "aws:CurrentTime"]
+            context_entries.append({"ContextKeyName": "aws:CurrentTime", "ContextKeyValues": [current_time], "ContextKeyType": "date"})
+            result = iam.simulate_principal_policy(PolicySourceArn=self.principal, ActionNames=[check["action"]], ResourceArns=[check["resource"]], ContextEntries=context_entries)
             evaluations = result["EvaluationResults"]
-            results.append({**check, "allowed": bool(evaluations) and all(v["EvalDecision"] == "allowed" for v in evaluations), "evaluations": evaluations})
+            results.append({**check, "simulated_at": current_time, "context_entries": context_entries, "allowed": bool(evaluations) and all(v["EvalDecision"] == "allowed" for v in evaluations), "evaluations": evaluations})
         private_json(self.work / "iam-access-check.json", {"principal_arn": self.principal, "checks": results})
         require(all(r["allowed"] for r in results), f"Scoped IAM prerequisites are not ready; see {self.work / 'iam-access-check.json'}; no infrastructure applied")
         self.terraform(MODULE / "infra", ["apply", "-input=false", "-auto-approve", plan], "gitlab-apply")
