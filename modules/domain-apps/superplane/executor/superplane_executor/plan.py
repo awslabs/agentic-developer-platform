@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from harness_jobs.identity import MAX_PARAMETER_VALUE_LENGTH, OperationRefused
+from harness_jobs.recovery_grant import RecoveryGrant
 
 REGIONAL_BINDING_FIELDS = frozenset(
     {
@@ -37,7 +38,10 @@ class Plan:
     @classmethod
     def read(cls, operation, target):
         try:
-            cls.operation_deadline(operation)
+            # Recovery validates the original structure under its own finite
+            # claim. It cannot renew the immutable deadline for execution.
+            if not isinstance(operation.grant, RecoveryGrant):
+                cls.operation_deadline(operation)
             return cls.validate_request(
                 operation.request,
                 target,

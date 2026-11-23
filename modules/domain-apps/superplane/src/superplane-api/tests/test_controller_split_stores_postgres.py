@@ -551,6 +551,23 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
             principal=ResolvedPrincipal(str(context.org_id), str(context.workload_id), "authenticated-recovery-run#1", frozenset({"workspace:recover"})),
             operation_id=created["operation_id"],
         )
+        # Advance only the plan reader's clock beyond the admitted immutable
+        # deadline. Neither original payload nor database timestamps are renewed.
+        from dataclasses import replace
+        from harness_jobs.execution_rpc import ExecutionGrant
+        from superplane_executor import plan as plan_module
+        paid = await recovery._paid_operation()
+        original_payload = paid.request_payload
+        after_deadline = datetime.strptime(paid.request.parameters["registered_deadline_utc"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC) + timedelta(seconds=1)
+        class AfterOriginalDeadline(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return after_deadline if tz is not None else after_deadline.replace(tzinfo=None)
+        monkeypatch.setattr(plan_module, "datetime", AfterOriginalDeadline)
+        execution_principal = replace(paid.grant.principal, subject=paid.grant.lease.holder, permissions=frozenset({"workspace:provision"}))
+        execution = replace(paid, grant=ExecutionGrant(execution_principal, paid.grant.lease))
+        with pytest.raises(OperationRefused, match="registered workload deadline expired"):
+            plan_module.Plan.read(execution, {})
         (recovered,) = await recovery.run()
         assert recovered.action == "cancellation_ready"
         async with context.operation_connections.connect() as operations:
@@ -583,3 +600,5 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
                 "org_id": str(context.org_id), "adp_org_id": "adp-test",
             })
         assert not any(report["counts"].values())
+        async with context.operation_connections.connect() as operations:
+            assert await operations.fetchval("SELECT request_payload FROM harness_operations") == original_payload
