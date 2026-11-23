@@ -133,7 +133,7 @@ async def cancel(
             "AND o.cancel_requested_at IS NOT NULL AND NOT o.cleanup_required "
             "AND l.org_id=o.org_id AND l.workspace_id=o.workspace_id "
             "AND l.closed_at IS NOT NULL AND l.holder IS NULL AND l.fence_token>0 "
-            "AND a.event='recovery.cancellation_ready' AND a.allowed "
+            "AND a.event IN ('recovery.cancellation_ready','recovery.retry') AND a.allowed "
             "AND NOT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=$1) "
             "AND NOT EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$2 "
             "AND workspace_id=$3 AND allocation_id=$5))",
