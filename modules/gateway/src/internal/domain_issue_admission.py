@@ -124,6 +124,7 @@ async def admit(binding, body, request, db):
     return {
         "version": 1,
         "subject": user.cognito_sub,
+        "user_id": user.id,
         "adp_org_id": identity.tenant_id,
         "org_id": binding.org_id,
         "workspace_id": body.workspace_id,

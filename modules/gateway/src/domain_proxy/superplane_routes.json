@@ -514,5 +514,13 @@
   [
     "POST",
     "/workspaces/{workspace_id}/lifecycle-recovery/{operation_id}/cancel-unstarted-preparation"
+  ],
+  [
+    "GET",
+    "/workspaces/{workspace_id}/deployments/{dep_id}/execution"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/deployments/{dep_id}/execution"
   ]
 ]

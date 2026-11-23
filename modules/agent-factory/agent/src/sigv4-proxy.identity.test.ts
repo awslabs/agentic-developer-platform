@@ -88,8 +88,8 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     const responses = mode === 'protected-responses';
     const tools = mode === 'protected-tools';
     const bytes = responses ? Buffer.from('{"model":"openai.gpt-6-sol","input":"hello"}') : Buffer.from('{  "literal": "a\\nb", "messages": [] }');
-    const request = (requestedPath = tools ? '/tools/call' : responses ? '/openai/v1/responses' : '/v1/messages', payload = bytes) => new Promise<number>((resolve, reject) => {
-      const req = http.request({ hostname: '127.0.0.1', port, path: requestedPath, method: 'POST', headers: {
+    const request = (requestedPath = tools ? '/tools/call' : responses ? '/openai/v1/responses' : '/v1/messages', payload = bytes, method = 'POST') => new Promise<number>((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port, path: requestedPath, method, headers: {
         'content-type': 'application/json', 'content-length': payload.length,
         'x-adp-run-credential': 'forged', 'x-adp-workload-token': 'forged', 'x-agent-runid': 'forged',
         'x-adp-report-credential': 'forged-report',
@@ -131,6 +131,24 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     }
     expect(await request(deploymentPath + '?workspace=foreign')).toBe(404);
     expect(await request('/superplane/v1/operation-approvals')).toBe(404);
+    expect(captures.length).toBe(captureCount);
+    const executionPath = deploymentPath + '/00000000-0000-4000-8000-000000000002/execution';
+    for (const [directPath, method] of [
+      [executionPath, 'GET'], [executionPath, 'POST'],
+      [deploymentPath.replace('/deployments', '/batch-jobs/preview'), 'POST'],
+      [deploymentPath.replace('/deployments', '/batch-jobs'), 'POST'],
+    ]) {
+      expect(await request(directPath, bytes, method)).toBe(mode.startsWith('protected') ? 200 : 404);
+      if (mode.startsWith('protected')) {
+        const direct = captures.pop()!;
+        expect(direct.path).toBe('/api' + directPath);
+        expect(direct.headers['x-adp-run-credential']).toBe('refreshed-credential');
+        expect(direct.headers['x-adp-workload-token']).toBe('current-pod');
+      }
+    }
+    expect(await request(executionPath, bytes, 'DELETE')).toBe(404);
+    expect(await request(executionPath + '?cluster=other')).toBe(404);
+    expect(await request(executionPath.replace('/execution', '/credentials'))).toBe(404);
     expect(captures.length).toBe(captureCount);
     for (const assumption of assumptions) {
       expect(assumption.get('Action')).toBe('AssumeRoleWithWebIdentity');

@@ -1,4 +1,4 @@
-"""Admit only the live issue worker to existing registered-deployment routes."""
+"""Bind registered deployment actions to their original live issue worker."""
 
 import hashlib
 import re
@@ -13,20 +13,25 @@ from app.models.workspace import Workspace
 
 
 async def candidate(request, db):
+    execution = re.fullmatch(
+        r"/workspaces/([0-9a-f-]{36})/deployments/([0-9a-f-]{36})/execution",
+        request.url.path,
+    )
     matched = re.fullmatch(
         r"/workspaces/([0-9a-f-]{36})/(?:deployments|batch-jobs)(/preview)?",
         request.url.path,
     )
     if (
-        matched is None
+        (matched is None and execution is None)
         or request.method not in {"POST", "GET"}
-        or (request.method == "GET" and matched[2])
+        or (request.method == "GET" and matched is not None and matched[2])
+        or bool(request.url.query)
         or request.headers.get("authorization", "").lower().startswith("bearer ")
     ):
         raise HTTPException(
             403, "issue authority is limited to registered deployment admission"
         )
-    workspace_id = matched[1]
+    workspace_id = (execution or matched)[1]
     try:
         workspace_uuid = uuid.UUID(workspace_id)
     except ValueError:
@@ -79,7 +84,33 @@ async def candidate(request, db):
         or not admitted.get("product_run_id")
     ):
         raise HTTPException(403, "protected issue admission identity differs")
-    if request.method == "POST":
+    if execution is not None:
+        from harness_jobs.identity import decode_payload
+
+        from app.models.deployment import Deployment
+
+        try:
+            deployment_id = uuid.UUID(execution[2])
+        except ValueError:
+            raise HTTPException(403, "registered issue deployment identity invalid") from None
+        deployment = await db.scalar(
+            select(Deployment).where(
+                Deployment.id == deployment_id,
+                Deployment.org_id == row[0],
+                Deployment.workspace_id == workspace_uuid,
+            ).execution_options(populate_existing=True)
+        )
+        try:
+            original = decode_payload(deployment.controller_request_payload)
+            if original.parameters.get("product_run_id") != admitted["product_run_id"]:
+                raise ValueError("different original issue")
+        except (AttributeError, TypeError, ValueError):
+            raise HTTPException(403, "deployment does not belong to this issue run") from None
+        if request.method == "POST":
+            body = await request.json()
+            if not isinstance(body, dict) or set(body) != {"action"} or body["action"] not in {"launch", "down"}:
+                raise HTTPException(403, "unsupported original issue execution action")
+    elif request.method == "POST":
         body = await request.json()
         if (
             not isinstance(body, dict)
