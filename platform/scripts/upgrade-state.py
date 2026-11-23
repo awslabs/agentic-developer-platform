@@ -513,6 +513,56 @@ def assert_integrations_preserved(before, after):
                 raise ValueError(f"Existing GitHub installation mapping changed in {table}")
 
 
+def gateway_api_origin_settings(state, account, region):
+    """Retain the API origin wired after the gateway's initial deployment.
+
+    The Ingress-managed ALB inputs are not in release_configuration. Bind them
+    through the original CloudFront resources instead of defaulting them off
+    when preparing an upgrade or an optional module's routing-only plan.
+    """
+    frontends = [attrs for resource, attrs in resources(state, "aws_cloudfront_distribution")
+                 if resource.get("module") == "module.cloudfront" and resource["name"] == "frontend"]
+    api_origins = [attrs for resource, attrs in resources(state, "aws_cloudfront_vpc_origin")
+                   if resource.get("module") == "module.cloudfront" and resource["name"] == "api"]
+    paths = {"/api/*", "/.well-known/*"}
+    routes = [route for frontend in frontends for route in (frontend.get("ordered_cache_behavior") or [])
+              if route.get("path_pattern") in paths]
+    if not api_origins and not routes:
+        return {}
+    # The gateway root exposes only the VPC API inputs (its public ALB input is
+    # empty). Refuse legacy custom-origin routes rather than invent a migration.
+    error = "Cannot preserve gateway API routing: original CloudFront bindings are incomplete or ambiguous"
+    if len(frontends) != 1 or len(api_origins) != 1:
+        raise ValueError(error)
+    api = api_origins[0]
+    if not api.get("id"):
+        raise ValueError(error)
+    origins = [origin for origin in (frontends[0].get("origin") or [])
+               if any(config.get("vpc_origin_id") == api["id"] for config in (origin.get("vpc_origin_config") or []))]
+    if len(origins) != 1 or len(routes) != 2 or {route["path_pattern"] for route in routes} != paths:
+        raise ValueError(error)
+    origin = origins[0]
+    if not origin.get("origin_id") or any(route.get("target_origin_id") != origin["origin_id"] for route in routes):
+        raise ValueError(error)
+    endpoints = api.get("vpc_origin_endpoint_config") or []
+    configs = origin.get("vpc_origin_config") or []
+    if len(endpoints) != 1 or len(configs) != 1:
+        raise ValueError(error)
+    arn, dns = endpoints[0].get("arn", ""), origin.get("domain_name", "")
+    if (not isinstance(arn, str) or not re.fullmatch(
+            rf"arn:aws:elasticloadbalancing:{re.escape(region)}:{re.escape(account)}:loadbalancer/app/[A-Za-z0-9-]+/[A-Za-z0-9]+", arn)
+            or not isinstance(dns, str) or not re.fullmatch(r"[a-zA-Z0-9.-]+", dns)
+            or not dns.endswith(f".{region}.elb.amazonaws.com")):
+        raise ValueError("Cannot preserve gateway API routing: ALB binding differs from the target account or region")
+    settings = dict(enable_vpc_origin=True, internal_alb_arn=arn, internal_alb_dns=dns)
+    for name in ("read", "keepalive"):
+        value = configs[0].get(f"origin_{name}_timeout")
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 60:
+            raise ValueError("Cannot preserve gateway API routing: invalid retained origin timeout")
+        settings[f"vpc_origin_{name}_timeout"] = value
+    return settings
+
+
 def gitlab_origin_settings(state):
     """Recover routing even from releases predating its retained input fields."""
     values = {}
@@ -589,7 +639,8 @@ def prepare(args):
     if brokers:
         broker_before = aws("lambda", "get-function-configuration", "--function-name", brokers[0]["function_name"])["Environment"]["Variables"]
         gateway.update(broker_settings(broker_before))
-    # Retain optional GitLab routing and customer CloudFront hostnames/certificates.
+    # Retain runtime-wired API routing, optional GitLab and customer hostnames.
+    gateway.update(gateway_api_origin_settings(gateway_state, args.account, args.region))
     gateway.update(gitlab_origin_settings(gateway_state))
     for resource, attrs in resources(gateway_state):
         if resource["type"] != "aws_cloudfront_distribution":

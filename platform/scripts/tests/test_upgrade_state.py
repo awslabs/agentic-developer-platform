@@ -435,7 +435,7 @@ class EnginePreservationTests(unittest.TestCase):
 
     def exported(self, gateway, webhook):
         platform = {"outputs": {"eks_cluster_name": {"value": "adp-test-eks-cluster"}},
-                    "resources": [resource("aws_eks_cluster", "main", {"name": "adp-test-eks-cluster"})]}
+                    "resources": [resource("aws_eks_cluster", "main", {"name": "adp-test-eks-cluster", "version": "1.35"})]}
         states = {"test/platform/terraform.tfstate": platform,
                   "test/modules/gateway/terraform.tfstate": gateway,
                   "test/modules/webhook-ingress/terraform.tfstate": webhook}
@@ -492,6 +492,78 @@ class EnginePreservationTests(unittest.TestCase):
         }))
         with self.assertRaisesRegex(ValueError, "Multiple CloudFront aliases"):
             self.exported(gateway, webhook)
+
+    def api_routing_resources(self):
+        return [resource("aws_cloudfront_vpc_origin", "api", {
+            "id": "vo-owned-api", "vpc_origin_endpoint_config": [{
+                "arn": f"arn:aws:elasticloadbalancing:{self.region}:{self.account}:loadbalancer/app/gateway/abc123"}],
+        }, "module.cloudfront"), resource("aws_cloudfront_distribution", "frontend", {
+            "origin": [{"origin_id": "frontend", "domain_name": "frontend.s3.amazonaws.com"}, {
+                "origin_id": "gateway-vpc-api", "domain_name": f"internal-gateway.{self.region}.elb.amazonaws.com",
+                "vpc_origin_config": [{"vpc_origin_id": "vo-owned-api", "origin_read_timeout": 47, "origin_keepalive_timeout": 29}],
+            }],
+            "ordered_cache_behavior": [{"path_pattern": path, "target_origin_id": "gateway-vpc-api"}
+                                       for path in ("/api/*", "/.well-known/*")],
+        }, "module.cloudfront")]
+
+    def test_prepare_retains_runtime_api_origin_when_release_configuration_omits_it(self):
+        for portable in ("false", "true"):
+            with self.subTest(portable=portable), patch.dict(os.environ, {"ADP_PORTABLE_RELEASE_CONFIG": portable}):
+                gateway, webhook = self.states()
+                gateway["resources"].extend(self.api_routing_resources())
+                exported = self.exported(gateway, webhook)
+                expected = {"enable_vpc_origin": True,
+                            "internal_alb_arn": f"arn:aws:elasticloadbalancing:{self.region}:{self.account}:loadbalancer/app/gateway/abc123",
+                            "internal_alb_dns": f"internal-gateway.{self.region}.elb.amazonaws.com",
+                            "vpc_origin_read_timeout": 47, "vpc_origin_keepalive_timeout": 29}
+                self.assertEqual({name: exported[name] for name in expected}, expected)
+
+    def test_unwired_gateway_does_not_gain_an_api_origin(self):
+        self.assertEqual(state.gateway_api_origin_settings({}, self.account, self.region), {})
+        self.assertEqual(state.gateway_api_origin_settings({"resources": [
+            resource("aws_cloudfront_vpc_origin", "gitlab", {"id": "vo-gitlab"}, "module.cloudfront")
+        ]}, self.account, self.region), {})
+
+    def test_legacy_public_api_cannot_be_projected_into_vpc_only_gateway_inputs(self):
+        # The child CloudFront module supports this shape, but gateway root
+        # deliberately exposes no public ALB input. Do not silently drop it.
+        owned = self.api_routing_resources()[1:]
+        origin = owned[0]["instances"][0]["attributes"]["origin"][1]
+        origin.pop("vpc_origin_config")
+        origin["custom_origin_config"] = [{"origin_protocol_policy": "https-only"}]
+        with self.assertRaisesRegex(ValueError, "Cannot preserve gateway API routing"):
+            state.gateway_api_origin_settings({"resources": owned}, self.account, self.region)
+
+    def test_api_origin_recovery_refuses_missing_ambiguous_or_foreign_bindings(self):
+        for case in ("missing_origin", "missing_route", "wrong_target", "wrong_vpc_origin", "duplicate_origin",
+                     "duplicate_frontend", "wrong_owner", "foreign_account", "foreign_region", "wrong_dns", "invalid_timeout"):
+            with self.subTest(case=case):
+                owned = self.api_routing_resources()
+                api, frontend = [r["instances"][0]["attributes"] for r in owned]
+                if case == "missing_origin":
+                    owned.pop(0)
+                elif case == "missing_route":
+                    frontend["ordered_cache_behavior"].pop()
+                elif case == "wrong_target":
+                    frontend["ordered_cache_behavior"][1]["target_origin_id"] = "frontend"
+                elif case == "wrong_vpc_origin":
+                    frontend["origin"][1]["vpc_origin_config"][0]["vpc_origin_id"] = "vo-gitlab"
+                elif case == "duplicate_origin":
+                    owned.append(copy.deepcopy(owned[0]))
+                elif case == "duplicate_frontend":
+                    owned.append(copy.deepcopy(owned[1]))
+                elif case == "wrong_owner":
+                    owned[0]["module"] = "module.unrelated"
+                elif case == "foreign_account":
+                    api["vpc_origin_endpoint_config"][0]["arn"] = api["vpc_origin_endpoint_config"][0]["arn"].replace(self.account, "999999999999")
+                elif case == "foreign_region":
+                    api["vpc_origin_endpoint_config"][0]["arn"] = api["vpc_origin_endpoint_config"][0]["arn"].replace(self.region, "us-east-1")
+                elif case == "wrong_dns":
+                    frontend["origin"][1]["domain_name"] = "localhost"
+                elif case == "invalid_timeout":
+                    frontend["origin"][1]["vpc_origin_config"][0]["origin_read_timeout"] = True
+                with self.assertRaisesRegex(ValueError, "Cannot preserve gateway API routing"):
+                    state.gateway_api_origin_settings({"resources": owned}, self.account, self.region)
 
     def test_unwired_tick_does_not_gain_optional_integration(self):
         gateway, webhook = self.states()
