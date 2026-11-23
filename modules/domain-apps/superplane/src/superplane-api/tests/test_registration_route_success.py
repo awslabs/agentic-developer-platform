@@ -179,6 +179,23 @@ async def test_public_registration_replay_shared_access_and_external_protection(
     monkeypatch.setattr(
         "superplane_executor.registered_readiness.namespace_exists", lambda *_: True
     )
+    # Target authorization validates the installed execution plan before runtime
+    # readiness. Observe the real validator rather than replacing that gate.
+    from app.services import registered_dispatch
+
+    validate_plan = registered_dispatch.validate_registration_profile
+    plan_failures = []
+
+    def observe_validation(*args):
+        try:
+            return validate_plan(*args)
+        except KeyError as error:
+            plan_failures.append(error.args[0])
+            raise
+
+    monkeypatch.setattr(
+        registered_dispatch, "validate_registration_profile", observe_validation
+    )
 
     def token(subject="owner"):
         return {
@@ -198,10 +215,10 @@ async def test_public_registration_replay_shared_access_and_external_protection(
     created = await client.post(url, json=body.model_dump(mode="json"), headers=token())
     if blocked is not None:
         if blocked == "execution_plan":
-            # Native target policy rejects an invalid installed plan before any
-            # provider readiness probe or registration write can be attempted.
+            assert plan_failures == ["cluster_id"]
             assert created.status_code == 403, created.text
             assert created.json()["detail"]["code"] == "target_policy_denied"
+            assert not runtime_calls  # Refused before any runtime admission probe.
         else:
             assert created.status_code == 503, created.text
             assert created.json()["detail"]["code"] == "execution_profile_unavailable"

@@ -269,8 +269,11 @@ async def test_registered_reads_do_not_pretend_managed_health_or_admit_managed_w
     monkeypatch.setattr(controller_deployments, "GrantBackedAuthority", Authorized)
     from app import operation_activation
 
+    admission_modes = []
     monkeypatch.setattr(
-        operation_activation, "require_admission_enabled", lambda **_kwargs: None
+        operation_activation,
+        "require_admission_enabled",
+        lambda *, execution_mode=None: admission_modes.append(execution_mode),
     )
     async with async_session_test() as db:
         with pytest.raises(
@@ -304,6 +307,7 @@ async def test_registered_reads_do_not_pretend_managed_health_or_admit_managed_w
                 revision="unused",
             )
         assert (await db.get(Workspace, workspace_id)).status == "active"
+        assert admission_modes == [None]
 
 
 @pytest.mark.asyncio
