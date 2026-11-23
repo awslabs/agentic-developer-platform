@@ -104,6 +104,164 @@ def profile_for(path, org_id, workspace_id, profile_id):
     return adp_org_id, profiles[profile_id]
 
 
+async def registered_catalog(request, db, org_id, workspace_id, *, workload_kind):
+    """List canonical installed choices; admission still requires preview/approval.
+
+    No provider probes, credential delivery, operations or reservations occur here.
+    ``can_submit`` means an authorized admission path is enabled, not that GPU
+    capacity is available or that a particular request has been approved.
+    """
+    import uuid
+
+    from superplane_executor.deployment_plan import MODEL_FIELDS
+
+    from app.config import settings
+    from app.services.deployment_operations import composition
+    from app.services.registered_dispatch import (
+        registered_destination,
+        validate_registration_profile,
+    )
+    from app.services.registered_profiles import (
+        installed_profile,
+        probe_registered_profiles,
+    )
+
+    result = {
+        "workspace_id": str(workspace_id),
+        "profiles": [],
+        "can_submit": False,
+        "can_review_teardown": False,
+        "can_cancel": False,
+        "can_observe": False,
+        "can_read_accounting": False,
+        "can_read_results": False,
+        "capacity_verified": False,
+    }
+    try:
+        authority = GrantBackedAuthority(async_session_factory)
+        reader = await authority.resolve(
+            org_id=str(org_id),
+            workspace_id=str(workspace_id),
+            permission="workspace:read",
+        )
+        principal = await authority.resolve(
+            org_id=str(org_id),
+            workspace_id=str(workspace_id),
+            permission="workspace:provision",
+        )
+        if (
+            reader is None
+            or principal is None
+            or "workspace:spend" not in principal.permissions
+        ):
+            return {**result, "reason": "not-permitted"}
+        row, receipt = await registered_destination(db, org_id, workspace_id)
+        path = settings.superplane_controller_profiles_file
+        # Empty required_checks is deliberately configuration-only discovery.
+        # Live registration/runtime proof must never be inferred from this list.
+        candidates = probe_registered_profiles(
+            path,
+            org_id,
+            row[3].adp_org_id,
+            receipt,
+            {},
+            required_checks=(),
+        )
+        if not candidates["available"]:
+            return {**result, "reason": "unavailable"}
+        owner = composition(request)
+        direct = settings.superplane_direct_execution_enabled is True
+        managed = (
+            settings.superplane_operation_dispatch_enabled is True
+            and owner.dispatcher is not None
+            and await owner.dispatcher.ready(str(org_id))
+        )
+        for profile_id in candidates["profiles"]:
+            try:
+                profile = installed_profile(
+                    path, org_id, row[3].adp_org_id, profile_id, receipt
+                )
+                plan = profile["plan"]
+                if plan["workload"]["kind"] != workload_kind:
+                    continue
+                validate_registration_profile(
+                    org_id, str(uuid.uuid4()), receipt, profile_id, profile
+                )
+                modes = []
+                bootstrap = plan.get("bootstrap_mode")
+                if direct and bootstrap in {"skypilot-native", "skypilot-hybrid"}:
+                    modes.append("issue-agent")
+                if (
+                    managed
+                    and bootstrap != "skypilot-hybrid"
+                    and plan["provider"] != "nebius"
+                ):
+                    modes.append("managed")
+                regions = plan.get("regions", [plan.get("region")])
+                result["profiles"].append(
+                    {
+                        "profile_id": profile_id,
+                        "provider": plan["provider"],
+                        "spot": plan["spot"],
+                        "regions": [
+                            item["region"] if isinstance(item, dict) else item
+                            for item in regions
+                        ],
+                        "node_count": plan["node_count"],
+                        "accelerators": list(plan["accelerators"]),
+                        "max_gpus_per_node": plan["max_gpus_per_node"],
+                        "cpus": plan["cpus"],
+                        "memory_gb": plan["memory_gb"],
+                        "disk_size": plan["disk_size"],
+                        "workload_kind": workload_kind,
+                        **(
+                            {
+                                "batch_options": {
+                                    key: plan["workload"][key] for key in BATCH_FIELDS
+                                }
+                            }
+                            if workload_kind == "batch"
+                            else {
+                                "model_options": {
+                                    key: plan["model_options"][key]
+                                    for key in MODEL_FIELDS
+                                }
+                            }
+                        ),
+                        "image": plan["workload"]["image"],
+                        "max_resource_units": plan["physical_gpus"]
+                        * plan["node_count"],
+                        "max_runtime_seconds": plan["max_runtime_seconds"],
+                        "max_cost_micros": plan["max_cost_micros"],
+                        "execution_mode": "issue-agent"
+                        if "issue-agent" in modes
+                        else None,
+                        "can_submit": bool(modes),
+                    }
+                )
+            except (OSError, KeyError, TypeError, ValueError, OperationRefused):
+                # A stale candidate must not hide other valid regional choices.
+                continue
+        enabled = any(profile["can_submit"] for profile in result["profiles"])
+        return {
+            **result,
+            "can_submit": enabled,
+            "can_review_teardown": enabled,
+            "can_cancel": getattr(owner, "ledger", None) is not None,
+            "can_observe": bool(
+                settings.controller_status_url
+                and settings.controller_registry_credential
+            ),
+            "can_read_accounting": True,
+            "can_read_results": workload_kind == "batch",
+            "reason": None if enabled else "unavailable",
+        }
+    except ProvisioningRefused:
+        return {**result, "profiles": [], "reason": "not-permitted"}
+    except ProvisioningUnavailable:
+        return {**result, "profiles": [], "reason": "unavailable"}
+
+
 async def serving_catalog(
     request, db, org_id, workspace_id, *, workload_kind="serving"
 ):
@@ -120,6 +278,20 @@ async def serving_catalog(
     from app.services.proxy import get_workspace_cluster
     from app.services.workspace_namespace import resolve_workspace_namespace
 
+    candidate = await db.scalar(
+        select(Workspace).where(
+            Workspace.id == workspace_id,
+            Workspace.org_id == org_id,
+        )
+    )
+    if candidate is not None and candidate.status == "registered":
+        return await registered_catalog(
+            request,
+            db,
+            org_id,
+            workspace_id,
+            workload_kind=workload_kind,
+        )
     workspace, _ = await get_workspace_cluster(workspace_id, org_id, db)
     resolve_workspace_namespace(workspace)
     result = {
