@@ -191,6 +191,95 @@ def test_installed_planning_handoff_preserves_limits_outside_task(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("kind", "extra", "message"),
+    [
+        ("batch", [], None),
+        (None, [], "serving handoff requires model assumptions"),
+        (
+            "batch",
+            ["--model-requirements", str(MODEL_FIXTURE)],
+            "must not include model assumptions",
+        ),
+        ("batch", ["--budget-usd", "0"], "positive finite amount"),
+        ("batch", ["--cloud", "nebius"], "requires AWS Spot and allowed regions"),
+    ],
+)
+def test_installed_batch_handoff_needs_no_model_but_preserves_limits(
+    tmp_path, kind, extra, message
+):
+    installed = staged_skill(tmp_path)
+    handoff_path = tmp_path / "handoff.json"
+    arguments = [
+        sys.executable,
+        "-I",
+        str(installed / "scripts/capacity_task.py"),
+        "--name",
+        "cuda-check",
+        "--gpu",
+        "T4:1",
+        "--nodes",
+        "1",
+        "--disk-gb",
+        "80",
+        "--hold-seconds",
+        "600",
+        "--cloud",
+        "aws",
+        "--region",
+        "us-east-1",
+        "--spot",
+        "--handoff-output",
+        str(handoff_path),
+        "--workspace",
+        "fixture-workspace",
+        "--target",
+        "fixture-cluster",
+        "--eks-region",
+        "us-east-1",
+        "--budget-usd",
+        "10.00",
+        "--deadline-utc",
+        "2030-01-01T00:00:00Z",
+        "--retention",
+        "cleanup",
+    ]
+    if kind is not None:
+        arguments.extend(["--workload-kind", kind])
+    # Cloud is repeatable, so replace it rather than adding a second provider.
+    if extra[:1] == ["--cloud"]:
+        arguments[arguments.index("--cloud") + 1] = extra[1]
+    else:
+        arguments.extend(extra)
+    result = subprocess.run(
+        arguments, cwd=tmp_path, capture_output=True, text=True, check=False
+    )
+    if message:
+        assert result.returncode != 0
+        assert message in result.stderr
+        assert not result.stdout
+        assert not handoff_path.exists()
+        return
+    assert result.returncode == 0, result.stderr
+    handoff = json.loads(handoff_path.read_text())
+    assert set(handoff) == {"status", "task", "operation"}
+    assert handoff["status"] == "planned-not-submitted"
+    assert handoff["task"] == json.loads(result.stdout)
+    assert handoff["task"]["resources"]["accelerators"] == {"T4": 1}
+    assert handoff["operation"] == {
+        "workspace": "fixture-workspace",
+        "target": "fixture-cluster",
+        "eks_region": "us-east-1",
+        "provider": "aws",
+        "spot": True,
+        "allowed_regions": ["us-east-1"],
+        "budget_usd": "10.00",
+        "deadline_utc": "2030-01-01T00:00:00Z",
+        "retention": "cleanup",
+        "join_path_by_region": {"us-east-1": "native"},
+    }
+
+
+@pytest.mark.parametrize(
     ("changes", "message"),
     [
         ({"--gpu": ["H100:1", "A100-80GB:2"]}, "H100 needs at least 2 GPUs"),

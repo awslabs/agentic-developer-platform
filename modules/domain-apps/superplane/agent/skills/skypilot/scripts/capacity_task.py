@@ -95,8 +95,15 @@ def operation_handoff(
     budget_usd,
     deadline_utc,
     retention,
+    workload_kind="serving",
 ):
     """Keep operation limits beside, not inside, a SkyPilot task."""
+    if workload_kind not in {"serving", "batch"}:
+        raise InvalidRequest("workload kind must be serving or batch")
+    if workload_kind == "serving":
+        validate_model_requirements(requirements)
+    elif requirements is not None:
+        raise InvalidRequest("batch handoff must not include model assumptions")
     if not all(
         isinstance(value, str) and value.strip() for value in (workspace, target)
     ):
@@ -126,11 +133,9 @@ def operation_handoff(
     ):
         raise InvalidRequest("operation handoff requires AWS Spot and allowed regions")
     regions = list(dict.fromkeys(choice["region"] for choice in choices))
-    return {
+    handoff = {
         "status": "planned-not-submitted",
         "task": task,
-        "model_requirements": requirements,
-        "sizing": model_sizing(**requirements),
         "operation": {
             "workspace": workspace,
             "target": target,
@@ -147,6 +152,11 @@ def operation_handoff(
             },
         },
     }
+    if workload_kind == "serving":
+        handoff.update(
+            model_requirements=requirements, sizing=model_sizing(**requirements)
+        )
+    return handoff
 
 
 def capacity_task(
@@ -276,6 +286,9 @@ def main(argv=None):
     parser.add_argument("--cloud", dest="clouds", action="append", default=[])
     parser.add_argument("--region", action="append", dest="regions", default=[])
     parser.add_argument("--model-requirements", type=argparse.FileType("r"))
+    parser.add_argument(
+        "--workload-kind", choices=("serving", "batch"), default="serving"
+    )
     parser.add_argument("--handoff-output", type=Path)
     parser.add_argument("--workspace")
     parser.add_argument("--target")
@@ -289,6 +302,8 @@ def main(argv=None):
     parser.add_argument("--spot", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.workload_kind == "batch" and args.model_requirements is not None:
+            raise InvalidRequest("batch handoff must not include model assumptions")
         model_requirements = (
             validate_model_requirements(json.load(args.model_requirements))
             if args.model_requirements
@@ -327,13 +342,12 @@ def main(argv=None):
             args.retention,
         )
         if any(field is not None for field in operation_fields):
-            if (
-                any(field is None for field in operation_fields)
-                or model_requirements is None
-            ):
+            if any(field is None for field in operation_fields):
                 raise InvalidRequest(
-                    "handoff requires model assumptions, output, workspace, target, EKS region, budget, deadline and retention"
+                    "handoff requires output, workspace, target, EKS region, budget, deadline and retention"
                 )
+            if args.workload_kind == "serving" and model_requirements is None:
+                raise InvalidRequest("serving handoff requires model assumptions")
             handoff = operation_handoff(
                 task,
                 model_requirements,
@@ -343,6 +357,7 @@ def main(argv=None):
                 budget_usd=args.budget_usd,
                 deadline_utc=args.deadline_utc,
                 retention=args.retention,
+                workload_kind=args.workload_kind,
             )
             args.handoff_output.write_text(json.dumps(handoff, indent=2) + "\n")
     except (InvalidRequest, ValueError, TypeError) as exc:
