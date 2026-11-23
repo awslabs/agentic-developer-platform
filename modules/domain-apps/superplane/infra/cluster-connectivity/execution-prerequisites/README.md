@@ -73,3 +73,15 @@ isolation. See the [Systems Manager authorization reference](https://docs.aws.am
 
 Gateway IP allocation, hybrid-node image setup and actual provisioning are
 separate prerequisites. Policy simulation is not a completed live join test.
+
+When the existing gateway ENI is full but its instance has a free interface slot,
+`hybrid_gateway_interface` optionally creates one additional interface and attaches
+it at device index 1. Set the original `source_eni_id` and two explicit `addresses`.
+First verify the instance's network limits, unused device index and address
+availability. The new interface reuses the original subnet and security groups
+with source/destination checking disabled; the module owns only the new interface
+and attachment. Review exactly two additions with no changes to the gateway,
+original interface, existing peers or IAM grants. The output supplies the new
+interface ID and MAC for the installed hybrid profile. Keep this connection-level
+interface after individual test runs; per-run cleanup removes its own tunnel peers
+and rules. No new public IP or gateway instance is provisioned.
