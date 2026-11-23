@@ -16,6 +16,11 @@ from activate_manager import fresh_registration, stamp
 from deployment_guard import check_identity
 from manager_identity import verify_current_manager
 
+WORKFLOW = "gitlab-runners-apply.yml"
+WORKFLOW_PATH = ".github/workflows/" + WORKFLOW
+RECEIPT_BINDINGS = ("source_revision", "operation_id", "group_id", "account_id", "region",
+                    "adp_correlation", "adp_definition_revision", "adp_contract_digest", "approved_plan_sha256")
+
 
 class IntegrationError(ValueError):
     pass
@@ -46,7 +51,7 @@ def gh(method, path, payload=None):
 
 class ManagerIntegration:
     def __init__(self, config, sdk, admin, *, group_id, operation_id, region,
-                 runner_version, github=gh, clock=time.monotonic, pause=asyncio.sleep):
+                 runner_version, github=gh, clock=time.monotonic, pause=asyncio.sleep, evidence_store=None):
         require(set(config) == {"account_id", "expected_registrar_role_arn", "region", "source_revision",
                                 "group_id", "operation_id", "evidence_path", "adp_correlation",
                                 "adp_definition_revision", "adp_contract_digest", "approved_plan_sha256"})
@@ -62,6 +67,7 @@ class ManagerIntegration:
         require(config["expected_registrar_role_arn"].split(":")[4] == config["account_id"])
         self.config, self.admin, self.sdk = config, admin, sdk
         self.github, self.clock, self.pause, self.runner_version = github, clock, pause, runner_version
+        self.evidence_store = evidence_store
         self.path = Path(config["evidence_path"])
         require(self.path.is_absolute() and not self.path.is_symlink())
         parent = self.path.parent.stat()
@@ -90,10 +96,47 @@ class ManagerIntegration:
 
     def receipt(self, runner_id):
         receipt = private_json(self.path)
-        require(all(receipt.get(key) == self.config[key] for key in
-                    ("source_revision", "operation_id", "group_id", "account_id"))
+        require(all(receipt.get(key) == self.config[key] for key in RECEIPT_BINDINGS)
                 and receipt.get("runner_id") == runner_id)
         return receipt
+
+    def authenticated_context(self, run):
+        """Bind selected source to the signed context, independently of workflow HEAD."""
+        config = self.config
+        repository = run.get("repository", {})
+        require(repository.get("full_name") == "aws-e/adp"
+                and type(repository.get("id")) is int and repository["id"] > 0
+                and type(run.get("id")) is int and run["id"] > 0
+                and type(run.get("run_attempt")) is int and run["run_attempt"] > 0
+                and run.get("path") == WORKFLOW_PATH
+                and run.get("head_sha") == config["adp_definition_revision"]
+                and run.get("head_branch") == "main" and run.get("event") == "workflow_dispatch")
+        if self.evidence_store is None:
+            sys.path.insert(0, str(RUNNERS.parents[2] / "gateway"))
+            from deployment_evidence.store import EvidenceStore
+            self.evidence_store = EvidenceStore(s3=self.sdk.client("s3"))
+        result = self.evidence_store.read(
+            account=config["account_id"], environment="dev", region=config["region"],
+            repository="aws-e/adp", repository_id=repository["id"], run_id=run["id"],
+            attempt=run["run_attempt"], kind="context", name=WORKFLOW,
+            workflow_path=WORKFLOW_PATH, workflow_revision=config["adp_definition_revision"])
+        require(result is not None)
+        payload, digest, reference = result
+        context = json.loads(payload)
+        expected = {"schema_version": 1, "repository_id": repository["id"], "run_id": run["id"],
+                    "run_attempt": run["run_attempt"], "workflow_path": WORKFLOW_PATH,
+                    "workflow_revision": config["adp_definition_revision"],
+                    "source_revision": config["source_revision"], "account_id": config["account_id"],
+                    "region": config["region"], "correlation": config["adp_correlation"]}
+        inputs = {"source_revision": config["source_revision"], "account_id": config["account_id"],
+                  "environment": "dev", "region": config["region"],
+                  "activation_operation_id": config["operation_id"], "activation_group_id": str(config["group_id"]),
+                  "approved_plan_sha256": config["approved_plan_sha256"],
+                  "adp_contract_digest": config["adp_contract_digest"]}
+        require(isinstance(context, dict) and all(context.get(key) == value for key, value in expected.items())
+                and isinstance(context.get("inputs"), dict)
+                and all(context["inputs"].get(key) == value for key, value in inputs.items()))
+        return {"run_attempt": run["run_attempt"], "context_sha256": digest, "context_reference": reference}
 
     async def drained(self, runner_id):
         group = str(self.config["group_id"])
@@ -143,10 +186,10 @@ class ManagerIntegration:
         title = f"ADP deployment {config['adp_correlation']}"
         if not self.path.exists():
             head = self.github("GET", "repos/aws-e/adp/git/ref/heads/main")["object"]["sha"]
-            require(head == config["source_revision"])
+            require(head == config["adp_definition_revision"])
             existing = self.github("GET", "repos/aws-e/adp/actions/workflows/gitlab-runners-apply.yml/runs?event=workflow_dispatch&branch=main&per_page=100")
             require(not any(run.get("display_title") == title for run in existing["workflow_runs"]))
-            receipt = {key: config[key] for key in ("source_revision", "operation_id", "group_id", "account_id")}
+            receipt = {key: config[key] for key in RECEIPT_BINDINGS}
             receipt.update(runner_id=runner_id, status="dispatch_intent", created_at=datetime.now(timezone.utc).isoformat())
             self.retain(receipt, initial=True)
             # Persist intent before submission. An ambiguous error is reconciled,
@@ -169,7 +212,7 @@ class ManagerIntegration:
                 require(len(matches) <= 1)
                 run = matches[0] if matches else None
             if run is not None:
-                require(run["head_sha"] == config["source_revision"] and run["head_branch"] == "main"
+                require(run["head_sha"] == config["adp_definition_revision"] and run["head_branch"] == "main"
                         and run["event"] == "workflow_dispatch" and run["display_title"] == title
                         and stamp(run["created_at"]) >= stamp(receipt["created_at"]).replace(microsecond=0)
                         and type(run["id"]) is int)
@@ -180,6 +223,8 @@ class ManagerIntegration:
                     receipt["conclusion"] = run["conclusion"]
                     self.retain(receipt)
                     require(run["conclusion"] == "success")
+                    receipt.update(self.authenticated_context(run))
+                    self.retain(receipt)
                     return
             await self.pause(10)
         raise IntegrationError("protected apply pending; reconcile the recorded workflow, do not redispatch")
@@ -189,10 +234,12 @@ class ManagerIntegration:
         require(receipt.get("conclusion") == "success" and receipt.get("status") == "completed")
         run = self.github("GET", f"repos/aws-e/adp/actions/runs/{receipt['workflow_run_id']}")
         require(run.get("status") == "completed" and run.get("conclusion") == "success"
-                and run.get("head_sha") == self.config["source_revision"] and run.get("head_branch") == "main"
+                and run.get("head_sha") == self.config["adp_definition_revision"] and run.get("head_branch") == "main"
                 and run.get("event") == "workflow_dispatch"
                 and run.get("display_title") == f"ADP deployment {self.config['adp_correlation']}"
                 and run.get("run_started_at") == receipt.get("run_started_at"))
+        context = self.authenticated_context(run)
+        require(all(receipt.get(key) == value for key, value in context.items()))
         group = self.config["group_id"]
         ssm = self.sdk.client("ssm")
         parameter = ssm.get_parameter(Name=f"/adp/dev/gitlab-runners/{group}/registration-receipt", WithDecryption=False)["Parameter"]
