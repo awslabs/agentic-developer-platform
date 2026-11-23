@@ -231,10 +231,15 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert checkout[0]["with"] == {
                     "ref": "${{ inputs.adp_source_revision }}", "fetch-depth": 0, "persist-credentials": False,
                 }
-                guard = next(s for s in before_auth if s.get("name") == "Verify source belongs to reviewed main history")
+                guard = next(s for s in before_auth if s.get("id") == "source")
                 assert guard["env"]["ACCEPTED_REVISION"] == "${{ inputs.adp_source_revision }}"
                 assert 'test "$(git rev-parse HEAD)" = "$ACCEPTED_REVISION"' in guard["run"]
-                assert 'git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main' in guard["run"]
+                assert 'git merge-base --is-ancestor "$WORKFLOW_REVISION" refs/remotes/origin/main' in guard["run"]
+                assert guard["env"]["GITLAB_APPROVED_RC_JSON"] == "${{ vars.GITLAB_APPROVED_RC_JSON }}"
+                assert guard["env"]["REVIEWED_WORKFLOW"] == "gitlab-infra-apply.yml"
+                assert 'git show "${WORKFLOW_REVISION}:.github/scripts/gitlab-reviewed-source.py" > "$source_guard"' in guard["run"]
+                assert 'python3 -I "$source_guard"' in guard["run"]
+                assert "if" not in guard and "continue-on-error" not in guard
                 assert 'test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"' in guard["run"]
                 assert 'test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"' in guard["run"]
             elif name == "tools-interceptor-deploy.yml":
