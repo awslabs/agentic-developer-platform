@@ -113,8 +113,11 @@ rerun in a fresh private directory with
 `--reviewed-inventory-sha256 <hash-from-preview-receipt>` instead of
 `--plan-only`. It replans and refuses if the live inventory changed. It verifies
 the original state and same saved plan immediately before apply, then checks
-retained platform resources and PolicyEndpoint reconciliation. An already-owned,
-enabled controller is verified without another apply. Complete positive/negative
+retained platform resources and PolicyEndpoint coverage for the reviewed policy
+owners and selected running pods. Policies without eligible live pods are
+recorded as unexercised. A fully consistent enabled controller is verified
+without another apply; an otherwise unchanged controller with a stale retained
+setting uses the guarded saved plan to repair only that output. Complete positive/negative
 traffic and fresh telemetry checks before treating worker isolation as qualified.
 
 For an explicitly authorized rollback after a connectivity regression, use the

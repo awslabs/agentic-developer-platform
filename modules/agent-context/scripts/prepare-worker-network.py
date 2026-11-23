@@ -99,6 +99,8 @@ def inventory(policies, pods, namespaces, nodeclasses):
         selected.append({"metadata": meta(pod), "owners": m.get("ownerReferences", []),
             "host_network": spec.get("hostNetwork", False), "service_account": spec.get("serviceAccountName"),
             "pod_spec_sha256": sha(spec),
+            "phase": pod.get("status", {}).get("phase"), "pod_ip": pod.get("status", {}).get("podIP"),
+            "host_ip": pod.get("status", {}).get("hostIP"),
             "containers": [{key: c[key] for key in ("name", "image", "command", "args") if key in c}
                            for c in spec["containers"]],
             "policies": sorted(p["metadata"]["name"] for p in matches),
@@ -120,6 +122,8 @@ def plan_contract(document, *, rollback=False):
     require(all(row.get("status") == "pass" for row in document.get("checks", [])), "Network plan has unresolved checks")
     rows = document.get("resource_changes")
     require(isinstance(rows, list) and len({r["address"] for r in rows}) == len(rows), "Network plan resources missing or ambiguous")
+    require(not any(row.get("previous_address") or row.get("importing") or row.get("change", {}).get("importing") for row in rows),
+            "Network preparation does not move or import original platform resources")
     require(not document.get("resource_drift"), "Reconcile platform drift before network preparation")
     for name, change in document.get("output_changes", {}).items():
         if change.get("actions") == ["no-op"]:
@@ -161,6 +165,46 @@ def retained_state(before, after, *, rollback=False):
         outputs.get("release_configuration", {}).get("value", {}).pop("enable_network_policy_controller", None)
     require(left == right, "Unrelated original platform outputs changed")
     require((TARGET not in resources(after)) == rollback, "Controller state does not match the selected operation")
+    require(after.get("outputs", {}).get("release_configuration", {}).get("value", {}).get("enable_network_policy_controller") is (not rollback),
+            "Original platform state must retain the selected controller setting")
+
+
+def requires_apply(document):
+    return bool(guard.non_no_op_changes(document)) or any(c.get("actions") != ["no-op"] for c in document.get("output_changes", {}).values())
+
+
+def endpoint_coverage(review, endpoints):
+    """Bind reconciled endpoints to reviewed NetworkPolicy owners and live pod IPs."""
+    missing, unexercised, covered = [], [], []
+    for policy in review["policies"]:
+        meta = policy["metadata"]
+        ref = {key: meta[key] for key in ("name", "namespace")}
+        pods = [p for p in review["selected_pods"] if p["metadata"]["namespace"] == meta["namespace"]
+                and meta["name"] in p["policies"]]
+        eligible = [p for p in pods if not p["host_network"] and p["phase"] == "Running" and p["pod_ip"] and p["host_ip"]]
+        label = meta["namespace"] + "/" + meta["name"]
+        if not eligible:
+            unexercised.append(label)
+            continue
+        actual = set()
+        for endpoint in endpoints:
+            em, spec = endpoint.get("metadata", {}), endpoint.get("spec", {})
+            # The installed v1alpha1 CRD puts name/namespace in policyRef and
+            # the policy UID in the ordinary Kubernetes ownerReference.
+            if (em.get("namespace") != meta["namespace"] or spec.get("policyRef") != ref
+                    or spec.get("podSelector", {}) != policy["spec"].get("podSelector", {})
+                    or not any(o.get("apiVersion") == "networking.k8s.io/v1" and o.get("kind") == "NetworkPolicy"
+                               and o.get("name") == meta["name"] and o.get("uid") == meta["uid"]
+                               for o in em.get("ownerReferences", []))):
+                continue
+            actual.update((p.get("namespace"), p.get("name"), p.get("podIP"), p.get("hostIP"))
+                          for p in spec.get("podSelectorEndpoints", []))
+        expected = {(p["metadata"]["namespace"], p["metadata"]["name"], p["pod_ip"], p["host_ip"]) for p in eligible}
+        (covered if expected <= actual else missing).append(label)
+    return {"complete": not missing, "covered_policies": covered, "missing_policies": missing,
+            "unexercised_policies": unexercised,
+            "unexercised_pods": [p["metadata"]["namespace"] + "/" + p["metadata"]["name"]
+                for p in review["selected_pods"] if p["host_network"] or p["phase"] != "Running" or not p["pod_ip"] or not p["host_ip"]]}
 
 
 class Installer(door.Installer):
@@ -250,16 +294,18 @@ class Installer(door.Installer):
         document = json.loads(self.terraform(INFRA, ["show", "-json", saved], "network-plan-json"))
         private_json(self.work / "worker-network.plan.json", document)
         self.actions = plan_contract(document, rollback=self.args.rollback)
+        self.apply_needed = requires_apply(document)
         self.plan_sha = common.digest(saved)
         self.verify_before()
-        self.record("plan", {"status": "passed", "sha256": self.plan_sha, "target": TARGET, "actions": self.actions})
+        self.record("plan", {"status": "passed", "sha256": self.plan_sha, "target": TARGET, "actions": self.actions,
+                             "apply_needed": self.apply_needed})
         return saved
 
     def apply(self, saved):
         require(self.args.reviewed_inventory_sha256 == self.review_sha, "Review network-policy-review.json and pass its recorded --reviewed-inventory-sha256")
         self.verify_before()
         require(common.digest(saved) == self.plan_sha, "Reviewed network saved plan changed")
-        if self.actions != ["no-op"]:
+        if self.apply_needed:
             self.terraform(INFRA, ["apply", "-input=false", "-auto-approve", saved], "network-apply")
         after = json.loads(self.terraform(INFRA, ["state", "pull"], "network-state-after"))
         private_json(self.work / "platform-state-after.json", after)
@@ -269,17 +315,20 @@ class Installer(door.Installer):
         require(sha(self.read_inventory()) == self.review_sha, "Policies, selected pods or NodeClass changed during network preparation")
         # A flag is not enforcement proof. Wait for controller reconciliation;
         # positive/negative traffic and fresh telemetry remain native qualification.
-        endpoints = []
+        endpoints, coverage = [], None
         if not self.args.rollback and self.review["policies"]:
             for attempt in range(30):
                 endpoints = json.loads(self.kubectl(["get", "policyendpoints", "-A", "-o", "json"], label="policy-endpoints"))["items"]
-                if endpoints:
+                coverage = endpoint_coverage(self.review, endpoints)
+                if coverage["complete"]:
                     break
                 print("Worker network: awaiting PolicyEndpoint reconciliation", flush=True)
                 time.sleep(5)
-            require(endpoints, "Controller is enabled but has not reconciled PolicyEndpoints; inspect before qualifying workers")
+            private_json(self.work / "policy-endpoint-coverage.json", coverage)
+            require(coverage["complete"], "Controller has not reconciled reviewed policy owners and selected live pod endpoints; inspect before qualifying workers")
+            require(sha(self.read_inventory()) == self.review_sha, "Live network inventory changed during controller reconciliation")
         self.record("apply", {"status": "passed", "lineage": after["lineage"], "serial": after["serial"],
-            "policy_endpoint_count": len(endpoints), "native_connectivity_qualification": "not_performed"})
+            "policy_endpoint_count": len(endpoints), "policy_endpoint_coverage": coverage, "native_connectivity_qualification": "not_performed"})
 
     def run(self):
         with (self.work / "installer.lock").open("a+") as lock:
