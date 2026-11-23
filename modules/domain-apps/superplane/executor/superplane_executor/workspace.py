@@ -270,6 +270,15 @@ class Workspace:
                 "superplane.io/approved-request": operation.plan_digest,
             }
         if spec["kind"] == "batch":
+            if plan.data.get("version") == 5:
+                pod["tolerations"].append(
+                    {
+                        "key": "eks.amazonaws.com/compute-type",
+                        "operator": "Equal",
+                        "value": "hybrid",
+                        "effect": "NoSchedule",
+                    }
+                )
             if plan.data.get("version") == 5 and spec["gpu_count"]:
                 # vLLM and distributed CUDA use shared memory. This is charged
                 # to the Pod's existing memory limit and allocated on demand.

@@ -769,6 +769,22 @@ async def test_serving_csr_receipt_uses_original_verified_identity(nebius_run):
     ):
         result = await c.invoke(action)
     assert len(result["nodes"]) == 1
+    pod = result["workload"][0]["spec"]["template"]["spec"]
+    assert pod["nodeSelector"] == {"superplane.ai/capacity": result["cluster_name"]}
+    assert pod["tolerations"] == [
+        {
+            "key": "superplane.ai/capacity",
+            "operator": "Equal",
+            "value": result["cluster_name"],
+            "effect": "NoSchedule",
+        },
+        {
+            "key": "eks.amazonaws.com/compute-type",
+            "operator": "Equal",
+            "value": "hybrid",
+            "effect": "NoSchedule",
+        },
+    ]
     receipt = result["nodes"][0]
     node = c.kube.nodes[receipt["name"]]
     assert receipt["managed_instance_id"] == node["metadata"]["name"]
