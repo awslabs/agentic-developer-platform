@@ -197,14 +197,20 @@ async def test_public_registration_replay_shared_access_and_external_protection(
         selected_connection["agent_consent"] = False
     created = await client.post(url, json=body.model_dump(mode="json"), headers=token())
     if blocked is not None:
-        assert created.status_code == 503, created.text
-        assert created.json()["detail"]["code"] == "execution_profile_unavailable"
-        expected = "operation_runtime" if blocked == "operation_store" else blocked
-        assert expected in {
-            check["name"]
-            for check in created.json()["detail"]["checks"]
-            if check["passed"] is False
-        }
+        if blocked == "execution_plan":
+            # Native target policy rejects an invalid installed plan before any
+            # provider readiness probe or registration write can be attempted.
+            assert created.status_code == 403, created.text
+            assert created.json()["detail"]["code"] == "target_policy_denied"
+        else:
+            assert created.status_code == 503, created.text
+            assert created.json()["detail"]["code"] == "execution_profile_unavailable"
+            expected = "operation_runtime" if blocked == "operation_store" else blocked
+            assert expected in {
+                check["name"]
+                for check in created.json()["detail"]["checks"]
+                if check["passed"] is False
+            }
         assert not provider_calls
         async with async_session_test() as db:
             for model in (
