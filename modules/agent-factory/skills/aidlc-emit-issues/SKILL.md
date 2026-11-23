@@ -448,7 +448,13 @@ from the story and repository facts during the existing planning stage. Preserve
 `operational_release_binding` directly on each applicable node. Use full node
 addresses for future build producers; do not require their future receipts now.
 Read the shared Product profile and Project bindings first; use compatible saved
-defaults before asking the owner. Save the verified inputs described in the guide
+defaults from `adp-flow-context` in a hosted worker. Set local `authoring-facts.json`
+fields `product_profile`, `product_id` and `project_id` from the verified context.
+Exclude that full context file from git using `.git/info/exclude`; commit the
+resolved proposal and only the selected-default provenance needed for review.
+Use the verified repository identities. Refresh this read before emission and
+on retries; a user CLI session is not required.
+Use compatible saved defaults before asking the owner. Save the verified inputs described in the guide
 to `authoring-facts.json` beside the proposal. Use named candidate environments
 for any unresolved choice, not questions asking the owner to re-enter saved IDs.
 Operations need explicit executors and named inputs. Deployment needs the complete
@@ -473,6 +479,9 @@ explicitly for operational work; do not copy the developer executor into it.
   "project_id": "<ADP Project id from the verified run context>",
   "spec_revision": "issue-<N>-r1",
   "intent_ref": "<N>",
+  "origin_ref": {"provider": "github", "repository": "<owner>/<repository>",
+                 "repository_id": 12345, "installation_id": 67890,
+                 "issue_number": 1},
   "description": "<the intent issue's plain-terms opening, one or two sentences, <=500 chars>",
   "design_history": {
     "scope": "<auto | poc | workshop — the scope this loop actually ran under>",
@@ -533,6 +542,18 @@ as the current UTC time plus 14 days. Enumerate **all** eval node addresses in
 defaults to human in the engine, but is not a complete authored policy. Stop if
 the tenant or repository is unavailable; do not fabricate either. This policy
 proposes bounds for human review; it does not authorize execution.
+
+Use `adp-flow-context`'s current `project_budget` when proposing spend: for a
+capped Project, the plan's spend limit must not exceed `available_usd`. Stop
+emission if accounting is unavailable or no positive capped headroom remains.
+An uncapped Project is still metered; propose a finite, scope-appropriate plan
+limit and label that distinction in the gate. The template's value is not
+evidence of available budget.
+
+Populate `origin_ref` from the verified launch repository, numeric repository ID,
+installation and actual intent issue number (the numbers above are examples).
+This qualified reference distinguishes this intent from the same issue number
+in other repositories. Keep it stable on retries; never infer it from the slug.
 
 Bind the flow to the intent's existing **Product id**, or to the Product
 selected in the interview; a Project reference is not a Product id. For every

@@ -15,7 +15,11 @@ Read the shared Product profile with authenticated
 source bindings. The project-scoped `adp product show` response alone is not this
 shared profile. Use the current ADP session transport or hosted worker's existing
 authenticated API access. Never ask the owner to transcribe values already saved
-there. Save a fresh snapshot as `facts.product_profile`; save verified repository
+there. In hosted AI-DLC, run the bundled `adp-flow-context`: its `product_profile`
+is this shared profile, and `project_profile` carries the selected Project and
+source bindings. It uses the existing run/pod proofs, not a user CLI login; do
+not configure an `adp` deployment or ask for login credentials in the worker.
+Save a fresh snapshot as `facts.product_profile`; save verified repository
 `default_branch` values and the effective engine deployment manifests in
 `facts.deployment_manifests`, keyed by repository identity. For the legacy adapter
 this is the gateway's packaged manifest; for generic delivery it is the manifest

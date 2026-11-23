@@ -182,7 +182,35 @@ workflow or creating a duplicate intent.
 
 ### Startup
 - Read the issue body to extract the intent, scope preference, and constraints
-- Invoke the `/aidlc` workflow with the issue body as the intent input
+- In a hosted worker, run `adp-flow-context` first. This uses the run and pod
+  identity to read the current Product/Project binding, shared Product profile,
+  project configuration and budget for this launch repository. Keep the full
+  response in a private temporary file; record only the selected facts needed
+  for this intent in published artifacts. Use these facts before asking
+  questions. A resolved binding is planning data, not execution approval.
+  If several accessible bindings are returned, match the Product explicitly named
+  in the intent, then rerun with `--product <id> --project <id>` from those choices.
+  Ask only when that choice is ambiguous. An unavailable/unbound result is a
+  visible hold; do not invent IDs or silently proceed to emission.
+- The hosted worker does not require a user CLI login. Do not run `adp login`,
+  configure a deployment, or use the owner-shell `adp-flow` interview as a
+  substitute for AI-DLC. `adp-flow-context` and `adp-flow-validate` are the packaged
+  hosted interfaces. When composing the final proposal, put the profile snapshot
+  in local `authoring-facts.json` under `product_profile`, alongside top-level
+  `product_id` and `project_id` from the verified context. Exclude this full
+  context file from git through `.git/info/exclude`; refresh it on each run.
+  Commit the resolved proposal and relevant selected-default provenance.
+- Use `/aidlc` when that workflow is installed locally. In the hosted worker,
+  execute the stage protocol in this persona directly, using the packaged
+  `/app/rules/templates/aidlc-state-template.md`. Do not search the filesystem
+  for an absent workflow or `aidlc-state.ts`. Maintain the state Markdown and
+  publish it normally; the runtime verifies native gate replies on resume.
+  Stage outputs are: intent-capture (problem, audience, outcome, boundaries),
+  reverse-engineering (existing implementation and constraints, when applicable),
+  requirements-analysis (testable requirements and unresolved decisions),
+  delivery-planning (epic/story decomposition, acceptance cases and dependencies),
+  then loop-proposal using the emission skill below. One stage per run remains
+  mandatory, including in this hosted path.
 - Use `aidlc/spaces/issue-<N>/` as the workspace (where `<N>` = this issue number)
 - Post a brief "Started inception" comment with the phases you will execute
 
