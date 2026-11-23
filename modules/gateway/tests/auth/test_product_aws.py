@@ -395,7 +395,7 @@ def test_human_scope_and_revocation(shared, change):
         assert calls == []
 
 
-@pytest.mark.parametrize("change", [None, "other_product", "missing_run", "agent_disabled", "removed_owner"])
+@pytest.mark.parametrize("change", [None, "matching_flow", "wrong_flow", "other_product", "missing_run", "agent_disabled", "removed_owner"])
 def test_worker_uses_authenticated_run_and_never_request_product(shared, monkeypatch, change):
     app, client, calls = shared
     credential_id, _ = create(client, "product-b" if change == "other_product" else "product-a")
@@ -412,6 +412,10 @@ def test_worker_uses_authenticated_run_and_never_request_product(shared, monkeyp
     monkeypatch.setattr(assume_role_routes, "verify_selected_user_credential", AsyncMock())
 
     async def mutate(db):
+        if change in {"matching_flow", "wrong_flow"}:
+            grant.flow_id = "delivery-flow-a"
+            row = await db.get(ProjectRun, (ALICE.org_id, "run-a"))
+            row.flow_id = "delivery-flow-a" if change == "matching_flow" else "delivery-flow-b"
         if change == "agent_disabled":
             row = await db.get(UserCredential, credential_id)
             row.agent_consent = False
@@ -431,7 +435,7 @@ def test_worker_uses_authenticated_run_and_never_request_product(shared, monkeyp
             "product_id": "product-b",
         },
     )
-    if change is None:
+    if change in {None, "matching_flow"}:
         assert result.status_code == 200, result.text
         assert calls[-1]["product_id"] == "product-a" and calls[-1]["run_id"] == "run-a"
     else:
@@ -447,6 +451,100 @@ def test_product_members_can_use_but_cannot_change_shared_authority(shared):
     assert client.put(f"{root}/agent-access", json={"enabled": False}).status_code == 403
     assert client.post(f"{root}/disconnect").status_code == 403
     assert client.get("/auth/credentials/aws/product/product-a/connections").json()[0]["can_manage"] is False
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,
+        "replayed_admission",
+        "wrong_parent",
+        "missing_parent",
+        "wrong_reference",
+        "wrong_authority_kind",
+        "wrong_authority_tenant",
+        "wrong_grant_tenant",
+        "wrong_owner",
+        "nonnull_wrong_flow",
+        "other_product",
+        "inactive_project",
+        "removed_owner",
+        "agent_disabled",
+    ],
+)
+def test_standalone_github_worker_product_session(shared, monkeypatch, change):
+    """Real broker + stored attribution; only STS and authenticated transport are fixtures."""
+    from src.agentauth.grants import AuthorityReference
+    from src.products.work_scope import ProjectAttribution, bind_run
+
+    app, client, calls = shared
+    credential_id, _ = create(client, "product-b" if change == "other_product" else "product-a")
+    correlation = "github-event:" + "a" * 64
+    run_id = "github-issue-run"
+    grant = SimpleNamespace(
+        tenant_id="other-org" if change == "wrong_grant_tenant" else ALICE.org_id,
+        flow_id=correlation,
+        principal=f"{run_id}#1",
+        authority=AuthorityReference(
+            kind="gate_decision" if change == "wrong_authority_kind" else "github_event",
+            reference_id="other-event" if change == "wrong_reference" else correlation,
+            org_id="other-org" if change == "wrong_authority_tenant" else ALICE.org_id,
+            human_id=BOB_DB_ID if change == "wrong_owner" else ALICE_DB_ID,
+        ),
+    )
+
+    async def admission(db):
+        args = dict(
+            scope=ProjectAttribution(ALICE.org_id, "product-a", "base-a", 1),
+            run_id=run_id,
+            owner_user_id=ALICE_DB_ID,
+            parent_run_id=correlation,
+        )
+        await bind_run(db, **args)
+        if change == "replayed_admission":
+            await db.commit()
+            await bind_run(db, **args)
+        row = await db.get(ProjectRun, (ALICE.org_id, run_id))
+        assert row.flow_id is None and row.parent_run_id == correlation
+        if change in {"wrong_parent", "missing_parent"}:
+            row.parent_run_id = "other-event" if change == "wrong_parent" else None
+        if change == "nonnull_wrong_flow":
+            row.flow_id = "other-flow"
+        if change == "inactive_project":
+            project = await db.get(Project, (ALICE.org_id, "base-a"))
+            project.archived_at = datetime.now(UTC)
+        if change == "removed_owner":
+            await db.execute(delete(TeamMembership).where(TeamMembership.user_id == ALICE_DB_ID))
+        if change == "agent_disabled":
+            credential = await db.get(UserCredential, credential_id)
+            credential.agent_consent = False
+
+    in_db(app, admission)
+
+    async def transport(request: Request):
+        request.state.agent_broker_grant = grant
+        request.state.agent_credential_binding = BindingResult(ALICE_DB_ID, True, False, ALICE_DB_ID, invocation_id=run_id, tenant_id=ALICE.org_id)
+
+    app.dependency_overrides[verify_internal_or_irsa] = transport
+    monkeypatch.setattr(assume_role_routes, "verify_selected_user_credential", AsyncMock())
+    calls.clear()
+    result = client.post(
+        "/internal/v1/credential-assume-role",
+        json={"user_id": ALICE_DB_ID, "agent_id": "developer", "task_id": "task", "credential_id": credential_id, "invocation_id": run_id},
+    )
+    if change in {None, "replayed_admission"}:
+        assert result.status_code == 200, result.text
+        assert calls[-1]["product_id"] == "product-a" and calls[-1]["run_id"] == run_id
+
+        async def unchanged(db):
+            row = await db.get(ProjectRun, (ALICE.org_id, run_id))
+            assert row.flow_id is None and row.parent_run_id == correlation
+            assert row.owner_user_id == ALICE_DB_ID
+
+        in_db(app, unchanged)
+    else:
+        assert result.status_code in (403, 404), result.text
+        assert calls == []
 
 
 def test_reconnect_reuses_display_name_but_never_revives_old_authority(shared):
