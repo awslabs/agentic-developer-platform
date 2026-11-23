@@ -89,7 +89,7 @@ export async function deliverEngineReview(
   } catch (error) {
     const after = await github.getPullRequest(number);
     if (after.head.sha === result.sha && after.merged) return { state: "merged" };
-    if (error instanceof GitHubRequestError && [401, 403, 404, 422].includes(error.status)) {
+    if (error instanceof GitHubRequestError && !error.retryable && [401, 403, 404, 422].includes(error.status)) {
       return { state: "blocked", reason: `GitHub refused merge (${error.status})` };
     }
     // A conflict may be a new base or check result. Reobserve before deciding
