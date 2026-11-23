@@ -431,10 +431,17 @@ class Finalizer:
             operation.grant.lease.holder,
         ) != (lease.attempt_id, lease.fence_token, lease.holder):
             raise OperationRefused("inventory query authority changed")
-        return {
-            resource.resource_id: await self.observe(operation, target, plan, resource)
+        observed = await self.observe_resources(operation, target, plan, resources)
+        return {resource.resource_id: value for resource, value in observed}
+
+    async def observe_resources(self, operation, target, plan, resources):
+        # Providers opt in to concurrency only where their read adapters and
+        # request-local authority are safe to share. Invoke each observation
+        # adapter for every batch; each provider owns its snapshot/read contract.
+        return [
+            (resource, await self.observe(operation, target, plan, resource))
             for resource in resources
-        }
+        ]
 
     def accounting(self, operation, calls, assessment=None):
         # Record the exact dispositions returned by the shared implementation.
@@ -594,12 +601,14 @@ class Finalizer:
             # A fresh listing after begin, not a reused pre-intent snapshot.
             fresh = await self.discover(operation, target, plan, rows)
             present = set()
-            for reference, resource in fresh.items():
-                observation = await self.observe(operation, target, plan, resource)
+            observed = await self.observe_resources(
+                operation, target, plan, fresh.values()
+            )
+            for resource, observation in observed:
                 if observation.presence is ResourcePresence.UNKNOWN:
                     raise OperationRefused("provider listing incomplete")
                 if observation.presence is ResourcePresence.PRESENT:
-                    present.add(reference)
+                    present.add(resource.provider_reference)
             listing_returned = True
             async with self.provider.execution_pool.acquire() as connection:
                 # Wrapper providers have no separate physical handles only when

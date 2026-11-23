@@ -342,6 +342,38 @@ class IssueNebiusProvider(Provider):
 
 
 class NebiusFinalizer(Finalizer):
+    async def observe_resources(self, operation, target, plan, resources):
+        # AWS adapters construct clients on the event loop; Kubernetes constructs
+        # its EKS client in a thread using the same boto3 Session. Finish the AWS
+        # group before serial Kubernetes checks, which also share a SQL session.
+        await self.provider.context.session()
+        resources = tuple(resources)
+        slots = asyncio.Semaphore(3)
+
+        async def read(resource):
+            async with slots:
+                value = await self.observe(operation, target, plan, resource)
+                return resource, value
+
+        # TaskGroup drains coroutines on failure/cancellation, preventing partial
+        # publication. Already-running to_thread AWS reads may finish later;
+        # those read-only calls do not write journals or publish their results.
+        # Nebius resources use the current discover snapshot, as before.
+        async with asyncio.TaskGroup() as group:
+            tasks = {
+                index: group.create_task(read(resource))
+                for index, resource in enumerate(resources)
+                if resource.kind != "kubernetes_node"
+            }
+        observed = {index: task.result() for index, task in tasks.items()}
+        for index, resource in enumerate(resources):
+            if resource.kind == "kubernetes_node":
+                observed[index] = (
+                    resource,
+                    await self.observe(operation, target, plan, resource),
+                )
+        return [observed[index] for index in range(len(resources))]
+
     def token_for(self, operation):
         return "current-issue-request"
 
