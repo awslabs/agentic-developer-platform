@@ -52,9 +52,9 @@ async def registration_values(
     ):
         raise OperationRefused("controller deployment paid reservation is unavailable")
     request = decode_payload(row["request_payload"])
-    registered = (
-        request is not None and request.parameters.get("registered_spot") == "true"
-    )
+    from .registered_target import is_registered_request
+
+    registered = is_registered_request(request)
     intent = await domain_connection.fetchrow(
         "SELECT d.*,w.namespace_name,c.eks_cluster_arn,c.endpoint,c.id::text AS target_cluster_id,"
         "a.account_identifier AS provider_account_id FROM deployments d "
@@ -161,7 +161,12 @@ async def registration_values(
                 )
                 for key in BATCH_FIELDS
             )
-            or intent["desired_replicas"] != 1
+            or intent["desired_replicas"]
+            != (
+                target["controller_plan"].get("batch_parallelism", 1)
+                if target["controller_plan"].get("version") == 5
+                else 1
+            )
             or intent["gpu_per_replica"] != workload["gpu_count"]
             or any(intent[key] is not None for key in model_fields)
         ):

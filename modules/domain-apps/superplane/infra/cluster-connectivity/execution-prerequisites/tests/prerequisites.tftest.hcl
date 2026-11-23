@@ -19,6 +19,10 @@ variables {
 run "native_node_only" {
   command = plan
   assert {
+    condition     = length(aws_iam_policy.hybrid) == 0
+    error_message = "Hybrid permissions must remain opt-in."
+  }
+  assert {
     condition     = aws_eks_access_entry.node.type == "EC2_LINUX" && length(aws_iam_role_policy.cni) == 0 && output.execution_ready == false
     error_message = "Setup must not grant administrator access or claim execution readiness."
   }
@@ -33,6 +37,56 @@ run "native_node_only" {
     )
     error_message = "Install only the exact maintained native bootstrap and probe documents."
   }
+}
+
+run "existing_hybrid_identity_only" {
+  command = plan
+  variables {
+    hybrid_execution = {
+      product_role_name       = "ADP-Agent-example"
+      workspace_id            = "00000000-0000-4000-8000-000000000001"
+      hybrid_node_role_arn    = "arn:aws:iam::444455556666:role/existing-hybrid-node"
+      hybrid_access_entry_arn = "arn:aws:eks:us-east-1:444455556666:access-entry/example-target/role/444455556666/existing-hybrid-node/entry"
+      gateway_instance_id     = "i-00000000000000001"
+    }
+  }
+  assert {
+    condition = (
+      aws_iam_role_policy_attachment.hybrid[0].role == "ADP-Agent-example" &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[1].Resource == var.hybrid_execution.hybrid_node_role_arn &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[1].Condition.StringEquals["iam:PassedToService"] == "ssm.amazonaws.com" &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[2].Resource == var.hybrid_execution.hybrid_access_entry_arn &&
+      toset(jsondecode(aws_iam_policy.hybrid[0].policy).Statement[7].Resource) == toset([
+        "arn:aws:ssm:us-east-1::document/AWS-RunShellScript",
+        "arn:aws:ec2:us-east-1:444455556666:instance/i-00000000000000001"
+      ])
+    )
+    error_message = "Hybrid execution must select one existing node role, access entry and gateway, without generic host command authority."
+  }
+  assert {
+    condition = (
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[4].Condition.StringEquals["aws:RequestTag/superplane-workspace"] == var.hybrid_execution.workspace_id &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[4].Condition.StringEqualsIfExists["aws:ResourceTag/superplane-workspace"] == var.hybrid_execution.workspace_id &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[6].Condition.StringEquals["ssm:resourceTag/superplane-workspace"] == var.hybrid_execution.workspace_id &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[5].Resource == "*" &&
+      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[5].Condition.StringEquals["aws:RequestedRegion"] == var.region
+    )
+    error_message = "Activation tags and managed-node cleanup must bind the workspace; unsupported activation ARN scoping must not be invented."
+  }
+}
+
+run "reject_foreign_hybrid_identity" {
+  command = plan
+  variables {
+    hybrid_execution = {
+      product_role_name       = "ADP-Agent-example"
+      workspace_id            = "00000000-0000-4000-8000-000000000001"
+      hybrid_node_role_arn    = "arn:aws:iam::000000000000:role/foreign-node"
+      hybrid_access_entry_arn = "arn:aws:eks:us-east-1:444455556666:access-entry/example-target/role/444455556666/existing-hybrid-node/entry"
+      gateway_instance_id     = "i-00000000000000001"
+    }
+  }
+  expect_failures = [aws_iam_policy.hybrid]
 }
 run "explicit_node_cni" {
   command = plan
@@ -121,5 +175,42 @@ run "scoped_spot_execution" {
       if statement.Sid == "TagOwnedSkyPilotHead"
     ]) == 1
     error_message = "Head tagging must preserve capacity ownership and allow only the reviewed SkyPilot tag keys on selected-account instances."
+  }
+}
+
+run "additional_gateway_interface_only" {
+  command = plan
+  variables {
+    hybrid_execution = {
+      product_role_name       = "ADP-Agent-example"
+      workspace_id            = "00000000-0000-4000-8000-000000000001"
+      hybrid_node_role_arn    = "arn:aws:iam::444455556666:role/existing-hybrid-node"
+      hybrid_access_entry_arn = "arn:aws:eks:us-east-1:444455556666:access-entry/example-target/role/444455556666/existing-hybrid-node/entry"
+      gateway_instance_id     = "i-00000000000000001"
+    }
+    hybrid_gateway_interface = {
+      source_eni_id = "eni-00000000000000001"
+      addresses     = ["10.0.0.20", "10.0.0.21"]
+      device_index  = 1
+    }
+  }
+  override_data {
+    target = data.aws_network_interface.hybrid_gateway_source[0]
+    values = {
+      subnet_id       = "subnet-00000000000000001"
+      security_groups = ["sg-00000000000000001"]
+      attachment      = [{ instance_id = "i-00000000000000001", device_index = 0, attachment_id = "eni-attach-example", instance_owner_id = "444455556666", network_card_index = 0 }]
+    }
+  }
+  assert {
+    condition = (
+      aws_network_interface.hybrid_gateway[0].subnet_id == "subnet-00000000000000001" &&
+      aws_network_interface.hybrid_gateway[0].security_groups == toset(["sg-00000000000000001"]) &&
+      aws_network_interface.hybrid_gateway[0].private_ips == toset(["10.0.0.20", "10.0.0.21"]) &&
+      aws_network_interface.hybrid_gateway[0].source_dest_check == false &&
+      aws_network_interface_attachment.hybrid_gateway[0].instance_id == "i-00000000000000001" &&
+      aws_network_interface_attachment.hybrid_gateway[0].device_index == 1
+    )
+    error_message = "Only the new interface must use the selected gateway's existing subnet/security groups and two explicit addresses."
   }
 }

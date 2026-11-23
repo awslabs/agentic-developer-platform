@@ -54,7 +54,17 @@ build_options=()
 registry_tag="$IMAGE_TAG"
 if [[ "$component" == skypilot-api ]]; then
   [[ -z "${PYTHON_IMAGE:-}" ]] || { echo "SkyPilot uses its maintained base pins" >&2; exit 1; }
-  build_options+=(--label "com.adp.superplane.skypilot-contract=skypilot-0.14.3-retained-v1")
+  if [[ -n "${SKYPILOT_EXISTING_BASE:-}" ]]; then
+    [[ "$SKYPILOT_EXISTING_BASE" =~ ^${expected_registry//./\.}/adp-superplane-skypilot@sha256:[a-f0-9]{64}$ ]] || { echo "Existing SkyPilot base must be an exact digest in the selected repository" >&2; exit 1; }
+    build_options+=(--file "$context/Dockerfile.nebius-existing" --build-arg "SKYPILOT_EXISTING_BASE=$SKYPILOT_EXISTING_BASE"
+      --label "org.opencontainers.image.base.name=$SKYPILOT_EXISTING_BASE"
+      --label "com.adp.superplane.skypilot-contract=skypilot-0.12.3-nebius-existing-v1")
+    registry_tag="$IMAGE_TAG-existing-${SKYPILOT_EXISTING_BASE##*@sha256:}"
+  else
+    build_options+=(--label "com.adp.superplane.skypilot-contract=skypilot-0.14.3-retained-v1")
+  fi
+elif [[ -n "${SKYPILOT_EXISTING_BASE:-}" ]]; then
+  echo "Existing SkyPilot base is only valid for skypilot-api" >&2; exit 1
 fi
 if [[ "$component" == "superplane-executor" || "$component" == "superplane-paid-worker" ]]; then
   [[ "${PYTHON_IMAGE:-}" =~ ^[a-zA-Z0-9./:_-]+@sha256:[a-f0-9]{64}$ ]] || { echo "Executor requires an explicitly reviewed digest-pinned Python 3.12 image" >&2; exit 1; }
@@ -96,7 +106,9 @@ docker build \
   --label "com.adp.superplane.origin.revision=$ORIGIN_REVISION" \
   -t "$tag" "$build_context"
 if [[ "$component" == skypilot-api ]]; then
-  python3 "$context/verify_container.py" "$tag"
+  verify_options=()
+  [[ -z "${SKYPILOT_EXISTING_BASE:-}" ]] || verify_options+=(--expected-version 0.12.3)
+  python3 "$context/verify_container.py" "$tag" "${verify_options[@]}"
 fi
 docker push "$tag"
 aws ecr describe-images --repository-name "$ECR_REPO" --image-ids "imageTag=$registry_tag" --region "$AWS_REGION" --query 'imageDetails[0].imageDigest' --output text

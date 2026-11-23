@@ -27,6 +27,13 @@ authorization already recorded for this run; do not ask for the same permission
 at every step. Exceeding its target, duration or spending envelope needs a new
 decision. An issue tag alone does not grant cloud credentials or unlimited spend.
 
+For a finite run with cleanup, reserve at least 15 minutes of the already
+authorized runtime for shutdown, resource-absence checks and final bookkeeping.
+Confirm before launch that provisioning and the workload fit before that reserve.
+Start cleanup when the reserve begins, even if the workload has not completed.
+The reserve does not extend the approved deadline or spending limit; if the
+authorized window cannot cover it, resolve that constraint before launching.
+
 For workspace discovery use the maintained `adp superplane` commands described in
 the sibling `superplane` skill. Do not use the old standalone `superplane` CLI or
 bootstrap a new SkyPilot server on the worker. Use the installed runtime and
@@ -184,6 +191,8 @@ exact plan, run the same command with `create` instead of `preview`, adding
 
 ### Launch and verify
 
+For an installed Nebius hybrid profile, follow [the original-issue Nebius sequence](references/nebius-issue-execution.md). It adds the approved WireGuard, join and cleanup actions below the same execution command.
+
 Use the existing execution command for the approved allocation:
 
 ```sh
@@ -237,17 +246,45 @@ adp superplane deploy execution --workspace "$WORKSPACE_ID" --id "$DEPLOYMENT_ID
 adp superplane deploy execution --workspace "$WORKSPACE_ID" --id "$DEPLOYMENT_ID" --json
 ```
 
-Observe the recorded teardown request, then positively verify the original EC2
-instances are terminated and owned volumes/interfaces are absent. Delete only
-the original Kubernetes node UIDs after termination. Preserve pre-existing
-DaemonSets, namespaces and shared networking. Report cleanup as incomplete when
-any of these observations is unavailable; a down handle alone is not completion.
+Keep this original issue agent running through cleanup. A SkyPilot teardown
+request can report `SUCCEEDED` while EC2 is still `shutting-down`; that is an
+intermediate state. Before requesting teardown, retain the exact instance,
+attached volume/interface IDs, workload UIDs and node UIDs so disappearance from
+a tag listing does not lose the identities that must be checked.
+
+Poll the same deployment's execution command without `--action` every 30 seconds,
+serially, while this run remains authorized. After a transient timeout or 503,
+save the error and read the same deployment again; do not create another
+operation or resubmit launch/down to obtain status. Do not stop after a short
+fixed number of polls or solely because the SkyPilot request finished.
+
+Positively verify the original EC2 instances are terminated and owned
+volumes/interfaces are absent. Delete only the original Kubernetes node UIDs
+after termination; an already-absent original node needs no replacement or
+deletion. Preserve pre-existing DaemonSets, namespaces and shared networking.
+Then continue the same execution GET until its returned `operation_state` is
+`succeeded`. This final authenticated observation records provider absence and
+settles the operation; external resource checks alone do not perform that step.
+Save that terminal response with the workload and cleanup evidence before ending
+the agent or posting the final result. The current endpoint requires the live
+original issue identity; an owner login cannot perform that final step after the
+agent has ended.
+
+If authority expires, an explicit refusal requires intervention, or the approved
+deadline is reached, preserve the original IDs and latest status and report the
+remaining gap. Do not claim settlement when `operation_state` is still `running`,
+and distinguish independently verified physical cleanup from pending bookkeeping.
 For retained serving requests, preserve the service according to the approved
 plan. Keep the whole sequence within its runtime and spending limits.
 
 ## Join, run and observe
 
 Read [the placement handoff](references/eks-hybrid.md) for EKS-targeted requests.
+The bundled [hybrid node scripts](references/hybrid-node-scripts.md) reuse the
+upstream nodeadm/NVIDIA and WireGuard/DNAT steps for one approved existing
+allocation. Keep the original agent as sequencer, select the exact existing
+gateway and use private stdin for activation material. These scripts do not add
+Nebius support to an AWS-only execution profile or prove a live hybrid deployment.
 The executor selects native EKS joining for same-region EC2 or the authorized
 hybrid path for cross-region EC2; Kubernetes schedules the workload. SkyServe and a command run
 directly on the VM do not prove that a requested EKS workload ran.
@@ -266,7 +303,7 @@ from `sky down` submission alone. Distinguish estimates from provider bills.
 ## Current installation boundary
 
 The direct issue-agent path uses installed AWS-native EKS profiles. The existing
-Nebius/WireGuard procedures are separate capabilities; selecting direct execution
+Nebius/WireGuard requires its installed hybrid profile and current personal-credential consent; selecting direct execution
 does not install their credentials or networking. Use only the capabilities
 actually installed for the run. If a requested hybrid path is unavailable,
 retain the prepared task and report that exact gap rather than changing the

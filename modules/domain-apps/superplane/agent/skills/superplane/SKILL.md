@@ -69,6 +69,11 @@ to recover the first. For the controller path, teardown names the original
 deployment UUID and uses its own reviewed operation. For issue-agent execution,
 use the original deployment's execution `down` action within its approved cleanup
 scope. Successful submission does not prove resource absence.
+For cleanup runs, keep this original agent alive and follow the sibling skill's
+shutdown time reserve and polling procedure. After confirming physical cleanup,
+continue `deploy execution` without `--action` until `operation_state` is
+`succeeded`, and retain that response before ending. A successful SkyPilot down
+request or an empty instance listing alone does not settle the ADP operation.
 Read `adp superplane deploy result --workspace WORKSPACE --id DEPLOYMENT_UUID --json`
 to obtain the retained inference result and its bound operation, node placement
 and sizing through the workspace-read permission. `not_captured` is pending, not

@@ -51,6 +51,77 @@ def _with_registered_profile(environment):
     return tenant
 
 
+def _with_nebius_profile(environment):
+    tenant = _with_registered_profile(environment)
+    profile = tenant["registered_profiles"].pop("approved-spot")
+    profile["plan"].update(
+        provider="nebius",
+        spot=False,
+        region="eu-north1",
+        node_count=2,
+        physical_gpus=1,
+        max_gpus_per_node=1,
+        accelerators=["H100:1"],
+        cpus=16,
+        memory_gb=200,
+        disk_size=100,
+        batch_parallelism=2,
+        model_options={},
+        workload={"kind": "batch"},
+        hybrid={},
+        compute_connection={
+            "provider": "nebius",
+            "credential_id": "00000000-0000-4000-8000-000000000004",
+            "tenant_id": "tenant-fixture0001",
+            "project_id": "project-fixture0001",
+        },
+    )
+    tenant["registered_profiles"]["approved-nebius"] = profile
+    return profile
+
+
+def test_registered_nebius_policy_projects_shared_contract_without_provider_defaults(
+    environment,
+):
+    profile = _with_nebius_profile(environment)
+    encoded = json.loads(projection(environment)["content"])
+    assert (
+        encoded["tenants"][environment["org_id"]]["registered_profiles"][
+            "approved-nebius"
+        ]
+        == profile
+    )
+    profile["plan"]["spot"] = True
+    assert (
+        json.loads(policy(environment))["tenants"][environment["org_id"]][
+            "registered_profiles"
+        ]["approved-nebius"]["plan"]["spot"]
+        is True
+    )
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["foreign_binding", "credential", "spot", "parallelism", "gpu", "provider_secret"],
+)
+def test_registered_nebius_installer_reuses_closed_shared_validator(environment, fault):
+    profile = _with_nebius_profile(environment)
+    if fault == "foreign_binding":
+        profile["binding"]["role_arn"] = "arn:aws:iam::999999999999:role/foreign"
+    if fault == "credential":
+        profile["plan"]["compute_connection"]["credential_id"] = "invalid"
+    if fault == "spot":
+        profile["plan"]["spot"] = "false"
+    if fault == "parallelism":
+        profile["plan"]["batch_parallelism"] = 3
+    if fault == "gpu":
+        profile["plan"]["physical_gpus"] = 2
+    if fault == "provider_secret":
+        profile["plan"]["compute_connection"]["key"] = "must-not-be-installed"
+    with pytest.raises(Refusal, match="registered Nebius profile"):
+        policy(environment)
+
+
 def test_registered_spot_profiles_share_existing_policy_without_workspace_edits(
     environment, release
 ):

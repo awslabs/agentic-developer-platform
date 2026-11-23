@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render opt-in Kubernetes permissions for registered AWS batch execution.
+"""Render Kubernetes permissions for registered batch or opt-in hybrid execution.
 
 Apply with the existing target cluster operator after reviewing the output.
 The group must be the Product role's existing EKS access-entry group.
@@ -11,7 +11,21 @@ import json
 import re
 
 
-def manifests(namespace, group):
+def manifests(namespace, group, *, profile="batch", csr_names=()):
+    if profile not in {"batch", "hybrid"}:
+        raise ValueError("Select the batch or hybrid execution profile")
+    if csr_names and profile != "hybrid":
+        raise ValueError("Exact CSR approvals require the hybrid profile")
+    for csr_name in csr_names:
+        if (
+            not isinstance(csr_name, str)
+            or len(csr_name) > 253
+            or not all(
+                re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part)
+                for part in csr_name.split(".")
+            )
+        ):
+            raise ValueError("Provide an exact Kubernetes CSR name")
     if not re.fullmatch(
         r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", namespace
     ) or namespace in {
@@ -56,7 +70,7 @@ def manifests(namespace, group):
             },
         ]
 
-    return [
+    docs = [
         *pair(
             "Role",
             [
@@ -91,19 +105,64 @@ def manifests(namespace, group):
             ],
         ),
     ]
+    if profile == "hybrid":
+        docs[0]["rules"].append(
+            {"apiGroups": [""], "resources": ["pods/exec"], "verbs": ["create"]}
+        )
+        # CSR names are assigned by nodeadm and discovered after the node joins.
+        # Approval is scoped to the kubelet-serving signer. The original agent
+        # validates its exact operation-owned node and CSR before updating it.
+        docs[2]["rules"].append(
+            {
+                "apiGroups": ["certificates.k8s.io"],
+                "resources": ["certificatesigningrequests"],
+                "verbs": ["get", "list"],
+            }
+        )
+        approval = {
+            "apiGroups": ["certificates.k8s.io"],
+            "resources": ["certificatesigningrequests/approval"],
+            "verbs": ["update", "patch"],
+        }
+        if csr_names:
+            approval["resourceNames"] = sorted(set(csr_names))
+        docs[2]["rules"].extend(
+            [
+                approval,
+                {
+                    "apiGroups": ["certificates.k8s.io"],
+                    "resources": ["signers"],
+                    "resourceNames": ["kubernetes.io/kubelet-serving"],
+                    "verbs": ["approve"],
+                },
+            ]
+        )
+    return docs
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--group", required=True)
+    parser.add_argument("--profile", choices=["batch", "hybrid"], default="batch")
+    parser.add_argument(
+        "--csr-name",
+        action="append",
+        default=[],
+        help="Exact previously verified kubelet-serving CSR; repeat for multiple nodes",
+    )
     args = parser.parse_args()
     print(
         json.dumps(
             {
                 "apiVersion": "v1",
                 "kind": "List",
-                "items": manifests(args.namespace, args.group),
+                "items": manifests(
+                    args.namespace,
+                    args.group,
+                    profile=args.profile,
+                    csr_names=args.csr_name,
+                ),
             },
             indent=2,
         )

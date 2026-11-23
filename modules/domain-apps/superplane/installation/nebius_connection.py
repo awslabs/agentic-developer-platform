@@ -77,6 +77,8 @@ def project(env, docs):
                 "Installed SkyPilot configuration does not permit Nebius",
             )
             doc["data"]["desired-config.yaml"] = yaml.safe_dump(desired)
+            # Public installed binding for the existing backend plugin.
+            doc["data"]["nebius-connection.json"] = json.dumps(selected, sort_keys=True)
         if doc["kind"] != "Deployment" or doc["metadata"]["name"] != "skypilot-api":
             continue
         template = doc["spec"]["template"]

@@ -508,6 +508,9 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 doc["data"]["sitecustomize.py"] = (
                     MODULE / "installation/skypilot_runtime.py"
                 ).read_text()
+                doc["data"]["skypilot_nebius_guard.py"] = (
+                    MODULE / "installation/skypilot_nebius_guard.py"
+                ).read_text()
                 doc["data"]["bootstrap.py"] = (
                     MODULE / "installation/skypilot_bootstrap.py"
                 ).read_text()

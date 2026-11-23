@@ -143,6 +143,7 @@ class Context:
 
     async def verify(self, operation_id=None, expected=None, *, require_active=False):
         from app.services.issue_admission import candidate
+        from app.services.compute_connection import from_operation
         from superplane_executor.registered_target import require_current
 
         if (
@@ -151,14 +152,21 @@ class Context:
             != "issue-agent"
         ):
             raise OperationRefused("original issue execution is required")
-        await candidate(self.request, self.db)
+        await candidate(
+            self.request,
+            self.db,
+            compute_connection=from_operation(self.original.request),
+        )
         current = self.request.state.issue_admission
         if deployment_operations.stored_preview(self.intent) != self.original:
             raise OperationRefused("original deployment intent changed")
         if (
             any(
                 current.get(key) != self.issue.get(key)
-                for key in ("subject", "product_run_id", "org_id", "workspace_id")
+                for key in (
+                    "subject", "user_id", "adp_org_id", "product_run_id",
+                    "org_id", "workspace_id", "compute_connection",
+                )
             )
             or self.original.request.parameters.get("product_run_id")
             != current["product_run_id"]
@@ -359,6 +367,10 @@ async def execute(request, db, org_id, workspace_id, deployment_id, action=None)
     await context.activate()
     if context.terminal:
         return await terminal_report(context)
+    if context.original.request.parameters.get("provider") == "nebius":
+        from app.services.nebius_execution import execute as execute_nebius
+
+        return await execute_nebius(context, action)
     sky = SkyPilot(
         settings.superplane_direct_skypilot_url,
         settings.superplane_direct_skypilot_token_file,

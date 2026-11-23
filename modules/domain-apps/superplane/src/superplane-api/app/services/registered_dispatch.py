@@ -72,6 +72,7 @@ def approved_request(
     try:
         now = now or datetime.now(UTC)
         plan = profile["plan"]
+        nebius = plan.get("provider") == "nebius"
         intended = handoff["operation"]
         task = handoff["task"]
         resources = task["resources"]
@@ -101,18 +102,20 @@ def approved_request(
             or intended["workspace"] != principal.workspace_id
             or intended["target"] != binding["cluster_arn"].rsplit("/", 1)[-1]
             or intended["eks_region"] != binding["region"]
-            or intended["provider"] != "aws"
-            or intended["spot"] is not True
+            or intended["provider"] != plan["provider"]
+            or intended["spot"] is not plan["spot"]
             or intended["allowed_regions"] != regions
             or intended["retention"] not in ("retain", "cleanup")
             or intended["join_path_by_region"]
             != {
-                region: "native" if region == binding["region"] else "hybrid"
+                region: "native"
+                if not nebius and region == binding["region"]
+                else "hybrid"
                 for region in regions
             }
             or type(task["num_nodes"]) is not int
             or task["num_nodes"] != plan["node_count"]
-            or resources["use_spot"] is not True
+            or resources["use_spot"] is not plan["spot"]
             or not set(resources)
             <= {
                 "use_spot",
@@ -132,8 +135,8 @@ def approved_request(
             or not choices
             or {choice["region"] for choice in choices} != set(regions)
             or any(
-                choice.get("cloud") != "aws"
-                or ("use_spot" in choice and choice["use_spot"] is not True)
+                choice.get("cloud") != plan["provider"]
+                or ("use_spot" in choice and choice["use_spot"] is not plan["spot"])
                 or (
                     "any_of" in resources
                     and not set(choice)
@@ -169,15 +172,18 @@ def approved_request(
             raise ValueError("Spot handoff exceeds installed limits")
         if execution_mode is not None and (
             execution_mode != "issue-agent"
-            or plan.get("bootstrap_mode") != "skypilot-native"
-            or regions != [binding["region"]]
+            or plan.get("bootstrap_mode")
+            != ("skypilot-hybrid" if nebius else "skypilot-native")
+            or (not nebius and regions != [binding["region"]])
             or intended["retention"] != "cleanup"
         ):
             raise ValueError("direct execution requires bounded native cleanup")
+        if nebius and execution_mode != "issue-agent":
+            raise ValueError("Nebius requires original issue execution")
         parameters = {
             "product_run_id": product_run_id,
             "registered_handoff_sha256": registered_handoff_digest(handoff),
-            "provider": "aws",
+            "provider": plan["provider"],
             "provider_account_id": binding["aws_account_id"],
             "credential_id": binding["credential_reference_id"],
             "credential_service": "aws",
@@ -190,13 +196,21 @@ def approved_request(
             "registered_task_sha256": _digest(task),
             "registered_profile_id": profile_id,
             "registered_regions": json.dumps(regions, separators=(",", ":")),
-            "registered_spot": "true",
+            "registered_spot": "true" if plan["spot"] else "false",
             "registered_deadline_utc": intended["deadline_utc"],
             "registered_retention": intended["retention"],
         }
         if execution_mode is not None:
             parameters["registered_execution_mode"] = execution_mode
-        if plan.get("bootstrap_mode") == "skypilot-native":
+        if nebius:
+            parameters["registered_compute_connection"] = json.dumps(
+                plan["compute_connection"], sort_keys=True, separators=(",", ":")
+            )
+            parameters["registered_hybrid"] = json.dumps(
+                plan["hybrid"], sort_keys=True, separators=(",", ":")
+            )
+            parameters["registered_bootstrap"] = "skypilot-hybrid"
+        elif plan.get("bootstrap_mode") == "skypilot-native":
             parameters["registered_bootstrap"] = "skypilot-native"
         return OperationRequest("provision", operation_id, parameters)
     except (
@@ -218,6 +232,30 @@ def execution_profile(profile, binding, cluster_id):
     from copy import deepcopy
 
     plan = profile["plan"]
+    if plan.get("provider") == "nebius":
+        from superplane_executor.deployment_plan import NEBIUS_PROFILE_FIELDS
+
+        selected = deepcopy({key: plan[key] for key in NEBIUS_PROFILE_FIELDS})
+        if "batch_parallelism" in plan:
+            selected["batch_parallelism"] = plan["batch_parallelism"]
+        if (
+            any(
+                plan[key] != binding[field]
+                for key, field in (
+                    ("cluster_arn", "cluster_arn"),
+                    ("endpoint", "endpoint"),
+                    ("namespace", "namespace"),
+                    ("provider_account_id", "aws_account_id"),
+                )
+            )
+            or plan["credential_reference"]["credential_id"]
+            != binding["credential_reference_id"]
+            or plan["credential_reference"]["credential_service"] != "aws"
+        ):
+            raise ValueError("registered Nebius target changed")
+        selected["cluster_id"] = str(cluster_id)
+        selected["physical_gpus"] = plan["physical_gpus"] * plan["node_count"]
+        return selected
     fields = {
         "cluster_id",
         "cluster_arn",
@@ -336,6 +374,10 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
     request = approved_request(handoff, now=now, **scope)
     plan = scope["profile"]["plan"]
     binding = scope["binding"]
+    nebius = plan.get("provider") == "nebius"
+    regions = (
+        [{"region": name} for name in _regions(plan)] if nebius else plan["regions"]
+    )
     try:
         kind = plan["workload"]["kind"]
         if (
@@ -347,12 +389,12 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
                 "credential_service": "aws",
                 "credential_label": scope["credential_label"],
             }
-            or not isinstance(plan["regions"], list)
-            or any(not isinstance(region, dict) for region in plan["regions"])
+            or not isinstance(regions, list)
+            or any(not isinstance(region, dict) for region in regions)
             or not isinstance(plan["accelerators"], list)
             or {
                 (region["region"], accelerator)
-                for region in plan["regions"]
+                for region in regions
                 for accelerator in plan["accelerators"]
             }
             != {
@@ -382,10 +424,9 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             for key in ("cluster_arn", "endpoint", "namespace", "provider_account_id")
         ):
             raise ValueError("registered target changed")
-        if (
-            "network" not in controller_profile
-            and request.parameters.get("registered_bootstrap") != "skypilot-native"
-        ):
+        if "network" not in controller_profile and request.parameters.get(
+            "registered_bootstrap"
+        ) not in {"skypilot-native", "skypilot-hybrid"}:
             raise ValueError("registered joining prerequisites missing")
         preview = build_deployment_preview(
             org_id=scope["principal"].org_id,
@@ -420,15 +461,16 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
         parameters["controller_profile_sha256"] = document_digest(scope["profile"])
         from superplane_executor.deployment_plan import execution_steps
 
-        parameters["execution_steps"] = execution_steps(
-            scope["principal"].org_id,
-            scope["principal"].workspace_id,
-            parameters["allocation_id"],
-            "provision",
-            node_bootstrap="node_bootstrap" in controller_profile,
-            cleanup=parameters["registered_retention"] == "cleanup",
-            direct=parameters.get("registered_execution_mode") == "issue-agent",
-        )
+        if not nebius:
+            parameters["execution_steps"] = execution_steps(
+                scope["principal"].org_id,
+                scope["principal"].workspace_id,
+                parameters["allocation_id"],
+                "provision",
+                node_bootstrap="node_bootstrap" in controller_profile,
+                cleanup=parameters["registered_retention"] == "cleanup",
+                direct=parameters.get("registered_execution_mode") == "issue-agent",
+            )
         combined = OperationRequest("provision", request.idempotency_key, parameters)
         validate_request(
             combined,

@@ -285,3 +285,34 @@ Linux/amd64 `g4dn.xlarge` nodes carrying `superplane.ai/capacity`; it leaves
 HyperPod's existing device plugin unchanged. It needs no Kubernetes API token.
 A zero-node DaemonSet is only installed configuration: verify its Pod's actual
 owner UID, Ready status, and the node's `nvidia.com/gpu` allocation after launch.
+
+### Optional hybrid execution access
+
+For the hybrid join path, select `--profile hybrid` on the same renderer. This
+adds `create pods/exec` only in the selected workspace namespace and cluster-wide
+CSR `get/list` for discovery. Existing Node and Pod inventory permissions cover
+placement and cleanup checks. CNI and GPU device-plugin installation remain
+separate target-owner prerequisites; this profile cannot install or modify them.
+
+Nodeadm assigns unpredictable CSR names after joining. The hybrid profile grants
+approval-subresource `update/patch` and signer `approve` only for
+`kubernetes.io/kubelet-serving`, so repeated executions do not require a new
+operator grant for every CSR. `--csr-name` remains available to restrict an
+installation to explicitly listed requests. The profile does not itself approve
+requests. Kubernetes RBAC cannot express node ownership or SAN restrictions;
+the original execution agent must use the packaged `approve_serving_csr.py`
+validator before approving one exact request.
+
+The helper verifies the original SSM node name, Kubernetes UID, provider ID and
+advertised IP against the live Node; the CSR's authenticated username/groups,
+serving signer, usages and undecided state; and its X509 signature, exact subject
+and restricted SANs. It rechecks the Node and updates the approval subresource
+with the original CSR UID and resourceVersion. It never approves a client
+certificate or a batch of pending requests. See the packaged
+[execution sequence](../../agent/skills/skypilot/references/nebius-issue-execution.md)
+for its evidence format and invocation.
+
+The renderer uses the same Role/ClusterRole names for all profiles. Reapplying
+the default batch profile removes hybrid exec and all CSR grants. Independently
+installed RBAC grants remain additive and require their own review. Source
+permissions are not evidence of a successful node join or logs/exec connection.

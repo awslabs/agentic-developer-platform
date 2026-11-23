@@ -104,6 +104,22 @@ a different image already using that immutable tag must be reconciled, never
 overwritten. Keep the selected source and lock metadata truthful when promoting
 actual resulting digests.
 
+For an existing SkyPilot 0.12.3 installation, the selected `skypilot-api` build
+also accepts `SKYPILOT_EXISTING_BASE`, an explicitly reviewed digest in the
+target account's existing `adp-superplane-skypilot` repository. This selects
+`images/skypilot/Dockerfile.nebius-existing`, which adds the native Nebius plugin
+and its verified hybrid scripts without installing packages or changing the
+SkyPilot version. The source/base-specific immutable tag and separate
+`skypilot-0.12.3-nebius-existing-v1` label preserve that distinction. This build
+does not qualify an upgrade to 0.14.3 or claim retained request recovery.
+
+The existing-version verifier checks actual version, nonroot API startup,
+request completion, restart health and the maintained security checks before
+publication. Live PostgreSQL compatibility, the selected provider identity,
+the ConfigMap provisioning guard and real provisioning remain deployment
+acceptance checks. Preserve the installed database, credential mounts and
+operator ownership when projecting the merged runtime ConfigMap and image.
+
 Collect each new application image once and run the release's native/SARIF scan,
 runtime checks and occurrence/file evidence bindings against those actual bytes.
 Package operations during a rebuild can change dependencies. Prior source,

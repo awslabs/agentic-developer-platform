@@ -1,0 +1,1110 @@
+"""Original-issue Nebius execution over existing SkyPilot requests and journals.
+
+All retained data is public provider identity or progress. Activation material is
+passed once in memory to the backend's encrypted native request envelope.
+"""
+
+import asyncio
+import base64
+import hashlib
+import ipaddress
+import json
+import re
+import shlex
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import quote
+
+import httpx
+from harness_jobs.execution import CallOutcome, read_call
+from harness_jobs.execution_plan import admitted_steps, step_key
+from harness_jobs.identity import OperationRefused, OperationState
+from harness_jobs.inventory import (
+    AllocationResource,
+    ResourceObservation,
+    ResourcePresence,
+)
+from harness_jobs.leases import lock_lease
+from superplane_executor.inventory import Finalizer
+from superplane_executor.node_inventory import hybrid_provider_id
+from superplane_executor.nebius_backend import NebiusBackend
+from superplane_executor.plan import Plan
+from superplane_executor.provider import Provider
+from superplane_executor.skypilot import SkyPilot
+
+from app.config import settings
+
+
+KINDS = {
+    "instances": ("instance_ids", "instance"),
+    "disks": ("disk_ids", "volume"),
+    "security_groups": ("security_group_ids", "security_group"),
+    "gpu_clusters": ("gpu_cluster_ids", "gpu_cluster"),
+}
+ACTIVE = {"PENDING", "WAITING", "RUNNING"}
+
+
+def require(value, message="Original Nebius execution binding differs"):
+    if not value:
+        raise OperationRefused(message)
+
+
+def allowed_action(action):
+    return isinstance(action, str) and (
+        action in {"launch", "down"}
+        or bool(
+            re.fullmatch(
+                r"(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-[0-7]",
+                action,
+            )
+        )
+    )
+
+
+class IssueNebiusProvider(Provider):
+    def __init__(self, context, sky, plan):
+        from app.services.direct_execution import IssueWorkspace
+
+        super().__init__(
+            sky=sky,
+            workspace=IssueWorkspace(context),
+            domain_pool=SimpleNamespace(acquire=context.owner.domain_connect),
+            execution_pool=SimpleNamespace(acquire=context.owner.operation_connect),
+        )
+        self.context = self.registry = context
+        self.plan = plan
+        self.backend = NebiusBackend(
+            sky,
+            {**plan.data["compute_connection"], "region": plan.data["region"]},
+            context.verify,
+        )
+        lease = context.operation.grant.lease
+        self.scope = {
+            "org_id": lease.org_id,
+            "workspace_id": lease.workspace_id,
+            "allocation_id": context.original.request.parameters["allocation_id"],
+            "operation_id": lease.operation_id,
+            "cluster_name": plan.cluster_name,
+        }
+        self.meta = {}
+        self.observation = None
+
+    async def load(self):
+        async with self.domain_pool.acquire() as connection:
+            raw = await connection.fetchval(
+                "SELECT observation FROM controller_execution_accounting WHERE operation_id=$1 AND org_id::text=$2 AND workspace_id::text=$3",
+                self.scope["operation_id"],
+                self.scope["org_id"],
+                self.scope["workspace_id"],
+            )
+        if isinstance(raw, str):
+            raw = json.loads(raw)
+        self.meta = (raw or {}).get("nebius_execution", {})
+        require(isinstance(self.meta, dict))
+
+    async def save(self):
+        # The caller holds the existing operation advisory lock. Retain metadata
+        # under the same live fenced lease used by inventory/accounting writes.
+        async with self.execution_pool.acquire() as shared, shared.transaction():
+            require(
+                await lock_lease(shared, self.context.operation.grant.lease),
+                "Original execution lease expired",
+            )
+            async with self.domain_pool.acquire() as connection:
+                await connection.execute(
+                    "INSERT INTO controller_execution_accounting(operation_id,org_id,workspace_id,observation) VALUES($1,$2::text::uuid,$3::text::uuid,$4::json) ON CONFLICT(operation_id) DO UPDATE SET observation=(controller_execution_accounting.observation::jsonb || EXCLUDED.observation::jsonb)::json",
+                    self.scope["operation_id"],
+                    self.scope["org_id"],
+                    self.scope["workspace_id"],
+                    json.dumps({"nebius_execution": self.meta}),
+                )
+
+    async def session_for(self, operation, plan):
+        session = await self.context.session()
+        return session, session._superplane_role_arn
+
+    async def aws(self, service, method, **arguments):
+        mutation = method in {
+            "create_activation",
+            "send_command",
+            "delete_activation",
+            "deregister_managed_instance",
+        }
+        if mutation:
+            await self.context.verify()
+        session = await self.context.session()
+        result = await asyncio.to_thread(
+            getattr(
+                session.client(service, region_name=self.plan.cluster_region), method
+            ),
+            **arguments,
+        )
+        if mutation:
+            await self.context.verify()
+        return result
+
+    async def cloud(self, operation, plan):
+        await self.backend.identity()
+        cluster = (
+            await self.aws(
+                "eks",
+                "describe_cluster",
+                name=plan.data["cluster_arn"].rsplit("/", 1)[1],
+            )
+        )["cluster"]
+        hybrid = plan.hybrid
+        require(
+            cluster["arn"] == plan.data["cluster_arn"]
+            and cluster["endpoint"] == plan.data["endpoint"]
+            and cluster["status"] == "ACTIVE"
+            and cluster["version"] == hybrid["kubernetes_version"]
+            and cluster["certificateAuthority"]["data"]
+            == plan.data["certificate_authority"]
+            and cluster["kubernetesNetworkConfig"]["serviceIpv4Cidr"]
+            == plan.data["service_cidr"]
+        )
+        require(
+            [
+                c
+                for n in cluster.get("remoteNetworkConfig", {}).get(
+                    "remoteNodeNetworks", []
+                )
+                for c in n["cidrs"]
+            ]
+            == hybrid["eks_remote_node_cidrs"]
+        )
+        role = (
+            await self.aws(
+                "iam", "get_role", RoleName=hybrid["role_arn"].rsplit("/", 1)[1]
+            )
+        )["Role"]
+        require(
+            role["Arn"] == hybrid["role_arn"]
+            and role["RoleId"] == hybrid["role_id"]
+            and hashlib.sha256(
+                json.dumps(
+                    role["AssumeRolePolicyDocument"],
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode()
+            ).hexdigest()
+            == hybrid["trust_sha256"]
+        )
+        access = (
+            await self.aws(
+                "eks",
+                "describe_access_entry",
+                clusterName=cluster["name"],
+                principalArn=hybrid["role_arn"],
+            )
+        )["accessEntry"]
+        require(
+            access["principalArn"] == hybrid["role_arn"]
+            and access["type"] == "HYBRID_LINUX"
+        )
+        gateway = hybrid["gateway"]
+        reservations = (
+            await self.aws(
+                "ec2", "describe_instances", InstanceIds=[gateway["instance_id"]]
+            )
+        )["Reservations"]
+        nodes = [i for r in reservations for i in r["Instances"]]
+        require(
+            len(nodes) == 1
+            and nodes[0]["State"]["Name"] == "running"
+            and nodes[0]["PublicIpAddress"] == gateway["endpoint"]
+            and nodes[0]["SourceDestCheck"] is False
+        )
+        interfaces = (
+            await self.aws(
+                "ec2",
+                "describe_network_interfaces",
+                NetworkInterfaceIds=[gateway["eni_id"]],
+            )
+        )["NetworkInterfaces"]
+        require(
+            len(interfaces) == 1
+            and interfaces[0]["Attachment"]["InstanceId"] == gateway["instance_id"]
+            and interfaces[0]["MacAddress"] == gateway["eni_mac"]
+            and interfaces[0]["SourceDestCheck"] is False
+        )
+        require(
+            {n["gateway_vpc_ip"] for n in hybrid["nodes"]}
+            <= {p["PrivateIpAddress"] for p in interfaces[0]["PrivateIpAddresses"]},
+            "Gateway secondary IP prerequisites are not installed",
+        )
+
+    async def inventory(self, *, fresh=False):
+        if self.observation is not None and not fresh:
+            return self.observation
+        previous = self.meta.get("retention")
+        if previous is None:
+            previous = self.backend.inventory_seed(
+                self.scope, self.plan.cloud_cluster_name
+            )
+        result = await self.backend.inventory(self.scope, previous=previous)
+        self.meta["retention"] = result["retention"]
+        self.observation = result["observation"]
+        await self.save()
+        return self.observation
+
+    def allocated(self, index):
+        ids = self.meta.get("allocated_instance_ids", [])
+        require(
+            len(ids) == self.plan.data["node_count"] and 0 <= index < len(ids),
+            "Original node allocation has not been observed",
+        )
+        return ids[index]
+
+    async def managed(self, index):
+        original = self.meta.get("activations", {}).get(str(index))
+        require(
+            original and original.get("activation_id"),
+            "Original activation is unavailable",
+        )
+        answer = await self.aws(
+            "ssm",
+            "describe_instance_information",
+            Filters=[{"Key": "ActivationIds", "Values": [original["activation_id"]]}],
+            MaxResults=5,
+        )
+        records = answer.get("InstanceInformationList")
+        require(
+            not answer.get("NextToken")
+            and isinstance(records, list)
+            and len(records) <= 1
+        )
+        if not records:
+            return None
+        item = records[0]
+        require(
+            item.get("ActivationId") == original["activation_id"]
+            and item.get("ResourceType") == "ManagedInstance"
+            and re.fullmatch(r"mi-[0-9a-f]{17}", item.get("InstanceId", ""))
+        )
+        return item
+
+    async def observe_node(self, index):
+        managed = await self.managed(index)
+        if managed is None:
+            return None
+        name = managed["InstanceId"]
+        response = await self.workspace.request(
+            self.context.operation, self.context.target, "GET", "/api/v1/nodes/" + name
+        )
+        if response.status_code == 404:
+            return None
+        require(response.status_code == 200)
+        node = response.json()
+        require(
+            node["metadata"]["name"] == name
+            and node["metadata"].get("uid")
+            and node.get("spec", {}).get("providerID")
+            == hybrid_provider_id(self.plan.data["cluster_arn"], name)
+        )
+        require(
+            node["metadata"].get("labels", {}).get("eks.amazonaws.com/compute-type")
+            == "hybrid"
+        )
+        require(
+            {
+                a["address"]
+                for a in node.get("status", {}).get("addresses", [])
+                if a["type"] == "InternalIP"
+            }
+            == {self.plan.hybrid["nodes"][index]["gateway_vpc_ip"]}
+        )
+        saved = self.meta.setdefault("nodes", {}).get(str(index))
+        require(
+            saved is None or saved["uid"] == node["metadata"]["uid"],
+            "Original Kubernetes node was replaced",
+        )
+        result = {
+            "name": name,
+            "uid": node["metadata"]["uid"],
+            "provider_id": node["spec"]["providerID"],
+            "managed_instance_id": name,
+            "instance_id": self.allocated(index),
+            "gateway_vpc_ip": self.plan.hybrid["nodes"][index]["gateway_vpc_ip"],
+            "ready": any(
+                c.get("type") == "Ready" and c.get("status") == "True"
+                for c in node.get("status", {}).get("conditions", [])
+            ),
+            "gpus": int(
+                node.get("status", {}).get("allocatable", {}).get("nvidia.com/gpu", "0")
+            ),
+        }
+        self.meta["nodes"][str(index)] = result
+        await self.save()
+        return result
+
+
+class NebiusFinalizer(Finalizer):
+    def token_for(self, operation):
+        return "current-issue-request"
+
+    async def capture_cleanup(self, *args):
+        return None
+
+    async def listing_providers(self, operation):
+        return ("nebius", "aws")
+
+    async def accounting_with_costs(self, operation, target, calls, assessment=None):
+        result = self.accounting(operation, calls, assessment)
+        result["nebius_execution"] = self.provider.meta
+        return result
+
+    async def discover(self, operation, target, plan, calls):
+        await self.provider.inventory(fresh=True)
+        resources = await self.known(
+            operation.grant.lease, operation.request.parameters["allocation_id"]
+        )
+        bykind = {c["operation_kind"]: c["idempotency_key"] for c in calls}
+        launch = frozenset({bykind["launch"]}) if "launch" in bykind else frozenset()
+        for collection, (ids_key, kind) in KINDS.items():
+            for provider_id in self.provider.meta["retention"][ids_key]:
+                ref = plan.resource_reference(kind, provider_id, plan.data["region"])
+                resources.setdefault(
+                    ref, AllocationResource(ref, "nebius", ref, kind, launch)
+                )
+        for i, a in self.provider.meta.get("activations", {}).items():
+            if a.get("activation_id"):
+                ref = f"arn:aws:ssm:{plan.cluster_region}:{plan.data['provider_account_id']}:activation/{a['activation_id']}"
+                resources.setdefault(
+                    ref,
+                    AllocationResource(
+                        ref,
+                        "aws",
+                        ref,
+                        "hybrid_activation",
+                        frozenset({bykind[f"join-node-{i}"]}),
+                    ),
+                )
+        for i, node in self.provider.meta.get("nodes", {}).items():
+            ref = "node:" + node["name"] + ":" + node["uid"]
+            resources.setdefault(
+                ref,
+                AllocationResource(
+                    ref,
+                    "aws",
+                    ref,
+                    "kubernetes_node",
+                    frozenset({bykind[f"join-node-{i}"]}),
+                ),
+            )
+        for i, s in self.provider.meta.get("steps", {}).items():
+            if i.startswith("wireguard-gateway-") and s.get("request_id"):
+                ref = f"arn:aws:ssm:{plan.cluster_region}:{plan.data['provider_account_id']}:command/{s['request_id']}"
+                resources.setdefault(
+                    ref,
+                    AllocationResource(
+                        ref, "aws", ref, "gateway_binding", frozenset({bykind[i]})
+                    ),
+                )
+        return resources
+
+    async def observe(self, operation, target, plan, resource):
+        presence = ResourcePresence.UNKNOWN
+        if resource.provider == "nebius":
+            observed = self.provider.observation or await self.provider.inventory()
+            current = {
+                plan.resource_reference(kind, item["id"], plan.data["region"])
+                for collection, (_, kind) in KINDS.items()
+                for item in observed[collection]
+            }
+            presence = (
+                ResourcePresence.PRESENT
+                if resource.provider_reference in current
+                else ResourcePresence.ABSENT
+            )
+        elif resource.kind == "hybrid_activation":
+            aid = resource.provider_reference.rsplit("/", 1)[1]
+            result = await self.provider.aws(
+                "ssm",
+                "describe_activations",
+                Filters=[{"FilterKey": "ActivationIds", "FilterValues": [aid]}],
+                MaxResults=5,
+            )
+            managed = await self.provider.aws(
+                "ssm",
+                "describe_instance_information",
+                Filters=[{"Key": "ActivationIds", "Values": [aid]}],
+                MaxResults=5,
+            )
+            require(not result.get("NextToken") and not managed.get("NextToken"))
+            presence = (
+                ResourcePresence.PRESENT
+                if result["ActivationList"] or managed["InstanceInformationList"]
+                else ResourcePresence.ABSENT
+            )
+        elif resource.kind == "kubernetes_node":
+            _, name, uid = resource.provider_reference.split(":")
+            response = await self.provider.workspace.request(
+                operation, target, "GET", "/api/v1/nodes/" + quote(name, safe="")
+            )
+            if response.status_code == 404:
+                presence = ResourcePresence.ABSENT
+            elif (
+                response.status_code == 200
+                and response.json()["metadata"]["uid"] == uid
+            ):
+                presence = ResourcePresence.PRESENT
+        elif resource.kind == "gateway_binding":
+            request_id = resource.provider_reference.rsplit("/", 1)[1]
+            for action, step in self.provider.meta.get("steps", {}).items():
+                if (
+                    action.startswith("wireguard-gateway-")
+                    and step.get("request_id") == request_id
+                ):
+                    cleanup = self.provider.meta.get("steps", {}).get(
+                        "cleanup-node-" + action.rsplit("-", 1)[1], {}
+                    )
+                    presence = ResourcePresence.PRESENT
+                    if cleanup.get("cleaned"):
+                        receipt = await self.provider.aws(
+                            "ssm",
+                            "get_command_invocation",
+                            CommandId=cleanup["request_id"],
+                            InstanceId=plan.hybrid["gateway"]["instance_id"],
+                        )
+                        require(
+                            receipt["CommandId"] == cleanup["request_id"]
+                            and receipt["InstanceId"]
+                            == plan.hybrid["gateway"]["instance_id"]
+                        )
+                        if (
+                            receipt.get("Status") == "Success"
+                            and receipt.get("ResponseCode") == 0
+                        ):
+                            result = json.loads(
+                                receipt.get("StandardOutputContent", "")
+                            )
+                            require(
+                                result
+                                == {
+                                    "status": "gateway-peer-removed",
+                                    "shared_gateway_preserved": True,
+                                }
+                            )
+                            presence = ResourcePresence.ABSENT
+        return ResourceObservation(
+            presence,
+            resource.provider_reference,
+            "exact original allocation observation",
+        )
+
+
+async def execute(context, action):
+    if action is not None:
+        require(allowed_action(action))
+    plan = Plan.read(context.operation, context.target)
+    sky = SkyPilot(
+        settings.superplane_direct_skypilot_url,
+        settings.superplane_direct_skypilot_token_file,
+        client=httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False),
+    )
+    provider = IssueNebiusProvider(context, sky, plan)
+    finalizer = NebiusFinalizer(provider, context)
+    try:
+        async with context.owner.operation_connect() as lock:
+            key = "harness-provider-dispatch:" + context.record.operation_id
+            require(
+                await lock.fetchval(
+                    "SELECT pg_try_advisory_lock(hashtextextended($1,0))", key
+                ),
+                "Original issue execution call is already active",
+            )
+            try:
+                await provider.load()
+                if action is not None:
+                    await submit(provider, action)
+                observations = []
+                for row in await context.journal():
+                    status, result = await status_for(provider, row)
+                    observations.append(
+                        {
+                            "action": "down"
+                            if row["operation_kind"] == "delete_cluster"
+                            else row["operation_kind"],
+                            "request_id": row["request_id"],
+                            "status": status,
+                        }
+                    )
+                    await observe(provider, row, status, result)
+                    async with context.owner.operation_connect() as connection:
+                        confirmed = await read_call(
+                            connection, idempotency_key=row["idempotency_key"]
+                        )
+                    observations[-1]["observed"] = bool(
+                        confirmed and confirmed.outcome is CallOutcome.SUCCEEDED
+                    )
+                if (
+                    action is None
+                    and observations
+                    and all(item["observed"] for item in observations)
+                    and len(observations) == len(admitted_steps(context.record))
+                ):
+                    assessment = await finalizer(context.operation.grant, {})
+                    if assessment is not None and assessment.may_mark_released:
+                        await context.verify()
+                        context.settled = await context.runtime.settle(
+                            state=OperationState.SUCCEEDED,
+                            detail="Nebius allocation and hybrid dependencies observed absent",
+                        )
+                return {
+                    "deployment_id": str(context.intent.id),
+                    "operation_id": context.record.operation_id,
+                    "cluster_name": plan.cluster_name,
+                    "requests": observations,
+                    "workload_kind": context.intent.workload_kind,
+                    "operation_state": "succeeded"
+                    if getattr(context, "settled", False)
+                    else context.record.state.value,
+                    "target": {
+                        k: context.target["registered_binding"][k]
+                        for k in (
+                            "cluster_arn",
+                            "endpoint",
+                            "namespace",
+                            "region",
+                            "credential_reference_id",
+                            "role_arn",
+                        )
+                    },
+                    "workload": provider.workspace.approved_workload(
+                        context.operation, context.target, plan
+                    ),
+                    "nodes": list(provider.meta.get("nodes", {}).values()),
+                    "compute_connection": plan.data["compute_connection"],
+                    "next_actions": [
+                        s.operation_kind
+                        for s in admitted_steps(context.record)
+                        if s.operation_kind
+                        not in {r["operation_kind"] for r in await context.journal()}
+                    ],
+                }
+            finally:
+                await lock.execute(
+                    "SELECT pg_advisory_unlock(hashtextextended($1,0))", key
+                )
+    finally:
+        await sky.aclose()
+
+
+async def submit(provider, action):
+    context, plan = provider.context, provider.plan
+    kind = "delete_cluster" if action == "down" else action
+    rows = await context.journal()
+    if any(r["operation_kind"] == kind for r in rows):
+        return
+    steps = admitted_steps(context.record)
+    selected = next((s for s in steps if s.operation_kind == kind), None)
+    require(selected is not None, "Requested hybrid action is not approved")
+    # Original issue advances a single confirmed prefix. A lost response never
+    # creates a fresh intent or a different provider request.
+    async with context.owner.operation_connect() as connection:
+        for previous in steps:
+            if previous == selected or kind == "delete_cluster":
+                break
+            if (
+                kind.startswith("cleanup-node-")
+                and previous.operation_kind != "delete_cluster"
+                and not previous.operation_kind.startswith("cleanup-node-")
+            ):
+                continue
+            call = await read_call(
+                connection, idempotency_key=step_key(context.record, previous)
+            )
+            require(
+                call is not None and call.outcome is CallOutcome.SUCCEEDED,
+                "Observe the preceding original action before advancing",
+            )
+        require(
+            await read_call(
+                connection, idempotency_key=step_key(context.record, selected)
+            )
+            is None,
+            "Original provider intent is unresolved",
+        )
+    await context.verify()
+    if kind == "delete_cluster":
+        require(
+            any(row["operation_kind"] == "launch" for row in rows),
+            "Original launch has not been attempted",
+        )
+        for row in rows:
+            status, _ = await status_for(provider, row)
+            require(
+                status not in ACTIVE and status != "UNKNOWN",
+                "An original provider request is still active or unresolved",
+            )
+    if kind == "launch":
+        await provider.cloud(context.operation, plan)
+        await provider.workspace.verify(context.operation, context.target)
+        inventory = await provider.inventory()
+        require(
+            not any(inventory[k] for k in KINDS),
+            "Original Nebius allocation already exists",
+        )
+    else:
+        inventory = await provider.inventory()
+    index = (
+        None if kind in {"launch", "delete_cluster"} else int(kind.rsplit("-", 1)[1])
+    )
+    if index is not None and not kind.startswith("cleanup-node-"):
+        instance = provider.allocated(index)
+        current = [i for i in inventory["instances"] if i["id"] == instance]
+        require(
+            len(current) == 1 and current[0]["state"] == "RUNNING",
+            "Original allocated instance is not running",
+        )
+        # A broad WireGuard route must never steal the provider-local network.
+        private = [
+            ipaddress.IPv4Address(a)
+            for a in current[0]["addresses"]
+            if ipaddress.ip_address(a).version == 4
+            and ipaddress.ip_address(a).is_private
+        ]
+        require(
+            not any(
+                a in ipaddress.IPv4Network(c)
+                for a in private
+                for c in plan.hybrid["allowed_cidrs"]
+            ),
+            "WireGuard routes overlap the Nebius private network",
+        )
+    if kind.startswith("cleanup-node-"):
+        require(
+            not any(inventory[k] for k in KINDS),
+            "Observe complete Nebius resource deletion before hybrid cleanup",
+        )
+        node = provider.meta.get("nodes", {}).get(str(index))
+        if not node and provider.meta.get("activations", {}).get(str(index), {}).get(
+            "activation_id"
+        ):
+            node = await provider.observe_node(index)
+        if node:
+            response = await provider.workspace.request(
+                context.operation,
+                context.target,
+                "GET",
+                "/api/v1/nodes/" + node["name"],
+            )
+            require(
+                response.status_code == 404,
+                "Delete the original UID-bound Kubernetes node before hybrid cleanup",
+            )
+    call = await context.runtime.record_intent(
+        idempotency_key=step_key(context.record, selected),
+        provider=selected.provider,
+        operation_kind=kind,
+        target=selected.target,
+    )
+    if kind == "launch":
+        async with context.owner.domain_connect() as connection:
+            require(
+                await connection.fetchval(
+                    "INSERT INTO controller_capacity(org_id,workspace_id,cluster_name,state) VALUES($1,$2,$3,'creating') ON CONFLICT DO NOTHING RETURNING cluster_name",
+                    call.org_id,
+                    call.workspace_id,
+                    plan.cluster_name,
+                ),
+                "Capacity journal already exists",
+            )
+    await provider.remember(call, plan)
+    await context.verify()
+    if kind in {"launch", "delete_cluster"}:
+        if kind == "launch":
+            body = {
+                "task": plan.task(context.operation),
+                "cluster_name": plan.cluster_name,
+                "retry_until_up": False,
+                "down": True,
+                "idle_minutes_to_autostop": 0,
+                "env_vars": plan.request_environment,
+                "override_skypilot_config": {
+                    "nebius": {
+                        "tenant_id": plan.data["compute_connection"]["tenant_id"],
+                        "project_id": plan.data["compute_connection"]["project_id"],
+                        "use_static_ip_address": False,
+                    }
+                },
+            }
+        else:
+            body = {
+                "cluster_name": plan.cluster_name,
+                "purge": False,
+                "env_vars": plan.request_environment,
+            }
+        request_id = await provider.sky.submit(
+            "/launch" if kind == "launch" else "/down", body
+        )
+        await provider.remember(call, plan, request_id, plan.data["region"])
+        provider.observation = None
+        return
+    if kind.startswith(("wireguard-gateway-", "cleanup-node-")):
+        await gateway_submit(
+            provider, call, index, remove=kind.startswith("cleanup-node-")
+        )
+        return
+    payload = await node_input(provider, call, index)
+    script = "hybrid_wireguard" if kind.startswith("wireguard-node-") else "hybrid_node"
+    deadline = int(
+        min(
+            plan.operation_deadline(context.operation),
+            datetime.now(UTC) + timedelta(seconds=900),
+        ).timestamp()
+    )
+    request_id = str(uuid.uuid4())
+    handle = provider.backend.hybrid_handle(
+        provider.scope,
+        provider.allocated(index),
+        script,
+        payload["action"],
+        request_id,
+        deadline,
+    )
+    # Persist the preselected native SkyPilot request ID before submission. The
+    # backend reconciles this same ID and does not enqueue it twice.
+    provider.meta.setdefault("steps", {})[kind] = {
+        "handle": handle,
+        "request_id": request_id,
+    }
+    await provider.save()
+    await provider.remember(call, plan, request_id, plan.data["region"])
+    await provider.backend.submit_hybrid_action(
+        provider.scope,
+        provider.allocated(index),
+        script,
+        payload,
+        request_id=request_id,
+        deadline=deadline,
+    )
+
+
+async def node_input(provider, call, index):
+    plan, scope = provider.plan, provider.scope
+    h = plan.hybrid
+    gateway = h["gateway"]
+    node = h["nodes"][index]
+    if call.operation_kind.startswith("wireguard-node-"):
+        return {
+            "operation_id": scope["operation_id"],
+            "role": "node",
+            "action": "add",
+            **node,
+            "gateway_vpc_cidr": gateway["vpc_cidr"],
+            "gateway_public_key": gateway["public_key"],
+            "gateway_tunnel_ip": gateway["tunnel_ip"],
+            "gateway_endpoint": gateway["endpoint"],
+            "port": gateway["port"],
+            "allowed_cidrs": h["allowed_cidrs"],
+        }
+    common = {
+        "operation_id": scope["operation_id"],
+        "gateway_node_ip": node["gateway_vpc_ip"],
+        "gateway_vpc_cidr": gateway["vpc_cidr"],
+        "network_mode": "wireguard-dnat",
+        "eks_remote_node_cidrs": h["eks_remote_node_cidrs"],
+        "region": plan.cluster_region,
+        "nodeadm_validation_skips": h["nodeadm_validation_skips"],
+    }
+    if call.operation_kind.startswith("finalize-node-"):
+        managed = await provider.managed(index)
+        require(managed is not None, "Original SSM registration is not yet available")
+        return {
+            **common,
+            "action": "finalize",
+            "managed_node_id": managed["InstanceId"],
+        }
+    activation = await create_activation(provider, call, index)
+    return {
+        **common,
+        "action": "join",
+        "cluster_name": plan.data["cluster_arn"].rsplit("/", 1)[1],
+        "activation_id": activation["ActivationId"],
+        "activation_code": activation["ActivationCode"],
+        "nodeadm_sha256": h["nodeadm_sha256"],
+        "expected_gpus": plan.data["max_gpus_per_node"],
+    }
+
+
+async def create_activation(provider, call, index):
+    entries = provider.meta.setdefault("activations", {})
+    require(
+        str(index) not in entries,
+        "Original activation intent exists; do not create another",
+    )
+    instance = provider.allocated(index)
+    tags = {
+        "superplane-org": provider.scope["org_id"],
+        "superplane-workspace": provider.scope["workspace_id"],
+        "superplane-operation": provider.scope["operation_id"],
+        "superplane-allocation": provider.scope["allocation_id"],
+        "superplane-instance": instance,
+    }
+    name = (
+        "sp-"
+        + hashlib.sha256(
+            json.dumps([provider.scope, instance], sort_keys=True).encode()
+        ).hexdigest()[:32]
+    )
+    entries[str(index)] = {
+        "state": "creating",
+        "name": name,
+        "tags": tags,
+        "instance_id": instance,
+        "step_key": call.idempotency_key,
+    }
+    await provider.save()
+    result = await provider.aws(
+        "ssm",
+        "create_activation",
+        IamRole=provider.plan.hybrid["role_arn"].rsplit("/", 1)[1],
+        RegistrationLimit=1,
+        ExpirationDate=provider.plan.operation_deadline(provider.context.operation),
+        DefaultInstanceName=name,
+        Tags=[{"Key": k, "Value": v} for k, v in tags.items()],
+    )
+    require(
+        str(uuid.UUID(result["ActivationId"])) == result["ActivationId"]
+        and isinstance(result["ActivationCode"], str)
+        and 1 <= len(result["ActivationCode"]) <= 256
+    )
+    entries[str(index)].update(activation_id=result["ActivationId"], state="created")
+    await provider.save()
+    return result
+
+
+async def gateway_submit(provider, call, index, *, remove):
+    from superplane_executor.nebius_backend import SCRIPT_DIGESTS
+
+    h = provider.plan.hybrid
+    gateway = h["gateway"]
+    original = (
+        provider.meta.get("steps", {})
+        .get(f"wireguard-node-{index}", {})
+        .get("result", {})
+    )
+    public_key = original.get("node_public_key")
+    require(
+        isinstance(public_key, str)
+        and len(base64.b64decode(public_key, validate=True)) == 32,
+        "Original WireGuard node key unavailable",
+    )
+    payload = {
+        "operation_id": provider.scope["operation_id"],
+        "role": "gateway",
+        "action": "remove" if remove else "add",
+        **h["nodes"][index],
+        "gateway_vpc_cidr": gateway["vpc_cidr"],
+        "node_public_key": public_key,
+        "gateway_eni_mac": gateway["eni_mac"],
+    }
+    import superplane_executor
+
+    code = (
+        Path(superplane_executor.__file__).parent
+        / "hybrid_scripts"
+        / "hybrid_wireguard.py"
+    ).read_bytes()
+    require(hashlib.sha256(code).hexdigest() == SCRIPT_DIGESTS["hybrid_wireguard"])
+    boot = (
+        "import base64;exec(compile(base64.b64decode("
+        + repr(base64.b64encode(code).decode())
+        + "),'<reviewed-gateway-step>','exec'))"
+    )
+    command = (
+        "printf %s "
+        + shlex.quote(base64.b64encode(json.dumps(payload).encode()).decode())
+        + " | base64 -d | sudo -n python3 -I -c "
+        + shlex.quote(boot)
+    )
+    provider.meta.setdefault("steps", {})[call.operation_kind] = {
+        "gateway_instance_id": gateway["instance_id"],
+        "action": payload["action"],
+        "node_public_key": public_key,
+    }
+    await provider.save()
+    result = await provider.aws(
+        "ssm",
+        "send_command",
+        InstanceIds=[gateway["instance_id"]],
+        DocumentName="AWS-RunShellScript",
+        Parameters={"commands": [command], "executionTimeout": ["120"]},
+        TimeoutSeconds=120,
+        Comment="ADP original hybrid operation " + provider.scope["operation_id"],
+    )
+    request_id = result["Command"]["CommandId"]
+    require(str(uuid.UUID(request_id)) == request_id)
+    provider.meta["steps"][call.operation_kind]["request_id"] = request_id
+    await provider.save()
+    await provider.remember(
+        call, provider.plan, request_id, provider.plan.cluster_region
+    )
+
+
+async def status_for(provider, row):
+    async with provider.execution_pool.acquire() as connection:
+        call = await read_call(connection, idempotency_key=row["idempotency_key"])
+    if call and call.outcome is CallOutcome.SUCCEEDED:
+        return "SUCCEEDED", None
+    if not row["request_id"]:
+        return "UNKNOWN", None
+    kind = row["operation_kind"]
+    if kind in {"launch", "delete_cluster"}:
+        return await provider.sky.status(row["request_id"]), None
+    step = provider.meta.get("steps", {}).get(kind, {})
+    require(step.get("request_id") == row["request_id"])
+    if kind.startswith(("wireguard-gateway-", "cleanup-node-")):
+        try:
+            result = await provider.aws(
+                "ssm",
+                "get_command_invocation",
+                CommandId=row["request_id"],
+                InstanceId=provider.plan.hybrid["gateway"]["instance_id"],
+            )
+        except Exception as exc:
+            if (
+                getattr(exc, "response", {}).get("Error", {}).get("Code")
+                == "InvocationDoesNotExist"
+            ):
+                return "PENDING", None
+            raise
+        require(
+            result["CommandId"] == row["request_id"]
+            and result["InstanceId"] == provider.plan.hybrid["gateway"]["instance_id"]
+        )
+        state = result["Status"]
+        if state in {"Pending", "InProgress", "Delayed"}:
+            return "RUNNING", None
+        if state != "Success" or result["ResponseCode"] != 0:
+            return "FAILED", None
+        output = result.get("StandardOutputContent", "")
+        require(len(output) <= 16384)
+        public = json.loads(output)
+        expected = (
+            "gateway-peer-removed"
+            if kind.startswith("cleanup-node-")
+            else "gateway-peer-configured"
+        )
+        require(public.get("status") == expected)
+        return "SUCCEEDED", public
+    result = await provider.backend.hybrid_action_status(step["handle"])
+    envelope = result.get("result")
+    return result["status"], envelope.get("result") if isinstance(
+        envelope, dict
+    ) else None
+
+
+async def observe(provider, row, status, result):
+    if status != "SUCCEEDED":
+        return
+    context, plan = provider.context, provider.plan
+    async with provider.execution_pool.acquire() as connection:
+        call = await read_call(connection, idempotency_key=row["idempotency_key"])
+    require(call is not None)
+    if call.outcome is CallOutcome.SUCCEEDED:
+        return
+    kind = row["operation_kind"]
+    reference = None
+    if kind == "launch":
+        inventory = await provider.inventory()
+        nodes = inventory["instances"]
+        if len(nodes) != plan.data["node_count"] or any(
+            n["state"] != "RUNNING" for n in nodes
+        ):
+            return
+        ids = sorted(n["id"] for n in nodes)
+        require(
+            "allocated_instance_ids" not in provider.meta
+            or provider.meta["allocated_instance_ids"] == ids
+        )
+        provider.meta["allocated_instance_ids"] = ids
+        reference = plan.resource_reference("instance", ids[0], plan.data["region"])
+        await provider.save()
+    elif kind == "delete_cluster":
+        inventory = await provider.inventory()
+        if any(inventory[k] for k in KINDS):
+            return
+    elif kind.startswith("cleanup-node-"):
+        index = int(kind.rsplit("-", 1)[1])
+        await cleanup_activation(provider, index)
+        provider.meta["steps"][kind]["cleaned"] = True
+        await provider.save()
+    else:
+        require(isinstance(result, dict), "Original hybrid result is unavailable")
+        provider.meta.setdefault("steps", {}).setdefault(kind, {})["result"] = result
+        await provider.save()
+        if kind.startswith(("join-node-", "finalize-node-")):
+            managed = await provider.managed(int(kind.rsplit("-", 1)[1]))
+            if managed is None:
+                return
+            require(
+                result.get("managed_node_id") == managed["InstanceId"],
+                "Hybrid result differs from the original SSM registration",
+            )
+        if kind.startswith("finalize-node-"):
+            node = await provider.observe_node(int(kind.rsplit("-", 1)[1]))
+            if (
+                node is None
+                or not node["ready"]
+                or node["gpus"] != plan.data["max_gpus_per_node"]
+            ):
+                return
+    await context.verify()
+    await context.runtime.observe(
+        idempotency_key=row["idempotency_key"],
+        outcome=CallOutcome.SUCCEEDED,
+        detail="Exact original provider request and allocation observed",
+        provider_ref=reference,
+    )
+
+
+async def cleanup_activation(provider, index):
+    original = provider.meta.get("activations", {}).get(str(index))
+    if original is None:
+        # No activation intent was written, so this operation could not create one.
+        return
+    require(original.get("activation_id"), "Original activation creation is unresolved")
+    aid = original["activation_id"]
+    described = await provider.aws(
+        "ssm",
+        "describe_activations",
+        Filters=[{"FilterKey": "ActivationIds", "FilterValues": [aid]}],
+        MaxResults=5,
+    )
+    require(not described.get("NextToken") and len(described["ActivationList"]) <= 1)
+    if described["ActivationList"]:
+        a = described["ActivationList"][0]
+        require(
+            a["ActivationId"] == aid
+            and a["DefaultInstanceName"] == original["name"]
+            and a["IamRole"] == provider.plan.hybrid["role_arn"].rsplit("/", 1)[1]
+            and {t["Key"]: t["Value"] for t in a.get("Tags", [])} == original["tags"]
+        )
+    managed = await provider.managed(index)
+    original["state"] = "cleaning"
+    await provider.save()
+    if managed:
+        await provider.aws(
+            "ssm", "deregister_managed_instance", InstanceId=managed["InstanceId"]
+        )
+    if described["ActivationList"]:
+        await provider.aws("ssm", "delete_activation", ActivationId=aid)
+    remaining = await provider.aws(
+        "ssm",
+        "describe_activations",
+        Filters=[{"FilterKey": "ActivationIds", "FilterValues": [aid]}],
+        MaxResults=5,
+    )
+    require(
+        not remaining.get("NextToken")
+        and remaining["ActivationList"] == []
+        and await provider.managed(index) is None,
+        "Original hybrid credential cleanup pending",
+    )
+    original["state"] = "cleaned"
+    await provider.save()

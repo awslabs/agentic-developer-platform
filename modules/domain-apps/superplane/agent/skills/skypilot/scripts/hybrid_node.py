@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Port of AISuperPlane's nodeadm/NVIDIA steps for one already-owned GPU node.
+
+Run on the exact provisioned node as root; read private JSON on stdin. The
+original issue agent owns provider selection, activation delivery and cleanup.
+There is no provider launch, IAM creation, cluster-wide change or secret output.
+"""
+
+import hashlib
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import uuid
+
+
+STATE = Path("/var/lib/adp-superplane-hybrid")
+ENVIRONMENT = Path("/etc/eks/kubelet/environment")
+
+
+class Refusal(ValueError):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Refusal(message)
+
+
+def run(arguments, *, timeout=300, capture=False):
+    result = subprocess.run(
+        arguments,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=timeout,
+        check=False,
+    )
+    require(
+        result.returncode == 0, "Node command failed; inspect its local service logs"
+    )
+    return result.stdout.decode().strip() if capture else None
+
+
+def private_write(path, value):
+    descriptor = os.open(
+        path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+    )
+    with os.fdopen(descriptor, "w") as output:
+        output.write(json.dumps(value))
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def nodeadm_environment(content, node_ip):
+    """Correct nodeadm's actual environment file, preserving unrelated flags."""
+    address = str(ipaddress.IPv4Address(node_ip))
+    lines = content.splitlines(keepends=True)
+    indexes = [
+        i
+        for i, line in enumerate(lines)
+        if re.match(r"^\s*NODEADM_KUBELET_ARGS=", line)
+    ]
+    require(len(indexes) == 1, "Expected one NODEADM_KUBELET_ARGS assignment")
+    index = indexes[0]
+    raw = lines[index].split("=", 1)[1].strip()
+    require(
+        not any(c in raw for c in ("$", "`", "\\")),
+        "Unsupported shell syntax in kubelet environment",
+    )
+    values = shlex.split(raw)
+    require(len(values) == 1, "Kubelet arguments must be a quoted value")
+    arguments = shlex.split(values[0])
+    retained, found, cursor = [], 0, 0
+    while cursor < len(arguments):
+        arg = arguments[cursor]
+        if arg == "--node-ip":
+            found += 1
+            cursor += 1
+            require(
+                cursor < len(arguments) and not arguments[cursor].startswith("--"),
+                "Incomplete node-ip flag",
+            )
+        elif arg.startswith("--node-ip="):
+            found += 1
+        else:
+            retained.append(arg)
+        cursor += 1
+    require(found <= 1, "Ambiguous node-ip flags")
+    retained.append("--node-ip=" + address)
+    require(
+        all(re.fullmatch(r"[A-Za-z0-9_./,:=@%+\-]+", arg) for arg in retained),
+        "Unsupported kubelet flag syntax",
+    )
+    lines[index] = 'NODEADM_KUBELET_ARGS="' + " ".join(retained) + '"\n'
+    return "".join(lines)
+
+
+def validate(value):
+    require(isinstance(value, dict), "Private node input must be a JSON object")
+    require(
+        str(uuid.UUID(value["operation_id"])) == value["operation_id"],
+        "An original operation UUID is required",
+    )
+    require(value["action"] in {"join", "finalize"}, "Choose join or finalize")
+    address = ipaddress.IPv4Address(value["gateway_node_ip"])
+    require(
+        address in ipaddress.IPv4Network(value["gateway_vpc_cidr"]),
+        "Advertised node IP is outside the gateway VPC",
+    )
+    require(
+        value["network_mode"] == "wireguard-dnat",
+        "This port supports the original WireGuard DNAT topology",
+    )
+    skips = value.get("nodeadm_validation_skips", [])
+    require(
+        isinstance(skips, list)
+        and len(set(skips)) == len(skips)
+        and set(skips) <= {"cni-validation", "node-ip-validation"},
+        "Unsupported nodeadm validation skip",
+    )
+    networks = [ipaddress.IPv4Network(cidr) for cidr in value["eks_remote_node_cidrs"]]
+    require(networks, "Read the actual EKS remote-node CIDRs before joining")
+    if not any(address in network for network in networks):
+        require(
+            "node-ip-validation" in skips,
+            "DNAT advertises a gateway VPC IP outside the remote-node CIDRs; select its documented node-ip-validation exception explicitly",
+        )
+    return value
+
+
+def managed_id():
+    value = json.loads(Path("/var/lib/amazon/ssm/registration").read_text())
+    result = value.get("ManagedInstanceID", "")
+    require(
+        re.fullmatch(r"mi-[0-9a-f]{17}", result),
+        "SSM managed-node identity unavailable",
+    )
+    return result, value.get("Region")
+
+
+def join(value):
+    require(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", value["cluster_name"]),
+        "Invalid EKS cluster name",
+    )
+    require(
+        re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", value["region"]), "Invalid EKS region"
+    )
+    require(
+        str(uuid.UUID(value["activation_id"])) == value["activation_id"],
+        "Invalid SSM activation ID",
+    )
+    require(
+        isinstance(value["activation_code"], str)
+        and 1 <= len(value["activation_code"]) <= 256,
+        "A private SSM activation code is required",
+    )
+    binary = Path("/usr/local/bin/nodeadm")
+    require(
+        binary.is_file()
+        and binary.stat().st_uid == 0
+        and binary.stat().st_mode & 0o022 == 0,
+        "Install the approved nodeadm binary before joining",
+    )
+    require(
+        re.fullmatch(r"[a-f0-9]{64}", value["nodeadm_sha256"])
+        and hashlib.sha256(binary.read_bytes()).hexdigest() == value["nodeadm_sha256"],
+        "Pinned nodeadm binary differs",
+    )
+    require(
+        not Path("/var/lib/amazon/ssm/registration").exists(),
+        "This node already has an SSM identity; inspect the original join instead of registering again",
+    )
+    gpu_lines = run(
+        ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], capture=True
+    ).splitlines()
+    require(
+        type(value["expected_gpus"]) is int
+        and 1 <= value["expected_gpus"] <= 16
+        and len(gpu_lines) == value["expected_gpus"],
+        "Actual GPU count differs from the approved allocation",
+    )
+    run(["nvidia-ctk", "--version"], timeout=15)
+    marker = STATE / (value["operation_id"] + ".json")
+    public = {
+        key: value[key]
+        for key in ("operation_id", "cluster_name", "region", "gateway_node_ip")
+    }
+    private_write(marker, {**public, "status": "initializing"})
+    config = {
+        "apiVersion": "node.eks.aws/v1alpha1",
+        "kind": "NodeConfig",
+        "spec": {
+            "cluster": {"name": value["cluster_name"], "region": value["region"]},
+            "hybrid": {
+                "ssm": {
+                    "activationId": value["activation_id"],
+                    "activationCode": value["activation_code"],
+                }
+            },
+            "kubelet": {"flags": ["--node-ip=" + value["gateway_node_ip"]]},
+        },
+    }
+    descriptor = os.memfd_create("hybrid-node-config", os.MFD_CLOEXEC)
+    try:
+        os.write(descriptor, json.dumps(config).encode())
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        command = [
+            str(binary),
+            "init",
+            "--config-source",
+            f"file:///proc/self/fd/{descriptor}",
+        ]
+        for skip in value.get("nodeadm_validation_skips", []):
+            command.extend(["--skip", skip])
+        result = subprocess.run(
+            command,
+            pass_fds=(descriptor,),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=600,
+            check=False,
+        )
+        require(
+            result.returncode == 0,
+            "nodeadm init failed; inspect the original activation and node before retrying",
+        )
+    finally:
+        os.close(descriptor)
+    identifier, region = managed_id()
+    require(region == value["region"], "Joined SSM region differs from EKS")
+    # nodeadm installs containerd without the NVIDIA default runtime. This is the
+    # concrete correction recorded in upstream successful Nebius issue #44.
+    run(
+        [
+            "nvidia-ctk",
+            "runtime",
+            "configure",
+            "--runtime=containerd",
+            "--set-as-default",
+        ]
+    )
+    run(["systemctl", "restart", "containerd"])
+    return {
+        "status": "joined",
+        "managed_node_id": identifier,
+        "workload_verified": False,
+    }
+
+
+def finalize(value):
+    identifier, region = managed_id()
+    require(
+        identifier == value["managed_node_id"] and region == value["region"],
+        "Expected joined SSM identity differs",
+    )
+    marker = json.loads((STATE / (value["operation_id"] + ".json")).read_text())
+    require(
+        marker["gateway_node_ip"] == value["gateway_node_ip"]
+        and marker["region"] == region,
+        "Original node binding differs",
+    )
+    addresses = json.loads(run(["ip", "-j", "address", "show"], capture=True))
+    require(
+        any(
+            item.get("local") == value["gateway_node_ip"]
+            for interface in addresses
+            for item in interface.get("addr_info", [])
+        ),
+        "Configure the WireGuard dummy address before finalizing",
+    )
+    original = ENVIRONMENT.read_text()
+    updated = nodeadm_environment(original, value["gateway_node_ip"])
+    require(ENVIRONMENT.read_text() == original, "Kubelet configuration changed")
+    temporary = ENVIRONMENT.with_name("environment.adp-" + value["operation_id"])
+    descriptor = os.open(
+        temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+    )
+    with os.fdopen(descriptor, "w") as stream:
+        stream.write(updated)
+    os.replace(temporary, ENVIRONMENT)
+    run(["systemctl", "restart", "kubelet"])
+    return {
+        "status": "kubelet-configured",
+        "managed_node_id": identifier,
+        "workload_verified": False,
+    }
+
+
+def main():
+    try:
+        require(os.geteuid() == 0, "Execute on the owned GPU node as root")
+        raw = sys.stdin.buffer.read(65537)
+        require(0 < len(raw) <= 65536, "Private node input size is invalid")
+        value = validate(json.loads(raw))
+        STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        require(
+            STATE.stat().st_uid == 0 and stat.S_IMODE(STATE.stat().st_mode) == 0o700,
+            "Private node state ownership differs",
+        )
+        result = join(value) if value["action"] == "join" else finalize(value)
+        print(json.dumps(result))
+        return 0
+    except Refusal as exc:
+        print(json.dumps({"status": "incomplete", "message": str(exc)}))
+        return 2
+    except Exception:
+        # nodeadm/provider diagnostics may contain activation material.
+        print(
+            json.dumps(
+                {
+                    "status": "incomplete",
+                    "message": "Hybrid node step failed; inspect this original node's private logs and identity",
+                }
+            )
+        )
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2,8 +2,7 @@
 
 import uuid
 import asyncio
-from typing import Literal
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.routing import APIRoute
@@ -517,7 +516,7 @@ async def serving_accounting(
 
 class DirectCapacityAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: Literal["launch", "down"]
+    action: str = Field(pattern=r"^(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-[0-7])$")
 
 
 async def direct_capacity_response(

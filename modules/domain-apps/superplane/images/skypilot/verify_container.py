@@ -19,6 +19,9 @@ import yaml
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image")
+    parser.add_argument(
+        "--expected-version", choices=("0.14.3", "0.12.3"), default="0.14.3"
+    )
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     manifests = yaml.safe_load_all((root / "k8s/40-skypilot-api.yaml").read_text())
@@ -42,7 +45,10 @@ def main():
                     "import json,urllib.request; print(urllib.request.urlopen('http://127.0.0.1:46580/api/health',timeout=2).read().decode())"
                 )
                 health = json.loads(result)
-                assert health["status"] == "healthy" and health["version"] == "0.14.3"
+                assert (
+                    health["status"] == "healthy"
+                    and health["version"] == args.expected_version
+                )
                 return health
             except subprocess.CalledProcessError:
                 if (
@@ -106,7 +112,8 @@ def main():
             "import os,sys,ssl,sqlite3,bz2,lzma,ctypes,getpass; assert os.getuid()==1000; assert getpass.getuser()=='sky'; assert sys.version_info[:3]==(3,10,22)"
         )
         execute(
-            "import sky,OpenSSL,cryptography,anyio; assert sky.__version__=='0.14.3'"
+            "import sky,OpenSSL,cryptography,anyio; assert sky.__version__=="
+            + repr(args.expected_version)
         )
         execute(
             "import sky; task=sky.Task.from_yaml_config({'name':'security-test','resources':{'cloud':'aws','cpus':'4+','memory':'16+'},'run':'echo ok'}); assert task.run=='echo ok'; assert str(next(iter(task.resources)).cloud).lower()=='aws'"
@@ -152,14 +159,22 @@ def main():
         assert [completed_id, "SUCCEEDED"] in retained
         run("docker", "restart", "--time", "10", name)
         healthy()
-        assert [completed_id, "SUCCEEDED"] in json.loads(execute(request_rows))
-        execute("import sky; assert sky.get(" + repr(completed_id) + ") == []")
+        if args.expected_version == "0.14.3":
+            assert [completed_id, "SUCCEEDED"] in json.loads(execute(request_rows))
+            execute("import sky; assert sky.get(" + repr(completed_id) + ") == []")
+        else:
+            # Existing 0.12.3 has no retained-request contract. Verify restart
+            # health and a new request; never claim migration or replay safety.
+            execute("import sky; assert sky.get(sky.status()) == []")
         print(
             json.dumps(
                 {
                     "image": args.image,
                     "health": "passed",
-                    "restart": "passed with completed request identity and result retained",
+                    "restart": "passed with completed request identity and result retained"
+                    if args.expected_version == "0.14.3"
+                    else "passed; legacy request retention not claimed",
+                    "skypilot": args.expected_version,
                     "status_request_roundtrip": "passed",
                     "task_parser": "passed",
                     "security_runtime": "passed",

@@ -1,0 +1,20 @@
+# Add the native Nebius plugin to a separately reviewed, installed SkyPilot
+# 0.12.3 image without changing its Python/provider packages or database format.
+# The exact base is private deployment input, never a floating default.
+ARG SKYPILOT_EXISTING_BASE
+FROM ${SKYPILOT_EXISTING_BASE}
+
+USER root
+RUN --network=none python3 -c "from importlib.metadata import version; assert version('skypilot') == '0.12.3'"
+COPY nebius_backend.py /opt/adp-skypilot/nebius_backend.py
+COPY hybrid/ /opt/adp-skypilot/hybrid/
+COPY plugins.yaml /opt/adp-skypilot/plugins.yaml
+RUN --network=none python3 - <<'PYTHON'
+import hashlib, json, pathlib, site
+root = pathlib.Path('/opt/adp-skypilot')
+for name, expected in json.loads((root/'hybrid/manifest.json').read_text()).items():
+    assert hashlib.sha256((root/'hybrid'/(name+'.py')).read_bytes()).hexdigest() == expected
+pathlib.Path(site.getsitepackages()[0], 'adp-skypilot-plugin.pth').write_text(str(root)+'\n')
+PYTHON
+ENV SKYPILOT_SERVER_PLUGINS_CONFIG=/opt/adp-skypilot/plugins.yaml
+USER 1000:1000

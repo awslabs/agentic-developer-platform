@@ -172,6 +172,7 @@ def require_target(deployment, workspace, cluster):
 
 async def create(request, db, org_id, workspace_id, body):
     from app.operation_activation import require_admission_enabled
+    from app.services.compute_connection import require_current_consent
 
     require_admission_enabled(execution_mode=getattr(body, "execution_mode", None))
     owner = composition(request)
@@ -241,6 +242,7 @@ async def create(request, db, org_id, workspace_id, body):
                 "operation ID was already used for a different deployment request"
             )
         review = stored_preview(intent)
+        await require_current_consent(request, db, review.request)
         require_target(intent, workspace, cluster)
         if payload_digest(review.request) != body.plan_revision:
             raise ProvisioningRefused(
@@ -260,6 +262,10 @@ async def create(request, db, org_id, workspace_id, body):
             request=review.request,
             approval_id=body.approval_id,
         )
+        await require_current_consent(request, db, review.request)
+        reviewed_plan = json.loads(review.request.parameters["controller_plan"])
+        if batch and reviewed_plan.get("version") == 5:
+            replicas = reviewed_plan.get("batch_parallelism", 1)
         # This is the maintained namespace/quota owner. Its durable Pending row
         # precedes shared admission, and remains reserved across a lost reply.
         intent = await reserve_deployment_gpus(

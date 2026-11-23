@@ -43,3 +43,45 @@ cleanup permissions and to validate its registered execution profile. Ordinary
 GPU AMIs do not contain the required launchers or measured runtime. Installing
 these prerequisites does not establish a valid execution profile, registration,
 Spot availability, node joining or workload success.
+
+## Optional existing hybrid-node path
+
+Set `hybrid_execution` to the existing Product role name, registered workspace
+UUID, hybrid node-role ARN, its exact EKS access-entry ARN, and the existing
+WireGuard gateway instance ID. Reuse this root's original backend and retain all
+existing native/Spot inputs. Review a plan adding only
+the `adp-superplane-<connection>-hybrid-execution` managed policy and its
+attachment to the Product role. A managed policy avoids the role's fixed inline
+policy size limit. The module does not
+change role trust, create another node role, register another access entry, or
+create a gateway.
+
+The policy grants the selected node role's SSM PassRole, current identity reads,
+workspace-tagged activation creation and managed-node deregistration, and Run
+Command only on the selected gateway using `AWS-RunShellScript`. The maintained
+execution path supplies the fixed reviewed gateway script and checks its exact
+host, ENI and peer before use. This permission does not itself constrain shell
+content. Kubernetes execution/CSR permissions remain a separate opt-in profile.
+
+AWS requires `ssm:AddTagsToResource` for activation creation with tags. Tagging
+is limited to the operation's five tag keys, the selected workspace, and cannot
+replace another workspace's ownership tag. AWS `DeleteActivation` supports no
+resource ARN or tag condition: its IAM grant is region-wide, and the execution
+path must verify the exact activation against its original operation before
+deletion. This is an explicit IAM limitation, not a claim of per-activation IAM
+isolation. See the [Systems Manager authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssystemsmanager.html).
+
+Gateway IP allocation, hybrid-node image setup and actual provisioning are
+separate prerequisites. Policy simulation is not a completed live join test.
+
+When the existing gateway ENI is full but its instance has a free interface slot,
+`hybrid_gateway_interface` optionally creates one additional interface and attaches
+it at device index 1. Set the original `source_eni_id` and two explicit `addresses`.
+First verify the instance's network limits, unused device index and address
+availability. The new interface reuses the original subnet and security groups
+with source/destination checking disabled; the module owns only the new interface
+and attachment. Review exactly two additions with no changes to the gateway,
+original interface, existing peers or IAM grants. The output supplies the new
+interface ID and MAC for the installed hybrid profile. Keep this connection-level
+interface after individual test runs; per-run cleanup removes its own tunnel peers
+and rules. No new public IP or gateway instance is provisioned.

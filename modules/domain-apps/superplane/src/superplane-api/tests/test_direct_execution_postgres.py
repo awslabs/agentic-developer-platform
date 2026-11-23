@@ -317,6 +317,14 @@ async def test_original_agent_capacity_launch_replay_join_and_cleanup(direct_run
     assert ready["nodes"][0]["uid"] == "allocated-node-uid"
     assert ready["operation_state"] == "running"
     assert ready["workload"][0]["metadata"]["namespace"] == ready["target"]["namespace"]
+    assert ready["workload"][0]["spec"]["template"]["spec"]["tolerations"] == [
+        {
+            "key": "superplane.ai/capacity",
+            "operator": "Equal",
+            "value": ready["cluster_name"],
+            "effect": "NoSchedule",
+        }
+    ]
     # A workload controlled by the original agent must not be adopted into the
     # API's capacity journal or make its capacity polling fail.
     workload = json.loads(json.dumps(ready["workload"][0]))

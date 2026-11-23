@@ -350,7 +350,9 @@ async def admit_controller_deployment(
     )
     request = getattr(preview, "request", None)
     if is_external_cluster(cluster):
-        if request is None or request.parameters.get("registered_spot") != "true":
+        from superplane_executor.registered_target import is_registered_request
+
+        if not is_registered_request(request):
             raise ProvisioningRefused(
                 "external target requires a reviewed registered Spot request"
             )

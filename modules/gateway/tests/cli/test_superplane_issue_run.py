@@ -85,7 +85,9 @@ def test_protected_worker_missing_transport_never_uses_human_session(monkeypatch
     session.assert_not_called()
 
 
-@pytest.mark.parametrize("action", [None, "launch", "down"])
+@pytest.mark.parametrize(
+    "action", [None, "launch", "down", "wireguard-node-0", "wireguard-gateway-0", "join-node-0", "finalize-node-0", "cleanup-node-1"]
+)
 def test_direct_action_and_observation_use_original_worker(monkeypatch, tmp_path, action):
     import base64
 
