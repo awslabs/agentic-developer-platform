@@ -1,8 +1,44 @@
 """Generate only the capacity and public prerequisite task sealed by a v5 plan."""
 
 import json
+import shlex
 
 from .nebius_hybrid_plan import setup, validate
+
+
+SETUP_MARKER = "/var/lib/adp-superplane/nebius-setup-complete.json"
+SETUP_WRITER = """import json,os,pathlib,sys
+p=pathlib.Path('/var/lib/adp-superplane/nebius-setup-complete.json')
+p.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+assert not p.parent.is_symlink() and not p.exists() and not p.is_symlink()
+os.chmod(p.parent,0o700)
+t=p.with_suffix('.tmp')
+fd=os.open(t,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+try:
+ with os.fdopen(fd,'w') as f:
+  json.dump(json.load(sys.stdin),f,sort_keys=True);f.flush();os.fsync(f.fileno())
+ os.link(t,p,follow_symlinks=False)
+finally:
+ t.unlink()
+"""
+
+
+def completion_marker(operation):
+    lease = operation.grant.lease
+    public = {
+        "version": 1,
+        "status": "complete",
+        "org_id": lease.org_id,
+        "workspace_id": lease.workspace_id,
+        "operation_id": lease.operation_id,
+        "allocation_id": operation.request.parameters["allocation_id"],
+    }
+    return (
+        "printf %s "
+        + shlex.quote(json.dumps(public, sort_keys=True))
+        + " | sudo python3 -I -c "
+        + shlex.quote(SETUP_WRITER)
+    )
 
 
 def task(plan, operation):
@@ -46,7 +82,7 @@ def task(plan, operation):
                 "use_spot": data["spot"],
                 "labels": labels,
             },
-            "setup": setup(plan.hybrid),
+            "setup": setup(plan.hybrid) + "\n" + completion_marker(operation),
             "run": "remaining=$(("
             + str(deadline)
             + ' - $(date +%s))); if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi',

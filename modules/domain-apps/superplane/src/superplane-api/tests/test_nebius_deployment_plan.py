@@ -150,6 +150,12 @@ def test_nebius_plan_task_and_inventory_keep_compute_and_eks_separate(spot, coun
     assert task["resources"]["labels"]["superplane-project"] == "project-fixture0001"
     assert "image_id" not in task["resources"]
     assert "nodeadm install 1.34" in task["setup"]
+    from superplane_executor.nebius_task import completion_marker
+
+    assert task["setup"].endswith(completion_marker(operation))
+    assert task["setup"].index("wg --version") < task["setup"].index(
+        "nebius-setup-complete.json"
+    )
     assert "activation_code" not in json.dumps(task)
     assert plan.steps[0]["operation_kind"] == "launch"
     assert plan.steps[0]["provider"] == "nebius"
@@ -328,3 +334,48 @@ def test_registered_execution_preserves_optional_batch_parallelism():
     assert "batch_parallelism" not in execution_profile(
         {"plan": plan}, binding, plan["cluster_id"]
     )
+
+
+@pytest.mark.parametrize("prerequisite_exit", [0, 1])
+def test_setup_marker_is_atomic_scoped_and_only_after_success(
+    tmp_path, prerequisite_exit
+):
+    import subprocess
+    from superplane_executor.nebius_task import completion_marker, SETUP_MARKER
+
+    operation = SimpleNamespace(
+        grant=SimpleNamespace(
+            lease=SimpleNamespace(
+                org_id="original-org",
+                workspace_id="original-workspace",
+                operation_id="original-operation",
+            )
+        ),
+        request=SimpleNamespace(parameters={"allocation_id": "original-allocation"}),
+    )
+    marker = tmp_path / "owned" / "nebius-setup-complete.json"
+    command = completion_marker(operation).replace(SETUP_MARKER, str(marker))
+    # Local fixture executes the generated writer with no privilege elevation.
+    script = (
+        'set -eu; sudo() { "$@"; }; (exit ' + str(prerequisite_exit) + ")\n" + command
+    )
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert result.returncode == prerequisite_exit
+    if prerequisite_exit:
+        assert not marker.exists()
+    else:
+        assert json.loads(marker.read_text()) == {
+            "version": 1,
+            "status": "complete",
+            "org_id": "original-org",
+            "workspace_id": "original-workspace",
+            "operation_id": "original-operation",
+            "allocation_id": "original-allocation",
+        }
+        assert marker.stat().st_mode & 0o777 == 0o600
+        assert marker.parent.stat().st_mode & 0o777 == 0o700
+        assert not marker.with_suffix(".tmp").exists()
+        repeated = subprocess.run(
+            ["bash", "-c", script], capture_output=True, text=True
+        )
+        assert repeated.returncode != 0

@@ -14,6 +14,11 @@ operation or invent another request ID. Retain the original provider request IDs
 
 1. Submit `launch`. Poll until the original launch is observed successful. SkyPilot
    chooses and provisions the requested capacity; this alone does not join EKS.
+   SkyPilot can return before detached prerequisite setup finishes. The first
+   native WireGuard request waits within its existing deadline for the root-owned,
+   exact operation/allocation setup-complete marker written only after all pinned
+   prerequisites succeed. A missing, malformed or foreign marker cannot advance
+   joining; do not replace it manually or treat launch status as setup proof.
 2. For each zero-based node index, in order, submit and observe
    `wireguard-node-0`, `wireguard-gateway-0`, `join-node-0`, then
    `finalize-node-0`. Repeat with index `1` for a two-node allocation. The API
