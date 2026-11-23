@@ -38,6 +38,7 @@ ADDRESSES = IAM | {
     "aws_api_gateway_rest_api.producer[0]", "aws_lambda_permission.producer[0]",
     "aws_api_gateway_deployment.producer[0]", "aws_api_gateway_stage.producer[0]",
 }
+NATIVE_WRITE_SETTLE_SECONDS = 90
 
 
 class Refused(RuntimeError):
@@ -223,6 +224,12 @@ def clone_patch(deployment, binding):
 
 
 def review_plan(plan, stage, owned=None):
+    require(not plan.get("errored") and plan.get("complete", True) and not plan.get("deferred_changes"),
+            "Terraform plan is errored, incomplete or deferred")
+    require(all(check.get("status") == "pass" and all(instance.get("status") == "pass" for instance in check.get("instances", []))
+                for check in plan.get("checks", [])), "Terraform plan has unresolved or failed checks")
+    require(all(resource.get("change", {}).get("actions") == ["no-op"] for resource in plan.get("resource_drift", [])),
+            "unexplained provider refresh drift; reconcile original ownership before execution")
     changes = {c["address"]: c for c in plan.get("resource_changes", []) if c.get("mode", "managed") == "managed"}
     require(set(changes) <= ADDRESSES, "plan reaches outside the producer root")
     required = {"aws_secretsmanager_secret.webhook"} if stage == "container" else ADDRESSES
@@ -252,6 +259,21 @@ def state_identities(state):
             require(address in ADDRESSES and address not in resources and not instance.get("deposed"), "foreign/duplicate/deposed state resource")
             resources[address] = instance["attributes"]["id"]
     return resources
+
+
+def state_generations(state):
+    """Keep non-reusable provider identities alongside names used as state IDs."""
+    generations = {}
+    fields = {"aws_iam_role": ("unique_id",), "aws_iam_policy": ("policy_id",),
+              "aws_lambda_function": ("arn", "last_modified")}
+    for resource in state.get("resources", []):
+        for instance in resource["instances"]:
+            address = resource["type"] + "." + resource["name"] + (f"[{instance['index_key']}]" if "index_key" in instance else "")
+            selected = fields.get(resource["type"], ())
+            if selected:
+                require(all(instance["attributes"].get(key) for key in selected), "provider state lacks immutable generation evidence")
+                generations[address] = {key: instance["attributes"][key] for key in selected}
+    return generations
 
 
 class Lifecycle:
@@ -381,6 +403,31 @@ class Lifecycle:
                 require(not consumers.get("IsTruncated") and not consumers["PolicyGroups"] and not consumers["PolicyUsers"]
                         and all(role["RoleName"] == self.name for role in consumers["PolicyRoles"]), "producer boundary has a retained consumer")
 
+    def live_generations(self, resources):
+        generations = {}
+        for address in resources:
+            if address == "aws_iam_role.producer[0]":
+                value = self.session.client("iam").get_role(RoleName=self.name)["Role"]["RoleId"]
+            elif address == "aws_iam_policy.boundary[0]":
+                value = self.session.client("iam").get_policy(PolicyArn=resources[address])["Policy"]["PolicyId"]
+            elif address == "aws_lambda_function.producer[0]":
+                value = self.session.client("lambda").get_function_configuration(FunctionName=self.name)["RevisionId"]
+            elif address == "aws_cloudwatch_log_group.producer[0]":
+                name = "/aws/lambda/" + self.name
+                groups = [group for page in self.session.client("logs").get_paginator("describe_log_groups").paginate(logGroupNamePrefix=name)
+                          for group in page["logGroups"] if group["logGroupName"] == name]
+                require(len(groups) == 1, "original producer log group missing or ambiguous")
+                value = groups[0]["creationTime"]
+            else:
+                continue
+            require(bool(value), "live resource lacks immutable generation evidence")
+            generations[address] = value
+        return generations
+
+    def verify_generations(self):
+        actual = self.live_generations(self.owned.get("resources", {}))
+        require(actual == self.owned.get("live_generations", {}), "live resource was replaced or changed since original ownership capture")
+
     def native(self, *, cleanup=False):
         gitlab = Native(self.b["instance"], private_token(self.b["gitlab_token_file"]))
         adp = Native(self.b["gateway_origin"], private_token(self.b["adp_token_file"]))
@@ -416,7 +463,10 @@ class Lifecycle:
         if self.owned.get("lineage"):
             require(value["lineage"] == self.owned["lineage"], "original producer state lineage changed")
         actual = state_identities(value)
+        generations = state_generations(value)
         recorded = self.owned.get("resources", {})
+        for address, generation in self.owned.get("state_generations", {}).items():
+            require(address not in actual or generations.get(address) == generation, "original provider identity/generation changed")
         if transition:
             require(all(actual[a] == identity for a, identity in recorded.items() if a in actual), "original resource identity replaced during operation")
             operation = self.owned.get("operation", {})
@@ -461,6 +511,7 @@ class Lifecycle:
             check_hooks(gitlab.pages(f"/api/v4/projects/{self.b['project_id']}/hooks"), self.owned.get("hook"))
         else:
             require(not self.owned.get("hook") and not self.owned.get("hook_intent"), "stop/reconcile owned native hook before cleanup planning")
+            self.verify_generations()
             self.no_retained_consumers()
         self.initialize()
         values = self.inputs(stage)
@@ -515,7 +566,10 @@ class Lifecycle:
     def capture_state(self):
         state = self.state(transition=True)
         resources = state_identities(state)
-        self.record(lineage=state["lineage"], resources=resources, operation=None)
+        live = self.live_generations(resources)
+        for address, generation in self.owned.get("live_generations", {}).items():
+            require(address not in resources or live.get(address) == generation, "live resource generation changed during operation")
+        self.record(lineage=state["lineage"], resources=resources, state_generations=state_generations(state), live_generations=live, operation=None)
         return resources
 
     def apply(self, stage, reviewed_hash):
@@ -527,6 +581,7 @@ class Lifecycle:
             check_hooks(gitlab.pages(f"/api/v4/projects/{self.b['project_id']}/hooks"), self.owned.get("hook"))
         else:
             require(not self.owned.get("hook") and not self.owned.get("hook_intent"), "owned native hook must be stopped before cleanup")
+            self.verify_generations()
             self.no_retained_consumers()
         self.initialize()
         values = self.inputs(stage)
@@ -576,6 +631,26 @@ class Lifecycle:
         hooks = gitlab.pages(path)
         if action == "stop":
             owned = self.owned.get("hook")
+            intent = self.owned.get("hook_intent")
+            if owned is None and intent:
+                require(intent.get("url") == self.owned.get("output", {}).get("webhook_url"), "creation intent does not name the owned producer URL")
+                candidates = [h for h in hooks if h.get("url") == intent["url"] and h.get("id") not in intent["before_ids"]]
+                require(len(candidates) <= 1, "hook creation outcome is ambiguous; preserve all candidates")
+                if candidates:
+                    require(type(candidates[0].get("id")) is int and candidates[0]["id"] > 0, "recoverable hook needs immutable ID")
+                    owned = {"id": candidates[0]["id"], "url": intent["url"]}
+                    # Cleanup requires only the recorded creation operation and
+                    # current human/repository identity, never a live bot/edge.
+                    # Record first so a lost DELETE response remains recoverable.
+                    self.record(hook=owned, hook_intent=None)
+                else:
+                    require(time.time() - intent["created_after"] >= NATIVE_WRITE_SETTLE_SECONDS,
+                            "unknown native write may still be in flight; retry stop-hook after the 90-second settle window")
+                    require(not any(h.get("url") == intent["url"] for h in hooks)
+                            and not any(h.get("url") == intent["url"] for h in gitlab.pages(path)),
+                            "fixture hook appeared during absence verification; retry stop-hook to reconcile its identity")
+                    self.record(hook_intent=None, hook_stopped_at=int(time.time()),
+                                hook_absence={"url": intent["url"], "fresh_reads": 2, "settled_creation_intent": intent})
             if owned:
                 matches = [h for h in hooks if h.get("id") == owned["id"]]
                 if matches:
@@ -583,7 +658,7 @@ class Lifecycle:
                     gitlab.call("DELETE", path + f"/{owned['id']}")
                 require(not any(h.get("id") == owned["id"] for h in gitlab.pages(path)), "owned hook still present")
                 self.record(hook=None, hook_stopped_at=int(time.time()))
-            require(not self.owned.get("hook_intent"), "unknown hook-create outcome; reconcile before cleanup")
+            require(not self.owned.get("hook_intent"), "unknown hook-create outcome remains")
             return {"hook_stopped": True}
         require(time.time() + 300 < self.b["expires_at"], "fixture expired or expiry too near")
         output = self.owned.get("output", {})

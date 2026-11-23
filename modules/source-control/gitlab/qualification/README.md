@@ -175,18 +175,26 @@ handler. Ordinary webhook tokens cannot authorize the fixture project.
 ## Interrupted operations and owned cleanup
 
 An unknown webhook create response records intent before the native operation.
-Use `reconcile-hook`, not another create. It requires exactly one new hook at
+Use `reconcile-hook` to resume an active fixture, or `stop-hook` to abort; do not
+repeat create. Resume requires exactly one new hook at
 this run's exclusively created API URL, excludes all prior hook IDs and foreign
 note hooks, and resets only that candidate's token to the run's existing private
-token before recording its immutable hook ID. If the outcome is still ambiguous,
-it refuses and preserves the evidence. `trigger` similarly recovers only the
+token before recording its immutable hook ID. Abort can recover and delete that
+same uniquely identified hook without a ready bot, available runtime or unexpired
+fixture. If there is no matching hook, abort waits for the 90-second native-write
+settle window and then requires two fresh absence reads before closing the intent.
+It preserves foreign hooks. An ambiguous outcome refuses and preserves the
+evidence. `trigger` similarly recovers only the
 same exact native note and never reposts an unknown outcome.
 
 An interrupted Terraform operation records allowed create/delete addresses
 before executing. A handled failure captures its actual partial original state;
 a process crash can be reconciled with `reconcile-state`. That read-only cloud
 step refuses lineage changes, replacements or changes outside the recorded
-operation. It does not invent ownership from a name. Make a fresh plan afterward.
+operation. Ownership also retains IAM immutable IDs, Lambda generation evidence
+and the log group's creation time; a same-name replacement is refused. Plans with
+unexplained refresh drift, errors, deferred changes or unresolved checks cannot
+execute. It does not invent ownership from a name. Make a fresh plan afterward.
 
 1. `stop-hook` removes only the recorded hook after native repository/hook
    identity checks. It remains available when the prepared bot has expired or

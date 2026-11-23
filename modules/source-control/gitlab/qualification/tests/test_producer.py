@@ -292,6 +292,12 @@ def state(resources):
     for address, identity in resources.items():
         kind, name = address.split(".")
         instance = {"attributes": {"id": identity}}
+        if kind == "aws_iam_role":
+            instance["attributes"]["unique_id"] = identity + "-unique"
+        elif kind == "aws_iam_policy":
+            instance["attributes"]["policy_id"] = identity + "-unique"
+        elif kind == "aws_lambda_function":
+            instance["attributes"].update(arn=identity + "-arn", last_modified="2026-11-23T01:00:00Z")
         if name.endswith("[0]"):
             name = name[:-3]
             instance["index_key"] = 0
@@ -410,3 +416,142 @@ def test_native_oauth_calls_preserve_hosted_gitlab_prefix(monkeypatch):
     assert seen[0].get_header("Authorization") == "Bearer test-normal-oauth-token"
     with pytest.raises(producer.Refused):
         producer.Native("https://adp.example.test/gitlab/../other", "test-normal-oauth-token")
+
+
+class StatefulHooks:
+    def __init__(self, *, lose_create=None, lose_delete=False):
+        self.hooks = []
+        self.lose_create, self.lose_delete = lose_create, lose_delete
+        self.calls = []
+        self.reads = 0
+
+    def pages(self, path):
+        self.reads += 1
+        return copy.deepcopy(self.hooks)
+
+    def call(self, method, path, body=None):
+        self.calls.append((method, path))
+        if method == "POST":
+            if self.lose_create == "before":
+                raise producer.Refused("unknown create response")
+            result = {**body, "id": 42}
+            self.hooks.append(result)
+            if self.lose_create == "after":
+                raise producer.Refused("unknown create response")
+            return result
+        if method == "DELETE":
+            identity = int(path.rsplit("/", 1)[1])
+            self.hooks = [h for h in self.hooks if h["id"] != identity]
+            if self.lose_delete:
+                self.lose_delete = False
+                raise producer.Refused("unknown delete response")
+            return None
+        raise AssertionError(method)
+
+
+def hook_lifecycle(tmp_path, monkeypatch, native):
+    life = lifecycle(tmp_path)
+    life.cloud = Mock()
+    life.live_fixture = Mock()
+    life.verify_producer = Mock()
+    life.native = lambda **kwargs: native
+    life.record(output={"webhook_url": "https://fixture.example.test/dev/gitlab", "producer_role_arn": life.role})
+    token = life.directory / "webhook-token"
+    token.write_text("fixture-only-secret-" + "x" * 32)
+    token.chmod(0o600)
+    monkeypatch.setattr(producer.time, "time", lambda: 4102444000)
+    return life
+
+
+@pytest.mark.parametrize("lost", ["before", "after"])
+def test_unknown_hook_create_can_stop_after_expiry_without_bot_or_runtime(tmp_path, monkeypatch, lost):
+    native = StatefulHooks(lose_create=lost)
+    life = hook_lifecycle(tmp_path, monkeypatch, native)
+    with pytest.raises(producer.Refused, match="unknown create"):
+        life.hook("install")
+    assert life.owned["hook_intent"] and not life.owned.get("hook")
+    native.hooks.append({"id": 99, "url": "https://foreign.example.test/hook", "note_events": True})
+    monkeypatch.setattr(producer.time, "time", lambda: 4102444900)  # expired fixture
+    life.live_fixture = Mock(side_effect=AssertionError("expired/unavailable runtime is irrelevant to owned hook removal"))
+    life.verify_producer = Mock(side_effect=AssertionError("no producer/bot readiness required"))
+
+    def cleanup_native(*, cleanup):
+        assert cleanup is True
+        return native
+
+    life.native = cleanup_native
+    assert life.hook("stop") == {"hook_stopped": True}
+    assert native.hooks == [{"id": 99, "url": "https://foreign.example.test/hook", "note_events": True}]
+    assert not life.owned.get("hook_intent") and not life.owned.get("hook")
+    assert sum(method == "POST" for method, _ in native.calls) == 1
+    assert sum(method == "DELETE" for method, _ in native.calls) == (lost == "after")
+    if lost == "before":
+        assert life.owned["hook_absence"]["fresh_reads"] == 2
+
+
+def test_unknown_hook_absence_waits_for_bounded_write_settlement(tmp_path, monkeypatch):
+    native = StatefulHooks(lose_create="before")
+    life = hook_lifecycle(tmp_path, monkeypatch, native)
+    with pytest.raises(producer.Refused):
+        life.hook("install")
+    monkeypatch.setattr(producer.time, "time", lambda: 4102444010)
+    with pytest.raises(producer.Refused, match="still be in flight"):
+        life.hook("stop")
+    assert life.owned["hook_intent"] and not any(method == "DELETE" for method, _ in native.calls)
+
+
+def test_ambiguous_create_candidates_are_preserved_and_lost_delete_is_recoverable(tmp_path, monkeypatch):
+    native = StatefulHooks(lose_create="after", lose_delete=True)
+    life = hook_lifecycle(tmp_path, monkeypatch, native)
+    with pytest.raises(producer.Refused):
+        life.hook("install")
+    native.hooks.append({**native.hooks[0], "id": 43})
+    with pytest.raises(producer.Refused, match="ambiguous"):
+        life.hook("stop")
+    assert len(native.hooks) == 2 and life.owned["hook_intent"]
+    native.hooks.pop()  # represent external reconciliation, never helper deletion
+    with pytest.raises(producer.Refused, match="unknown delete"):
+        life.hook("stop")
+    assert native.hooks == [] and life.owned["hook"]["id"] == 42
+    assert life.hook("stop") == {"hook_stopped": True}
+    assert not life.owned["hook"] and not life.owned["hook_intent"]
+
+
+@pytest.mark.parametrize("metadata", [{"errored": True}, {"complete": False}, {"deferred_changes": [{"reason": "unknown"}]},
+                                      {"checks": [{"status": "unknown"}]}, {"checks": [{"status": "fail"}]},
+                                      {"checks": [{"status": "pass", "instances": [{"status": "unknown"}]}]}])
+def test_plan_refuses_incomplete_or_failed_terraform_results(metadata):
+    with pytest.raises(producer.Refused):
+        producer.review_plan({**plan(), **metadata}, "full")
+
+
+def test_cleanup_refuses_same_name_role_replacement_refresh_drift():
+    document = {"resource_changes": [{"address": "aws_iam_role.producer[0]", "change": {
+        "actions": ["delete"], "before": {"id": "same-name", "unique_id": "replacement-id"}}}],
+        "resource_drift": [{"address": "aws_iam_role.producer[0]", "change": {"actions": ["update"],
+            "before": {"id": "same-name", "unique_id": "original-id"}, "after": {"id": "same-name", "unique_id": "replacement-id"}}}]}
+    with pytest.raises(producer.Refused, match="refresh drift"):
+        producer.review_plan(document, "cleanup", {"aws_iam_role.producer[0]": "same-name"})
+
+
+def test_state_reconciliation_cannot_adopt_same_name_role_with_different_immutable_id(tmp_path):
+    life = lifecycle(tmp_path)
+    original = state({"aws_iam_role.producer[0]": "same-name"})
+    life.record(lineage=original["lineage"], resources=producer.state_identities(original), state_generations=producer.state_generations(original))
+    changed = copy.deepcopy(original)
+    changed["resources"][0]["instances"][0]["attributes"]["unique_id"] = "replacement-role-id"
+    life.session = SimpleNamespace(client=lambda name: SimpleNamespace(head_object=lambda **kwargs: {}))
+    life.tf = lambda *args: json.dumps(changed).encode()
+    with pytest.raises(producer.Refused, match="provider identity/generation changed"):
+        life.state()
+
+
+def test_live_generation_refuses_same_named_log_group_replacement(tmp_path):
+    life = lifecycle(tmp_path)
+    address = "aws_cloudwatch_log_group.producer[0]"
+    life.record(resources={address: "/aws/lambda/" + life.name}, live_generations={address: 1000})
+    logs = SimpleNamespace(get_paginator=lambda name: SimpleNamespace(paginate=lambda **kwargs: [
+        {"logGroups": [{"logGroupName": "/aws/lambda/" + life.name, "creationTime": 2000}]}]))
+    life.session = SimpleNamespace(client=lambda name: logs)
+    with pytest.raises(producer.Refused, match="replaced or changed"):
+        life.verify_generations()
