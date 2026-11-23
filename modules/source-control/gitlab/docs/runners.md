@@ -93,6 +93,58 @@ shared registration-token path.
 
 ## Prepare the isolated image builder
 
+The maintained foundation driver prepares the independent builder, private
+TLS, CA-exporter and AMI-builder roots from the selected source. It checks the
+explicit AWS profile and operator role, uses each original encrypted backend,
+keeps plans and complete diagnostics private, and materializes the exact IAM
+documents and PassRole pairs for review. Planning does not apply resources.
+
+Create a private mode-0600 JSON configuration with `schema_version: 1`,
+`account_id`, `region`, `environment: "dev"`, `aws_profile`,
+`operator_role_arn` and the full `source_revision`. The CA-exporter stage also
+requires `trusted_operator_role_arns`; the image-builder stage optionally
+accepts `builder_network` with `vpc_id` and a list of the reviewed private
+`interface_endpoint_ids`. The TLS stage requires `private_zone_name` and
+`gitlab_domain`. Do not put tokens or CA private keys in this file.
+
+```bash
+python3 modules/source-control/gitlab/scripts/prepare-runner-foundation.py \
+  --stage builder --config "$FOUNDATION_CONFIG" --work-dir "$FOUNDATION_PLAN"
+```
+
+Use a fresh private work directory for each plan. The other stage names are
+`tls`, `ca-exporter` and `image-builder`. Read `runner-foundation.json` and
+`access-prerequisites.private.json`, check live resource ownership and review
+the saved binary plan before its native apply. The planner refuses updates,
+deletes, replacements or unrelated resources; imported, unchanged prerequisites
+can be replanned. Creating these foundations does not complete CA export,
+registration, image qualification or Product CI acceptance.
+
+After the native plan review and exact prerequisite access are complete,
+execute the reviewed plan with its recorded hash:
+
+```bash
+python3 modules/source-control/gitlab/scripts/prepare-runner-foundation.py \
+  --config "$FOUNDATION_CONFIG" --execute \
+  --receipt "$FOUNDATION_PLAN/runner-foundation.json" \
+  --approved-plan-sha256 "$APPROVED_FOUNDATION_PLAN_SHA256"
+```
+
+Execution verifies the original source, provider lock, backend and plan bytes,
+refreshes the full plan, requires exactly the reviewed managed changes and
+checks creation ownership before applying. It retains the original state
+lineage and requires a final zero-change plan. A failed or partial execution
+requires original-state reconciliation and a fresh plan. These receipts report
+foundation completion separately from runner readiness.
+
+If the access owner provisions the exact IAM prerequisites, use the same
+receipt/hash with `--import-prerequisites "$IAM_IMPORTS"` instead of
+`--execute`. The mode-0600 import JSON contains `schema_version: 1` and an
+`imports` list of exact `address`/`id` objects from the reviewed plan. The
+driver verifies live trust, boundaries, tags, inline policies, attachments and
+instance-profile consumers before importing only those original IAM addresses.
+It then stops for a fresh plan; the old creation plan cannot be replayed.
+
 The platform's optional `enable_gitlab_runner_build` flag is **not** the
 approved setup path on an existing platform state. A targeted plan can still
 replace unrelated roles and alter the shared CodeBuild boundary. Do not apply
