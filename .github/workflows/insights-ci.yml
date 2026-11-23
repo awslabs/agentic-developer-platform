@@ -66,6 +66,8 @@ jobs:
         run: python3 -m pip install -r modules/insights/emitter/requirements.txt -r modules/insights/schemas/requirements.txt pytest==9.0.3
       - name: Run isolated Insights contract tests
         run: python3 modules/insights/scripts/publish_ci_evidence.py run-tests "$RUNNER_TEMP/insights-tests.json"
+      - name: Require discovered, passing history scenarios
+        run: python3 modules/insights/scripts/check-required-history-tests.py "$RUNNER_TEMP/insights-tests.json"
       - name: Run required native lineage emitter scenarios
         run: |
           python3 -m pytest modules/insights/tests/test_lineage_export.py -q -o addopts= \

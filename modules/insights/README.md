@@ -217,6 +217,17 @@ the `datasets/v2/` S3 permissions in the worker's operator-approved permissions
 boundary before enabling this route. It is not a managed Iceberg catalog or a
 live Product view.
 
+Callers may set `include_history=true` on the same protected publication request
+to retain every admitted revision in a separately checksummed `history.parquet`
+object alongside the compatible latest-only `evidence.parquet` view. The manifest
+pins admission order, available profile/binding/schema/mapping/policy and attempt
+provenance, and both object digests. History keeps original source event and
+ingestion times, plus historical Product membership when known; missing
+historical membership remains unknown rather than being inferred from today's
+grant. The pointer records publication time separately, while aggregation time
+stays unknown unless supplied by source evidence. This does not enable a live
+history reader or change the default-off UTC scheduler.
+
 Recovery authorizes the sources of the pending manifest's committed admissions,
 not the admissions supplied by the request that happened to trigger recovery.
 The catalog retains typed record identities and validates nested source references
@@ -229,9 +240,9 @@ and policy revisions remain pinned even when the producer supplied no mapping ve
 
 Daily slot admission is also disabled by default. Protected
 `INSIGHTS_DATASET_SCHEDULE_ENABLED=true` and
-`INSIGHTS_DATASET_SCHEDULE_SELECTION` select a tenant, Project, Product, two
-source connection IDs and their two existing grant IDs. An authenticated human
-caller may tick `/internal/v2/datasets/slots/tick`; the worker checks current
+`INSIGHTS_DATASET_SCHEDULE_SELECTION` select a tenant, Project, Product, one to
+twenty distinct source connection IDs and matching existing grant IDs. An
+authenticated human caller may tick `/internal/v2/datasets/slots/tick`; the worker checks current
 sources, records a UTC slot and calls the existing human-authorized collection
 job endpoint with a stable idempotency key. It never creates or renews grants.
 Rotating grants cannot start another job for the same source set and slot.
