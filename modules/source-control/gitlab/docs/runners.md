@@ -104,7 +104,9 @@ Create a private mode-0600 JSON configuration with `schema_version: 1`,
 `operator_role_arn` and the full `source_revision`. The CA-exporter stage also
 requires `trusted_operator_role_arns`; the image-builder stage optionally
 accepts `builder_network` with `vpc_id` and a list of the reviewed private
-`interface_endpoint_ids`. The TLS stage requires `private_zone_name` and
+`interface_endpoint_ids`. When private SSM/SSMMessages endpoints are absent,
+also set `private_ssm_subnet_id` to one exact private subnet; provide the
+existing ECR API/DKR endpoints in the list. The TLS stage requires `private_zone_name` and
 `gitlab_domain`. Do not put tokens or CA private keys in this file.
 
 ```bash
@@ -319,13 +321,18 @@ builder security group with HTTPS egress only to those IPv4 addresses and the
 regional S3 prefix list. Omitting the input preserves an identity-only setup.
 Use the `builder_security_group_id` output in the private AMI configuration.
 
-Before applying, verify that the endpoint security groups already allow HTTPS
-from the builder subnet and that its route table reaches the regional S3
-endpoint. These remain shared platform prerequisites. Review the saved plan:
-adding networking to an existing builder identity should create only this
-module's security group, with no IAM or shared-network changes. Re-plan when
-endpoint interfaces change. Do not reuse a shared image-build group whose
-SSM-only egress prevents ECR authentication and pulls.
+The image-builder root adds separate HTTPS ingress rules to the selected
+endpoint security groups from only its own builder group. Existing endpoint
+groups and their other rules retain their original owners. Its optional
+`private_ssm_subnet_id` creates absent SSM/SSMMessages endpoints in one private,
+owned subnet, with an initially closed group and endpoint policies restricted
+to the image-builder role. The native execution guard refuses existing
+endpoints outside the original state instead of adopting or replacing them.
+The builder still needs a route to regional S3. Review the full saved plan:
+network setup creates the exact groups, rules and selected endpoints without
+changing IAM or shared endpoint resources. Re-plan when endpoint interfaces
+change. Do not reuse a shared image-build group whose SSM-only egress prevents
+ECR authentication and pulls.
 
 ```bash
 python3 modules/source-control/gitlab/runners/scripts/prepare_ami_tools.py "$AMI_TOOLS"

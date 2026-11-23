@@ -70,11 +70,14 @@ def validate(config, stage):
         variables.update(environment='dev', trusted_operator_role_arns=trust)
     if stage == 'image-builder' and 'builder_network' in config:
         network = config['builder_network']
-        require(isinstance(network, dict) and set(network) == {'vpc_id', 'interface_endpoint_ids'},
+        require(isinstance(network, dict) and {'vpc_id', 'interface_endpoint_ids'} <= set(network)
+                <= {'vpc_id', 'interface_endpoint_ids', 'private_ssm_subnet_id'},
                 'Builder network requires a VPC and exact interface endpoints')
         endpoints = network['interface_endpoint_ids']
+        subnet = network.get('private_ssm_subnet_id')
         require(re.fullmatch(r'vpc-[0-9a-f]{8,17}', network['vpc_id'])
-                and isinstance(endpoints, list) and 4 <= len(endpoints) <= 5
+                and (subnet is None or re.fullmatch(r'subnet-[0-9a-f]{8,17}', subnet))
+                and isinstance(endpoints, list) and (4 if subnet is None else 2) <= len(endpoints) <= 5
                 and len(endpoints) == len(set(endpoints))
                 and all(re.fullmatch(r'vpce-[0-9a-f]{8,17}', value) for value in endpoints), 'Invalid builder network')
         variables['builder_network'] = network
@@ -152,7 +155,32 @@ def expected_resources(stage, variables):
     if stage == 'ca-exporter':
         return {'aws_iam_role.runner_ca_exporter'}
     return {'aws_iam_role.image_builder', 'aws_iam_instance_profile.image_builder', 'aws_iam_role_policy.image_builder'} | (
-        {'aws_security_group.image_builder[0]'} if variables.get('builder_network') is not None else set())
+        {'aws_security_group.image_builder[0]'} if variables.get('builder_network') is not None else set()) | (
+        {'aws_security_group.builder_ssm[0]', 'aws_vpc_security_group_ingress_rule.builder_managed_ssm[0]',
+         'aws_vpc_endpoint.builder_ssm["ssm"]', 'aws_vpc_endpoint.builder_ssm["ssmmessages"]'}
+        if (variables.get('builder_network') or {}).get('private_ssm_subnet_id') else set())
+
+
+def endpoint_ingress_addresses(plan, variables):
+    """Derive allowed rule destinations from the exact endpoint data in the plan."""
+    network = variables.get('builder_network')
+    if network is None:
+        return set()
+    rows = {}
+    for container in (plan.get('prior_state', {}).get('values', {}), plan.get('planned_values', {})):
+        rows.update({r['address']: r['values'] for r in container.get('root_module', {}).get('resources', []) if r.get('mode') == 'data'})
+    rows.update({r['address']: r['change']['after'] for r in plan.get('resource_changes', [])
+                 if r.get('mode') == 'data' and r['change'].get('after') is not None})
+    groups = set()
+    for endpoint in network['interface_endpoint_ids']:
+        attrs = rows.get(f'data.aws_vpc_endpoint.builder["{endpoint}"]', {})
+        require(attrs.get('id') == endpoint and attrs.get('vpc_id') == network['vpc_id']
+                and attrs.get('vpc_endpoint_type') == 'Interface' and attrs.get('state') == 'available'
+                and attrs.get('private_dns_enabled') is True and attrs.get('security_group_ids'),
+                'Existing endpoint ownership is not materialized in the full plan')
+        groups.update(attrs['security_group_ids'])
+    require(all(re.fullmatch(r'sg-[0-9a-f]{8,17}', group) for group in groups), 'Invalid endpoint security group')
+    return {f'aws_vpc_security_group_ingress_rule.builder_existing_endpoint["{group}"]' for group in groups}
 
 
 def check_plan(plan, stage, config, variables):
@@ -161,11 +189,36 @@ def check_plan(plan, stage, config, variables):
     require(plan['variables']['account_id']['value'] == config['account_id']
             and plan['variables']['aws_region']['value'] == config['region'], 'Foundation plan target differs')
     managed = [r for r in plan.get('resource_changes', []) if r['mode'] == 'managed']
-    require({r['address'] for r in managed} == expected_resources(stage, variables)
-            and len(managed) == len(expected_resources(stage, variables)), 'Foundation plan has unexpected ownership')
+    expected = expected_resources(stage, variables)
+    if stage == 'image-builder':
+        expected |= endpoint_ingress_addresses(plan, variables)
+    require({r['address'] for r in managed} == expected
+            and len(managed) == len(expected), 'Foundation plan has unexpected ownership')
     require(all(r['change']['actions'] in (['create'], ['no-op']) for r in managed),
             'Foundation update or deletion requires a separate reviewed operation')
     creates = [r for r in managed if r['change']['actions'] == ['create']]
+    for resource in managed:
+        if resource['type'] == 'aws_vpc_security_group_ingress_rule':
+            attrs = resource['change']['after']
+            require(attrs['ip_protocol'] == 'tcp' and attrs['from_port'] == attrs['to_port'] == 443
+                    and not any(attrs.get(key) for key in ('cidr_ipv4', 'cidr_ipv6', 'prefix_list_id')),
+                    'Builder endpoint rule must allow only HTTPS from its exact source group')
+            if 'builder_existing_endpoint[' in resource['address']:
+                require(resource['address'].endswith('["' + attrs['security_group_id'] + '"]'), 'Endpoint rule destination differs')
+            builder_group = next(r for r in managed if r['address'] == 'aws_security_group.image_builder[0]')
+            require(attrs.get('referenced_security_group_id') == builder_group['change']['after'].get('id'),
+                    'Endpoint rule source differs from the owned builder group')
+            if attrs.get('referenced_security_group_id') is None:
+                require(resource['change'].get('after_unknown', {}).get('referenced_security_group_id') is True
+                        and builder_group['change'].get('after_unknown', {}).get('id') is True
+                        and builder_group['change']['actions'] == ['create'], 'Unknown rule source is not bound to a new owned group')
+            if resource['address'] == 'aws_vpc_security_group_ingress_rule.builder_managed_ssm[0]':
+                destination = next(r for r in managed if r['address'] == 'aws_security_group.builder_ssm[0]')
+                require(attrs.get('security_group_id') == destination['change']['after'].get('id'), 'Managed SSM rule destination differs')
+                if attrs.get('security_group_id') is None:
+                    require(resource['change'].get('after_unknown', {}).get('security_group_id') is True
+                            and destination['change'].get('after_unknown', {}).get('id') is True,
+                            'Unknown rule destination is not bound to the owned SSM group')
     require(not creates or plan.get('applyable') is True, 'Creation plan is not executable')
     if stage == 'builder' and len(creates) == 6:
         spec = importlib.util.spec_from_file_location('builder_guard', RUNNERS / 'builder/infra/check_plan.py')
@@ -284,6 +337,16 @@ def ownership_checks(managed, config, variables, sdk):
             groups = sdk.client('ec2').describe_security_groups(Filters=[{'Name': 'group-name', 'Values': [values['name']]},
                 {'Name': 'vpc-id', 'Values': [values['vpc_id']]}])['SecurityGroups']
             require(not groups, 'Builder network already exists outside the original state')
+        elif kind == 'aws_vpc_endpoint':
+            endpoints = sdk.client('ec2').describe_vpc_endpoints(Filters=[{'Name': 'vpc-id', 'Values': [values['vpc_id']]},
+                {'Name': 'service-name', 'Values': [values['service_name']]}])['VpcEndpoints']
+            require(not endpoints, 'Private SSM endpoint already exists; reconcile its original owner')
+        elif kind == 'aws_vpc_security_group_ingress_rule':
+            if values.get('security_group_id') and values.get('referenced_security_group_id'):
+                rules = sdk.client('ec2').describe_security_group_rules(Filters=[{'Name': 'group-id', 'Values': [values['security_group_id']]}])['SecurityGroupRules']
+                require(not any(not r['IsEgress'] and r['IpProtocol'] == 'tcp' and r.get('FromPort') == r.get('ToPort') == 443
+                    and r.get('ReferencedGroupInfo', {}).get('GroupId') == values['referenced_security_group_id'] for r in rules),
+                    'Builder endpoint ingress already exists outside the original state')
         elif kind == 'aws_acm_certificate':
             for page in sdk.client('acm').get_paginator('list_certificates').paginate():
                 require(not any(cert.get('DomainName') == variables['gitlab_domain'] for cert in page['CertificateSummaryList']),

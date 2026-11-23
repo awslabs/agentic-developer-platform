@@ -5,6 +5,9 @@ mock_provider "aws" {
   mock_data "aws_prefix_list" {
     defaults = { id = "pl-00000000" }
   }
+  mock_data "aws_vpc_endpoint" {
+    defaults = { security_group_ids = ["sg-00000000"] }
+  }
 }
 
 variables {

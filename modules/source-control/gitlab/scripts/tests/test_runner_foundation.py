@@ -59,6 +59,28 @@ def test_builder_network_uses_existing_tf_endpoint_list_schema(config):
         foundation.validate({**config, 'builder_network': {**network, 'interface_endpoint_ids': ['vpce-00000000'] * 4}}, 'image-builder')
 
 
+def test_missing_ssm_services_can_be_owned_in_an_exact_private_subnet(config):
+    network = {'vpc_id': 'vpc-00000000', 'interface_endpoint_ids': ['vpce-00000001', 'vpce-00000002'],
+               'private_ssm_subnet_id': 'subnet-00000001'}
+    inputs = foundation.validate({**config, 'builder_network': network}, 'image-builder')
+    assert 'aws_vpc_endpoint.builder_ssm["ssm"]' in foundation.expected_resources('image-builder', inputs)
+    assert 'aws_vpc_endpoint.builder_ssm["ssmmessages"]' in foundation.expected_resources('image-builder', inputs)
+    with pytest.raises(ValueError):
+        foundation.validate({**config, 'builder_network': {**network, 'private_ssm_subnet_id': 'unbound'}}, 'image-builder')
+
+
+def test_endpoint_ingress_destinations_come_from_exact_vpc_endpoint_plan_data():
+    variables = {'builder_network': {'vpc_id': 'vpc-00000000', 'interface_endpoint_ids': ['vpce-00000001']}}
+    values = {'id': 'vpce-00000001', 'vpc_id': 'vpc-00000000', 'vpc_endpoint_type': 'Interface',
+              'state': 'available', 'private_dns_enabled': True, 'security_group_ids': ['sg-00000007']}
+    p = {'prior_state': {'values': {'root_module': {'resources': [
+        {'mode': 'data', 'address': 'data.aws_vpc_endpoint.builder["vpce-00000001"]', 'values': values}]}}}}
+    assert foundation.endpoint_ingress_addresses(p, variables) == {'aws_vpc_security_group_ingress_rule.builder_existing_endpoint["sg-00000007"]'}
+    values['vpc_id'] = 'vpc-00000099'
+    with pytest.raises(ValueError):
+        foundation.endpoint_ingress_addresses(p, variables)
+
+
 def test_named_profile_cannot_be_shadowed_by_inherited_credentials_or_terraform_arguments(config, tmp_path):
     with patch.dict(os.environ, {'AWS_ACCESS_KEY_ID': 'synthetic', 'AWS_SECRET_ACCESS_KEY': 'synthetic',
                                 'AWS_ROLE_ARN': 'other', 'AWS_WEB_IDENTITY_TOKEN_FILE': 'other',
