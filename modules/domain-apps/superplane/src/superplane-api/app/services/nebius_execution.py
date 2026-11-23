@@ -36,6 +36,7 @@ from superplane_executor.provider import Provider
 from superplane_executor.skypilot import SkyPilot
 
 from app.config import settings
+from app.services.capacity_submission import complete_submission
 
 KINDS = {
     "instances": ("instance_ids", "instance"),
@@ -947,6 +948,18 @@ async def submit(provider, action):
                 response.status_code == 404,
                 "Delete the original UID-bound Kubernetes node before hybrid cleanup",
             )
+    await complete_submission(
+        lambda: submit_recorded(provider, selected, index),
+        deadline=min(
+            context.operation.grant.lease.expires_at,
+            plan.operation_deadline(context.operation),
+        ),
+    )
+
+
+async def submit_recorded(provider, selected, index):
+    context, plan = provider.context, provider.plan
+    kind = selected.operation_kind
     call = await context.runtime.record_intent(
         idempotency_key=step_key(context.record, selected),
         provider=selected.provider,
