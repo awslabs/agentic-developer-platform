@@ -136,7 +136,7 @@ def setup():
         "ADP_DOMAIN_PROVIDER_EVIDENCE_TABLE": "adp-dev-superplane-provider-evidence",
     }
     for kind, suffix, scopes in (
-        ("producer", "api-producer", ["domain:operation-producer"]),
+        ("producer", "api-producer", ["domain:operation-producer", "credential:assume-role"]),
         (
             "worker",
             "domain-worker",

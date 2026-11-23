@@ -143,11 +143,12 @@ data "aws_iam_role" "domain_operation_worker" {
 }
 
 # The registry uses a conditional atomic pair instead of unconditional PutItem:
-# no adoption, restoration, overwritten row or lost-response second identity.
+# no adoption, restoration or lost-response second identity. The maintained
+# script permits only its exact legacy producer capability transition.
 resource "terraform_data" "domain_operation_registration" {
   for_each         = var.domain_operation_bindings
   input            = local.domain_operation_documents[each.key]
-  triggers_replace = [local.domain_operation_documents[each.key]]
+  triggers_replace = [local.domain_operation_documents[each.key], filesha256("${path.module}/scripts/register-domain-operation.py")]
   lifecycle {
     precondition {
       condition = var.agent_authority_provisioned && (
