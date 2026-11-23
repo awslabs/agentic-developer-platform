@@ -437,7 +437,7 @@ RUN printf '#!/bin/sh\nexec node /app/codex-reviewer/dist/gitlab-cli.js "$@"\n' 
 
 # Ship the maintained Superplane CLI beside its standard-library transport.
 # Issue workers use the protected-run path; no laptop login helper is installed.
-COPY modules/gateway/cli/adp modules/gateway/cli/adp-superplane.py modules/gateway/cli/adp_common.py /opt/adp/
+COPY modules/gateway/cli/adp modules/gateway/cli/adp-superplane.py modules/gateway/cli/adp_common.py modules/gateway/cli/adp_deployments.py /opt/adp/
 RUN chmod +x /opt/adp/adp && ln -s /opt/adp/adp /usr/local/bin/adp \
     && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy execution --help >/dev/null \
     && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy preview --help >/dev/null
@@ -504,6 +504,8 @@ ENV PYTHONPATH="/app:${PYTHONPATH}"
 # Bind-mounted tests and temporary compiled probes stay out of the image.
 RUN --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests,target=/app/tests,readonly \
     python3 -B -m unittest discover -s /app/tests -p test_task_network_exec.py -v
+RUN --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests,target=/app/tests,readonly \
+    python3 -B -m unittest discover -s /app/tests -p test_superplane_cli.py -v
 
 RUN --network=none \
     --mount=type=bind,source=modules/agent-factory/agent-worker-image/tests/container/apply-patch-runtime.sh,target=/tmp/apply-patch-runtime.sh,readonly \
