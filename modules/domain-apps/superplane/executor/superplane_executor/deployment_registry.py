@@ -164,7 +164,7 @@ async def registration_values(
             or intent["desired_replicas"]
             != (
                 target["controller_plan"].get("batch_parallelism", 1)
-                if target["controller_plan"].get("version") == 5
+                if "registered_hybrid" in parameters
                 else 1
             )
             or intent["gpu_per_replica"] != workload["gpu_count"]

@@ -275,17 +275,20 @@ class Workspace:
                 ],
                 "superplane.io/approved-request": operation.plan_digest,
             }
+        if plan.data.get("version") == 5 or getattr(plan, "hybrid", None) is not None:
+            pod["tolerations"].append(
+                {
+                    "key": "eks.amazonaws.com/compute-type",
+                    "operator": "Equal",
+                    "value": "hybrid",
+                    "effect": "NoSchedule",
+                }
+            )
         if spec["kind"] == "batch":
-            if plan.data.get("version") == 5:
-                pod["tolerations"].append(
-                    {
-                        "key": "eks.amazonaws.com/compute-type",
-                        "operator": "Equal",
-                        "value": "hybrid",
-                        "effect": "NoSchedule",
-                    }
-                )
-            if plan.data.get("version") == 5 and spec["gpu_count"]:
+            if (
+                plan.data.get("version") == 5
+                or getattr(plan, "hybrid", None) is not None
+            ) and spec["gpu_count"]:
                 # vLLM and distributed CUDA use shared memory. This is charged
                 # to the Pod's existing memory limit and allocated on demand.
                 pod["volumes"] = [
@@ -320,8 +323,8 @@ class Workspace:
             }
             if (
                 plan.data.get("version") == 5
-                and plan.data.get("batch_parallelism", 1) > 1
-            ):
+                or getattr(plan, "hybrid", None) is not None
+            ) and plan.data.get("batch_parallelism", 1) > 1:
                 parallelism = plan.data["batch_parallelism"]
                 job["spec"].update(
                     completionMode="Indexed",
