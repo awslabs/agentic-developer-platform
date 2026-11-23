@@ -212,6 +212,19 @@ async def _enrich_stats_with_cost(
     return result
 
 
+def _annotate_run_ownership(items: list[InvocationItem], *, canonical_user_id: str, token_user_id: str) -> None:
+    """Annotate already-authorized rows; read access alone does not imply ownership.
+
+    Native dispatch records the workspace's canonical user ID. Older rows may
+    retain the authenticated subject, as on the Project Activity read surface.
+    Missing or different root attribution must remain a non-owner response.
+    This display flag does not replace the server's run-control authorization.
+    """
+    viewer_ids = {canonical_user_id, token_user_id} - {""}
+    for item in items:
+        item.viewer_is_run_owner = item.root_human_id in viewer_ids
+
+
 async def _enrich_with_cost(db: AsyncSession, response: InvocationListResponse, *, tenant_id: str | None = None) -> InvocationListResponse:
     """Enrich invocation items with per-run cost data from Postgres.
 
@@ -414,6 +427,9 @@ async def get_my_invocations(
                 until=until,
                 include_non_triggering=include_non_triggering,
             )
+            _annotate_run_ownership(
+                [chain.root for chain in chain_result.chains], canonical_user_id=canonical_user_id, token_user_id=current_user.user_id
+            )
             # Issue #1662: Batch cost enrichment across all chains on the page
             return await _enrich_chains_with_cost(db, chain_result)
         else:
@@ -429,6 +445,7 @@ async def get_my_invocations(
                 until=until,
                 include_non_triggering=include_non_triggering,
             )
+            _annotate_run_ownership(result.items, canonical_user_id=canonical_user_id, token_user_id=current_user.user_id)
             # Issue #1616: Enrich with per-run cost from Postgres
             return await _enrich_with_cost(db, result)
     except ValueError as exc:
@@ -585,7 +602,7 @@ async def get_my_task_invocations(
     from src.activity import task_readthrough
 
     canonical_user_id = await resolve_canonical_user_id(db, current_user.user_id, org_id=current_user.org_id)
-    return await task_readthrough.list_owned(
+    result = await task_readthrough.list_owned(
         request,
         db,
         canonical_user_id=canonical_user_id,
@@ -593,6 +610,8 @@ async def get_my_task_invocations(
         page_size=page_size,
         after=last_key,
     )
+    _annotate_run_ownership(result.items, canonical_user_id=canonical_user_id, token_user_id=current_user.user_id)
+    return result
 
 
 @router.get("/me/agent-invocations/{invocation_id}", response_model=InvocationItem)
@@ -621,6 +640,7 @@ async def get_my_invocation_detail(
             raise HTTPException(status_code=404, detail="Invocation not found")
         item = task_readthrough.detail(task_record, request)
 
+    _annotate_run_ownership([item], canonical_user_id=canonical_user_id, token_user_id=current_user.user_id)
     # Enrich with cost data
     try:
         cost_map = await get_cost_by_run_ids(db, [item.invocation_id])

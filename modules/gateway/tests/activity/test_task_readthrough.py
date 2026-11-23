@@ -64,6 +64,7 @@ def test_exact_identity_and_unknown_liveness(bridge):
     body = response.json()
     assert body["invocation_id"] == INVOCATION and body["task_id"] == TASK
     assert body["source_type"] == "task" and body["status"] == "in_progress"
+    assert body["viewer_is_run_owner"] is True and body["root_human_id"] == PRINCIPAL[6:]
     assert body["liveness"] == "unverifiable" and body["transcript_status"] == "pending"
     assert body["transcript_key"] is None
     assert body["task_snapshot"]["execution_health"] == "unknown"
@@ -189,6 +190,7 @@ def test_owner_task_list_uses_canonical_authorization(bridge):
     client, store, *_ = bridge
     body = client.get("/me/agent-invocations/tasks").json()
     assert [item["task_id"] for item in body["items"]] == [TASK]
+    assert body["items"][0]["viewer_is_run_owner"] is True
     store.tasks[TASK] = replace(store.tasks[TASK], owner_principal_id="human:foreign")
     assert client.get("/me/agent-invocations/tasks?user_id=foreign").json()["items"] == []
 
