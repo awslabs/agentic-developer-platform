@@ -893,6 +893,7 @@ module "api_gateway" {
   # ALB Security Groups (Issue #42) — VPC Link v2 SG needs egress to these
   # Set dynamically by the deploy workflow alongside ALB ARN/DNS
   alb_security_group_ids = var.alb_security_group_ids
+  eks_cluster_name       = local.cluster_name
 
   # Internal-plane ALB (Issue #4010) — the `/internal/{proxy+}` route targets a
   # separate ALB that CloudFront has no VPC origin for, so the internal control
@@ -987,7 +988,9 @@ module "lambda_authorizer" {
 
   # Ensure the pyjwt layer zip is built+uploaded before this module's
   # aws_s3_object data source reads it.
-  depends_on = [module.api_gateway, module.cognito, null_resource.build_pyjwt_layer]
+  # API/Cognito identity references above already order their consumers. Whole
+  # module dependencies defer unrelated policy/code reads for an SG repair.
+  depends_on = [null_resource.build_pyjwt_layer]
 }
 
 # =============================================================================

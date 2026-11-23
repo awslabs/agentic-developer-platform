@@ -11,6 +11,11 @@ output "release_configuration" {
   # A scoped runtime reconciliation must also retain its reviewed upgrade inputs.
   depends_on = [module.orchestration_tick]
   value = {
+    # Retain historical indexes even after Auto Mode frontend-rule retirement.
+    internal_alb_arn                             = var.internal_alb_arn
+    alb_security_group_ids                       = var.alb_security_group_ids
+    internal_plane_alb_arn                       = var.internal_plane_alb_arn
+    internal_plane_alb_security_group_ids        = var.internal_plane_alb_security_group_ids
     orchestration_tick_schedule_enabled          = var.orchestration_tick_schedule_enabled
     agent_context_ingestion_queue_arn            = var.agent_context_ingestion_queue_arn
     cognito_custom_domain                        = var.cognito_custom_domain

@@ -61,9 +61,19 @@ variable "internal_alb_dns" {
 }
 
 variable "alb_security_group_ids" {
-  description = "Security group IDs of the internal ALB. The VPC Link v2 SG gets egress to these, and these get an ingress rule from the VPC Link SG. (Issue #42)"
+  description = "Attached internal ALB security groups. VPC Link egress targets all; Terraform manages ingress except a verified redundant Auto Mode frontend rule."
   type        = list(string)
   default     = []
+  validation {
+    condition     = length(var.alb_security_group_ids) <= 16 && length(distinct(var.alb_security_group_ids)) == length(var.alb_security_group_ids)
+    error_message = "ALB security groups must be distinct and within the EC2 network-interface maximum of 16 attachments."
+  }
+}
+
+variable "eks_cluster_name" {
+  description = "Original platform cluster name, required to verify Auto Mode frontend security-group ownership."
+  type        = string
+  default     = ""
 }
 
 # =============================================================================

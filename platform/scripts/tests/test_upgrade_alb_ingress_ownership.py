@@ -1,0 +1,235 @@
+"""Exercise ownership and legacy state migration with Terraform's mocked provider.
+
+No AWS calls or real infrastructure are used. The legacy fixture is the actual
+module with its former count-based rule declaration, applied only to test state.
+Verbose JSON plans establish actions/native IDs, not just rendered source text.
+"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[3]
+MODULE = ROOT / "modules/gateway/infra/modules/api-gateway"
+GROUPS = [f"sg-{index:017x}" for index in range(16)]
+CLUSTER = "adp-test-eks-cluster"
+STACK = "adp-gateway/bedrockgateway"
+TAGS = {"eks:eks-cluster-name": CLUSTER, "ingress.eks.amazonaws.com/stack": STACK}
+FRONTEND = {
+    "id": GROUPS[0], "arn": f"arn:aws:ec2:us-east-1:123456789012:security-group/{GROUPS[0]}", "vpc_id": "vpc-fixture",
+    "tags": {**TAGS, "ingress.eks.amazonaws.com/resource": "ManagedLBSecurityGroup"},
+}
+NATIVE_ID = "sgr-00000000000000001"
+NATIVE_RULE = {
+    "id": NATIVE_ID, "security_group_rule_id": NATIVE_ID,
+    "arn": f"arn:aws:ec2:us-east-1:123456789012:security-group-rule/{NATIVE_ID}",
+    "security_group_id": GROUPS[0], "is_egress": False, "ip_protocol": "tcp",
+    "from_port": 80, "to_port": 80, "cidr_ipv4": "0.0.0.0/0", "cidr_ipv6": "",
+    "prefix_list_id": "", "referenced_security_group_id": "",
+}
+ALB = {
+    "internal": True, "load_balancer_type": "application", "vpc_id": "vpc-fixture",
+    "tags": TAGS, "security_groups": GROUPS[:2],
+}
+VARIABLES = {
+    "environment": "test", "name_prefix": "gateway-test", "aws_region": "us-east-1",
+    "vpc_id": "vpc-fixture", "private_subnet_ids": ["subnet-fixture"],
+    "internal_alb_arn": "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/fixture/abc123",
+    "internal_alb_dns": "fixture.example.invalid", "eks_cluster_name": CLUSTER,
+    "alb_security_group_ids": GROUPS[:2],
+    "edge_provenance_secret": "fixture-provenance-01234567890123456789012345678901",
+}
+
+
+def attributes(values):
+    return "\n".join(f"{key} = {json.dumps(value)}" for key, value in values.items())
+
+
+def overrides(frontend=None, alb=None, rule=NATIVE_RULE):
+    result = ""
+    if frontend is not None:
+        result += ('override_data {\n target = data.aws_security_group.edge_ingress['
+                   + json.dumps(GROUPS[0]) + ']\n values = ' + json.dumps(frontend) + '\n}\n')
+    if frontend is not None and frontend["tags"].get("ingress.eks.amazonaws.com/resource") == "ManagedLBSecurityGroup":
+        ids = [NATIVE_ID] if rule is not None else []
+        result += ('override_data {\n target = data.aws_vpc_security_group_rules.edge_frontend['
+                   + json.dumps(GROUPS[0]) + ']\n values = ' + json.dumps({"ids": ids}) + '\n}\n')
+        if rule is not None:
+            result += ('override_data {\n target = data.aws_vpc_security_group_rule.edge_frontend['
+                       + json.dumps(NATIVE_ID) + ']\n values = ' + json.dumps(rule) + '\n}\n')
+    if alb is not None:
+        result += ('override_data {\n target = data.aws_lb.edge_ingress[0]\n values = '
+                   + json.dumps(alb) + '\n}\n')
+    return result
+
+
+@unittest.skipUnless(shutil.which("terraform"), "Terraform is required (installed by upgrade CI)")
+class AlbIngressOwnershipTests(unittest.TestCase):
+    def test_ownership_and_real_legacy_state_migrations(self):
+        with tempfile.TemporaryDirectory(prefix="adp-alb-test-") as temporary:
+            root = Path(temporary)
+            legacy = root / "legacy"
+            legacy.mkdir()
+            for source in MODULE.glob("*.tf"):
+                shutil.copy2(source, root / source.name)
+                if source.name not in {"alb-ingress-ownership.tf", "alb-ingress-moved.tf"}:
+                    shutil.copy2(source, legacy / source.name)
+            old_main = (legacy / "main.tf").read_text()
+            old_main = old_main.replace("for_each = local.alb_owned_ingress_groups", "count = length(var.alb_security_group_ids)")
+            old_main = old_main.replace("security_group_id        = each.value", "security_group_id        = var.alb_security_group_ids[count.index]")
+            (legacy / "main.tf").write_text(old_main)
+            header = '''mock_provider "aws" {
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\\"Version\\":\\"2012-10-17\\",\\"Statement\\":[]}" }
+  }
+  mock_data "aws_security_group" {
+    defaults = { tags = { "ingress.eks.amazonaws.com/resource" = "ManagedBackendSecurityGroup" } }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/fixture" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:123456789012:log-group:fixture" }
+  }
+}
+override_resource {
+  target = aws_apigatewayv2_vpc_link.main
+  override_during = plan
+  values = { id = "fixture-link", arn = "arn:aws:apigateway:us-east-1::vpclinks/fixture-link", region = "us-east-1", tags_all = {} }
+}
+override_resource {
+  target = aws_security_group.vpc_link
+  override_during = plan
+  values = { id = "sg-vpc-link", arn = "arn:aws:ec2:us-east-1:123456789012:security-group/sg-vpc-link", name = "gateway-test-vpc-link-v2-fixture", owner_id = "123456789012", region = "us-east-1", tags_all = {} }
+}
+'''
+            header += "variables {\n" + attributes(VARIABLES) + "\n}\n"
+            runs = []
+            expected_migrations = {}
+            # Exercise every supported legacy index and removal at either end
+            # of the usual pair. No count index can be silently renumbered.
+            for name, groups, frontend in [
+                ("pair", GROUPS[:2], FRONTEND),
+                ("reversed", list(reversed(GROUPS[:2])), FRONTEND),
+                ("sixteen", GROUPS, FRONTEND),
+                ("other_owner", GROUPS, None),
+            ]:
+                runs.append(f'''run "legacy_{name}" {{
+  command = apply
+  state_key = "{name}"
+  module {{ source = "./legacy" }}
+  variables {{ alb_security_group_ids = {json.dumps(groups)} }}
+}}''')
+                lb = {**ALB, "security_groups": groups}
+                retained = [str(i) for i, group in enumerate(groups) if frontend is None or group != GROUPS[0]]
+                runs.append(f'''run "migrate_{name}" {{
+  command = plan
+  state_key = "{name}"
+  variables {{ alb_security_group_ids = {json.dumps(groups)} }}
+  {overrides(frontend, lb)}
+  assert {{
+    condition = toset(keys(aws_security_group_rule.alb_from_vpc_link)) == toset({json.dumps(retained)})
+    error_message = "Retained rules must preserve original list indexes."
+  }}
+  assert {{
+    condition = alltrue([for rule in aws_security_group_rule.alb_from_vpc_link : rule.source_security_group_id == "sg-vpc-link" && rule.from_port == 80 && rule.to_port == 80 && rule.protocol == "tcp"])
+    error_message = "Every retained ingress tuple must be unchanged."
+  }}
+}}''')
+                expected_migrations[f"migrate_{name}"] = (groups, frontend is not None)
+
+            # Missing/non-Auto ownership preserves all existing Terraform rules.
+            for name, tags in [("untagged", {}), ("other_controller", {"elbv2.k8s.aws/cluster": CLUSTER})]:
+                runs.append(f'''run "{name}" {{
+  command = plan
+  {overrides({**FRONTEND, "tags": tags}, ALB)}
+  assert {{
+    condition = length(aws_security_group_rule.alb_from_vpc_link) == 2
+    error_message = "Non-Auto ownership must retain both rules."
+  }}
+}}''')
+            invalid = []
+            for field, value in [("vpc_id", "vpc-foreign"), ("arn", FRONTEND["arn"].replace("123456789012", "999999999999"))]:
+                invalid.append(("sg_" + field, {**FRONTEND, field: value}, ALB, {}))
+            for field, value in [("eks:eks-cluster-name", "foreign"), ("ingress.eks.amazonaws.com/stack", "foreign")]:
+                invalid.append(("sg_tag_" + str(len(invalid)), {**FRONTEND, "tags": {**FRONTEND["tags"], field: value}}, ALB, {}))
+                invalid.append(("sg_missing_tag_" + str(len(invalid)), {**FRONTEND, "tags": {k: v for k, v in FRONTEND["tags"].items() if k != field}}, ALB, {}))
+                invalid.append(("alb_tag_" + str(len(invalid)), FRONTEND, {**ALB, "tags": {**TAGS, field: value}}, {}))
+            for field, value in [("internal", False), ("load_balancer_type", "network"), ("vpc_id", "vpc-foreign"), ("security_groups", [GROUPS[0]])]:
+                invalid.append(("alb_" + field, FRONTEND, {**ALB, field: value}, {}))
+            invalid.append(("no_cluster_binding", FRONTEND, ALB, {"eks_cluster_name": ""}))
+            invalid.append(("wrong_alb_account", FRONTEND, ALB, {"internal_alb_arn": VARIABLES["internal_alb_arn"].replace("123456789012", "999999999999")}))
+            for name, changes in [
+                ("narrowed", {"cidr_ipv4": "10.0.0.0/8"}),
+                ("ipv6_only", {"cidr_ipv4": "", "cidr_ipv6": "::/0"}),
+                ("wrong_port", {"from_port": 443, "to_port": 443}),
+                ("port_range", {"from_port": 0, "to_port": 65535}),
+                ("wrong_protocol", {"ip_protocol": "udp"}),
+                ("egress_permission", {"is_egress": True}),
+                ("foreign_group_permission", {"security_group_id": GROUPS[1]}),
+            ]:
+                rule = {**NATIVE_RULE, **changes}
+                invalid.append((name, FRONTEND, ALB, {}, rule))
+            invalid.append(("absent_permission", FRONTEND, ALB, {}, None))
+            for case in invalid:
+                name, frontend, lb, variables = case[:4]
+                rule = case[4] if len(case) == 5 else NATIVE_RULE
+                runs.append(f'''run "refuse_{name}" {{
+  command = plan
+  variables {{ {attributes(variables)} }}
+  {overrides(frontend, lb, rule)}
+  expect_failures = [data.aws_lb.edge_ingress]
+}}''')
+            for name, groups in [("duplicate", [GROUPS[0], GROUPS[0]]), ("over_service_limit", GROUPS + ["sg-000000000000000ff"])]:
+                runs.append(f'''run "refuse_{name}" {{
+  command = plan
+  variables {{ alb_security_group_ids = {json.dumps(groups)} }}
+  expect_failures = [var.alb_security_group_ids]
+}}''')
+            runs.append('''run "unwired_first_install" {
+  command = plan
+  variables { alb_security_group_ids = [] }
+  assert {
+    condition = length(data.aws_lb.edge_ingress) == 0 && length(data.aws_security_group.edge_ingress) == 0 && length(aws_security_group_rule.alb_from_vpc_link) == 0
+    error_message = "First install must not read an ALB before it exists."
+  }
+}''')
+            tests = root / "tests"
+            tests.mkdir()
+            (tests / "ownership.tftest.hcl").write_text(header + "\n".join(runs))
+            environment = {k: v for k, v in os.environ.items() if not k.startswith("AWS_")}
+            environment.update(AWS_EC2_METADATA_DISABLED="true", AWS_CONFIG_FILE=os.devnull,
+                               AWS_SHARED_CREDENTIALS_FILE=os.devnull, TF_IN_AUTOMATION="true")
+            for command in [["terraform", "init", "-backend=false", "-input=false", "-no-color"],
+                            ["terraform", "test", "-json", "-verbose", "-filter=tests/ownership.tftest.hcl"]]:
+                process = subprocess.run(command, cwd=root, env=environment, text=True,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+                self.assertEqual(process.returncode, 0, process.stdout[-25000:])
+            events = [json.loads(line) for line in process.stdout.splitlines() if line.startswith("{")]
+            plans = {event["@testrun"]: event["test_plan"] for event in events if event.get("type") == "test_plan"}
+            for name, (groups, retire_frontend) in expected_migrations.items():
+                with self.subTest(migration=name):
+                    changes = {row["address"]: row for row in plans[name]["resource_changes"]
+                               if row["type"] == "aws_security_group_rule"}
+                    self.assertEqual(len(changes), len(groups))
+                    for index, group in enumerate(groups):
+                        row = changes[f'aws_security_group_rule.alb_from_vpc_link["{index}"]']
+                        self.assertEqual(row["previous_address"], f"aws_security_group_rule.alb_from_vpc_link[{index}]")
+                        before, after = row["change"]["before"], row["change"]["after"]
+                        self.assertEqual(before["security_group_id"], group)
+                        self.assertTrue(before["security_group_rule_id"])
+                        if retire_frontend and group == GROUPS[0]:
+                            self.assertEqual(row["change"]["actions"], ["delete"])
+                            self.assertIsNone(after)
+                        else:
+                            self.assertEqual(row["change"]["actions"], ["no-op"])
+                            self.assertEqual(after, before)
+
+
+if __name__ == "__main__":
+    unittest.main()
