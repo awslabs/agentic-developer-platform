@@ -756,3 +756,22 @@ async def test_failed_gateway_action_can_remove_owned_effects(nebius_run):
     assert c.provider_calls.count("/down") == 1
     # Cleanup never turns failed or omitted provisioning steps into a passed test.
     assert cleaned["operation_state"] == "running"
+
+
+async def test_serving_csr_receipt_uses_original_verified_identity(nebius_run):
+    c = nebius_run
+    for action in (
+        "launch",
+        "wireguard-node-0",
+        "wireguard-gateway-0",
+        "join-node-0",
+        "finalize-node-0",
+    ):
+        result = await c.invoke(action)
+    assert len(result["nodes"]) == 1
+    receipt = result["nodes"][0]
+    node = c.kube.nodes[receipt["name"]]
+    assert receipt["managed_instance_id"] == node["metadata"]["name"]
+    assert receipt["uid"] == node["metadata"]["uid"]
+    assert receipt["provider_id"] == node["spec"]["providerID"]
+    assert receipt["managed_instance_id"] in c.cloud.managed

@@ -324,6 +324,8 @@ class IssueNebiusProvider(Provider):
         result = {
             "name": name,
             "uid": node["metadata"]["uid"],
+            "provider_id": node["spec"]["providerID"],
+            "managed_instance_id": name,
             "instance_id": self.allocated(index),
             "gateway_vpc_ip": self.plan.hybrid["nodes"][index]["gateway_vpc_ip"],
             "ready": any(
