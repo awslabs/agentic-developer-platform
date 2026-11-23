@@ -136,10 +136,15 @@ export class ApiClient {
   }
 
   async requestWithEtag<T>(endpoint: string, options: RequestOptions = {}): Promise<{ value: T; etag: string }> {
+    const { value, etag } = await this.requestWithOptionalEtag<T>(endpoint, options);
+    if (!etag) throw new Error('The service did not return a revision token. Refresh before editing.');
+    return { value, etag };
+  }
+
+  async requestWithOptionalEtag<T>(endpoint: string, options: RequestOptions = {}): Promise<{ value: T; etag: string | null }> {
     const response = await this.send(endpoint, options);
     const value = await this.handleResponse<T>(response, options.preserveSessionOnUnauthorized);
     const etag = response.headers.get('ETag');
-    if (!etag) throw new Error('The service did not return a revision token. Refresh before editing.');
     return { value, etag };
   }
 

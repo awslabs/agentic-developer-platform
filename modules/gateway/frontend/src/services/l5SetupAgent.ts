@@ -10,10 +10,12 @@ export interface SetupOption {
   binding_id: string; kind: string; provider: string; label: string; native_id: string; namespace: string;
   revision: number; status: string; account_id?: string; region?: string;
 }
+interface SetupEvidence { id: string; kind?: string; value?: Record<string, unknown> }
 export interface SetupTask {
   discovery_reads?: { kind: string; target_id?: string | null; path?: string }[];
+  discovery_evidence?: SetupEvidence[];
   idempotency_key: string; request: { inputs: { l5_setup: {
-    context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; evidence: { id: string; kind?: string; value?: Record<string, unknown> }[];
+    context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; evidence: SetupEvidence[];
   } }; [key: string]: unknown }; status: string; task_id: string | null;
 }
 export interface SetupDraft {
@@ -56,6 +58,10 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
   const fail = () => { throw new Error('The Task output does not match this setup form.'); };
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
   const doc = value as SetupDocument, context = task.request.inputs.l5_setup;
+  // The submitted request stays immutable; the host retains observations made
+  // during that Task separately and returns them with its refreshed status.
+  const evidence = [...context.evidence, ...(context.discovery?.version === 1 ? task.discovery_evidence || [] : [])];
+  if (new Set(evidence.map(e => e.id)).size !== evidence.length) return fail();
   if (Object.keys(doc).sort().join() !== ['schema_version', 'context_id', 'capability', 'values', 'sources', 'notes'].sort().join()
     || doc.schema_version !== 'l5.setup-autofill.v1' || doc.context_id !== context.context_id || doc.capability !== context.capability
     || !doc.values || typeof doc.values !== 'object' || Array.isArray(doc.values)
@@ -63,7 +69,7 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
     || !Array.isArray(doc.notes) || doc.notes.length > 20 || doc.notes.some(n => typeof n !== 'string' || n.length > 1000)
     || Object.keys(doc.values).sort().join() !== Object.keys(doc.sources).sort().join()) return fail();
   for (const [field, v] of Object.entries(doc.values)) {
-    if (!allowedFields.includes(field) || !context.evidence.some(e => e.id === doc.sources[field])) return fail();
+    if (!allowedFields.includes(field) || !evidence.some(e => e.id === doc.sources[field])) return fail();
     if (field === 'alarm_arns') {
       if (!Array.isArray(v) || v.length > 10 || new Set(v).size !== v.length || v.some(a => typeof a !== 'string' || !a || a.length > 2048)) return fail();
     } else if (field === 'scenario_paths') {
@@ -79,9 +85,9 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
       ...(doc.values.reader_mode === 'existing' ? ['role_arn'] : [])];
     if (required.some(key => !doc.values[key])) return fail();
   }
-  if (context.capability === 'investigation' && Object.keys(doc.values).length && !context.evidence.some(e =>
+  if (context.capability === 'investigation' && Object.keys(doc.values).length && !evidence.some(e =>
     e.kind === 'investigation_target' && Object.entries(doc.values).filter(([key]) => !['alarm_arns', 'investigation_guidance'].includes(key)).every(([key, v]) => e.value?.[key] === v && doc.sources[key] === e.id))) return fail();
-  if (doc.values.alarm_arns !== undefined && !context.evidence.some(e => {
+  if (doc.values.alarm_arns !== undefined && !evidence.some(e => {
     const value = e.value as { resource_arn?: string; complete?: boolean; alarms?: { alarm_arn: string }[] };
     return e.kind === 'workload_alarms' && e.id === doc.sources.alarm_arns
       && value.resource_arn === doc.values.resource_arn && value.complete === true
