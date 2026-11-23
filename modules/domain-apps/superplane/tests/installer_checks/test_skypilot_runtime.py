@@ -174,6 +174,81 @@ def test_guard_refuses_unattributed_and_mixed_allocation_resources(mutation):
         prepare_instances(values)
 
 
+def hybrid_parameters():
+    values = parameters()
+    values["InstanceMarketOptions"] = {"MarketType": "spot"}
+    values["TagSpecifications"][0]["Tags"].extend(
+        {"Key": "superplane-" + key, "Value": value}
+        for key, value in (
+            ("org", "org-example"),
+            ("workspace", "workspace-example"),
+            ("operation", "operation-example"),
+            ("allocation", "allocation-example"),
+        )
+    )
+    return values
+
+
+def test_hybrid_launch_tags_every_owned_resource_in_one_actual_sdk_call(monkeypatch):
+    monkeypatch.setattr(BaseClient, "_make_api_call", BaseClient._make_api_call)
+    install()
+    client = boto3.client(
+        "ec2",
+        region_name="us-west-2",
+        aws_access_key_id="test",
+        aws_secret_access_key="test",
+    )
+    values = hybrid_parameters()
+    expected = copy.deepcopy(values)
+    labels = {
+        tag["Key"]: tag["Value"] for tag in values["TagSpecifications"][0]["Tags"]
+    }
+    tags = [{"Key": "superplane-capacity", "Value": labels["superplane-capacity"]}]
+    tags.extend(
+        {"Key": key, "Value": labels[key]}
+        for key in sorted(labels)
+        if key != "superplane-capacity"
+    )
+    expected["TagSpecifications"].extend(
+        {"ResourceType": kind, "Tags": copy.deepcopy(tags)}
+        for kind in ("volume", "network-interface", "spot-instances-request")
+    )
+    with Stubber(client) as stub:
+        stub.add_response("run_instances", {"Instances": []}, expected)
+        client.run_instances(**values)
+        stub.assert_no_pending_responses()
+
+
+@pytest.mark.parametrize(
+    "kind", ["volume", "network-interface", "spot-instances-request"]
+)
+def test_hybrid_launch_refuses_other_operations_tags(kind):
+    values = hybrid_parameters()
+    values["TagSpecifications"].append(
+        {
+            "ResourceType": kind,
+            "Tags": [{"Key": "superplane-operation", "Value": "another-operation"}],
+        }
+    )
+    with pytest.raises(ValueError, match="allocation tag mismatch"):
+        prepare_instances(values)
+
+
+@pytest.mark.parametrize("fault", ["missing_scope", "duplicate_scope", "on_demand"])
+def test_hybrid_launch_refuses_partial_ownership_and_on_demand(fault):
+    values = hybrid_parameters()
+    if fault == "missing_scope":
+        values["TagSpecifications"][0]["Tags"].pop()
+    elif fault == "duplicate_scope":
+        values["TagSpecifications"][0]["Tags"].append(
+            {"Key": "superplane-operation", "Value": "another-operation"}
+        )
+    else:
+        values.pop("InstanceMarketOptions")
+    with pytest.raises(ValueError):
+        prepare_instances(values)
+
+
 @pytest.mark.parametrize("count", [1, 8, None, True])
 def test_selected_physical_gpu_count_is_checked_before_run_instances(
     monkeypatch, count

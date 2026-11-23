@@ -180,13 +180,22 @@ def policy(env):
         if (
             isinstance(profile, dict)
             and isinstance(profile.get("plan"), dict)
-            and profile["plan"].get("provider") == "nebius"
+            and (
+                profile["plan"].get("provider") == "nebius"
+                or profile["plan"].get("bootstrap_mode") == "skypilot-hybrid"
+            )
         ):
             require(
                 isinstance(profile_id, str)
                 and re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id)
                 and registered_contract()(profile),
-                "registered Nebius profile must bind an exact shared capacity contract to one Product target",
+                "registered "
+                + (
+                    "Nebius"
+                    if profile["plan"].get("provider") == "nebius"
+                    else "AWS hybrid"
+                )
+                + " profile must bind an exact shared capacity contract to one Product target",
             )
             continue
         require(
