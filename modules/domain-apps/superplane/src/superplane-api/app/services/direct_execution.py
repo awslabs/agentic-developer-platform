@@ -30,6 +30,7 @@ from app.config import settings
 from app.database import async_session_factory
 from app.models.deployment import Deployment
 from app.services import deployment_operations
+from app.services.capacity_submission import complete_submission
 from app.services.controller_deployments import require_current_approval
 from app.services.provisioning import ProvisioningUnavailable
 
@@ -542,6 +543,18 @@ async def submit(context, provider, plan, action):
             raise OperationRefused(
                 "provider intent already exists; original outcome is unresolved"
             )
+    await complete_submission(
+        lambda: submit_capacity(context, provider, plan, selected, action, key),
+        deadline=min(
+            context.operation.grant.lease.expires_at,
+            plan.operation_deadline(context.operation),
+        ),
+    )
+
+
+async def submit_capacity(context, provider, plan, selected, action, key):
+    """Finish the original intent and handle before releasing request resources."""
+    kind = "delete_cluster" if action == "down" else "launch"
     call = await context.runtime.record_intent(
         idempotency_key=key,
         provider=selected.provider,
