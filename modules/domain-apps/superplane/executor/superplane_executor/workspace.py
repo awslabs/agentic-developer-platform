@@ -225,6 +225,10 @@ class Workspace:
                 "seccompProfile": {"type": "RuntimeDefault"},
             },
         }
+        if spec["kind"] == "batch":
+            # CUDA batch images can default to root. Supply a numeric identity so
+            # kubelet can enforce runAsNonRoot without relying on image metadata.
+            container["securityContext"].update(runAsUser=65532, runAsGroup=65532)
         pod = {
             "automountServiceAccountToken": False,
             "securityContext": {"fsGroup": 65532},
