@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
@@ -105,7 +106,30 @@ async def forward(path: str, request: Request):
             }:
                 raise ValueError("credential environment refused")
             overrides = data.get("override_skypilot_config", {})
-            if set(overrides) - {"aws"} or set(overrides.get("aws", {})) - {
+            if not isinstance(overrides, dict):
+                raise ValueError("server config override refused")
+            if "nebius" in overrides:
+                nebius = overrides["nebius"]
+                if (
+                    path != "launch"
+                    or set(overrides) != {"nebius"}
+                    or not isinstance(nebius, dict)
+                    or set(nebius)
+                    != {"tenant_id", "project_id", "use_static_ip_address"}
+                    or nebius["use_static_ip_address"] is not False
+                    or not all(
+                        isinstance(nebius[key], str)
+                        and re.fullmatch(prefix + r"-[a-zA-Z0-9]{8,64}", nebius[key])
+                        for key, prefix in (
+                            ("tenant_id", "tenant"),
+                            ("project_id", "project"),
+                        )
+                    )
+                ):
+                    raise ValueError("Nebius launch configuration refused")
+                # Installed backend identity and the precreate guard still bind
+                # these public IDs to the approved operation before effects.
+            elif set(overrides) - {"aws"} or set(overrides.get("aws", {})) - {
                 "remote_identity",
                 "vpc_name",
                 "security_group_name",
