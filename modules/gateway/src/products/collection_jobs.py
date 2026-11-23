@@ -57,6 +57,7 @@ class CollectionJobInput(BaseModel):
     cutoff: datetime
     page_size: int = Field(default=100, ge=1, le=100)
     page_limit: int = Field(default=5, ge=1, le=5)
+    story_history: bool = False
 
 
 class ClaimInput(BaseModel):
@@ -130,7 +131,10 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
                 and_(
                     ProductOperation.state == "succeeded",
                     ProductOperation.expires_at > now,
-                    ProductOperation.request["pipeline_publication_required"].as_boolean().is_(True),
+                    or_(
+                        ProductOperation.request["pipeline_publication_required"].as_boolean().is_(True),
+                        ProductOperation.request["story_publication_required"].as_boolean().is_(True),
+                    ),
                     ProductOperation.request["published_version"].as_string().is_(None),
                 ),
             ),
@@ -158,6 +162,7 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
                 "attempt_id": job.lease_owner,
                 "lease_fence": job.attempt_count,
                 "receipt": job.receipt,
+                "story_history": job.request.get("story_publication_required", False),
             }
         }
     if job.state not in ("pending", "running") or (job.state == "running" and (job.lease_until is None or _aware(job.lease_until) > now)):
@@ -288,6 +293,8 @@ async def create_job(
     if any(grant.cell_id != first.cell_id or grant.consumer != first.consumer for grant, _, _, _ in selected):
         raise HTTPException(404, detail={"code": "not_found"})
     if len({binding.id for _, binding, _, _ in selected}) != len(selected):
+        raise HTTPException(422, detail={"code": "invalid_collection_selection"})
+    if body.story_history and any(binding.provider not in ("github", "gitlab") for _, binding, _, _ in selected):
         raise HTTPException(422, detail={"code": "invalid_collection_selection"})
     cell = await db.get(ConnectorCell, (actor.org_id, first.cell_id), with_for_update=True, populate_existing=True)
     if cell is not None and cell.workload_id != first.consumer:
@@ -431,7 +438,8 @@ async def create_job(
         "children": children,
         "source_pins_version": 1,
         "expected_revision": expected_revision,
-        "pipeline_publication_required": all(row[1].provider in ("gitlab", "jenkins", "github") for row in selected),
+        "pipeline_publication_required": not body.story_history and all(row[1].provider in ("gitlab", "jenkins", "github") for row in selected),
+        "story_publication_required": body.story_history,
     }
     db.add(job)
     try:
@@ -604,7 +612,9 @@ async def read_receipt(tenant: str, job_id: str, body: ClaimInput, request: Requ
         "attempt_id": job.lease_owner,
         "lease_fence": job.attempt_count,
         "receipt": job.receipt if job.state == "succeeded" else None,
-        "publication_required": job.state == "succeeded" and job.request.get("pipeline_publication_required", False),
+        "publication_required": job.state == "succeeded"
+        and (job.request.get("pipeline_publication_required", False) or job.request.get("story_publication_required", False)),
+        "story_history": job.request.get("story_publication_required", False),
     }
 
 
@@ -660,7 +670,15 @@ async def claim_job(tenant: str, job_id: str, body: ClaimInput, request: Request
             raise HTTPException(409, detail={"code": "collection_attempts_exhausted"})
         job.lease_owner, job.lease_until = new_uuid(), min(now + LEASE, _aware(job.expires_at))
         job.attempt_count += 1
-        job.state, job.request = "running", {**job.request, "claim_key": key, "attempt_started_at": now.isoformat()}
+        job.state, job.request = (
+            "running",
+            {
+                **job.request,
+                "claim_key": key,
+                "attempt_started_at": now.isoformat(),
+                **({"story_nested_reserved": 0} if job.request.get("story_history") else {}),
+            },
+        )
         for child, delegation in children:
             if delegation is None:
                 raise HTTPException(409, detail={"code": "stale_collection_work"})
@@ -686,6 +704,7 @@ async def claim_job(tenant: str, job_id: str, body: ClaimInput, request: Request
         "window_end": _aware(job.created_at).isoformat(),
         "page_size": job.request["page_size"],
         "page_limit": job.request["page_limit"],
+        "story_history": job.request.get("story_history", False),
         "contexts": [source_request(job, child, delegation).model_dump() for child, delegation in children],
     }
     await db.commit()
@@ -910,7 +929,9 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
         "window": [job.request["cutoff"], _aware(job.created_at).isoformat()],
         "contexts": contexts,
         "publication_token": token,
-        "publication_url": os.environ.get("INSIGHTS_PIPELINE_PUBLISH_URL", ""),
+        "publication_url": os.environ.get(
+            "INSIGHTS_STORY_PUBLISH_URL" if job.request.get("story_publication_required") else "INSIGHTS_PIPELINE_PUBLISH_URL", ""
+        ),
     }
 
 
@@ -925,7 +946,7 @@ async def published_job(tenant: str, job_id: str, body: PublishedInput, request:
         job.state != "succeeded"
         or job.lease_owner != body.attempt_id
         or job.attempt_count != body.lease_fence
-        or not job.request.get("pipeline_publication_required")
+        or not (job.request.get("pipeline_publication_required") or job.request.get("story_publication_required"))
         or not job.request.get("publication_token_hash")
     ):
         raise HTTPException(409, detail={"code": "stale_export_work"})
@@ -1077,6 +1098,9 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
         raise HTTPException(403, detail={"code": "publication_revoked"})
     return {
         "receipt": job.receipt,
+        "story_history": job.request.get("story_publication_required", False),
+        "product_id": job.product_id,
+        "consumer": job.request["consumer"],
         "tenant_id": tenant,
         "project_id": job.project_id,
         "cell_id": job.request["cell_id"],

@@ -24,6 +24,10 @@
     {
       "path": "0004-workflow-providers.patch",
       "sha256": "8b2041a2d934e9108a8bccc43c63cd5d855ea6d6c807fb2eba04800bf7dfe2df"
+    },
+    {
+      "path": "0005-scope-github-review-conversion.patch",
+      "sha256": "23d5b735e83febe0358eee49eeb63714ab4cab6c3326f30934b8718f4b045e7a"
     }
   ],
   "images": {

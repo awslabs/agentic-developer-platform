@@ -108,6 +108,69 @@ async def admit(test_client, selected):
     return created.json(), path, claim.json()
 
 
+@pytest.mark.asyncio
+async def test_story_history_job_requires_selected_provider_and_preserves_claim_mode(test_client, db_session, two_sources):
+    selected = two_sources
+    denied = await test_client.post(selected["path"], json={**selected["body"], "story_history": True}, headers=selected["headers"])
+    assert denied.status_code == 422
+    assert denied.json()["detail"]["code"] == "invalid_collection_selection"
+    scoped = {**selected, "body": {**selected["body"], "grant_ids": selected["body"]["grant_ids"][1:], "story_history": True}}
+    created, _, claim = await admit(test_client, scoped)
+    assert claim["story_history"] is True
+    assert len(claim["contexts"]) == 1
+    job = await db_session.get(ProductOperation, (scoped["tenant"], created["job_id"]))
+    assert job.request["story_publication_required"] is True
+    assert job.request["pipeline_publication_required"] is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", ["revoked_grant", "changed_repository"])
+async def test_story_publication_authority_rechecks_selected_source(test_client, db_session, two_sources, changed):
+    selected = {**two_sources, "body": {**two_sources["body"], "grant_ids": two_sources["body"]["grant_ids"][1:], "story_history": True}}
+    _, path, claim = await admit(test_client, selected)
+    lease = {field: claim[field] for field in ("attempt_id", "lease_fence")}
+    receipt = {"batch_id": "12345678-1234-1234-1234-123456789abc", "content_digest": "a" * 64, "items": 1}
+    finished = await test_client.post(path + "/finish", json={**lease, "state": "succeeded", **receipt})
+    assert finished.status_code == 200, finished.text
+    recovered = await test_client.post(path + "/receipt", json={"claim_key": "fixture_worker_claim_1234"})
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["receipt"] == receipt
+    assert recovered.json()["story_history"] is True
+    assert recovered.json()["publication_required"] is True
+    original = await db_session.get(ConnectorCollectionGrant, (selected["tenant"], selected["body"]["grant_ids"][0]))
+    binding = await db_session.get(ProductSourceBinding, (selected["tenant"], original.binding_id))
+    grant_path = selected["path"].replace("collection-jobs", "collection-grants")
+    exported = await test_client.post(
+        grant_path,
+        json={
+            "binding_id": binding.id,
+            "binding_generation": binding.generation,
+            "binding_revision": binding.revision,
+            "cell_id": original.cell_id,
+            "consumer": original.consumer,
+            "purpose": "export",
+        },
+        headers={**selected["headers"], "Idempotency-Key": "story-export-" + binding.id},
+    )
+    assert exported.status_code == 201, exported.text
+    continuation = await test_client.post(path + "/export", json=lease)
+    assert continuation.status_code == 200, continuation.text
+    authority = path + "/publication-authority"
+    headers = {"Authorization": "Bearer " + continuation.json()["publication_token"]}
+    current = await test_client.post(authority, headers=headers)
+    assert current.status_code == 200, current.text
+    assert current.json()["story_history"] is True
+    assert len(current.json()["source_keys"]) == 1
+    assert json.loads(current.json()["source_keys"][0])["Scope"] == "42"
+    if changed == "revoked_grant":
+        original.state = "revoked"
+    else:
+        binding.native_id = "43"
+    await db_session.commit()
+    denied = await test_client.post(authority, headers=headers)
+    assert denied.status_code == 403, denied.text
+
+
 async def collection_work_state(db_session):
     return (
         set(
@@ -399,7 +462,7 @@ async def test_expired_unclaimed_job_is_retired_at_pickup(test_client, db_sessio
     assert job.state == "expired" and job.attempt_count == 0
 
 
-async def managed_native_collection_job(test_client, db_session, source_member, native_source, monkeypatch):
+async def managed_native_collection_job(test_client, db_session, source_member, native_source, monkeypatch, *, story_history=False):
     monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "true")
     binding, product, grant_path, selection, headers = await make_native_collection_selection(db_session, source_member, native_source)
     jenkins_credential = UserCredential(
@@ -437,14 +500,15 @@ async def managed_native_collection_job(test_client, db_session, source_member, 
     assert legacy_grant.status_code == 201, legacy_grant.text
     job_path = grant_path.replace("collection-grants", "collection-jobs")
     body = {
-        "grant_ids": [native_grant.json()["id"], legacy_grant.json()["id"]],
+        "grant_ids": [native_grant.json()["id"]] if story_history else [native_grant.json()["id"], legacy_grant.json()["id"]],
         "cutoff": (datetime.now(UTC) - timedelta(days=1)).isoformat(),
         "page_limit": 5,
+        "story_history": story_history,
     }
     result = await test_client.post(job_path, json=body, headers=headers)
     assert result.status_code == 201, result.text
     job = await db_session.get(ProductOperation, (source_member.org_id, result.json()["job_id"]))
-    assert job.product_id == product.id and len(job.request["children"]) == 2
+    assert job.product_id == product.id and len(job.request["children"]) == (1 if story_history else 2)
     children = [await db_session.get(ProductOperation, (source_member.org_id, child_id)) for child_id in job.request["children"]]
     delegations = [await db_session.get(CredentialServiceDelegation, child.request["delegation_id"]) for child in children]
     native_child = next(child for child in children if child.binding_id == binding.id)
@@ -454,7 +518,8 @@ async def managed_native_collection_job(test_client, db_session, source_member, 
     assert native_delegation.sources == [native_child.request["source_ref"]]
     assert native_child.binding_generation == binding.generation
     assert native_child.request["source_ref"]["source_connection_id"] == product.id
-    assert next(delegation for delegation in delegations if delegation.credential_id == jenkins_credential.id).managed_gitlab_product_id is None
+    if not story_history:
+        assert next(delegation for delegation in delegations if delegation.credential_id == jenkins_credential.id).managed_gitlab_product_id is None
     assert len((await db_session.scalars(select(UserCredential))).all()) == 1
     return {"job_id": result.json()["job_id"], "product": product, "binding": binding, "native_grant": native_grant.json()["id"]}
 
@@ -1200,6 +1265,7 @@ async def test_terminal_receipt_recovery_preserves_retired_authority(test_client
             **lease,
             "receipt": receipt,
             "publication_required": False,
+            "story_history": False,
         }
     assert (await test_client.post(path + "/claim", json=original)).status_code == 409
     assert (await test_client.post(path + "/renew", json=lease)).status_code == 409
@@ -1293,7 +1359,12 @@ async def test_go_worker_recovers_lost_committed_finish_response(test_client, db
     thread.start()
     process = None
     try:
-        fixture = {"url": f"http://127.0.0.1:{server.server_port}", "claim_key": "fixture_worker_claim_1234", "claim": claim}
+        fixture = {
+            "url": f"http://127.0.0.1:{server.server_port}",
+            "claim_key": "fixture_worker_claim_1234",
+            "claim": claim,
+            "publication_required": providers is not None,
+        }
         process = await asyncio.create_subprocess_exec(
             binary,
             "-test.run=^TestGatewayCommittedReceiptRecovery$",
@@ -1311,6 +1382,7 @@ async def test_go_worker_recovers_lost_committed_finish_response(test_client, db
         receipt = {key: requests[0][1][key] for key in ("batch_id", "content_digest", "items")}
         for _, _, recovered in requests[1:]:
             assert recovered["receipt"] == receipt
+            assert recovered["publication_required"] is (providers is not None)
             assert recovered["attempt_id"] == claim["attempt_id"] and recovered["lease_fence"] == claim["lease_fence"]
         job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]), populate_existing=True)
         assert job.state == "succeeded" and job.receipt == receipt and job.attempt_count == 1

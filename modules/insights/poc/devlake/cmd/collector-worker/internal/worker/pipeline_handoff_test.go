@@ -97,6 +97,17 @@ func TestSealedPublicationHandoffRejectsCollectionOnlyAndRevokedContexts(test *t
 	if publication != 1 || acknowledged != 1 {
 		test.Fatal("publication did not reach receiver and acknowledgement")
 	}
+	gateway.Claim.StoryHistory = true
+	if err := gateway.Publish(context.Background(), destination, strings.Repeat("t", 43), 2, nil); err == nil {
+		test.Fatal("story handoff reached pipeline endpoint")
+	}
+	if _, _, err := gateway.Export(context.Background(), receipt); err == nil {
+		test.Fatal("story export accepted pipeline endpoint")
+	}
+	if publication != 1 {
+		test.Fatal("story export reached pipeline publisher")
+	}
+	gateway.Claim.StoryHistory = false
 	contextAttempt = "foreign-attempt"
 	if _, _, err := gateway.Export(context.Background(), receipt); err == nil {
 		test.Fatal("context from another continuation authorized export")

@@ -75,6 +75,26 @@ func TestAdmitRequiresCurrentAuthoritiesAndMigration(t *testing.T) {
 	}
 }
 
+func TestStoryHistoryAdmitRejectsMixedSourceBeforeAuthority(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	now := time.Now()
+	job := fixtureJob(now)
+	job.StoryHistory = true
+	authority := &fixtureAuthority{}
+	migration := &fixtureMigration{}
+	if err := Admit(context.Background(), job, authority, migration,
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", now); !errors.Is(err, ErrUnauthorized) || authority.reads != 0 || migration.reads != 0 {
+		t.Fatalf("mixed story sources reached authority: %v, %d, %d", err, authority.reads, migration.reads)
+	}
+	job.Sources = job.Sources[:1]
+	job.Sources[0].Scope = "42"
+	if err := Admit(context.Background(), job, authority, migration,
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", now); err != nil || authority.reads != 1 || migration.reads != 1 {
+		t.Fatalf("selected story source refused: %v, %d, %d", err, authority.reads, migration.reads)
+	}
+}
+
 func TestAdmitIndependentPipelineSelection(t *testing.T) {
 	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")

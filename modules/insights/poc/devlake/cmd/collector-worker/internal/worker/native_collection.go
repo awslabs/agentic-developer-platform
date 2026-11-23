@@ -3,9 +3,11 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 
 	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
+	"github.com/apache/devlake/cmd/adp-collector-worker/internal/sourceapi"
 	"github.com/apache/devlake/core/models/common"
 )
 
@@ -42,6 +44,83 @@ func collectAndProcessNative(ctx context.Context, gateway *Gateway, writer *sql.
 		result.Allowed = append(result.Allowed, collection.NativeRecord{Key: item.Key, Revision: item.Revision, Payload: item.NativeBytes})
 	}
 	return result, items, nil
+}
+
+func collectAndProcessStory(ctx context.Context, gateway *Gateway, writer, reader *sql.DB, source collection.Source,
+	job collection.Job, generation int64) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, error) {
+	if !job.StoryHistory || source.Tool != "github" && source.Tool != "gitlab" {
+		return collection.Reconciled{}, nil, collection.ErrIncomplete
+	}
+	raw, normalized, err := collect(ctx, gateway, writer, source, job, generation)
+	if err != nil || len(raw.Allowed) == 0 {
+		return raw, normalized, err
+	}
+	if err := collection.VerifyStoryRevisions(ctx, reader, source, gateway, normalized); err != nil {
+		return collection.Reconciled{}, nil, err
+	}
+	parents := make(map[collection.NativeKey]StoryParent)
+	for key, item := range normalized {
+		if source.Tool != "github" || key.Kind != "story_review" {
+			continue
+		}
+		var review, parent sourceapi.Record
+		if json.Unmarshal(item.NormalizedBytes, &review) != nil || review.Story == nil {
+			return collection.Reconciled{}, nil, collection.ErrIncomplete
+		}
+		parentKey := key
+		parentKey.Kind, parentKey.NativeID = "story_merge", review.Story.ParentID
+		if json.Unmarshal(normalized[parentKey].NormalizedBytes, &parent) != nil || parent.Story == nil || parent.ID != review.Story.ParentID {
+			return collection.Reconciled{}, nil, collection.ErrIncomplete
+		}
+		parents[key] = StoryParent{ID: parent.ID, Number: parent.Story.NativeNumber}
+	}
+	origins, nativeID, err := stageAndProcessNativeRowsWithParents(ctx, writer, source, generation, gateway, raw.Allowed, parents,
+		func(ctx context.Context, transaction *sql.Tx, nativeID uint64, origins map[collection.NativeKey]common.RawDataOrigin) error {
+			if len(origins) != len(raw.Allowed) {
+				return collection.ErrIncomplete
+			}
+			if err := invokeNativeTasksMode(ctx, transaction, source, nativeID, true); err != nil {
+				return err
+			}
+			for _, record := range raw.Allowed {
+				var table string
+				switch record.Key.Kind {
+				case "story_issue":
+					table = "issues"
+				case "story_merge":
+					table = "pull_requests"
+				default:
+					continue
+				}
+				origin := origins[record.Key]
+				var count int
+				if err := transaction.QueryRowContext(ctx, "SELECT count(*) FROM public."+table+
+					" WHERE _raw_data_table = $1 AND _raw_data_params = $2 AND _raw_data_id = $3",
+					origin.RawDataTable, origin.RawDataParams, origin.RawDataId).Scan(&count); err != nil || count != 1 {
+					return collection.ErrIncomplete
+				}
+			}
+			return nil
+		})
+	if err != nil || nativeID == 0 {
+		return collection.Reconciled{}, nil, collection.ErrIncomplete
+	}
+	for _, record := range raw.Allowed {
+		origin, exists := origins[record.Key]
+		item, selected := normalized[record.Key]
+		var decoded sourceapi.Record
+		if !exists || !selected || origin.RawDataId == 0 || json.Unmarshal(item.NormalizedBytes, &decoded) != nil ||
+			decoded.Story == nil || decoded.Story.SourceID != source.Scope || decoded.ID != record.Key.NativeID ||
+			decoded.Kind != record.Key.Kind || decoded.Revision != record.Revision || string(decoded.Raw) != string(record.Payload) {
+			return collection.Reconciled{}, nil, collection.ErrIncomplete
+		}
+		item.NativeConnectionID = nativeID
+		item.RawDataOrigin = &origin
+		item.FieldMapVersion = "story-history/1"
+		item.PolicyVersion = fmt.Sprint(gateway.Contexts[source].PolicyRevision)
+		normalized[record.Key] = item
+	}
+	return raw, normalized, nil
 }
 
 func collectAndProcessGithub(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source,

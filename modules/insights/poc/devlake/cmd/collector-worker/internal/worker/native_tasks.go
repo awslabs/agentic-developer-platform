@@ -67,6 +67,10 @@ func registerNativePlugins() error {
 }
 
 func invokeNativeTasks(ctx context.Context, transaction *sql.Tx, source collection.Source, nativeID uint64) (result error) {
+	return invokeNativeTasksMode(ctx, transaction, source, nativeID, false)
+}
+
+func invokeNativeTasksMode(ctx context.Context, transaction *sql.Tx, source collection.Source, nativeID uint64, storyHistory bool) (result error) {
 	defer func() {
 		if recover() != nil {
 			result = ErrWork
@@ -110,8 +114,15 @@ func invokeNativeTasks(ctx context.Context, transaction *sql.Tx, source collecti
 		}
 		policy := models.SyncPolicy{TriggerSyncPolicy: models.TriggerSyncPolicy{FullSync: true}}
 		if source.Tool == "github" {
+			if storyHistory {
+				return normalization.GithubStoryHistory(ctx, resources,
+					github.GithubOptions{ConnectionId: nativeID, GithubId: projectID, Name: source.Scope}, enricher, policy)
+			}
 			return normalization.GithubActions(ctx, resources,
 				github.GithubOptions{ConnectionId: nativeID, GithubId: projectID, Name: source.Scope}, enricher, policy)
+		}
+		if storyHistory {
+			return normalization.GitLabStoryHistory(ctx, resources, gitlab.GitlabOptions{ConnectionId: nativeID, ProjectId: projectID}, enricher, policy)
 		}
 		return normalization.GitLabPipelines(ctx, resources, gitlab.GitlabOptions{ConnectionId: nativeID, ProjectId: projectID}, enricher, policy)
 	case "argocd":
