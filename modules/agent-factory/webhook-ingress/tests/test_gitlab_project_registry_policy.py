@@ -21,8 +21,9 @@ INFRA = Path(__file__).resolve().parents[1] / "infra"
 @pytest.mark.parametrize(
     "global_policy,project_registry", [(False, False), (True, False), (False, True), (True, True)]
 )
+@pytest.mark.parametrize("automatic", [False, True])
 def test_explicit_registry_only_enables_existing_scoped_producer_policy(
-    tmp_path, global_policy, project_registry
+    tmp_path, global_policy, project_registry, automatic
 ):
     terraform = shutil.which("terraform")
     if terraform is None:
@@ -48,6 +49,7 @@ def test_explicit_registry_only_enables_existing_scoped_producer_policy(
     }
     (tmp_path / "main.tf").write_text(
         declarations
+        + '\nvariable "gitlab_automation_table" {\n type = string\n default = ""\n}\n'
         + "\nlocals {\n"
         + f"count = {count}\npolicy = {policy}\n"
         + "\n".join(f"{key} = {value}" for key, value in fields.items())
@@ -78,9 +80,10 @@ def test_explicit_registry_only_enables_existing_scoped_producer_policy(
         [
             f"-var=gitlab_model_policy_enabled={str(global_policy).lower()}",
             f"-var=gitlab_project_registry_enabled={str(project_registry).lower()}",
+            f"-var=gitlab_automation_table={'adp-test-gitlab-automation' if automatic else ''}",
         ]
     )
-    assert value["count"] == int(global_policy or project_registry)
+    assert value["count"] == int(global_policy or project_registry or automatic)
     assert value["global"] == str(global_policy).lower()
     assert value["registry"] == str(project_registry).lower()
     assert value["policy"] == {

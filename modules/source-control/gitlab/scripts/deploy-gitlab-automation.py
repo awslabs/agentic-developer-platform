@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""Prepare optional GitLab Product agents in their original Terraform backend.
+
+The saved plan owns only the automation registry and four existing-role policies.
+Configuration fragments are consumed by the canonical gateway/webhook deployment;
+this helper never activates worker authority, admission or delivery flows.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import fcntl
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+
+HERE = Path(__file__).resolve().parent
+SPEC = importlib.util.spec_from_file_location("gitlab_installer", HERE / "deploy-gitlab.py")
+gitlab = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gitlab)
+ROOT, MODULE = gitlab.ROOT, gitlab.MODULE
+require, private_json, digest = gitlab.require, gitlab.private_json, gitlab.digest
+POLICIES = {
+    "aws_iam_role_policy.reconciler": "home_reconciler_role_name",
+    'aws_iam_role_policy.reader["gateway"]': "gateway_role_name",
+    'aws_iam_role_policy.reader["engine"]': "flow_engine_role_name",
+    "aws_iam_role_policy.webhook": "webhook_role_name",
+}
+ADDRESSES = set(POLICIES) | {"aws_dynamodb_table.repositories", "aws_dynamodb_resource_policy.repositories"}
+
+
+def owned(state, kind, name, module=None):
+    values = [i["attributes"] for r in state.get("resources", [])
+              if r.get("mode", "managed") == "managed" and r.get("type") == kind
+              and r.get("name") == name and r.get("module") == module
+              for i in r.get("instances", [])]
+    require(len(values) == 1, f"Original state must own exactly one {kind}.{name}")
+    return values[0]
+
+
+def role_name(arn, account):
+    require(isinstance(arn, str) and re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+", arn),
+            "Role does not belong to the selected account")
+    return arn.rsplit("/", 1)[-1]
+
+
+def plan_contract(document, variables):
+    """Materialize exact policy JSON and refuse unrelated or destructive plans."""
+    rows, checks, imports = [], [], []
+    for item in document.get("resource_changes", []):
+        if item.get("mode", "managed") != "managed":
+            continue
+        address, change = item["address"], item["change"]
+        require(address in ADDRESSES, f"Automation plan contains unrelated resource {address}")
+        require(change["actions"] in (["no-op"], ["create"], ["update"]),
+                f"Automation refuses deletion/replacement of {address}")
+        if address not in POLICIES:
+            after = change.get("after") or {}
+            name = f"adp-{variables['environment']}-gitlab-automation"
+            if address == "aws_dynamodb_table.repositories":
+                require(after.get("name") == name and after.get("hash_key") == "id"
+                        and after.get("deletion_protection_enabled") is True,
+                        "Automation registry identity or deletion protection changed")
+            else:
+                require(after.get("resource_arn") == f"arn:aws:dynamodb:{variables['aws_region']}:{variables['account_id']}:table/{name}"
+                        or gitlab.contains_unknown((change.get("after_unknown") or {}).get("resource_arn")),
+                        "Automation registry resource policy targets another table")
+            continue
+        after = change.get("after") or {}
+        unknown = change.get("after_unknown") or {}
+        expected_role = variables[POLICIES[address]]
+        expected_name = f"adp-{variables['environment']}-gitlab-automation"
+        require(after.get("role") == expected_role and after.get("name") == expected_name
+                and not any(gitlab.contains_unknown(unknown.get(k)) for k in ("role", "name", "policy")),
+                f"Automation policy binding is unknown or changed: {address}")
+        try:
+            policy = json.loads(after["policy"])
+        except (KeyError, ValueError, TypeError):
+            raise gitlab.InstallError(f"Automation policy JSON is not materialized: {address}") from None
+        require(isinstance(policy, dict) and policy.get("Version") == "2012-10-17"
+                and isinstance(policy.get("Statement"), list) and bool(policy["Statement"]),
+                f"Invalid materialized policy: {address}")
+        row = {"address": address, "role_name": expected_role, "policy_name": expected_name,
+               "role_arn": variables["role_arns"][POLICIES[address]], "actions": change["actions"], "policy": policy}
+        rows.append(row)
+        if change["actions"] != ["no-op"]:
+            check = {"action": "iam:PutRolePolicy", "resource": row["role_arn"]}
+            if check not in checks:
+                checks.append(check)
+        if change["actions"] == ["create"]:
+            imports.append({"address": address, "id": expected_role + ":" + expected_name})
+    require({row["address"] for row in rows} == set(POLICIES), "Automation plan must include all four exact role policies")
+    return {"policies": rows, "checks": checks, "imports": imports, "pass_role": []}
+
+
+def configuration(variables):
+    """No rollout assertions or credentials may enter the generated fragments."""
+    table = f"adp-{variables['environment']}-gitlab-automation"
+    roles = variables["role_arns"]
+    readers = sorted(roles[key] for key in ("gateway_role_name", "home_reconciler_role_name", "flow_engine_role_name"))
+    return {
+        "gateway_configuration": {"gitlab_automation_table": table},
+        "webhook_configuration": {"gitlab_automation_table": table, "gitlab_automation_instance": variables["gitlab_instance"],
+                                  "gitlab_webhook_enabled": True},
+        "runtime_config_map": {
+            "FEATURE_GITLAB_ENABLED": "true", "ADP_GITLAB_AUTOMATION_TABLE": table,
+            "ADP_GITLAB_AUTOMATION_INSTANCE": variables["gitlab_instance"],
+            "ADP_GITLAB_AUTOMATION_WEBHOOK_URL": variables["webhook_url"],
+            "ADP_GITLAB_AUTOMATION_PRODUCER_ROLE": roles["webhook_role_name"],
+            "ADP_GITLAB_AUTOMATION_WRITER_ROLE": roles["home_reconciler_role_name"],
+            "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS": json.dumps(readers, separators=(",", ":")),
+        },
+    }
+
+
+class AutomationInstaller(gitlab.Installer):
+    def record(self, stage, result):
+        self.receipt["stages"][stage] = result
+        private_json(self.work / "gitlab-automation-install.json", self.receipt)
+        print(f"GitLab automation: {stage} {result.get('status', 'complete')}", flush=True)
+
+    def identity(self):
+        caller = self.client("sts").get_caller_identity()
+        require(caller["Account"] == self.args.account, "Automation AWS account differs from the selected target")
+        match = re.fullmatch(rf"arn:aws:sts::{self.args.account}:assumed-role/([^/]+)/[^/]+", caller["Arn"])
+        require(match, "Automation installation requires an assumed operator role")
+        return self.client("iam").get_role(RoleName=match[1])["Role"]["Arn"]
+
+    def discover(self):
+        self.account = self.args.account
+        self.principal = self.identity()
+        self.bucket = f"adp-terraform-state-{self.account}"
+        self.source = self.command(["git", "rev-parse", "HEAD"], cwd=ROOT, label="source").strip()
+        self.receipt.update(account_id=self.account, principal_arn=self.principal, source_sha=self.source,
+                            activation_performed=False)
+        self.states = {}
+        platform = self.read_state(f"{self.args.env}/platform/terraform.tfstate", "platform")
+        for name in ("gateway", "webhook-ingress", "gitlab"):
+            self.states[name] = self.read_state(f"{self.args.env}/modules/{name}/terraform.tfstate", name)
+        self.existing = self.read_state(f"{self.args.env}/modules/gitlab-automation/terraform.tfstate", "gitlab-automation", optional=True)
+        gateway, webhook, hosting = (self.states[k] for k in ("gateway", "webhook-ingress", "gitlab"))
+        selected = self.client("ssm").get_parameter(Name=f"/adp/{self.args.env}/gitlab/enabled")["Parameter"]["Value"]
+        require(selected == "true", "Complete canonical GitLab hosting and SSO before automation")
+        domain = gitlab.state_output(gateway, "frontend_cloudfront_domain_name")
+        require(isinstance(domain, str) and re.fullmatch(r"[a-z0-9]+\.cloudfront\.net", domain), "Original gateway domain is unavailable")
+        self.instance = "https://" + domain + "/gitlab"
+        endpoint = gitlab.state_output(webhook, "api_endpoint")
+        api = owned(webhook, "aws_api_gateway_rest_api", "webhook")
+        require(endpoint == f"https://{api['id']}.execute-api.{self.args.region}.amazonaws.com/{self.args.env}",
+                "Webhook URL differs from its original owned API")
+        role_arns = {
+            "gateway_role_name": owned(platform, "aws_iam_role", "gateway_service_irsa", "module.eks")["arn"],
+            "flow_engine_role_name": owned(gateway, "aws_lambda_function", "tick", "module.orchestration_tick[0]")["role"],
+            "webhook_role_name": owned(webhook, "aws_lambda_function", "github_webhook")["role"],
+            "home_reconciler_role_name": gitlab.state_output(hosting, "home_reconciler_role_arn"),
+        }
+        self.variables = {"account_id": self.account, "environment": self.args.env, "aws_region": self.args.region,
+                          "gitlab_instance": self.instance, "webhook_url": endpoint + "/gitlab", "role_arns": role_arns}
+        self.role_ids = {}
+        for key, arn in role_arns.items():
+            name = role_name(arn, self.account)
+            role = self.client("iam").get_role(RoleName=name)["Role"]
+            require(role["Arn"] == arn, "Existing role identity changed")
+            self.role_ids[name] = role["RoleId"]
+            self.variables[key] = name
+        require(len(set(role_arns.values())) == 4, "Automation requires four distinct existing service roles")
+        require(owned(hosting, "aws_iam_role", "home_reconciler")["arn"] == role_arns["home_reconciler_role_name"],
+                "GitLab reconciler output differs from its original owned role")
+        require(owned(webhook, "aws_iam_role", "lambda_execution")["arn"] == role_arns["webhook_role_name"]
+                and owned(gateway, "aws_iam_role", "tick", "module.orchestration_tick[0]")["arn"] == role_arns["flow_engine_role_name"],
+                "Existing functions differ from their original owned service roles")
+        values = {k: v for k, v in self.variables.items() if k != "role_arns"}
+        private_json(self.work / "gitlab-automation.tfvars.json", values)
+        self.backend = {"bucket": self.bucket, "key": f"{self.args.env}/modules/gitlab-automation/terraform.tfstate",
+                        "region": self.args.region, "encrypt": True, "dynamodb_table": "adp-terraform-locks"}
+        private_json(self.work / "backend.json", self.backend)
+        self.record("preflight", {"status": "passed", "new_module": not bool(self.existing)})
+
+    def plan_module(self):
+        root = MODULE / "automation/infra"
+        backend = self.work / "backend.tfvars"
+        backend.write_text("\n".join(f"{k} = {json.dumps(v)}" for k, v in self.backend.items()) + "\n")
+        backend.chmod(0o600)
+        self.terraform(root, ["init", "-input=false", "-reconfigure", f"-backend-config={backend}"], "automation-init")
+        plan = self.work / "gitlab-automation.tfplan"
+        self.terraform(root, ["plan", "-input=false", f"-var-file={self.work / 'gitlab-automation.tfvars.json'}", f"-out={plan}"], "automation-plan")
+        plan.chmod(0o600)
+        document = json.loads(self.terraform(root, ["show", "-json", plan], "automation-plan-json"))
+        private_json(self.work / "gitlab-automation.plan.json", document)
+        self.contract = plan_contract(document, self.variables)
+        private_json(self.work / "iam-prerequisites.json", {
+            "account_id": self.account, "region": self.args.region, "environment": self.args.env,
+            "principal_arn": self.principal, "source_sha": self.source, "backend": self.backend,
+            "plan": str(plan), "plan_sha256": digest(plan), **self.contract,
+            "note": "After scoped prerequisites are provisioned, import exact matching policies and create a fresh plan. Never replay this create plan or adopt temporary operator permissions.",
+        })
+        self.record("infrastructure-plan", {"status": "passed", "plan_sha256": digest(plan),
+                                             "resource_changes": len(gitlab.changed_resources(document))})
+        return plan
+
+    def import_prerequisites(self):
+        """Explicit adoption only after exact API policy comparison, then re-plan."""
+        candidates = {row["address"]: row for row in self.contract["policies"] if row["actions"] == ["create"]}
+        require(candidates, "No missing automation IAM prerequisites need import")
+        # Verify every candidate before changing Terraform state.
+        for row in candidates.values():
+            actual = self.client("iam").get_role_policy(RoleName=row["role_name"], PolicyName=row["policy_name"])
+            require(actual.get("PolicyDocument") == row["policy"], f"Scoped prerequisite differs from its canonical policy: {row['address']}")
+        for name in ("gitlab-automation.tfplan", "gitlab-automation.plan.json", "iam-prerequisites.json"):
+            target = self.work / ("before-import-" + name)
+            require(not target.exists(), "Import evidence already exists; reconcile the previous attempt before retrying")
+            shutil.copyfile(self.work / name, target)
+            target.chmod(0o600)
+        for item in self.contract["imports"]:
+            self.terraform(MODULE / "automation/infra", ["import", "-input=false",
+                           f"-var-file={self.work / 'gitlab-automation.tfvars.json'}", item["address"], item["id"]], "automation-import")
+        self.record("iam-imports", {"status": "passed", "addresses": sorted(candidates)})
+
+    def apply_module(self, plan):
+        require(self.identity() == self.principal, "Operator identity changed before automation apply")
+        require(digest(plan) == self.receipt["stages"]["infrastructure-plan"]["plan_sha256"], "Saved automation plan changed")
+        if self.args.require_no_iam_changes:
+            require(not self.contract["checks"], "Fresh automation plan still changes IAM; no infrastructure applied")
+        from botocore.exceptions import ClientError
+        for name, identifier in self.role_ids.items():
+            require(self.client("iam").get_role(RoleName=name)["Role"]["RoleId"] == identifier,
+                    "An existing service role was replaced after planning")
+        # Terraform PutRolePolicy overwrites existing inline documents. A create
+        # plan may not silently adopt a policy created outside this backend.
+        for row in self.contract["policies"]:
+            if row["actions"] != ["create"]:
+                continue
+            try:
+                self.client("iam").get_role_policy(RoleName=row["role_name"], PolicyName=row["policy_name"])
+            except ClientError as error:
+                if error.response["Error"]["Code"] != "NoSuchEntity":
+                    raise
+            else:
+                raise gitlab.InstallError("An automation policy exists outside state; verify and import its exact document before applying")
+        checks = []
+        for check in self.contract["checks"]:
+            now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            response = self.client("iam").simulate_principal_policy(
+                PolicySourceArn=self.principal, ActionNames=[check["action"]], ResourceArns=[check["resource"]],
+                ContextEntries=[{"ContextKeyName": "aws:CurrentTime", "ContextKeyValues": [now], "ContextKeyType": "date"}])
+            results = response["EvaluationResults"]
+            checks.append({**check, "simulated_at": now, "allowed": bool(results) and all(r["EvalDecision"] == "allowed" for r in results),
+                           "evaluations": results})
+        private_json(self.work / "iam-access-check.json", {"principal_arn": self.principal, "checks": checks})
+        require(all(c["allowed"] for c in checks), "Scoped automation IAM prerequisites are not ready; no infrastructure applied")
+        self.terraform(MODULE / "automation/infra", ["apply", "-input=false", "-auto-approve", plan], "automation-apply")
+        outputs = json.loads(self.terraform(MODULE / "automation/infra", ["output", "-json"], "automation-outputs"))
+        expected = configuration(self.variables)
+        actual = {key: value["value"] for key, value in outputs.items()}
+        # Ingress selection is a launcher dependency, outside the registry module.
+        expected_outputs = json.loads(json.dumps(expected))
+        expected_outputs["webhook_configuration"].pop("gitlab_webhook_enabled")
+        require(actual == expected_outputs, "Automation outputs differ from the reviewed role/instance bindings")
+        for row in self.contract["policies"]:
+            value = self.client("iam").get_role_policy(RoleName=row["role_name"], PolicyName=row["policy_name"])
+            require(value.get("PolicyDocument") == row["policy"], "Applied automation policy differs from its saved plan")
+        after = json.loads(self.terraform(MODULE / "automation/infra", ["state", "pull"], "automation-state-after"))
+        private_json(self.work / "gitlab-automation-state-after.json", after)
+        require(after.get("lineage") and (not self.existing or after["lineage"] == self.existing["lineage"]),
+                "Original automation state lineage changed")
+        self.receipt["state_after"] = {"lineage": after["lineage"], "serial": after["serial"]}
+        for filename, key in (("gateway.tfvars.json", "gateway_configuration"),
+                              ("webhook-ingress.tfvars.json", "webhook_configuration"),
+                              ("runtime-configmap-data.json", "runtime_config_map")):
+            private_json(self.work / filename, expected[key])
+        private_json(self.work / "configuration.json", expected)
+        self.record("infrastructure-apply", {"status": "passed", "configuration": str(self.work / "configuration.json")})
+
+    def run(self):
+        with (self.work / "installer.lock").open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.discover()
+            if self.args.dry_run:
+                self.receipt["status"] = "dry_run"
+            else:
+                plan = self.plan_module()
+                if self.args.import_existing_iam:
+                    self.import_prerequisites()
+                    plan = self.plan_module()  # Never apply the stale create plan.
+                if self.args.plan_only:
+                    self.receipt["status"] = "planned"
+                else:
+                    self.apply_module(plan)
+                    self.receipt["status"] = "prepared"
+                    self.receipt["next_stage"] = "Canonical gateway/webhook configuration and qualified worker readiness, then runtime reconciliation and native agent acceptance"
+            private_json(self.work / "gitlab-automation-install.json", self.receipt)
+            print(f"GitLab automation {self.receipt['status']}: {self.work / 'gitlab-automation-install.json'}", flush=True)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--account", required=True)
+    parser.add_argument("--env", default="dev")
+    parser.add_argument("--region", default=os.environ.get("AWS_REGION", "us-east-1"))
+    parser.add_argument("--work-dir", required=True)
+    parser.add_argument("--import-existing-iam", action="store_true", help="Import only exact matching coordinator-provisioned policies, then re-plan")
+    parser.add_argument("--require-no-iam-changes", action="store_true", help="Refuse apply unless all four role policies are unchanged")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--plan-only", action="store_true")
+    mode.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args(argv)
+    installer = None
+    try:
+        os.umask(0o077)
+        require(re.fullmatch(r"[0-9]{12}", args.account), "Invalid AWS account")
+        require(args.env in {"dev", "test", "prod"}, "Invalid environment")
+        require(re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d", args.region), "Invalid region")
+        require(not args.import_existing_iam or not (args.plan_only or args.dry_run), "IAM imports require execution mode")
+        for tool in ("aws", "terraform", "git"):
+            require(shutil.which(tool), f"GitLab automation requires {tool}")
+        installer = AutomationInstaller(args, {})
+        installer.run()
+        return 0
+    except Exception as error:
+        if installer:
+            installer.receipt.update(status="failed", error_type=type(error).__name__)
+            private_json(installer.work / "gitlab-automation-install.json", installer.receipt)
+            if hasattr(error, "response"):
+                private_json(installer.work / "provider-error.private.json", {"operation": getattr(error, "operation_name", None),
+                                                                            "error": error.response.get("Error", {})})
+        print(f"GitLab automation failed: {error if isinstance(error, gitlab.InstallError) else type(error).__name__}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

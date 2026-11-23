@@ -171,13 +171,17 @@ elif [ "$SKIP_LAMBDA" = true ]; then
   warn "Skipping Lambda packaging (--skip-lambda)."
 elif [ "$DRY_RUN" = true ]; then
   echo "  [dry-run] bash scripts/package-lambdas.sh"
-  echo "  [dry-run] aws s3 cp dist/github.zip s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/github.zip"
+  for channel in github gitlab; do
+    echo "  [dry-run] aws s3 cp dist/${channel}.zip s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/${channel}.zip"
+  done
 else
   ( cd "$MODULE_ROOT" && bash scripts/package-lambdas.sh >/dev/null )
-  [ -f "${MODULE_ROOT}/dist/github.zip" ] || fail "package-lambdas.sh did not produce dist/github.zip"
-  aws s3 cp "${MODULE_ROOT}/dist/github.zip" \
-    "s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/github.zip" --region "$AWS_REGION" >/dev/null
-  ok "Uploaded webhook Lambda zip to s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/github.zip"
+  for channel in github gitlab; do
+    [ -f "${MODULE_ROOT}/dist/${channel}.zip" ] || fail "package-lambdas.sh did not produce dist/${channel}.zip"
+    aws s3 cp "${MODULE_ROOT}/dist/${channel}.zip" \
+      "s3://${STATE_BUCKET}/lambda-artifacts/webhook-ingress/${channel}.zip" --region "$AWS_REGION" >/dev/null
+    ok "Uploaded ${channel} webhook Lambda package"
+  done
 fi
 
 # ---------------------------------------------------------------------------
@@ -199,13 +203,10 @@ fi
 TF_WEBHOOK="${SCRIPT_DIR}/terraform-webhook.sh"
 export ADP_ENV="$ENVIRONMENT" AWS_REGION STATE_BUCKET
 
-# Check if gitlab.zip exists in S3; if not, override gitlab_webhook_enabled to
-# false so terraform doesn't fail on the missing artifact (Issue #3488).
-GITLAB_OVERRIDE=""
-if [ "$UPDATE_MODE" = false ] && ! aws s3api head-object --bucket "$STATE_BUCKET" --key "lambda-artifacts/webhook-ingress/gitlab.zip" --region "$AWS_REGION" &>/dev/null; then
-  warn "gitlab.zip not found in S3 — overriding gitlab_webhook_enabled=false"
-  GITLAB_OVERRIDE='-var=gitlab_webhook_enabled=false'
-fi
+# GitLab ingress defaults off and follows the selected Terraform configuration.
+# Both source packages are built above; published releases use immutable keys.
+# Never silently disable a selected integration because a legacy mutable key is
+# missing. --skip-lambda must still supply the selected artifact before planning.
 
 # Check if the gateway internal-api-key secret exists; if not, override
 # enable_adversarial_e2e to false so terraform doesn't fail on the missing
@@ -308,7 +309,7 @@ if [ "$SKIP_TF" = true ]; then
 elif [ "$DRY_RUN" = true ]; then
   echo "  [dry-run] Terraform backend: ${STATE_BUCKET}/${ENVIRONMENT}/modules/webhook-ingress/terraform.tfstate"
   echo "  [dry-run] conditional import of aws_cloudwatch_log_group.agent_bootstrap ($BOOTSTRAP_LOG_GROUP)"
-  echo "  [dry-run] terraform apply -var=environment=$ENVIRONMENT -var=gateway_api_url=$GATEWAY_API_URL${GITLAB_OVERRIDE:+ $GITLAB_OVERRIDE}"
+  echo "  [dry-run] terraform apply -var=environment=$ENVIRONMENT -var=gateway_api_url=$GATEWAY_API_URL"
 else
   (
     cd "${MODULE_ROOT}/infra"
@@ -323,7 +324,6 @@ else
     fi
     import_bootstrap_log_group
     adopt_door_identity_rbac
-    [ -z "$GITLAB_OVERRIDE" ] || TF_ARGS+=("$GITLAB_OVERRIDE")
     [ -z "$ADVERSARIAL_OVERRIDE" ] || TF_ARGS+=("$ADVERSARIAL_OVERRIDE")
     if [ "$UPDATE_MODE" = false ]; then
       [ -z "$INTERNAL_API_KEY_OVERRIDE" ] || TF_ARGS+=("$INTERNAL_API_KEY_OVERRIDE")

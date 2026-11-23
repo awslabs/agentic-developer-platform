@@ -60,23 +60,48 @@ while their current Product and persona authority still holds.
 ## One-time platform deployment
 
 All provisioning resources live in `automation/infra`, within the GitLab module.
-Use its own existing-environment backend and reviewed saved plan. It creates a
+The canonical preparation helper discovers the target's original platform,
+gateway, webhook and GitLab state, and uses the automation module's own backend.
+It creates a
 registry and scoped policies on the existing home-reconciler, gateway, tick and
 webhook roles. It creates no identity, trust, instance or runner resources.
 Project secrets are created under `adp/<environment>/gitlab-automation/` with
 ownership tags; explicit resource policies exclude shared workers. No per-repo
 IAM deployment is needed afterward.
 
-1. Review and apply the inert registry/access plan using the deployment's
-   established access-coordination procedure. Import coordinator-created
-   resources into the original backend and require a fresh zero-change plan;
-   never replay a saved create plan after external application.
+```bash
+# AWS_PROFILE selects the already-confirmed target account.
+python3 modules/source-control/gitlab/scripts/deploy-gitlab-automation.py \
+  --account 123456789012 --env test --region us-east-1 \
+  --work-dir /private/gitlab-automation --plan-only
+```
+
+The private directory contains the saved plan, exact four IAM policy documents,
+role bindings and import identifiers in `iam-prerequisites.json`. No PassRole
+grant is needed. The plan refuses deletions and replacements. Re-run without
+`--plan-only` to apply a freshly generated plan within the reviewed scope. If
+scoped prerequisites were provisioned separately, add `--import-existing-iam
+--require-no-iam-changes`: the helper verifies every policy against the canonical
+JSON before importing into the original backend, retains the old plan as
+evidence, and creates a fresh plan. It never replays the create plan.
+
+The result is **prepared**, with `activation_performed=false`. Preparation does
+not establish live worker qualification, enable Product story dispatch, accept a
+flow or start agents. Complete these remaining stages through the platform's
+canonical deployment controls:
+
+1. Review the saved plan and apply the registry/access prerequisites as above.
 2. Deploy the reviewed gateway (including its migration and home-reconciler
    image), frontend and GitLab webhook code through the normal source gates.
-3. Preserve existing release inputs and merge `gateway_configuration` and
-   `webhook_configuration` outputs into the corresponding release configuration.
-   They wire the registry into the tick and webhook Lambda environments.
-4. Merge `runtime_config_map` into the GitLab-owned `adp-gitlab-runtime`
+3. Preserve existing release inputs and merge the generated `gateway.tfvars.json`
+   and `webhook-ingress.tfvars.json` fragments into their canonical release
+   configuration. They select GitLab ingress and wire the registry. The webhook
+   module also grants only the existing protected root-admission route; automatic
+   registration does not enable legacy shared-token modes. Both webhook packages
+   are published by source deployment; release deployment uses its verified
+   immutable artifacts.
+4. Complete [protected-worker qualification and admission](../../../../docs/security/terraform-worker-rollout.md).
+   Merge `runtime-configmap-data.json` into the GitLab-owned `adp-gitlab-runtime`
    ConfigMap in `adp-gateway`, preserving existing entries. Roll out the gateway
    and home reconciler with the reviewed image. The home deployment consumes
    this optional ConfigMap; deployments without automation retain their current
