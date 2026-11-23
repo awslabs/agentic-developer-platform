@@ -100,6 +100,48 @@ def execute(args, env, log, allowed=(0,)):
     return result
 
 
+def execution_sources(revision, paths, *, root=ROOT):
+    """Bind only executable inputs; portable environment generation stays outside them."""
+    require(re.fullmatch(r'[0-9a-f]{40}', revision), 'Source revision must be immutable')
+    selected = [str(Path(path).relative_to(root)) for path in paths]
+    raw = subprocess.run(['git', '-C', str(root), 'ls-tree', '-r', '-z', revision, '--', *selected],
+                         capture_output=True, check=True).stdout
+    manifest = {}
+    for entry in raw.split(b'\0'):
+        if not entry:
+            continue
+        metadata, name = entry.split(b'\t', 1)
+        mode, kind, oid = metadata.split()
+        require(mode in (b'100644', b'100755') and kind == b'blob', 'Unsupported executable source entry')
+        relative = name.decode()
+        path = root / relative
+        require(path.is_file() and not path.is_symlink(), 'Source file is missing or replaced by a symlink')
+        value = path.read_bytes()
+        actual = hashlib.sha1(b'blob ' + str(len(value)).encode() + b'\0' + value).hexdigest()
+        require(actual == oid.decode(), 'Executable source differs from selected commit')
+        manifest[relative] = hashlib.sha256(value).hexdigest()
+    require(manifest, 'Selected executable source is absent from the commit')
+    for selected_path in paths:
+        selected_path = Path(selected_path)
+        for directory, dirs, files in os.walk(selected_path) if selected_path.is_dir() else [(selected_path.parent, [], [selected_path.name])]:
+            # These local caches are never copied or archived as source, and the
+            # Terraform commands use their separate private TF_DATA_DIR.
+            cache = Path(directory) / '__pycache__'
+            if '__pycache__' in dirs:
+                require(not cache.is_symlink() and all(p.is_file() and not p.is_symlink()
+                    and re.fullmatch(r'.+\.cpython-[0-9]+(?:\.opt-[0-9]+|-pytest-[0-9]+(?:\.[0-9]+)*)?\.pyc', p.name)
+                    and str((Path(directory) / (p.name.split('.')[0] + '.py')).relative_to(root)) in manifest
+                    for p in cache.iterdir()), 'Untracked code in Python cache directory')
+            dirs[:] = [name for name in dirs if name not in ('.terraform', '__pycache__')]
+            require(not any((Path(directory) / name).is_symlink() for name in dirs), 'Untracked source directory symlink')
+            for name in files:
+                path = Path(directory) / name
+                if name == '.terraform.lock.hcl' and str(path.relative_to(root)) not in manifest:
+                    continue  # Generated dependency metadata; copied only when tracked.
+                require(str(path.relative_to(root)) in manifest and not path.is_symlink(), 'Untracked file in executable source')
+    return manifest
+
+
 def expected_resources(stage, variables):
     if stage == 'tls':
         return {'tls_private_key.ca', 'tls_self_signed_cert.ca', 'tls_private_key.endpoint',
@@ -270,6 +312,7 @@ def prepare(config_path, work, stage):
     revision = execute(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], env, work / 'source-revision.private.log').stdout.decode().strip()
     require(revision == config['source_revision'], 'Selected source revision differs from the reviewed configuration')
     execute(['git', '-C', str(ROOT), 'diff', '--exit-code', 'HEAD', '--', str(source)], env, work / 'source-clean.private.log')
+    executable = execution_sources(revision, [source, ROOT / 'modules/source-control/gitlab/scripts'])
     identity = json.loads(execute(['aws', 'sts', 'get-caller-identity', '--output', 'json'], env, work / 'identity.private.json').stdout)
     expected = 'arn:aws:sts::' + config['account_id'] + ':assumed-role/' + config['operator_role_arn'].split(':role/', 1)[1].rsplit('/', 1)[-1] + '/'
     require(identity['Account'] == config['account_id'] and identity['Arn'].startswith(expected), 'Selected profile resolves to another account or role')
@@ -305,6 +348,7 @@ def prepare(config_path, work, stage):
     private_json(work / 'access-prerequisites.private.json', access_handoff(managed, config, stage))
     receipt = {'schema_version': 1, 'status': 'plan_ready_for_native_review', 'stage': stage,
         'created_at': datetime.now(timezone.utc).isoformat(), 'source_revision': revision, 'source_files': manifest,
+        'execution_sources': executable,
         'preparer_sha256': preparer_sha256, 'config_sha256': digest(config_path),
         'provider_lock_sha256': digest(private_root / '.terraform.lock.hcl'),
         'source_provider_lock_sha256': digest(source_lock) if locked else None,
@@ -359,6 +403,8 @@ def load_review(config_path, receipt_path, approved_hash):
     env = environment(config, work)
     current = execute(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], env, work / 'execution-source.private.log').stdout.decode().strip()
     require(current == config['source_revision'] == receipt['source_revision'], 'Source revision changed; replan')
+    require(execution_sources(current, [RUNNERS / STAGES[stage][0], ROOT / 'modules/source-control/gitlab/scripts'])
+            == receipt['execution_sources'], 'Executable source inventory changed')
     execute(['git', '-C', str(ROOT), 'diff', '--exit-code', 'HEAD', '--', str(RUNNERS / STAGES[stage][0])],
             env, work / 'execution-source-clean.private.log')
     tf = ['terraform', '-chdir=' + str(infra)]

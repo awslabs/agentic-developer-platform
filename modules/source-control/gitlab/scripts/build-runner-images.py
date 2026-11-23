@@ -124,13 +124,15 @@ def source_check(config, directory):
     require(sha == config['source_revision'], 'Checked-out source differs from the reviewed release')
     foundation.execute(['git', '-C', str(ROOT), 'diff', '--exit-code', 'HEAD', '--', str(RUNNERS),
                         str(ROOT / 'codebuild/bs-gitlab-runner-bootstrap.yml')], env, directory / 'source-clean.private.log')
+    return foundation.execution_sources(sha, [RUNNERS, ROOT / 'modules/source-control/gitlab/scripts',
+                                              ROOT / 'codebuild/bs-gitlab-runner-bootstrap.yml'])
 
 
 def prepare(config_path, directory):
     config = config_file(config_path)
     require(not directory.exists() and not directory.resolve().is_relative_to(ROOT), 'Use a new private work directory outside source')
     directory.mkdir(parents=True, mode=0o700)
-    source_check(config, directory)
+    executable = source_check(config, directory)
     sdk = foundation.session(config)
     bucket = target(config, sdk)
     lock = json.loads((RUNNERS / 'versions.lock.json').read_text())
@@ -140,6 +142,7 @@ def prepare(config_path, directory):
         'region': config['region'], 'environment': config['environment'], 'profile': config['aws_profile'],
         'operator_role_arn': config['operator_role_arn'], 'foundation_receipt': config['foundation_receipt'],
         'operation_id': config['operation_id'], 'bucket': bucket, 'ami_produced': False, 'live_qualified': False,
+        'execution_sources': executable,
         'runtime_receipt_key': f"gitlab-runners/artifacts/{config['source_revision']}/{config['region']}/runtime-images.json"}
     published = get_object(sdk, bucket, result['runtime_receipt_key'], config['account_id'])
     if published is not None:
@@ -181,7 +184,7 @@ def run(config_path, receipt_path, approved_hash=None, resume=False):
     directory = receipt_path.parent
     result = json.loads(receipt_path.read_text())
     require(result['config_sha256'] == digest(config_path) and result['driver_sha256'] == digest(__file__), 'Build configuration or driver changed')
-    source_check(config, directory)
+    require(source_check(config, directory) == result['execution_sources'], 'Executable source inventory changed')
     sdk = foundation.session(config)
     bucket = target(config, sdk)
     require(result['bucket'] == bucket, 'Build bucket differs')

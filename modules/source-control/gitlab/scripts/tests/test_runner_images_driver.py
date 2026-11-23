@@ -119,8 +119,8 @@ def test_wrong_approved_archive_hash_cannot_upload_or_start(config, tmp_path):
     config_path = tmp_path / 'config'; config_path.write_text('{}')
     path = tmp_path / 'image-build.json'
     path.write_text(json.dumps({'config_sha256': driver.digest(config_path), 'driver_sha256': driver.digest(driver.__file__),
-        'status': 'image_build_prepared', 'bucket': 'private', 'source_archive_sha256': driver.digest(archive)}))
-    with patch.object(driver, 'config_file', return_value=config), patch.object(driver, 'source_check'), \
+        'status': 'image_build_prepared', 'bucket': 'private', 'source_archive_sha256': driver.digest(archive), 'execution_sources': {}}))
+    with patch.object(driver, 'config_file', return_value=config), patch.object(driver, 'source_check', return_value={}), \
          patch.object(driver.foundation, 'session'), patch.object(driver, 'target', return_value='private'), \
          patch.object(driver, 'get_object') as get_object, pytest.raises(ValueError):
         driver.run(config_path, path, '0' * 64)
