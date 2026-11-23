@@ -23,9 +23,28 @@ store = paid_fixtures.store
 kubernetes = paid_fixtures.kubernetes
 
 
-@pytest.mark.parametrize("fault", [None, "credential", "pod", "source", "workspace", "consent", "conflict", "installation", "owner"])
+@pytest.mark.parametrize("fault", [None, "credential", "pod", "source", "workspace", "consent", "conflict", "installation", "owner", "placed_owner", "unverified_owner", "ambiguous_owner"])
 async def test_first_registered_issue_uses_protected_invocation_and_current_authority(paid, source_context, monkeypatch, fault):
     context = source_context
+    if fault in {"placed_owner", "unverified_owner", "ambiguous_owner"}:
+        from src.shared.identity.workspaces import PLACEMENT_VERIFICATION
+        from src.shared.models.organization import Department, Team, User
+        from src.shared.models.vault import UserIdentity
+
+        owner = await context.db.get(User, "owner")
+        owner.cognito_sub = None
+        await context.db.flush()
+        context.db.add(Department(id="home-department", org_id="other-tenant", name="Home"))
+        context.db.add(Team(id="home-team", org_id="other-tenant", department_id="home-department", name="Home"))
+        await context.db.flush()
+        context.db.add(User(id="home-login", org_id="other-tenant", team_id="home-team", email="home@example.invalid", cognito_sub="human"))
+        context.db.add(UserIdentity(
+            user_id="owner", org_id="tenant", team_id="team", provider="cognito", provider_user_id="human",
+            verification_method="self_attested" if fault == "unverified_owner" else PLACEMENT_VERIFICATION,
+        ))
+        if fault == "ambiguous_owner":
+            context.db.add(UserIdentity(user_id="owner", org_id="tenant", team_id="team", provider="cognito", provider_user_id="another-login", verification_method=PLACEMENT_VERIFICATION))
+        await context.db.commit()
     await context.db.execute(delete(ProjectRun))
     await context.db.commit()
     assert await context.db.get(ProjectRun, ("tenant", "original-run")) is None
@@ -137,7 +156,7 @@ async def test_first_registered_issue_uses_protected_invocation_and_current_auth
     }
     assert (await paid.post("/issue-admission", payload, role="worker")).status_code == 403
     response = await paid.post("/issue-admission", payload, role="producer")
-    if fault not in {None, "conflict"}:
+    if fault not in {None, "conflict", "placed_owner"}:
         assert response.status_code == 403, response.text
         await context.db.rollback()
         retained = await context.db.get(ProjectRun, ("tenant", "original-run"))
@@ -148,6 +167,7 @@ async def test_first_registered_issue_uses_protected_invocation_and_current_auth
         return
     assert response.status_code == 200, response.text
     assert response.json()["subject"] == "human"
+    assert response.json()["user_id"] == "owner"
     assert response.json()["product_run_id"] == "original-run"
     assert response.json()["source"]["issue"] == 27
     attributed = await context.db.get(ProjectRun, ("tenant", "original-run"))

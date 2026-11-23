@@ -23,6 +23,8 @@ async def admit(binding, body, request, db):
     from src.internal.run_identity import verified_run_identity
     from src.products.work_scope import authorize_project_selection, bind_run, resolve_run_project
     from src.shared.config import get_settings
+    from src.shared.identity.workspaces import login_subject_for_user
+    from src.shared.models.onboarding import TenantMembership
     from src.shared.models.organization import User
 
     scope = {
@@ -37,11 +39,20 @@ async def admit(binding, body, request, db):
     if not identity.is_human_rooted or identity.tenant_id != binding.adp_org_id:
         raise HTTPException(403, "registered issue requires its original human authority")
     user = await db.get(User, identity.root_human_id, populate_existing=True)
-    if user is None or user.org_id != identity.tenant_id or user.user_kind != "human" or user.is_shadow or not user.cognito_sub:
+    if user is None or user.org_id != identity.tenant_id or user.user_kind != "human" or user.is_shadow:
         raise HTTPException(403, "registered issue owner unavailable")
-    current = await current_human_identity(db, subject=user.cognito_sub, adp_org_id=binding.adp_org_id)
+    try:
+        subject = await login_subject_for_user(db, user)
+    except ValueError:
+        raise HTTPException(403, "registered issue owner login unavailable") from None
+    if not subject:
+        raise HTTPException(403, "registered issue owner login unavailable")
+    current = await current_human_identity(db, subject=subject, adp_org_id=binding.adp_org_id)
     if not current.get("active") or not current.get("enabled") or not current.get("membership_id"):
         raise HTTPException(403, "registered issue owner inactive")
+    membership = await db.get(TenantMembership, current["membership_id"], populate_existing=True)
+    if membership is None or membership.user_id != user.id or membership.tenant_id != identity.tenant_id or membership.revoked_at is not None or membership.is_active is not True:
+        raise HTTPException(403, "registered issue owner membership differs")
     settings = get_settings()
     run_binding = await resolve_run_binding(
         run_id=identity.invocation_id,
@@ -70,7 +81,7 @@ async def admit(binding, body, request, db):
             "AND org_id::text=$2 AND principal=$3 AND principal_type='human'",
             body.workspace_id,
             binding.org_id,
-            user.cognito_sub,
+            subject,
         )
     if (
         len(grants) != 1
@@ -116,14 +127,14 @@ async def admit(binding, body, request, db):
     execution = await run_in_threadpool(runtime.store._read, partition, "EXEC#" + identity.invocation_id)
     attempt = (execution or {}).get("current_attempt", {}).get("N", "")
     grant = await run_in_threadpool(runtime.store._read, partition, "GRANT#" + identity.invocation_id + "#" + attempt)
-    destination = source_target(execution, grant, tenant=identity.tenant_id, run_id=identity.invocation_id, owner_ids={user.id, user.cognito_sub})
+    destination = source_target(execution, grant, tenant=identity.tenant_id, run_id=identity.invocation_id, owner_ids={user.id, subject})
     installation, state = await resolve_installation_owner(destination["installation_id"], db=db)
     if state is not OwnerState.RESOLVED or installation is None or installation.tenant_id != identity.tenant_id:
         raise HTTPException(403, "original issue installation authority unavailable")
     await db.commit()
     return {
         "version": 1,
-        "subject": user.cognito_sub,
+        "subject": subject,
         "user_id": user.id,
         "adp_org_id": identity.tenant_id,
         "org_id": binding.org_id,
