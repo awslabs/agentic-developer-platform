@@ -144,6 +144,7 @@ async def native_command(pool, postgres_server):
     ]
     plan = NativeCommandPlan(
         cleanup_graph=None,
+        hybrid=None,
         node_bootstrap={
             "version": 1,
             "runtime_manifest": runtime,
