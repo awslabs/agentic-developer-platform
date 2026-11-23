@@ -19,6 +19,7 @@ on:
       - 'modules/gateway/infra/product-profile.tf'
       - 'platform/scripts/deploy-prerequisites.sh'
       - 'platform/infra/modules/eks/**'
+      - 'platform/infra/modules/iam/**'
       - 'platform/infra/modules/networking/**'
       - 'platform/infra/private-capacity/**'
       - 'platform/infra/modules/ecr/**'
@@ -131,6 +132,7 @@ on:
       - 'modules/gateway/infra/product-profile.tf'
       - 'platform/scripts/deploy-prerequisites.sh'
       - 'platform/infra/modules/eks/**'
+      - 'platform/infra/modules/iam/**'
       - 'platform/infra/modules/networking/**'
       - 'platform/infra/private-capacity/**'
       - 'platform/infra/modules/ecr/**'
@@ -391,6 +393,10 @@ jobs:
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_deployment_render.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_self_managed_parity.py -v
       - run: bash platform/scripts/tests/test-configmap-render-parity.sh
+      - run: terraform init -backend=false -input=false
+        working-directory: platform/infra/modules/iam
+      - run: terraform test -no-color -filter=tests/fixture_listener_rules.tftest.hcl
+        working-directory: platform/infra/modules/iam
       - run: terraform init -backend=false -input=false
         working-directory: platform/infra/modules/eks
       - run: terraform test -no-color -filter=tests/legacy_bootstrap_admin.tftest.hcl -filter=tests/endpoint_access.tftest.hcl -filter=tests/additional_capacity_subnets.tftest.hcl

@@ -100,11 +100,16 @@ Bearer tokens. Provider errors and token values are never printed by the helper.
 Plans, state and tfvars may contain the **new fixture webhook token**; retain
 these only in protected local storage and the encrypted isolated S3 backend.
 
-Before the fixture ALB stage, verify that its controller can create listener
-rules carrying the canonical custom ownership tags. If this operation is
-denied, stop and record the actual denial, controller role and owned fixture
-bindings for a reviewed, scoped access prerequisite. Preserve the nonce tags;
-do not remove ownership tags to bypass a controller-policy restriction.
+The canonical platform IAM module gives the EKS cluster service role a narrow
+`CreateRule` supplement for tagged fixture ALB listeners. Auto Mode's managed
+policy accepts only EKS tag keys; fixture rules also retain their required
+ownership tags. The supplement requires matching cluster, existing listener,
+run, ingress stack and ownership markers, and accepts only the canonical tag
+set. It creates no GitLab or fixture resources and grants no operator access.
+Existing installations receive it through the normal reviewed platform upgrade.
+Before the fixture ALB stage, verify this prerequisite is installed. If access is
+still denied, retain the exact denial and owned fixture bindings for review;
+do not remove ownership tags or widen an operator grant.
 
 `gateway_origin` is the actual ADP API base supplied by the deployment or CLI,
 including `/api` when present. `instance` is the GitLab base and may include
