@@ -162,9 +162,9 @@ def setup(value):
             "nvidia-smi >/dev/null",
             "curl --fail --silent --show-error --proto '=https' --tlsv1.2 https://nvidia.github.io/libnvidia-container/gpgkey -o /tmp/adp-nvidia-key.asc",
             "printf '%s  %s\\n' c880576d6cf75a48e5027a871bac70fd0421ab07d2b55f30877b21f1c87959c9 /tmp/adp-nvidia-key.asc | sha256sum -c -",
-            "sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/adp-nvidia-container.gpg /tmp/adp-nvidia-key.asc",
+            "sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg /tmp/adp-nvidia-key.asc",
             "rm /tmp/adp-nvidia-key.asc",
-            "printf '%s\\n' 'deb [signed-by=/usr/share/keyrings/adp-nvidia-container.gpg] https://nvidia.github.io/libnvidia-container/stable/deb/amd64 /' | sudo tee /etc/apt/sources.list.d/adp-nvidia-container.list >/dev/null",
+            "printf '%s\\n' 'deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://nvidia.github.io/libnvidia-container/stable/deb/amd64 /' | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list >/dev/null",
             "sudo apt-get update -qq",
             "sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y "
             + q("wireguard-tools=" + value["wireguard_version"])
