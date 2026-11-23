@@ -447,8 +447,9 @@ def test_activation_preserves_existing_optional_runtime_settings(tmp_path):
     assert previous["data"]["FEATURE_GITLAB_ENABLED"] == "false"
 
 
-def test_package_install_sees_complete_http_config_without_external_url_shortcut(tmp_path):
-    """Exercise the shell ordering that previously triggered package-hook ACME."""
+@pytest.mark.parametrize("recovery,reconfigure_fails", [(False, False), (True, False), (True, True)])
+def test_package_actions_require_safe_config_and_recovery_convergence(tmp_path, recovery, reconfigure_fails):
+    """Exercise ACME configuration and the vendor's pre-apt attributes gate."""
     source = (deploy.MODULE / "infra/user_data.sh").read_text().split("# OIDC Configuration", 1)[0]
     source = source.replace("${gitlab_external_url}", "https://demo.cloudfront.net/gitlab")
     source = source.replace("${gitlab_package_version}", "19.5.1-ce.0")
@@ -462,13 +463,10 @@ def test_package_install_sees_complete_http_config_without_external_url_shortcut
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     package_observation = tmp_path / "package-observation.json"
-    apt = bin_dir / "apt-get"
-    apt.write_text("""#!/usr/bin/env python3
+    action_log = tmp_path / "actions.jsonl"
+    package_hook = """#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-if any(arg.startswith('gitlab-ce=') for arg in sys.argv):
-    Path(os.environ['TEST_PACKAGE_OBSERVATION']).write_text(json.dumps({'external_url_env': os.environ.get('EXTERNAL_URL')}))
-# Any apt action may finish a half-configured GitLab package during recovery.
 config_path = Path(os.environ['TEST_GITLAB_CONFIG'])
 config = config_path.read_text() if config_path.exists() else ''
 required = [\"external_url 'https://demo.cloudfront.net/gitlab'\", \"nginx['listen_port'] = 80\", \"nginx['listen_https'] = false\", \"letsencrypt['enable'] = false\", \"gitlab_rails['relative_url_root'] = \\\"/gitlab\\\"\"]
@@ -476,20 +474,47 @@ if os.environ.get('EXTERNAL_URL') or not all(value in config for value in requir
     raise SystemExit('Package hook would reconfigure before safe CloudFront serving settings')
 if config_path.stat().st_mode & 0o777 != 0o600:
     raise SystemExit('GitLab configuration must be private before credentials are appended')
-""")
-    apt.chmod(0o755)
+action_log = Path(os.environ['TEST_ACTION_LOG'])
+action = Path(sys.argv[0]).name
+earlier = action_log.read_text().splitlines() if action_log.exists() else []
+with action_log.open('a') as output:
+    output.write(json.dumps(action) + '\\n')
+if action == 'gitlab-ctl':
+    assert sys.argv[1:] == ['reconfigure']
+    raise SystemExit(int(os.environ['TEST_RECONFIGURE_FAILS']))
+# Any apt action may retry dpkg's postinst. Its public-attributes check runs
+# before skip-auto-reconfigure and fails until the initial converge completes.
+if os.environ['TEST_RECOVERY'] == '1' and json.dumps('gitlab-ctl') not in earlier:
+    raise SystemExit('Package hook rejected incomplete public attributes')
+if any(arg.startswith('gitlab-ce=') for arg in sys.argv):
+    Path(os.environ['TEST_PACKAGE_OBSERVATION']).write_text(json.dumps({'external_url_env': os.environ.get('EXTERNAL_URL')}))
+"""
+    for name in ["apt-get", "gitlab-ctl"]:
+        command = bin_dir / name
+        command.write_text(package_hook)
+        command.chmod(0o755)
     curl = bin_dir / "curl"
     curl.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\nPath(sys.argv[sys.argv.index('-o')+1]).write_text('#!/bin/bash\\nexit 0\\n')\n")
     curl.chmod(0o755)
     checksum = bin_dir / "sha256sum"
     checksum.write_text("#!/bin/bash\ncat >/dev/null\nexit 0\n")
     checksum.chmod(0o755)
-    result = subprocess.run(["bash", "-s"], input=source, capture_output=True, text=True,
+    arguments = ["--", "--complete-initial-package"] if recovery else []
+    result = subprocess.run(["bash", "-s", *arguments], input=source, capture_output=True, text=True,
                             env={**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
                                  "EXTERNAL_URL": "https://inherited.example.com", "TEST_GITLAB_CONFIG": str(config_dir / "gitlab.rb"),
-                                 "TEST_PACKAGE_OBSERVATION": str(package_observation)})
+                                 "TEST_PACKAGE_OBSERVATION": str(package_observation), "TEST_ACTION_LOG": str(action_log),
+                                 "TEST_RECOVERY": str(int(recovery)), "TEST_RECONFIGURE_FAILS": str(int(reconfigure_fails))})
+    actions = [json.loads(line) for line in action_log.read_text().splitlines()]
+    if reconfigure_fails:
+        assert result.returncode != 0
+        assert actions == ["gitlab-ctl"]  # A failed converge must never enter apt/dpkg.
+        assert not package_observation.exists()
+        return
     assert result.returncode == 0, result.stderr
     assert json.loads(package_observation.read_text())["external_url_env"] is None
+    assert actions.count("gitlab-ctl") == int(recovery)
+    assert actions[0] == ("gitlab-ctl" if recovery else "apt-get")
 
 
 @pytest.fixture
@@ -521,7 +546,7 @@ def first_boot(tmp_path):
             return subprocess.CompletedProcess(args, context["cloud_init_returncode"], json.dumps(context["status"]), "")
         if args[0] == "dpkg-query":
             return subprocess.CompletedProcess(args, 0, context["package_status"] + " \t" + context["package_version"], "")
-        assert args == ["bash", str(selected)]
+        assert args == ["bash", str(selected), "--complete-initial-package"]
         context["executions"] += 1
         context["package_status"] = "ii"
         if context["bootstrap_returncode"] == 0:

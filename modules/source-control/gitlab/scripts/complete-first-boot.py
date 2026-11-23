@@ -149,7 +149,7 @@ def complete(bootstrap, expected_sha256, version, portal_url, instance_id, *, ro
                "original_bootstrap_sha256": sha256(cached), "cloud_init_error_sha256": error_sha,
                "package_version": version, "instance_id": instance_id}
     save(receipt_path, receipt)
-    result = run(["bash", str(bootstrap)])
+    result = run(["bash", str(bootstrap), "--complete-initial-package"])
     retained = preserves(original_secrets, json.loads(secrets_path.read_text()))
     receipt.update(status="failed", retained_secret_values_preserved=retained)
     save(receipt_path, receipt)

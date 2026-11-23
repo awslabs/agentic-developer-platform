@@ -11,6 +11,16 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 unset EXTERNAL_URL
 
+# Only the evidence-checked first-boot helper selects this recovery path.
+RECOVER_INITIAL_PACKAGE=false
+if [ "$#" -gt 0 ]; then
+  if [ "$#" -ne 1 ] || [ "$1" != "--complete-initial-package" ]; then
+    echo "ERROR: Unsupported first-boot argument" >&2
+    exit 1
+  fi
+  RECOVER_INITIAL_PACKAGE=true
+fi
+
 # Prepare the serving configuration before invoking the package hooks. The
 # EXTERNAL_URL install shortcut can reconfigure before our HTTP/proxy settings
 # exist, attempting ACME validation against the existing CloudFront hostname.
@@ -78,6 +88,14 @@ gitlab_rails['relative_url_root'] = "/gitlab"
 nginx['relative_url_root'] = "/gitlab"
 GITLAB_CF_CONFIG
 %{ endif ~}
+
+# A failed initial converge can leave public_attributes.json incomplete. The
+# vendor upgrade hook checks it before honoring skip-auto-reconfigure, and any
+# apt action can retry that hook. Complete the safe configuration first, only
+# after the canonical helper has verified the original package-hook failure.
+if [ "$RECOVER_INITIAL_PACKAGE" = true ]; then
+  gitlab-ctl reconfigure
+fi
 
 # -----------------------------------------------------------------------------
 # System updates and dependencies
