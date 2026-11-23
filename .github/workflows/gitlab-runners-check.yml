@@ -12,6 +12,9 @@ on:
       - 'modules/source-control/gitlab/scripts/registration_*.py'
       - 'modules/source-control/gitlab/scripts/tests/test_registration_*.py'
       - 'modules/source-control/gitlab/scripts/register-runner.py'
+      - 'modules/source-control/gitlab/scripts/export-runner-ca*.py'
+      - 'modules/source-control/gitlab/scripts/tests/test_export_runner_ca*.py'
+      - 'modules/source-control/gitlab/docs/runner-ca-*.md'
       - 'modules/source-control/gitlab/scripts/manager_integration.py'
       - 'modules/source-control/gitlab/scripts/manager_identity.py'
       - 'modules/source-control/gitlab/scripts/runner_workflow.py'
@@ -81,6 +84,7 @@ jobs:
           terraform -chdir=modules/source-control/gitlab/runners/tls/infra test
           python3 -m pip install --quiet pytest pytest-asyncio boto3 httpx cryptography PyYAML jsonschema pydantic==2.12.5 fastapi==0.136.3
           python3 -m pytest modules/source-control/gitlab/runners/builder/infra/tests/test_check_plan.py -q
+          python3 -m pytest modules/source-control/gitlab/scripts/tests/test_export_runner_ca.py modules/source-control/gitlab/scripts/tests/test_export_runner_ca_session.py -q
           task_runner_tools=$(mktemp -d)
           trap 'rm -rf "$task_runner_tools"' EXIT
           export GITLAB_RUNNER_BINARY="$task_runner_tools/gitlab-runner"

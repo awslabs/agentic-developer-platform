@@ -57,6 +57,16 @@ successful deletion. Record every attempt and timeout privately.
 
 ## Export and verify the CA
 
+For the maintained operator path, follow
+[managed SSM CA export](runner-ca-managed-session.md). Its single execution
+command owns the forward, strict HTTPS verification, idempotent CA write and
+exact session cleanup. It works through the original GitLab host even when the
+operator's private DNS resolves to a different VPC. Keep the original hostname
+and approved root; do not change global DNS to reach the selected ALB.
+
+The direct exporter below remains available to operators whose approved
+network already reaches the correct private endpoint.
+
 After matching the registrar/exporter identities to the approved roles, run the
 exporter with the selected exporter connection; values below refer to **private
 operator inputs**, not example targets. The root fingerprint must be approved
