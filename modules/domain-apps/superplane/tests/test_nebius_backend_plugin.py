@@ -226,8 +226,8 @@ def test_scripts_are_fixed_and_private_fields_cannot_choose_commands(plugin):
         plugin.script_input(value)
 
 
-def test_private_activation_only_travels_stdin(plugin, monkeypatch):
-    value = action()
+@pytest.fixture
+def hybrid_transport(plugin, monkeypatch):
     node = NS(instance_id=INSTANCE)
 
     class Runner:
@@ -262,6 +262,10 @@ def test_private_activation_only_travels_stdin(plugin, monkeypatch):
     commands.SshMode = NS(NON_INTERACTIVE="non-interactive")
     monkeypatch.setitem(sys.modules, "sky.utils", ModuleType("sky.utils"))
     monkeypatch.setitem(sys.modules, "sky.utils.command_runner", commands)
+
+
+def test_private_activation_only_travels_stdin(plugin, monkeypatch, hybrid_transport):
+    value = action()
     observed = {}
 
     def run(argv, **kwargs):
@@ -281,6 +285,94 @@ def test_private_activation_only_travels_stdin(plugin, monkeypatch):
     assert observed.get("shell", False) is False
     assert observed["stderr"] == plugin.subprocess.DEVNULL
     assert result["instance_id"] == INSTANCE
+
+
+@pytest.mark.parametrize(
+    "exit_code,stage,code",
+    [
+        (80, "setup", "deadline_exceeded"),
+        (81, "setup", "marker_rejected"),
+        (82, "script", "execution_failed"),
+        (124, "execution", "deadline_exceeded"),
+        (137, "execution", "killed"),
+        (255, "ssh", "transport_failed"),
+        (1, "remote", "process_failed"),
+        (-15, "remote", "process_failed"),
+    ],
+)
+def test_remote_failure_reports_only_fixed_codes(
+    plugin, monkeypatch, hybrid_transport, exit_code, stage, code
+):
+    def run(argv, **kwargs):
+        assert kwargs["stderr"] == plugin.subprocess.DEVNULL
+        return NS(returncode=exit_code, stdout=b"private-activation-test-value")
+
+    monkeypatch.setattr(plugin.subprocess, "run", run)
+    with pytest.raises(plugin.HybridFailure) as caught:
+        plugin.hybrid_action(action(), int(time.time()) + 300)
+    assert str(caught.value) == (
+        f"Hybrid request incomplete: stage={stage} code={code} exit_code={exit_code}"
+    )
+
+
+@pytest.mark.parametrize(
+    "case", ["timeout", "ssh-start", "invalid-response", "oversized-response"]
+)
+def test_transport_and_response_failures_never_include_private_output(
+    plugin, monkeypatch, hybrid_transport, case
+):
+    def run(argv, **kwargs):
+        if case == "timeout":
+            raise plugin.subprocess.TimeoutExpired(
+                ["private-command"],
+                1,
+                output=b"private-output",
+                stderr=b"private-error",
+            )
+        if case == "ssh-start":
+            raise OSError("private-key-path")
+        return NS(
+            returncode=0,
+            stdout=b"private-output" * (2000 if case == "oversized-response" else 1),
+        )
+
+    monkeypatch.setattr(plugin.subprocess, "run", run)
+    with pytest.raises(plugin.HybridFailure) as caught:
+        plugin.hybrid_action(action(), int(time.time()) + 300)
+    expected = {
+        "timeout": "stage=execution code=deadline_exceeded",
+        "ssh-start": "stage=ssh code=start_failed",
+        "invalid-response": "stage=response code=invalid exit_code=0",
+        "oversized-response": "stage=response code=invalid exit_code=0",
+    }
+    assert str(caught.value) == "Hybrid request incomplete: " + expected[case]
+    assert caught.value.__suppress_context__
+
+
+@pytest.mark.parametrize(
+    "gate,code,exit_code",
+    [
+        ("raise TimeoutError('private-setup-input')", b"print('must-not-run')", 80),
+        ("raise ValueError('private-marker-input')", b"print('must-not-run')", 81),
+        (None, b"raise RuntimeError('private-activation-test-value')", 82),
+        (None, b"import sys;sys.exit('private-error')", 82),
+        (None, b"import sys;sys.exit(255)", 82),
+        (None, b"print('public-success')", 0),
+        ("setup_passed=True", b"assert setup_passed;print('public-success')", 0),
+        (None, b"import sys;print('public-success');sys.exit(0)", 0),
+    ],
+)
+def test_actual_remote_wrapper_distinguishes_stages_without_tracebacks(
+    plugin, gate, code, exit_code
+):
+    result = plugin.subprocess.run(
+        [sys.executable, "-I", "-c", plugin.hybrid_bootstrap(code, gate)],
+        capture_output=True,
+        timeout=10,
+    )
+    assert result.returncode == exit_code
+    assert result.stderr == b""
+    assert result.stdout == (b"public-success\n" if exit_code == 0 else b"")
 
 
 def test_wrong_provider_instance_fails_before_ssh(plugin, monkeypatch):
@@ -508,6 +600,54 @@ def test_sealed_action_decrypts_only_inside_fixed_worker(plugin, monkeypatch, tm
     assert plugin.execute_hybrid_request(public, encrypted) == {"public": "only"}
     assert calls[0][0]["input"]["activation_code"] == "private-activation-test-value"
     assert calls[0][1] == 1300
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_native_request_error_retains_only_validated_diagnostics(
+    plugin, monkeypatch, tmp_path, known
+):
+    import traceback
+
+    value = queued_input(plugin, monkeypatch, tmp_path)
+    public = {k: v for k, v in value.items() if k != "input"}
+    public["action"] = "join"
+    encrypted = plugin.seal_input(value["input"], public)
+    monkeypatch.setattr(
+        plugin, "Provider", lambda: NS(identity=lambda: value["binding"])
+    )
+
+    def fail(*args):
+        if known:
+            error = plugin.HybridFailure("setup", "marker_rejected", 81)
+            error.args = ("private-activation-test-value",)
+            raise error
+        raise RuntimeError("private-activation-test-value")
+
+    monkeypatch.setattr(plugin, "hybrid_action", fail)
+    with pytest.raises(plugin.Refusal) as caught:
+        plugin.execute_hybrid_request(public, encrypted)
+    rendered = "".join(traceback.format_exception(caught.value))
+    assert "private-activation-test-value" not in rendered
+    assert str(caught.value) == (
+        "Hybrid request incomplete: stage=setup code=marker_rejected exit_code=81"
+        if known
+        else "Hybrid request incomplete; reconcile the original instance and request"
+    )
+
+
+@pytest.mark.parametrize(
+    "stage,code,exit_code",
+    [
+        ("private-input", "marker_rejected", 81),
+        ("setup", "private-input", 81),
+        ("setup", "marker_rejected", "private-input"),
+        ("setup", "marker_rejected", 999999),
+    ],
+)
+def test_diagnostic_vocabulary_is_bounded(plugin, stage, code, exit_code):
+    with pytest.raises(plugin.Refusal) as caught:
+        plugin.HybridFailure(stage, code, exit_code)
+    assert "private-input" not in str(caught.value)
 
 
 @pytest.mark.asyncio
