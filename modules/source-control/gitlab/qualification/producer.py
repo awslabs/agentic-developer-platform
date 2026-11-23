@@ -130,8 +130,10 @@ class Native:
 
 def check_native(binding, gitlab, adp, *, cleanup=False):
     user = gitlab.call("GET", "/api/v4/user")
-    require(user.get("id") == binding["human_id"] and user.get("is_admin") is False
-            and user.get("state") == "active" and not user.get("bot") and user.get("user_type") in (None, "human"),
+    # Ordinary GitLab current-user responses omit is_admin. An explicitly
+    # supplied flag must still be the boolean false, never a falsey substitute.
+    require(type(user.get("id")) is int and user["id"] == binding["human_id"] and user.get("is_admin", False) is False
+            and user.get("state") == "active" and user.get("bot") is False and user.get("user_type") in (None, "human"),
             "use the exact ordinary native human; no instance administrator")
     if cleanup:
         project = gitlab.call("GET", f"/api/v4/projects/{binding['project_id']}")
@@ -155,11 +157,12 @@ def check_native(binding, gitlab, adp, *, cleanup=False):
     require(issue.get("project_id") == binding["project_id"] and issue.get("iid") == binding["issue_iid"]
             and issue.get("state") == "opened", "fixture issue identity changed or is closed")
     bot = gitlab.call("GET", f"/api/v4/users/{binding['agent_user_id']}")
-    require(bot.get("id") == binding["agent_user_id"] and bot.get("state") == "active"
-            and bot.get("is_admin") is not True and (bot.get("bot") is True or bot.get("user_type") == "project_bot"), "prepared bot identity changed")
+    require(type(bot.get("id")) is int and bot["id"] == binding["agent_user_id"] and bot.get("state") == "active"
+            and bot.get("is_admin", False) is False and (bot.get("bot") is True or bot.get("user_type") == "project_bot"), "prepared bot identity changed")
     members = gitlab.pages(f"/api/v4/projects/{binding['project_id']}/members/all")
     require(any(m.get("id") == binding["agent_user_id"] and m.get("access_level") == 30 for m in members), "prepared bot must remain Developer")
-    require(any(m.get("id") == binding["human_id"] and m.get("access_level", 0) >= 40 for m in members), "exact human must already be a project Maintainer")
+    require(any(type(m.get("id")) is int and m["id"] == binding["human_id"]
+                and type(m.get("access_level")) is int and m["access_level"] >= 40 for m in members), "exact human must already be a project Maintainer")
 
 
 def check_hooks(hooks, owned=None):

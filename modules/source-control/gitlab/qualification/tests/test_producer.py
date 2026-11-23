@@ -62,6 +62,67 @@ def test_native_readiness_uses_product_human_and_prepared_bot_without_reading_to
     producer.check_native(binding(), Gitlab(), Adp())
 
 
+@pytest.mark.parametrize("cleanup", [False, True])
+def test_native_ordinary_human_response_with_omitted_admin_flag(cleanup):
+    # GitLab omits is_admin from the real ordinary current-user response.
+    gitlab = Gitlab()
+    del gitlab.data["/api/v4/user"]["is_admin"]
+    gitlab.pages = Mock(wraps=gitlab.pages)
+    producer.check_native(binding(), gitlab, Adp(), cleanup=cleanup)
+    if not cleanup:
+        gitlab.pages.assert_called_once_with("/api/v4/projects/8/members/all")
+
+
+@pytest.mark.parametrize("cleanup", [False, True])
+@pytest.mark.parametrize("field,value", [
+    ("id", 13), ("id", "12"), ("state", "blocked"), ("state", None),
+    ("bot", True), ("bot", None), ("bot", 0), ("bot", "false"),
+    ("user_type", "project_bot"), ("user_type", "service"),
+])
+def test_omitted_admin_flag_keeps_exact_active_human_guards(cleanup, field, value):
+    gitlab = Gitlab()
+    del gitlab.data["/api/v4/user"]["is_admin"]
+    gitlab.data["/api/v4/user"][field] = value
+    with pytest.raises(producer.Refused, match="exact ordinary native human"):
+        producer.check_native(binding(), gitlab, Adp(), cleanup=cleanup)
+
+
+@pytest.mark.parametrize("path", ["/api/v4/user", "/api/v4/users/44"])
+@pytest.mark.parametrize("value", [True, None, 0, 1, "false", "true", [], {}])
+def test_native_admin_flag_rejects_admin_and_malformed_values(path, value):
+    gitlab = Gitlab()
+    gitlab.data[path]["is_admin"] = value
+    with pytest.raises(producer.Refused):
+        producer.check_native(binding(), gitlab, Adp())
+
+
+@pytest.mark.parametrize("value", [None, 0, 30, 39, "40", True])
+def test_omitted_admin_flag_still_requires_native_maintainer(value):
+    gitlab = Gitlab()
+    del gitlab.data["/api/v4/user"]["is_admin"]
+    gitlab.data["/api/v4/projects/8/members/all"][0]["access_level"] = value
+    with pytest.raises(producer.Refused, match="project Maintainer"):
+        producer.check_native(binding(), gitlab, Adp())
+
+
+def test_omitted_admin_flag_refuses_missing_human_membership():
+    gitlab = Gitlab()
+    del gitlab.data["/api/v4/user"]["is_admin"]
+    gitlab.data["/api/v4/projects/8/members/all"] = [{"id": 44, "access_level": 30}]
+    with pytest.raises(producer.Refused, match="project Maintainer"):
+        producer.check_native(binding(), gitlab, Adp())
+
+
+def test_native_human_id_does_not_accept_boolean_as_integer():
+    gitlab = Gitlab()
+    selected = binding()
+    selected["human_id"] = 1
+    gitlab.data["/api/v4/user"]["id"] = True
+    gitlab.data["/api/v4/projects/8/members/all"][0]["id"] = 1
+    with pytest.raises(producer.Refused, match="exact ordinary native human"):
+        producer.check_native(selected, gitlab, Adp())
+
+
 @pytest.mark.parametrize("path,field,value", [
     ("/api/v4/user", "is_admin", True), ("/api/v4/user", "id", 13), ("/api/v4/user", "bot", True),
     ("/api/v4/projects/8", "path_with_namespace", "another/product/repo"), ("/api/v4/projects/8", "visibility", "public"),
