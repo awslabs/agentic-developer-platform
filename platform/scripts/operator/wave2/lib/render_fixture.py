@@ -51,6 +51,10 @@ WHAT IS DELIBERATELY OVERRIDDEN (and nothing else)
   may reach the shared queue.
 * ``AGENT_CONTROL_PORT``                  -- carried over, asserted 8770.
 
+CloudWatch and OpenTelemetry language injection are explicitly disabled on the
+fixture workload and Pod template. This preserves restricted PodSecurity and the
+reviewed runtime composition without changing the ordinary workload.
+
 Replica count drops to 1, the image is pinned by digest, names/labels/selectors
 become run-unique, and probes are retained unchanged. The ordinary Deployment
 object is never read for mutation and never written.
@@ -349,10 +353,18 @@ def render_gateway(
         "adp.io/w2-nonce": nonce,
     }
 
+    instrumentation_opt_out = {
+        prefix + language: "false"
+        for prefix in ("cloudwatch.aws.amazon.com/auto-annotate-",
+                       "instrumentation.opentelemetry.io/inject-")
+        for language in ("java", "nodejs", "python", "dotnet")
+    }
+
     deployment = {
         "apiVersion": "apps/v1",
         "kind": "Deployment",
-        "metadata": {"name": name, "namespace": namespace, "labels": dict(labels)},
+        "metadata": {"name": name, "namespace": namespace, "labels": dict(labels),
+                     "annotations": dict(instrumentation_opt_out)},
         "spec": {
             "replicas": 1,
             "selector": {"matchLabels": {"app": name}},
@@ -364,6 +376,7 @@ def render_gateway(
                     # The owned fixture Deployment is deleted during cleanup.
                     "annotations": {
                         **(live_meta.get("annotations") or {}),
+                        **instrumentation_opt_out,
                         "karpenter.sh/do-not-disrupt": "true",
                     },
                 },
@@ -399,12 +412,13 @@ def render_gateway(
         "secret_env_refs_carried": {k: list(v) for k, v in sorted(present.items())},
         "secret_env_ref_count": len(present),
         "overrides_applied": overrides,
+        "instrumentation_opt_out": instrumentation_opt_out,
         "image": image,
         "replicas": 1,
         "labels": labels,
         "_note": (
             "The pod spec is a deep copy of the live gateway's; only the keys in "
-            "overrides_applied, the image, names/labels/selectors and replica count differ. "
+            "overrides_applied, instrumentation annotations, the image, names/labels/selectors and replica count differ. "
             "Any env var not listed here is carried over unchanged."
         ),
     }

@@ -588,29 +588,29 @@ production's value. The Secret alone is inert. This step:
 
 1. reads the per-run SSM parameter and **refuses** any path that is not
    `.../fixture/<nonce>/...`, so the two edges cannot share one trust root;
-2. pipes the value SSM → `kubectl` stdin — never a file, variable, log or argv — and
-   checks the **SSM exit status separately** from `kubectl`'s, because a Secret built
-   from a failed read would hold an error string and surface much later as an
-   unexplained 403;
-3. refuses to adopt an existing Secret, and records the server-assigned uid in the
-   #3968 ledger, failing loudly (with the manual `kubectl delete` to run) if that
-   record cannot be written;
-4. **attaches** it with a strategic-merge patch that repoints
-   `BG_APIGW_PROVENANCE_SECRET` and sets `BG_TRUST_APIGW_HEADERS=true` on the fixture
-   Deployment, and then **verifies** all nine secret-backed env refs survived.
-   `container.env` merges by name, so the eight refs #3968's renderer deliberately
-   carried over are preserved; a json-merge patch would replace the whole list and
-   silently drop them.
+2. reads and validates SSM before creating anything, then passes the value through
+   stdin; it remains in memory and never enters a file, log or argv;
+3. refuses to adopt an existing Secret and records its server-assigned UID in the
+   ledger. Partial failures retain their intent/UID receipts; recovery never adopts
+   a same-named replacement;
+4. attaches the reference with a JSON Patch guarded by Deployment UID,
+   resourceVersion and env-entry tests, preserving the other secret references;
+5. explicitly disables CloudWatch and OpenTelemetry language injection on this
+   fixture's workload and Pod-template annotations. Namespace PodSecurity and the
+   ordinary workload remain unchanged;
+6. waits up to 180 seconds for rollout, then verifies the current Ready Pod belongs
+   to the current ReplicaSet owned by the original Deployment UID, runs the pinned
+   image, and carries the exact fixture Secret name/key plus the trust flag.
+   Availability from an old Pod cannot satisfy this check.
 
 `BG_TRUST_APIGW_HEADERS=true` is defensible on the fixture **only because this
 component blanks both trusted headers on its auth-NONE route**. Never set it on the
 ordinary gateway.
 
-The pod must roll for any of this to take effect:
-
-```bash
-kubectl rollout status deployment/w2-fixture-gateway-<run-id> -n adp-gateway
-```
+A successful handoff writes `handoff-readiness.json`. On failure, inspect
+`handoff-rollout.log` and the `handoff-{deployment,replicasets,pods}.json` evidence;
+do not start a producer or worker. The original ledger and creation receipts remain
+available for the canonical cleanup path. There is no separate manual rollout step.
 
 ---
 
