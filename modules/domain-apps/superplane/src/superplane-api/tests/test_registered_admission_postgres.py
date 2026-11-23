@@ -884,12 +884,15 @@ async def test_registered_catalog_discovers_current_regional_profiles_without_ad
 
 
 @pytest.mark.parametrize("collection", ["deployment-profiles", "batch-profiles"])
+@pytest.mark.parametrize("direct_enabled", [False, True])
 @pytest.mark.parametrize(
     "fault", [None, "query", "body", "mixed-human", "foreign-workspace", "revoked"]
 )
 async def test_issue_catalog_http_preserves_original_authority_without_paid_admission(
     registered,
+    monkeypatch,
     collection,
+    direct_enabled,
     fault,
 ):
     import hashlib
@@ -899,12 +902,38 @@ async def test_issue_catalog_http_preserves_original_authority_without_paid_admi
     from app.current_identity import CurrentIdentity
     from app.database import get_session
     from app.domain_guard import enforce_domain_authorization
+    from app.management import enforce_management_surface
+    from app.config import settings
     from app.models.workspace_grant import WorkspaceGrantRecord
     from app.routers.proxy import router
+    from tests.test_nebius_deployment_plan import hybrid_fixture
 
     context = registered
+    document = json.loads(context.policy_path.read_text())
+    plan = document["tenants"][str(context.org_id)]["registered_profiles"][
+        "approved-model"
+    ]["plan"]
+    for key in ("network", "node_bootstrap"):
+        plan.pop(key, None)
+    plan.update(
+        bootstrap_mode="skypilot-hybrid",
+        hybrid=hybrid_fixture(1),
+        regions=[plan["regions"][1]],
+        accelerators=["L4:1"],
+        max_gpus_per_node=1,
+        physical_gpus=1,
+    )
+    context.policy_path.write_text(json.dumps(document))
     calls = []
-    application = FastAPI(dependencies=[Depends(enforce_domain_authorization)])
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
+    monkeypatch.setattr(settings, "superplane_direct_execution_enabled", direct_enabled)
+    monkeypatch.setattr(settings, "superplane_operation_dispatch_enabled", False)
+    application = FastAPI(
+        dependencies=[
+            Depends(enforce_domain_authorization),
+            Depends(enforce_management_surface),
+        ]
+    )
     application.include_router(router)
     application.state.domain_policy = DomainTokenPolicy(
         allowed_client_ids=["client"],
@@ -976,6 +1005,9 @@ async def test_issue_catalog_http_preserves_original_authority_without_paid_admi
         result = response.json()
         assert result["workspace_id"] == str(context.workload_id)
         assert result["capacity_verified"] is False
+        assert result["can_submit"] is (
+            direct_enabled and collection == "deployment-profiles"
+        )
         assert len(result["profiles"]) == (
             1 if collection == "deployment-profiles" else 0
         )
