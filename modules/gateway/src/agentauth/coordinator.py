@@ -115,6 +115,32 @@ async def resolve_coordinator_assignment(*, session, execution, grant) -> Coordi
         issue = int(execution["issue_number"]["N"])
     except (KeyError, ValueError, TypeError):
         raise BootstrapRefusedError("coordinator launch is unavailable") from None
+    from src.orchestration.proposal import PlanningIssueReference
+
+    try:
+        observed_id = execution.get("provider_repository_id", {}).get("N")
+        repository_id = int(observed_id) if observed_id is not None else None
+        installation_id = int(execution["installation_id"]["N"])
+    except (KeyError, ValueError, TypeError):
+        return None
+
+    def matches_launch(origin_ref, tracker_refs):
+        references = [origin_ref]
+        references.extend(item.get("issue") for item in tracker_refs or [] if isinstance(item, dict))
+        for raw in references:
+            try:
+                reference = PlanningIssueReference.model_validate(raw)
+            except ValueError:
+                continue
+            if (
+                reference.issue_number == issue
+                and reference.repository.casefold() == repo.casefold()
+                and (repository_id is None or reference.repository_id == repository_id)
+                and reference.installation_id == installation_id
+            ):
+                return True
+        return False
+
     flows = list(
         (
             await session.execute(
@@ -130,6 +156,11 @@ async def resolve_coordinator_assignment(*, session, execution, grant) -> Coordi
         .scalars()
         .all()
     )
+    # A bare issue number is only a candidate lookup. Resolve repository identity
+    # before checking ambiguity/state, otherwise unrelated repositories' #1 flows
+    # prevent a new AI-DLC intent from bootstrapping. Unbound legacy flows cannot
+    # grant coordinator authority; the separate fan-out guard remains fail-closed.
+    flows = [flow for flow in flows if matches_launch(flow.origin_ref, flow.tracker_refs)]
     if not flows:
         return None  # Ordinary issue-scoped Operations keeps its existing grant.
     if len(flows) != 1 or flows[0].state not in {NodeState.PENDING.value, NodeState.READY.value, NodeState.RUNNING.value}:
@@ -138,33 +169,12 @@ async def resolve_coordinator_assignment(*, session, execution, grant) -> Coordi
     decision = await _latest_approval_decision_id(session, org_id=grant.tenant_id, flow_id=flow.id)
     if not decision:
         return None  # No approval means no widening beyond the launch issue.
-    from src.orchestration.proposal import PlanningIssueReference
     from src.orchestration.repository import OrchestrationRepository
 
     plan = await OrchestrationRepository(session).get_accepted_plan(org_id=grant.tenant_id, flow_id=flow.id)
     if plan is None or flow.origin_ref != plan.plan_document.get("origin_ref") or flow.tracker_refs != plan.plan_document.get("tracker_refs"):
         return None
-    references = [plan.plan_document.get("origin_ref")]
-    references.extend(item.get("issue") for item in plan.plan_document.get("tracker_refs") or [])
-    try:
-        observed_id = execution.get("provider_repository_id", {}).get("N")
-        repository_id = int(observed_id) if observed_id is not None else None
-        installation_id = int(execution["installation_id"]["N"])
-    except (KeyError, ValueError, TypeError):
-        return None
-    for raw in references:
-        try:
-            reference = PlanningIssueReference.model_validate(raw)
-        except ValueError:
-            continue
-        if (
-            reference.issue_number == issue
-            and reference.repository.casefold() == repo.casefold()
-            and (repository_id is None or reference.repository_id == repository_id)
-            and reference.installation_id == installation_id
-        ):
-            break
-    else:
+    if not matches_launch(plan.plan_document.get("origin_ref"), plan.plan_document.get("tracker_refs")):
         return None
     genesis = await resolve_engine_genesis(session, org_id=grant.tenant_id, decision_id=decision)
     if genesis.flow_id != flow.id:

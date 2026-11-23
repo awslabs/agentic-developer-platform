@@ -95,6 +95,37 @@ async def enroll(ctx, headers=None, bootstrap=None, pod="root-pod-proof"):
     return response.json()
 
 
+@pytest.mark.parametrize("persona", ["operations", "aidlc"])
+async def test_bootstrap_ignores_same_issue_number_in_unrelated_flows(fan_out_context, persona):
+    """New repositories often start at #1; issue numbers are not tenant-wide IDs."""
+    ctx = fan_out_context
+    ctx.store.client.update_item(
+        TableName=ctx.store.table,
+        Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": f"EXEC#{ctx.child.invocation}"}},
+        UpdateExpression="SET persona = :persona, provider_repository_id = :repository",
+        ExpressionAttributeValues={":persona": {"S": persona}, ":repository": {"N": "987"}},
+    )
+    async with ctx.session_factory() as db:
+        for index, origin in enumerate(
+            [
+                None,
+                {"provider": "github", "repository": "another/repo", "repository_id": 789, "installation_id": 123, "issue_number": 42},
+                {"provider": "github", "repository": "org/repo", "repository_id": 789, "installation_id": 123, "issue_number": 42},
+                {"provider": "github", "repository": "org/repo", "repository_id": 987, "installation_id": 456, "issue_number": 42},
+            ]
+        ):
+            flow = await _make_flow(db, org_id="tenant", slug=f"unrelated-{index}")
+            flow.intent_ref = "42"
+            flow.origin_ref = origin
+            flow.state = "failed"
+        await db.commit()
+    await enroll(ctx)
+    grant = ctx.store.authority.load_grant(principal=f"{ctx.child.invocation}#1", tenant_id="tenant")
+    assert grant.authority.kind == "github_event"
+    assert "coordinator_flow_id" not in ctx.store._read("TENANT#tenant", f"EXEC#{ctx.child.invocation}")
+    assert messages(ctx) == []
+
+
 def story_body(issue: int, *, persona: str = "developer"):
     return {
         "persona": persona,

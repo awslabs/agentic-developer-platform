@@ -712,6 +712,54 @@ async def test_bound_flow_ignores_unrelated_global_repository(graph_context):
     assert envelope["orchestration"]["flow_id"] == ctx.flow.id
 
 
+@pytest.mark.parametrize("reference", ["origin", "tracker"])
+async def test_coordinator_selects_qualified_flow_before_detecting_ambiguity(graph_context, reference):
+    ctx = graph_context
+    async with ctx.session_factory() as db:
+        unrelated = await _make_flow(db, org_id="tenant", slug="same-number-other-repository")
+        unrelated.intent_ref = "42"
+        unrelated.origin_ref = {**ctx.flow.origin_ref, "repository": "another/repo", "repository_id": 789}
+        unrelated.state = "failed"
+        if reference == "tracker":
+            flow = await db.get(OrchestrationFlow, ctx.flow.id)
+            flow.tracker_refs = [{"issue": ctx.flow.origin_ref, "scope": "epic", "address": f"{flow.slug}/epic"}]
+            flow.origin_ref = None
+            ctx.flow.origin_ref = None
+            ctx.flow.tracker_refs = flow.tracker_refs
+        await db.commit()
+    await accept_launch(ctx)
+    if reference == "tracker":
+        async with ctx.session_factory() as db:
+            plan = await db.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == ctx.flow.id))
+            plan.plan_document = {**plan.plan_document, "tracker_refs": ctx.flow.tracker_refs}
+            await db.commit()
+    response = await ctx.client.post("/internal/v1/agent/bootstrap", json=ctx.bootstrap, headers=ctx.headers)
+    assert response.status_code == 200, response.text
+    grant = ctx.store.authority.load_grant(principal=f"{ctx.child.invocation}#1", tenant_id="tenant")
+    assert grant.authority.kind == "gate_decision"
+    assert grant.flow_id == ctx.flow.id
+    assert messages(ctx) == []
+
+
+@pytest.mark.parametrize("conflict", ["duplicate", "failed"])
+async def test_matching_coordinator_flow_still_refuses_ambiguity_or_terminal_state(graph_context, conflict):
+    ctx = graph_context
+    await accept_launch(ctx)
+    async with ctx.session_factory() as db:
+        if conflict == "duplicate":
+            flow = await _make_flow(db, org_id="tenant", slug="same-qualified-intent")
+            flow.intent_ref = "42"
+            flow.origin_ref = ctx.flow.origin_ref
+        else:
+            flow = await db.get(OrchestrationFlow, ctx.flow.id)
+            flow.state = "failed"
+        await db.commit()
+    response = await ctx.client.post("/internal/v1/agent/bootstrap", json=ctx.bootstrap, headers=ctx.headers)
+    assert response.status_code == 404
+    assert "coordinator_flow_id" not in ctx.store._read("TENANT#tenant", f"EXEC#{ctx.child.invocation}")
+    assert messages(ctx) == []
+
+
 async def test_mismatched_accepted_origin_cannot_enroll_even_with_global_repository(graph_context):
     ctx = graph_context
     await accept_launch(ctx)
