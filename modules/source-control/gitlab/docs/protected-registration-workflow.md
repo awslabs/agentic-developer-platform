@@ -2,7 +2,12 @@
 
 `gitlab-infra-apply.yml` collects the six registration checks through
 `scripts/registration_workflow.py`. It runs manually from reviewed main history
-using the `adp-gitlab-deploy-<environment>` environment and its dedicated role.
+using the selected GitHub environment and its dedicated role. The default
+`deployment_scope=legacy` retains `adp-gitlab-deploy-<environment>`;
+`deployment_scope=account` selects
+`adp-gitlab-deploy-<environment>-<account_id>`. Use the same selector as the
+[deployment identity](../deployment/README.md). The environment must already
+exist with exactly one custom branch rule permitting `main` before dispatch.
 The flow's accepted source, definition and contract digest must match that run.
 Successful registration stages paused runners; manager activation, CI jobs and
 final qualification remain separate deliveries.
@@ -17,7 +22,7 @@ the candidate branch does not enable a native deployment.
 Ordinary deployments accept source from `main` history. To test a published RC
 whose commit is not yet in that history, an authorized environment owner can set
 one exact `GITLAB_APPROVED_RC_JSON` binding in the existing protected
-`adp-gitlab-deploy-<environment>` environment. Review the release publication,
+deployment environment. Review the release publication,
 workflow change and private deployment inputs before setting it. No workflow
 dispatch input, source file or local receipt can create this allowance.
 
@@ -26,6 +31,7 @@ dispatch input, source file or local receipt can create this allowance.
 | `schema_version` | Integer `1` |
 | `repository`, `repository_id` | Exact GitHub repository name and numeric ID |
 | `environment`, `account_id`, `region` | Exact destination; the account must match the protected GitLab deployment role |
+| `deployment_scope`, `github_environment` | Required pair for account scope: `account` and `adp-gitlab-deploy-<environment>-<account_id>`; legacy bindings may omit both |
 | `source_revision` | Exact published candidate commit, 40 lowercase hex characters |
 | `definition_revision` | Exact accepted maintained `main` workflow commit |
 | `release_tag` | Exact published ADP tag in `vYYYY.MM.DD-rc.N` format |
@@ -38,6 +44,16 @@ the selected tag from the repository origin again and requires it to resolve to
 the candidate SHA. Missing, expired or mismatched bindings stop before AWS
 authentication. The verifier itself is extracted from the accepted maintained
 workflow commit, so the candidate cannot supply its own authorization check.
+
+Keep `GITLAB_APPROVED_RC_JSON` at environment scope only. The initial job has no
+environment and rejects an RC exception when that variable is visible at
+repository or organization scope, preventing an upper-scope fallback. The
+deployment job reads the selected environment's configuration and checks the
+exact target before accepting either main history or an RC. These checks observe
+the two job contexts; they do not freeze settings against an administrator
+changing them during the run. Main-history deployments do not require an RC
+allowance. Environment metadata uses the workflow's standard read permissions;
+the implementation does not require an environment-variable API token.
 
 Keep the existing native preview, exact saved-plan, credential, IAM, live
 qualification and cleanup gates. This binding grants no additional AWS
@@ -74,6 +90,7 @@ validated before provider mutations:
 | --- | --- |
 | `schema_version` | `1` |
 | `account_id`, `region`, `environment`, `source_revision`, `correlation` | Exact accepted deployment and operational release |
+| `deployment_scope`, `github_environment` | For account scope, the paired selector and exact account-suffixed environment; omit both for an existing legacy configuration |
 | `registrar_role_arn`, `exporter_role_arn` | Separate account-local roles; the first equals `ADP_DEPLOY_ROLE_ARN` |
 | `instance_id`, `instance_url` | Existing GitLab instance and portal URL; URL must match SSM discovery |
 | `targets` | `tenant_parent`, `product_subgroup`, `project`, `qualification_parent`, `approved_root_sha256`, `reviewed_plan_sha256` |

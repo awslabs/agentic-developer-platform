@@ -18,6 +18,7 @@ import sys
 import time
 from urllib.parse import quote
 
+from deployment_scope import FIELDS as DEPLOYMENT_FIELDS, validate as validate_deployment_scope
 from registration_workflow import canonical, digest, download, identity, registrar_module, restore_plan_lock, write_private
 from runner_delivery import LIVE_CHECKS, verify
 from manager_identity import verify_current_manager
@@ -39,11 +40,12 @@ def validate(config, env):
             "admin_secret_arn", "admin_user_id", "ca_secret_arn", "ca_version", "ca_sha256", "instance_url",
             "runner_url", "developer_user_id", "cluster", "vpc_id", "asg_arn", "asg_name", "launch_template_id",
             "ami_id", "smoke"}
-    require(isinstance(config, dict) and set(config) == keys and config["schema_version"] == 1, "runner_config_invalid")
+    require(isinstance(config, dict) and set(config) - DEPLOYMENT_FIELDS == keys and config["schema_version"] == 1, "runner_config_invalid")
     for k, e in (("account_id", "ACCOUNT_ID"), ("region", "AWS_REGION"), ("environment", "ENVIRONMENT"),
                  ("source_revision", "ADP_SOURCE_REVISION"), ("correlation", "ADP_CORRELATION"), ("registrar_role_arn", "ADP_DEPLOY_ROLE_ARN")):
         require(config[k] == env[e], "runner_config_binding_mismatch")
     account, region, environment = config["account_id"], config["region"], config["environment"]
+    validate_deployment_scope(config, env, account, environment, region, config["registrar_role_arn"])
     require(re.fullmatch(r"[0-9]{12}", account) and environment == "dev"
             and re.fullmatch(r"[0-9a-f]{40}", config["source_revision"])
             and config["registrar_role_arn"].startswith(f"arn:aws:iam::{account}:role/"), "runner_target_invalid")

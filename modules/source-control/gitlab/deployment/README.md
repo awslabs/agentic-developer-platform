@@ -3,6 +3,12 @@
 The `infra` root owns the GitLab module's GitHub OIDC deployment role. Use a
 separate backend key such as `<environment>/modules/gitlab-deployment/terraform.tfstate`.
 Provide the exact `account_id`, `aws_region`, `environment`, and `repository`.
+`deployment_scope` defaults to `legacy`, preserving existing deployments and
+their `adp-gitlab-deploy-<environment>` trust. For another account sharing the
+repository, select `deployment_scope = "account"`; the protected environment
+becomes `adp-gitlab-deploy-<environment>-<account_id>`. For example, customer-demo
+uses `adp-gitlab-deploy-dev-925091290508`. AWS role and resource names remain
+unchanged. Arbitrary GitHub environment names are not supported.
 It reuses the account's existing GitHub OIDC provider and creates one role with
 **no service permissions**. Review and apply its saved plan through the account's
 IAM coordinator.
@@ -10,9 +16,29 @@ IAM coordinator.
 Before use, create the GitHub environment returned by `protected_environment`
 with a custom deployment branch rule permitting only `main`. Set its
 `ADP_DEPLOY_ROLE_ARN` to `deployment_role_arn` and `ADP_DEPLOY_REGION` to the
-reviewed region. The three GitLab delivery workflows use this environment. The
+reviewed region. All five GitLab workflows use this environment: registration,
+runner activation, qualification, fixture registration and namespace checks. The
 environment rule is essential: the OIDC environment subject does not encode the
 branch. Preserve any separately required deployment approval gates.
+
+Select the same `deployment_scope` in Terraform and each workflow dispatch.
+For account scope, add both `"deployment_scope": "account"` and
+`"github_environment": "adp-gitlab-deploy-<environment>-<account_id>"` to the
+registration, runner, fixture, namespace and manager-integration configurations
+that are used. Legacy configurations may omit both fields. Manager integration
+forwards the selector and binds it in its receipt and signed workflow context.
+The fixture and namespace workflows accept an explicit `region`; their default
+is `us-east-1`, so callers in other regions must supply the reviewed region.
+
+A job without a deployment environment first verifies that the selected
+environment already exists and has exactly one custom branch rule for `main`.
+This prevents a typo or absent account environment from implicitly creating an
+unprotected environment. The check uses `GITHUB_TOKEN` with `contents: read` and
+`actions: read` for environment and branch-policy metadata; no stronger token
+is required. AWS authentication uses the role derived from the exact account
+and environment, and requires the configured role and region to match. Set
+the protected contract/configuration variables in the selected environment;
+do not repurpose another account's environment or trust.
 
 The instance root owns registrar permissions and token resource policies. Set
 its `runner_registrar_role_name` to `deployment_role_name` and include the exact

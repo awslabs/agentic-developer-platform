@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+from deployment_scope import FIELDS as DEPLOYMENT_FIELDS, validate as validate_deployment_scope
 from registration_workflow import digest, identity, registrar_module, verify_secret_policies, write_private
 
 UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
@@ -22,12 +23,13 @@ def require(condition, code):
 
 
 def validate(config, env):
-    require(isinstance(config, dict) and set(config) == {
+    require(isinstance(config, dict) and set(config) - DEPLOYMENT_FIELDS == {
         "schema_version", "account_id", "region", "environment", "role_arn", "exporter_role_arn",
         "run_id", "parent", "product_group_ids", "groups", "instance_url", "runner_url", "cluster",
         "admin_secret_arn", "admin_user_id", "ca_secret_arn", "ca_version", "ca_sha256", "secret_policy_sha256"}
         and type(config["schema_version"]) is int and config["schema_version"] == 1, "config_invalid")
     account, region = config["account_id"], config["region"]
+    validate_deployment_scope(config, env, account, config["environment"], region, config["role_arn"])
     require(account == env["ACCOUNT_ID"] and re.fullmatch(r"[0-9]{12}", account)
             and region == env["AWS_REGION"] and re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-[0-9]+", region)
             and config["environment"] == "dev" and config["cluster"] == "adp-dev-eks-cluster"

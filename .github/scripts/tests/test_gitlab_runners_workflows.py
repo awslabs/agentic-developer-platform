@@ -68,9 +68,14 @@ def test_runner_check_invokes_native_pinned_terraform_without_stdout_wrapper():
 def test_gitlab_delivery_jobs_use_dedicated_environment():
     for name in ("gitlab-infra-apply", "gitlab-runners-apply", "gitlab-runners-qualify"):
         document = yaml.load((WORKFLOWS / f"{name}.yml").read_text(), Loader=yaml.BaseLoader)
-        for job in document["jobs"].values():
-            assert job["environment"].startswith("adp-gitlab-deploy-")
+        for key, job in document["jobs"].items():
             assert "github.ref == 'refs/heads/main'" in job["if"]
+            if key == "target":
+                assert "environment" not in job
+                assert job["permissions"] == {"contents": "read", "actions": "read"}
+            else:
+                assert job["environment"] == "${{ needs.target.outputs.environment }}"
+                assert job["needs"] == "target"
 
 
 @pytest.mark.parametrize("requested,protected,accepted", [
@@ -121,9 +126,12 @@ def test_mutations_require_manual_reviewed_main_and_protected_environment(name):
     assert set(document["on"]) == {"workflow_dispatch"}
     assert document["permissions"] == {"contents": "read"}
     assert document["concurrency"]["cancel-in-progress"] == "false"
-    for job in document["jobs"].values():
+    for key, job in document["jobs"].items():
         assert "github.ref == 'refs/heads/main'" in job["if"]
-        assert job["environment"] == ("adp-build-dev" if name in {"build", "ami"} else "adp-gitlab-deploy-dev" if name == "apply" else "adp-deploy-dev")
+        if key == "target":
+            assert "environment" not in job and job["permissions"] == {"contents": "read", "actions": "read"}
+            continue
+        assert job["environment"] == ("adp-build-dev" if name in {"build", "ami"} else "${{ needs.target.outputs.environment }}" if name == "apply" else "adp-deploy-dev")
         assert job["permissions"] == {"id-token": "write", "contents": "read"}
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         assert checkout["with"]["persist-credentials"] == "false"
@@ -427,7 +435,7 @@ def test_qualification_workflow_binds_private_final_receipts_to_generic_delivery
     assert document["permissions"] == {"contents": "read"}
     assert document["concurrency"]["cancel-in-progress"] == "false"
     job = document["jobs"]["qualify"]
-    assert job["environment"] == "adp-gitlab-deploy-dev"
+    assert job["environment"] == "${{ needs.target.outputs.environment }}" and job["needs"] == "target"
     assert job["permissions"] == {"id-token": "write", "contents": "read"}
     assert "github.ref == 'refs/heads/main'" in job["if"]
     steps = job["steps"]

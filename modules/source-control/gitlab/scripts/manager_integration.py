@@ -15,6 +15,7 @@ sys.path.insert(0, str(RUNNERS / "scripts"))
 from activate_manager import fresh_registration, stamp
 from deployment_guard import check_identity
 from manager_identity import verify_current_manager
+from deployment_scope import FIELDS as DEPLOYMENT_FIELDS, target as deployment_target
 
 WORKFLOW = "gitlab-runners-apply.yml"
 WORKFLOW_PATH = ".github/workflows/" + WORKFLOW
@@ -52,7 +53,7 @@ def gh(method, path, payload=None):
 class ManagerIntegration:
     def __init__(self, config, sdk, admin, *, group_id, operation_id, region,
                  runner_version, github=gh, clock=time.monotonic, pause=asyncio.sleep, evidence_store=None):
-        require(set(config) == {"account_id", "expected_registrar_role_arn", "region", "source_revision",
+        require(set(config) - DEPLOYMENT_FIELDS == {"account_id", "expected_registrar_role_arn", "region", "source_revision",
                                 "group_id", "operation_id", "evidence_path", "adp_correlation",
                                 "adp_definition_revision", "adp_contract_digest", "approved_plan_sha256"})
         require(config["group_id"] == group_id and type(group_id) is int and group_id > 0
@@ -63,6 +64,8 @@ class ManagerIntegration:
                 and re.fullmatch(r"[0-9a-f]{40}", config["adp_definition_revision"]) is not None
                 and re.fullmatch(r"[0-9a-f]{64}", config["adp_contract_digest"]) is not None
                 and re.fullmatch(r"[0-9a-f]{64}", config["approved_plan_sha256"]) is not None)
+        deployment_target(config, config["account_id"], "dev", config["expected_registrar_role_arn"])
+        self.receipt_bindings = RECEIPT_BINDINGS + tuple(sorted(DEPLOYMENT_FIELDS & set(config)))
         check_identity(sdk.client("sts").get_caller_identity(), config["expected_registrar_role_arn"])
         require(config["expected_registrar_role_arn"].split(":")[4] == config["account_id"])
         self.config, self.admin, self.sdk = config, admin, sdk
@@ -96,7 +99,7 @@ class ManagerIntegration:
 
     def receipt(self, runner_id):
         receipt = private_json(self.path)
-        require(all(receipt.get(key) == self.config[key] for key in RECEIPT_BINDINGS)
+        require(all(receipt.get(key) == self.config[key] for key in self.receipt_bindings)
                 and receipt.get("runner_id") == runner_id)
         return receipt
 
@@ -123,6 +126,7 @@ class ManagerIntegration:
         require(result is not None)
         payload, digest, reference = result
         context = json.loads(payload)
+        require(isinstance(context, dict) and isinstance(context.get("inputs"), dict))
         expected = {"schema_version": 1, "repository_id": repository["id"], "run_id": run["id"],
                     "run_attempt": run["run_attempt"], "workflow_path": WORKFLOW_PATH,
                     "workflow_revision": config["adp_definition_revision"],
@@ -133,8 +137,11 @@ class ManagerIntegration:
                   "activation_operation_id": config["operation_id"], "activation_group_id": str(config["group_id"]),
                   "approved_plan_sha256": config["approved_plan_sha256"],
                   "adp_contract_digest": config["adp_contract_digest"]}
-        require(isinstance(context, dict) and all(context.get(key) == value for key, value in expected.items())
-                and isinstance(context.get("inputs"), dict)
+        if "deployment_scope" in config:
+            inputs["deployment_scope"] = config["deployment_scope"]
+        else:
+            require(context["inputs"].get("deployment_scope", "legacy") == "legacy")
+        require(all(context.get(key) == value for key, value in expected.items())
                 and all(context["inputs"].get(key) == value for key, value in inputs.items()))
         return {"run_attempt": run["run_attempt"], "context_sha256": digest, "context_reference": reference}
 
@@ -189,7 +196,7 @@ class ManagerIntegration:
             require(head == config["adp_definition_revision"])
             existing = self.github("GET", "repos/aws-e/adp/actions/workflows/gitlab-runners-apply.yml/runs?event=workflow_dispatch&branch=main&per_page=100")
             require(not any(run.get("display_title") == title for run in existing["workflow_runs"]))
-            receipt = {key: config[key] for key in RECEIPT_BINDINGS}
+            receipt = {key: config[key] for key in self.receipt_bindings}
             receipt.update(runner_id=runner_id, status="dispatch_intent", created_at=datetime.now(timezone.utc).isoformat())
             self.retain(receipt, initial=True)
             # Persist intent before submission. An ambiguous error is reconciled,
@@ -200,7 +207,8 @@ class ManagerIntegration:
                     "activation_operation_id": config["operation_id"], "activation_group_id": str(config["group_id"]),
                     "approved_plan_sha256": config["approved_plan_sha256"], "adp_correlation": config["adp_correlation"],
                     "adp_source_revision": config["source_revision"], "adp_definition_revision": config["adp_definition_revision"],
-                    "adp_contract_digest": config["adp_contract_digest"]}})
+                    "adp_contract_digest": config["adp_contract_digest"],
+                    **({"deployment_scope": config["deployment_scope"]} if "deployment_scope" in config else {})}})
         receipt = self.receipt(runner_id)
         deadline = self.clock() + 600
         while self.clock() < deadline:

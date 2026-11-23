@@ -18,17 +18,21 @@ OPERATION = "00000000-0000-4000-8000-000000000001"
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path, request):
     tmp_path.chmod(0o700)
     config = {"account_id": "123456789012", "expected_registrar_role_arn": "arn:aws:iam::123456789012:role/registrar",
               "region": "us-east-1", "source_revision": "a" * 40, "group_id": 42,
               "operation_id": OPERATION, "evidence_path": str(tmp_path / "operation.json"),
               "adp_correlation": "accepted-attempt", "adp_definition_revision": "a" * 40,
               "adp_contract_digest": "b" * 64, "approved_plan_sha256": "c" * 64}
+    account_scope = getattr(request, "param", "legacy") == "account"
+    if account_scope:
+        config.update(deployment_scope="account", github_environment="adp-gitlab-deploy-dev-123456789012",
+                      expected_registrar_role_arn="arn:aws:iam::123456789012:role/adp-dev-gitlab-trusted-deployment")
     now = datetime.now(timezone.utc)
     clients = {name: Mock() for name in ("sts", "ssm", "ec2", "autoscaling")}
     clients["sts"].get_caller_identity.return_value = {"Account": config["account_id"],
-        "Arn": "arn:aws:sts::123456789012:assumed-role/registrar/test"}
+        "Arn": "arn:aws:sts::123456789012:assumed-role/" + config["expected_registrar_role_arn"].rsplit("/", 1)[1] + "/test"}
     clients["autoscaling"].describe_auto_scaling_groups.return_value = {"AutoScalingGroups": [{
         "AutoScalingGroupName": "adp-dev-gitlab-job-42", "Instances": [], "DesiredCapacity": 0,
         "Tags": [{"Key": key, "Value": value} for key, value in
@@ -54,6 +58,7 @@ def setup(tmp_path):
             return {"object": {"sha": state["head"]}}
         if method == "POST":
             state["posts"] += 1
+            state["dispatch_inputs"] = copy.deepcopy(payload["inputs"])
             assert payload["inputs"]["activation_operation_id"] == OPERATION
             assert payload["inputs"]["activation_group_id"] == "42"
             assert payload["inputs"]["approved_plan_sha256"] == config["approved_plan_sha256"]
@@ -90,6 +95,8 @@ def setup(tmp_path):
                            "activation_operation_id": config["operation_id"], "activation_group_id": "42",
                            "approved_plan_sha256": config["approved_plan_sha256"],
                            "adp_contract_digest": config["adp_contract_digest"]}}
+            if account_scope:
+                state["context"]["inputs"]["deployment_scope"] = config["deployment_scope"]
         payload = json.dumps(state["context"]).encode()
         return payload, hashlib.sha256(payload).hexdigest(), "s3://reviewed-evidence/context.json?versionId=one"
 
@@ -110,6 +117,51 @@ def test_success_requires_a_matching_workflow_and_manager_not_only_dispatch(setu
     assert receipt["workflow_run_id"] == 77 and receipt["verified_manager"]["runner_id"] == 101
     assert setup.state["posts"] == 1
     assert all(call.args[0] != "PUT" for call in setup.admin.request.call_args_list)
+
+
+@pytest.mark.parametrize("setup", ["account"], indirect=True)
+def test_account_scope_dispatch_and_receipt_bind_exact_selected_environment(setup):
+    asyncio.run(setup.adapter.switch(101))
+    assert asyncio.run(setup.adapter.manager_uses(101)) is True
+    assert setup.state["dispatch_inputs"]["deployment_scope"] == "account"
+    receipt = setup.adapter.receipt(101)
+    assert receipt["deployment_scope"] == "account"
+    assert receipt["github_environment"] == "adp-gitlab-deploy-dev-123456789012"
+
+
+@pytest.mark.parametrize("setup", ["account"], indirect=True)
+@pytest.mark.parametrize("field", ["deployment_scope", "github_environment"])
+def test_account_scope_receipt_cannot_resume_in_another_target(setup, field):
+    asyncio.run(setup.adapter.switch(101))
+    path = Path(setup.config["evidence_path"])
+    receipt = json.loads(path.read_text())
+    receipt[field] = "legacy"
+    path.write_text(json.dumps(receipt))
+    with pytest.raises(integration.IntegrationError):
+        setup.adapter.receipt(101)
+
+
+@pytest.mark.parametrize("setup", ["account"], indirect=True)
+@pytest.mark.parametrize("value", ["legacy", None])
+def test_account_scope_signed_context_requires_dispatch_selector(setup, value):
+    asyncio.run(setup.adapter.switch(101))
+    setup.state["context"]["inputs"]["deployment_scope"] = value
+    with pytest.raises(integration.IntegrationError):
+        asyncio.run(setup.adapter.manager_uses(101))
+
+
+def test_legacy_config_refuses_account_scope_signed_context(setup):
+    asyncio.run(setup.adapter.switch(101))
+    setup.state["context"]["inputs"]["deployment_scope"] = "account"
+    with pytest.raises(integration.IntegrationError):
+        asyncio.run(setup.adapter.manager_uses(101))
+
+
+@pytest.mark.parametrize("malformed", [[], "wrong", {"inputs": []}])
+def test_malformed_signed_context_is_rejected(setup, malformed):
+    setup.state["context"] = malformed
+    with pytest.raises(integration.IntegrationError):
+        asyncio.run(setup.adapter.switch(101))
 
 
 def test_main_definition_and_selected_source_may_differ_when_authenticated(setup):

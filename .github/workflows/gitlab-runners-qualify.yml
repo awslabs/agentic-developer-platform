@@ -4,6 +4,14 @@ run-name: ADP deployment ${{ inputs.adp_correlation }}
 on:
   workflow_dispatch:
     inputs:
+      deployment_scope:
+        description: 'Legacy existing environment, or a separate environment for this exact account'
+        required: false
+        default: legacy
+        type: choice
+        options:
+          - legacy
+          - account
       source_revision:
         description: 'Exact reviewed source commit (40 hex characters)'
         required: false
@@ -59,14 +67,50 @@ env:
   ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
 
 jobs:
-  qualify:
+  target:
+    name: Validate existing GitLab deployment environment
     if: github.ref == 'refs/heads/main' && inputs.environment == 'dev'
     runs-on: arc-runner-org
-    environment: adp-gitlab-deploy-dev
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      environment: ${{ steps.target.outputs.environment }}
+      deployment_scope: ${{ steps.target.outputs.deployment_scope }}
+      role_arn: ${{ steps.target.outputs.role_arn }}
+      region: ${{ steps.target.outputs.region }}
+      upper_scope_rc_present: ${{ steps.target.outputs.upper_scope_rc_present }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Refuse missing or non-main-only environments before scheduling
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPPER_SCOPE_APPROVED_RC_JSON: ${{ vars.GITLAB_APPROVED_RC_JSON }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          REQUESTED_ACCOUNT: ${{ inputs.account_id }}
+          REQUESTED_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          REQUESTED_REGION: ${{ inputs.region }}
+          DEPLOYMENT_SCOPE: ${{ inputs.deployment_scope || 'legacy' }}
+        run: python3 -I .github/scripts/gitlab-reviewed-source.py --target-preflight
+
+  qualify:
+    needs: target
+    if: github.ref == 'refs/heads/main' && inputs.environment == 'dev'
+    runs-on: arc-runner-org
+    environment: ${{ needs.target.outputs.environment }}
     permissions:
       id-token: write
       contents: read
     env:
+      DEPLOYMENT_SCOPE: ${{ needs.target.outputs.deployment_scope }}
+      SELECTED_GITHUB_ENVIRONMENT: ${{ needs.target.outputs.environment }}
+      SELECTED_ROLE_ARN: ${{ needs.target.outputs.role_arn }}
+      SELECTED_REGION: ${{ needs.target.outputs.region }}
+      UPPER_SCOPE_RC_PRESENT: ${{ needs.target.outputs.upper_scope_rc_present }}
       ENVIRONMENT: ${{ inputs.environment }}
       ACCOUNT_ID: ${{ inputs.account_id }}
       ADP_CORRELATION: ${{ inputs.adp_correlation }}
@@ -126,7 +170,7 @@ jobs:
           test -n "$BUNDLE_BUCKET"
       - uses: ./.github/actions/trusted-deployment
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          role_arn: ${{ needs.target.outputs.role_arn }}
           region: ${{ inputs.region }}
       - name: Confirm exact account and role
         id: identity

@@ -560,12 +560,16 @@ separate variables file. Keep the private backend consistent with the plan.
 gh workflow run gitlab-runners-apply.yml --ref main \
   -f source_revision="$SOURCE_REVISION" \
   -f account_id="$ACCOUNT_ID" -f region="$REGION" -f environment=dev \
+  -f deployment_scope="${DEPLOYMENT_SCOPE:-legacy}" \
   -f approved_plan_sha256="$APPROVED_PLAN_SHA256" \
   -f adp_correlation="$ADP_CORRELATION" \
   -f adp_source_revision="$SOURCE_REVISION" \
   -f adp_definition_revision="$ADP_DEFINITION_REVISION" \
   -f adp_contract_digest="$ADP_CONTRACT_DIGEST"
 ```
+
+Set `DEPLOYMENT_SCOPE=account` when using the reviewed account-suffixed GitHub
+environment; omitted selectors preserve the existing legacy environment.
 
 The protected infrastructure environment must also supply
 `GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST`, matching its accepted contract input.
@@ -1123,7 +1127,7 @@ and the operational binding inputs
 `adp_correlation`, `adp_source_revision`, `adp_definition_revision`,
 `adp_contract_digest`. The last three bind the accepted source SHA, actual
 workflow definition SHA, and approved v2 contract digest. The protected
-`adp-gitlab-deploy-dev` environment supplies `ADP_DEPLOY_ROLE_ARN`,
+selected environment supplies `ADP_DEPLOY_ROLE_ARN`, `ADP_DEPLOY_REGION`,
 `GITLAB_RUNNERS_STATE_BUCKET`, `GITLAB_RUNNERS_RELEASE_LOCK_SHA256`,
 `GITLAB_QUALIFICATION_RUN_ID`, `GITLAB_QUALIFICATION_BUNDLE_SHA256`, and
 `GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_JSON`,
@@ -1141,6 +1145,16 @@ remain available for explicit operator dispatch; native delivery reads the
 reviewed run and bundle binding from the protected environment. The OIDC deployment role needs narrowly
 scoped private bundle read, live provider and GitLab secret readback, and
 evidence-store publication permissions; the runner needs private GitLab/EKS
+
+The dispatch selector `deployment_scope` defaults to `legacy`, retaining
+`adp-gitlab-deploy-dev`. Select `account` to use
+`adp-gitlab-deploy-dev-<account_id>` with the matching
+[deployment identity](../deployment/README.md). The environment must already
+exist and permit exactly the `main` branch. Registration, runner activation,
+qualification, fixture registration and namespace checks share this selector;
+each validates the environment before scheduling an AWS-authenticated job.
+The fixture and namespace workflows default `region` to `us-east-1`; supply it
+explicitly for other regions. Existing legacy callers may omit the selector.
 
 
 ### Product runner activation through native delivery
@@ -1162,6 +1176,15 @@ runner backend, immutable artifact versions/hashes, registered product operation
 actual ASG and launch-template identifiers, approved CA version/hash, and the
 reviewed product smoke branch/commit. The deployment role uses its existing
 exporter delegation for CA readback. Keep tokens out of configuration and logs.
+
+For account scope, set `"deployment_scope": "account"` and
+`"github_environment": "adp-gitlab-deploy-dev-<account_id>"` in
+`GITLAB_RUNNER_CONFIG_JSON` and every used registration, fixture, namespace and
+manager-integration configuration. Manager dispatch forwards `deployment_scope`
+and requires the signed workflow context and retained operation receipt to
+match. Existing legacy configurations may omit both fields. A published RC
+also needs the same pair in its reviewed
+[protected RC allowance](protected-registration-workflow.md#test-an-unmerged-release-candidate).
 
 The workflow permits only manager Helm/ConfigMap changes; IAM, foundation,
 instance or destructive changes must be reconciled before activation. It uses

@@ -175,7 +175,7 @@ def test_workflow_binds_source_and_inputs_before_oidc_and_cannot_apply():
     text = path.read_text()
     document = yaml.load(text, Loader=yaml.BaseLoader)
     job = document["jobs"]["stage"]
-    assert job["if"] == "github.ref == 'refs/heads/main'" and job["environment"] == "adp-gitlab-deploy-dev"
+    assert job["if"] == "github.ref == 'refs/heads/main'" and job["environment"] == "${{ needs.target.outputs.environment }}" and job["needs"] == "target"
     steps = job["steps"]
     auth = next(i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/trusted-deployment")
     assert all(i < auth for i, step in enumerate(steps) if step.get("name") in {

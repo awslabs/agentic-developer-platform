@@ -7,14 +7,22 @@ on:
   # explicitly via Actions -> GitLab Infra Apply -> Run workflow.
   workflow_dispatch:
     inputs:
+      deployment_scope:
+        description: 'Legacy existing environment, or a separate environment for this exact account'
+        required: false
+        default: legacy
+        type: choice
+        options:
+          - legacy
+          - account
       region:
         description: 'Reviewed AWS region; must match the protected deployment configuration'
         required: true
         type: string
       account_id:
-        description: 'Target AWS account (12 digits). Empty = use platform IRSA / config file.'
-        required: false
-        default: ''
+        description: 'Exact target AWS account (12 digits); must match protected configuration'
+        required: true
+        type: string
       customer_account_id:
         description: 'Customer-linked AWS account to deploy into (cross-account mode).'
         required: false
@@ -56,15 +64,53 @@ env:
   ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision }}
 
 jobs:
+  target:
+    name: Validate existing GitLab deployment environment
+    if: github.ref == 'refs/heads/main'
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      environment: ${{ steps.target.outputs.environment }}
+      deployment_scope: ${{ steps.target.outputs.deployment_scope }}
+      role_arn: ${{ steps.target.outputs.role_arn }}
+      region: ${{ steps.target.outputs.region }}
+      upper_scope_rc_present: ${{ steps.target.outputs.upper_scope_rc_present }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Refuse missing or non-main-only environments before scheduling
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPPER_SCOPE_APPROVED_RC_JSON: ${{ vars.GITLAB_APPROVED_RC_JSON }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
+          REQUESTED_ACCOUNT: ${{ inputs.account_id }}
+          REQUESTED_CUSTOMER_ACCOUNT: ${{ inputs.customer_account_id }}
+          REQUESTED_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          REQUESTED_REGION: ${{ inputs.region }}
+          DEPLOYMENT_SCOPE: ${{ inputs.deployment_scope || 'legacy' }}
+        run: python3 -I .github/scripts/gitlab-reviewed-source.py --target-preflight
+
   apply:
+    needs: target
     name: Terraform Apply
     if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
-    environment: adp-gitlab-deploy-${{ inputs.environment || 'dev' }}
+    environment: ${{ needs.target.outputs.environment }}
     permissions:
       id-token: write
       contents: read
       pull-requests: read
+    env:
+      DEPLOYMENT_SCOPE: ${{ needs.target.outputs.deployment_scope }}
+      SELECTED_GITHUB_ENVIRONMENT: ${{ needs.target.outputs.environment }}
+      SELECTED_ROLE_ARN: ${{ needs.target.outputs.role_arn }}
+      SELECTED_REGION: ${{ needs.target.outputs.region }}
+      UPPER_SCOPE_RC_PRESENT: ${{ needs.target.outputs.upper_scope_rc_present }}
 
     steps:
       - uses: actions/checkout@v7
@@ -109,8 +155,8 @@ jobs:
         id: identity
         uses: ./.github/actions/trusted-deployment
         with:
-          role_arn: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          role_arn: ${{ needs.target.outputs.role_arn }}
+          region: ${{ needs.target.outputs.region }}
 
       - name: Load deployment config
         id: config
