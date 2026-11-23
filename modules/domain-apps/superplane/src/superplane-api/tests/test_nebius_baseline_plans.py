@@ -2,8 +2,16 @@
 
 import pytest
 
-from workload_baselines.nebius import recommendations, workload
+import importlib.util
+from pathlib import Path
+
 from tests.test_nebius_deployment_plan import nebius_profile, parsed, preview_for
+
+_source = Path(__file__).resolve().parents[3] / "executor/workload_baselines/nebius.py"
+_spec = importlib.util.spec_from_file_location("nebius_baseline_plans", _source)
+_fixture = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_fixture)
+recommendations, workload = _fixture.recommendations, _fixture.workload
 
 
 @pytest.mark.parametrize("case", ["gpu", "qwen", "nccl"])

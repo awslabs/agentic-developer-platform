@@ -3,7 +3,19 @@ import json
 
 import pytest
 
-from workload_baselines import nebius, qwen_probe
+import importlib.util
+from pathlib import Path
+
+
+def fixture_module(name):
+    path = Path(__file__).resolve().parents[1] / "workload_baselines" / (name + ".py")
+    spec = importlib.util.spec_from_file_location("baseline_" + name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+nebius, qwen_probe = fixture_module("nebius"), fixture_module("qwen_probe")
 
 
 def observations():
