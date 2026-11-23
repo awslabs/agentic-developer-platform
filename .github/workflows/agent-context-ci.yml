@@ -22,6 +22,7 @@ on:
       - 'modules/agent-context/terraform/**'
       - 'codebuild/bs-agent-context-image.yml'
       - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
+      - 'modules/gateway/tests/migrations/conftest_postgres.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
@@ -58,6 +59,7 @@ on:
       - 'modules/agent-context/terraform/**'
       - 'codebuild/bs-agent-context-image.yml'
       - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
+      - 'modules/gateway/tests/migrations/conftest_postgres.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
@@ -81,7 +83,7 @@ concurrency:
 jobs:
   worker-door:
     name: Worker Door installer and PostgreSQL bootstrap
-    runs-on: ubuntu-latest
+    runs-on: arc-runner-org
     timeout-minutes: 15
     permissions:
       contents: read
@@ -97,10 +99,11 @@ jobs:
           terraform_version: '1.14.6'
           terraform_wrapper: false
       - name: Install isolated installer test dependencies
-        run: pip install pytest boto3 cryptography psycopg2-binary sqlalchemy alembic asyncpg pyyaml
-      - name: Require the real PostgreSQL fixture runtime
-        run: docker info >/dev/null
+        run: pip install pytest boto3 cryptography psycopg2-binary sqlalchemy alembic asyncpg pyyaml 'pgserver==0.1.4'
       - name: Verify actual plans, ownership and first-install database migrations
+        # Mandatory local PostgreSQL16 binary; no Docker daemon, cloud identity
+        # or test skip. The fixture documents its one pgcrypto DDL shim, so this
+        # CI check does not claim to verify extension installation on RDS.
         run: python -m pytest modules/agent-context/worker-door/tests -q
 
   door-image:

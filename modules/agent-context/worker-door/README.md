@@ -105,6 +105,22 @@ with an authorized positive data fixture, identity substitution denials and
 observed network enforcement before admitting workers. An empty successful
 query or health endpoint alone does not qualify the runtime.
 
+## Test environment
+
+CI runs on the required ARC pool with `pgserver==0.1.4`, a real PostgreSQL16
+binary using an owned temporary data directory and Unix socket. Missing runtime
+support fails the tests. The suite asserts the server version, native
+`gen_random_uuid()`, non-superuser master privileges, bootstrap retries, the
+canonical Alembic chain, foreign-owner refusal and fixture cleanup.
+
+That package omits pgcrypto. The fixture explicitly reuses the gateway migration
+tests' single extension DDL shim and preinstalls it in the disposable database;
+only PostgreSQL's native UUID function is required by these migrations. A guard
+rejects new pgcrypto function dependencies. This CI fixture does not verify real
+pgcrypto extension installation. Check that separately with a full PostgreSQL
+distribution and during the target RDS migration. No installer or migration
+source is changed for the test environment.
+
 ## Retention and cleanup
 
 Retain the original backend and evidence. Stop admission and prove no worker or
