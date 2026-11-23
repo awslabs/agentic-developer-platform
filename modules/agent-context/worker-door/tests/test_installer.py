@@ -164,3 +164,25 @@ def test_storage_collision_and_retained_ownership_drift_are_refused(defect):
         get_bucket_policy=lambda **kwargs: {"Policy": json.dumps(live_policy)})
     runtime.client = lambda _: client
     with pytest.raises(module.common.InstallError): runtime.verify_storage()
+
+
+@pytest.mark.parametrize("substitute_secret", [False, True])
+def test_database_bootstrap_secret_is_bound_to_live_original_instance(substitute_secret):
+    runtime = object.__new__(module.Installer)
+    runtime.principal = "fixture-operator"
+    runtime.identity = lambda: runtime.principal
+    runtime.database_binding = {"identifier": "owned-db", "arn": "owned-db-arn", "resource_id": "db-OWNED",
+                                "address": "owned-db.example.test", "master_secret_arn": "owned-secret-arn"}
+    live = {"DBInstanceArn": "owned-db-arn", "DbiResourceId": "db-OWNED", "Endpoint": {"Address": "owned-db.example.test"},
+            "IAMDatabaseAuthenticationEnabled": True,
+            "MasterUserSecret": {"SecretArn": "foreign-secret-arn" if substitute_secret else "owned-secret-arn"}}
+    runtime.client = lambda _: SimpleNamespace(describe_db_instances=lambda **kw: {"DBInstances": [live]})
+    runtime.states = {}
+    runtime.key_uid = "fixture-key-uid"
+    runtime.variables = {"verification_keys": "fixture-public-key"}
+    runtime.kubectl = lambda *a, **kw: json.dumps({"metadata": {"uid": "fixture-key-uid"}, "data": {"keys.json": "fixture-public-key"}})
+    if substitute_secret:
+        with pytest.raises(module.common.InstallError, match="RDS instance changed"):
+            runtime.verify_dependencies()
+    else:
+        runtime.verify_dependencies()

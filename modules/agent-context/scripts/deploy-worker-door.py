@@ -174,10 +174,12 @@ class Installer(common.Installer):
         require(len(databases) == 1, "Original gateway state must own exactly one RDS instance")
         database = databases[0]
         self.database_binding = {key: database[key] for key in ("identifier", "arn", "resource_id", "address")}
+        self.database_binding["master_secret_arn"] = common.state_output(gateway, "rds_master_user_secret_arn")
         live_db = self.client("rds").describe_db_instances(DBInstanceIdentifier=database["identifier"])["DBInstances"]
         require(len(live_db) == 1 and live_db[0]["DBInstanceArn"] == database["arn"]
                 and live_db[0]["DbiResourceId"] == database["resource_id"]
                 and live_db[0]["Endpoint"]["Address"] == database["address"]
+                and live_db[0].get("MasterUserSecret", {}).get("SecretArn") == self.database_binding["master_secret_arn"]
                 and live_db[0]["IAMDatabaseAuthenticationEnabled"] is True, "Live Door RDS identity differs from its original owner state")
         get = common.state_output
         self.cluster = get(platform, "eks_cluster_name")
@@ -261,6 +263,7 @@ class Installer(common.Installer):
         live = self.client("rds").describe_db_instances(DBInstanceIdentifier=database["identifier"])["DBInstances"]
         require(len(live) == 1 and live[0]["DBInstanceArn"] == database["arn"]
                 and live[0]["DbiResourceId"] == database["resource_id"] and live[0]["Endpoint"]["Address"] == database["address"]
+                and live[0].get("MasterUserSecret", {}).get("SecretArn") == database["master_secret_arn"]
                 and live[0]["IAMDatabaseAuthenticationEnabled"] is True, "Door RDS instance changed after discovery")
         for name in self.states:
             before = self.receipt[name + "_state"]
