@@ -6,8 +6,9 @@ Provide the exact `account_id`, `aws_region`, `environment`, and `repository`.
 `deployment_scope` defaults to `legacy`, preserving existing deployments and
 their `adp-gitlab-deploy-<environment>` trust. For another account sharing the
 repository, select `deployment_scope = "account"`; the protected environment
-becomes `adp-gitlab-deploy-<environment>-<account_id>`. For example, customer-demo
-uses `adp-gitlab-deploy-dev-925091290508`. AWS role and resource names remain
+becomes `adp-gitlab-deploy-<environment>-<account_id>`. For example, the fictional
+account `123456789012` with environment `example` produces
+`adp-gitlab-deploy-example-123456789012`. AWS role and resource names remain
 unchanged. Arbitrary GitHub environment names are not supported.
 It reuses the account's existing GitHub OIDC provider and creates one role with
 **no service permissions**. Review and apply its saved plan through the account's
