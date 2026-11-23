@@ -118,6 +118,11 @@ class CaptureContractTests(unittest.TestCase):
 
     def test_case_02(self):
         _, original = self.publish(ci())
+        absent = self.query(original, SHA2)
+        self.assertEqual((absent["runs"], absent["results"], absent["coverage"]), ([], [], []))
+        self.assertIsNone(absent["production_deployments"])
+        self.assertIsNone(absent["restored_incidents"])
+        self.assertIn("ci_producer_missing", absent["gaps"])
         _, mismatched = self.publish(ci(SHA2, run_attempt=2))
         self.assertEqual(len(self.query(original + mismatched, SHA1)["runs"]), 1)
         self.assertEqual(len(self.query(original + mismatched, SHA1)["results"]), 3)
@@ -232,6 +237,12 @@ class CaptureContractTests(unittest.TestCase):
         self.assertEqual(self.fixture.manifest(ci_receipt["admission_id"])[0]["record_count"], len(attempts))
         self.assertEqual(self.fixture.storage._file(ci_manifest["objects"][0]["key"]).read_bytes(), expected_ci)
         self.assertEqual(self.fixture.storage._file(old_manifest["objects"][0]["key"]).read_bytes(), expected_r1)
+        self.assertEqual(self.fixture.manifest(r1["admission_id"])[0], old_manifest)
+        self.assertEqual(self.fixture.manifest(ci_receipt["admission_id"])[0], ci_manifest)
+        r2_manifest = self.fixture.manifest(r2["admission_id"])[0]
+        self.assertEqual(self.fixture.storage._file(r2_manifest["objects"][0]["key"]).read_bytes(), encoded(
+            requirements.normalize(requirement("R2"), tenant_id=TENANT,
+                                   project_id=PROJECT, source_connection_id=SOURCE)))
         self.assertEqual({item["record_revision"] for item in newer}, {"R2"})
         conflict = requirement()
         conflict["criteria"][0]["text"] = "Changed without a new revision"
@@ -268,6 +279,11 @@ class CaptureContractTests(unittest.TestCase):
             text = workflow.read_text()
             self.assertIn('publish_ci_evidence.py run-tests "$RUNNER_TEMP/insights-tests.json"', text)
             self.assertIn('publish_ci_evidence.py publish "$RUNNER_TEMP/insights-tests.json"', text)
+            self.assertIn('uses: ./.github/actions/upload-ci-evidence-s3', text)
+            self.assertLess(text.index('publish_ci_evidence.py run-tests'),
+                            text.index('uses: ./.github/actions/upload-ci-evidence-s3'))
+            self.assertLess(text.index('uses: ./.github/actions/upload-ci-evidence-s3'),
+                            text.index('publish_ci_evidence.py publish'))
             self.assertIn("vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'", text)
 
     def test_ci_runner_records_actual_failure_and_selection(self):
