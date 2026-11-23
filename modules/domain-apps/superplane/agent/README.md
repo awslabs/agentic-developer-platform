@@ -1,4 +1,23 @@
-# Optional Superplane worker assets
+# Superplane GitHub requests and worker assets
+
+Describe the workload you want in a GitHub issue, then mention
+`@agent-superplane-operator` in a comment to invoke the configured agent. The
+[Superplane request template](../../../../.github/ISSUE_TEMPLATE/superplane-request.md)
+is optional; an ordinary-language request is sufficient. For example:
+
+> Deploy my chosen model for 50 concurrent users in the research workspace.
+> Use AWS Spot in Europe. Choose suitable GPU capacity, show me the plan and
+> estimated cost, then deploy and test it within the approved budget. Post
+> progress here and delete the test resources when finished.
+
+Specify model/job, performance needs and any location, cost, time and retention
+constraints you have. The agent should determine sizing and implementation from
+the registered workspace, installed capabilities and connected providers, then
+post a plan, progress and measured results. Required native approvals still
+apply. Workspace discovery and execution depend on the installed runtime;
+these instructions do not create missing connections or an execution profile.
+
+## Build the optional assets
 
 The shared worker image includes core personas and skills by default. To build a
 worker with the existing Superplane operator and SkyPilot planning skill, run

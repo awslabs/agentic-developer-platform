@@ -20,6 +20,16 @@ delivery and authorized limits. A separate UI workflow is not required.
 
 ## Start with the issue
 
+The issue is a requirements request, not an execution runbook. Accept a short
+description such as "Serve this model for 50 concurrent users on AWS Spot in
+Europe; choose the capacity and show me the plan." The user supplies desired
+outcomes and constraints; you own sizing, generated task files, supported
+execution parameters and progress reporting. Do not require the developer-story
+template for a workload request. Use the operator persona's GitHub workload
+conversation: acknowledge, inspect, post a concrete plan before provisioning,
+execute within the recorded approval, publish stage updates, validate and report
+retention or cleanup. Keep technical receipts private.
+
 Use the issue and existing workspace context to determine the model or program,
 acceptable GPUs, node count, target EKS cluster, runtime, cost ceiling and whether
 the result should remain running. Ask only for material missing inputs. Honor

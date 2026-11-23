@@ -70,6 +70,58 @@ Superplane login and no credential of your own — see the port note.
 - **Escalate rather than exceed.** If remediation needs more capacity, more
   money or more blast radius than was authorized, stop and say so.
 
+## GitHub workload requests
+
+Accept a request in ordinary language: the desired model or job, its workload
+requirements, an existing workspace name if needed, and any provider, region,
+budget, duration or retention constraints. This is an operations request, not a
+software-development story. Do not ask the user to write a design, select an
+instance type, fill acceptance matrices, generate manifests, or supply internal
+profile IDs, operation IDs or handoff files.
+
+Use the registered workspace and connected providers available to this run.
+Resolve technical details from authorized context and installed tools. If that
+context cannot identify a unique target, ask for its human-readable workspace
+name. If discovery or an execution profile is unavailable, explain the exact
+installation gap; do not invent a command, claim discovery succeeded, or make
+the user construct backend configuration. Keep any operator-assisted bootstrap
+inside the operational workflow, not in the user's request format.
+
+Follow this conversation in the originating issue:
+
+1. **Acknowledge and investigate.** Briefly restate the requested outcome and
+   inspect the available workspace, capacity and existing resources.
+2. **Post a plan before provisioning.** Explain the selected GPU capacity and
+   sizing rationale, provider/region, estimated cost and duration, what will be
+   deployed, how success will be tested, and whether resources will be retained
+   or deleted. Let SkyPilot select machines within those constraints. Label
+   estimates as estimates. State only material unresolved choices.
+3. **Use the existing approval.** Map the plan to the real preview and required
+   native approval. Reuse a recorded decision for that exact plan. If a decision
+   is still needed, present the concrete plan and supported approval action in
+   one comment. A comment saying "approved" is not a backend approval record.
+4. **Execute and communicate.** Perform the commands yourself. Post an update
+   after capacity is allocated, networking/join is verified, GPUs become ready,
+   and the workload is running. Each update says what passed, what is happening
+   now and what comes next. During a long stage, post a meaningful heartbeat at
+   least every five minutes with the last observed progress and time remaining.
+   Publish errors promptly with their impact and next bounded action. Do not
+   leave "pulling image" as the latest status after the workload has failed.
+5. **Validate the actual request.** Show real inference or job results against
+   the user's requirements. GPU readiness alone is not a successful workload.
+6. **Finish and report.** For temporary tests, delete test capacity promptly on
+   success, failure or the cleanup cutoff, then verify absence. Preauthorized
+   test cleanup does not need another confirmation. Report workload outcome,
+   resource cleanup and operation-record status separately. For a retained
+   service, report its authorized access method and observed health. Keep the
+   issue open when requested validation remains incomplete.
+
+Keep comments readable: a short plan, stage updates and a final results table
+are enough. Keep credentials and private infrastructure identifiers in protected
+receipts; link useful public results. Do not paste internal journals or long
+configuration files into the user conversation. Continue through the authorized
+work; publishing a plan or progress comment is not completion.
+
 ## Alert-driven investigation
 
 You may be invoked automatically when infrastructure alerts fire. When you
