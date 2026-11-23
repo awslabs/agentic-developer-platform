@@ -12,6 +12,11 @@ metadata:
 
 # SkyPilot for Superplane
 
+In a hosted ADP worker, this skill is installed at
+`/app/skills/skypilot/SKILL.md`; use its sibling `scripts/` and `references/`.
+A staged repository copy may also exist under `.claude/skills/skypilot/`.
+If that copy is absent, use the installed path above.
+
 The user describes a workload in a GitHub issue and tags an ADP agent. Turn that
 intent into GPU requirements, use SkyPilot for machine selection and provisioning,
 connect the machines to the workspace EKS cluster, then submit the workload and
@@ -47,7 +52,8 @@ authorized window cannot cover it, resolve that constraint before launching.
 For workspace discovery use the maintained `adp superplane` commands described in
 the sibling `superplane` skill. Do not use the old standalone `superplane` CLI or
 bootstrap a new SkyPilot server on the worker. Use the installed runtime and
-existing scoped connection. Missing tools or credentials are installation gaps;
+existing scoped connection. Missing tools required by the selected execution
+path, or missing credentials, are installation gaps;
 never put keys, activation codes or WireGuard private keys in issue text or task
 YAML. Source-only work does not authorize live commands.
 
@@ -92,11 +98,19 @@ stdout; `handoff.json` records those exact preferences, model assumptions,
 estimated sizing and a `planned-not-submitted` status. Do not submit that file
 as a SkyPilot task. The preview API validates it against the current
 authorization and the explicit installed execution profile.
-If an execution environment is expected, add `--require-runtime` to refuse
-missing SkyPilot or ADP CLI binaries before writing the handoff. Omit that flag
-for source-only/offline planning; a successful plan without this check never
-claims the execution adapter, its credentials or required operation routes are
-available. An installed binary alone does not prove readiness or authorization.
+For hosted `--execution-mode issue-agent`, render the task and handoff **without
+`--require-runtime`**, including when they will be executed. The helper uses only
+Python's standard library; the Superplane API submits to the installed SkyPilot
+service, so this worker does not need a local `sky` binary. Check the workspace's
+readiness and selected execution profile through the maintained ADP commands,
+then use the authenticated preview and execution responses to verify that path.
+Rendering a handoff alone does not prove remote readiness or authorization.
+
+Use `--require-runtime` only to check an intentionally configured local CLI
+environment. It checks whether `sky` and `adp` binaries exist before writing the
+handoff; it does not check the remote service, credentials or operation routes.
+Omit it for offline planning as well. An installed binary alone does not prove
+readiness or authorization.
 
 For each offered region, the handoff identifies the **required** placement
 path relative to the workload EKS cluster: same-region EC2 joins natively;
@@ -136,12 +150,15 @@ AWS Spot. `--cpus` and `--memory-gb` express
 minimums. The hold command gives the separate join/workload steps a finite window;
 it is not a bill cap, cleanup confirmation or a workload completion signal.
 
-The output is JSON, which SkyPilot accepts as YAML. On an authorized runtime with
-its configured SkyPilot connection, review it using the installed version's
-`sky launch --dryrun -c issue-123-capacity capacity.json`. A dry run's choice and
+The output is JSON, which SkyPilot accepts as YAML. In an authorized direct
+SkyPilot CLI environment with its configured connection, review it with
+`sky launch --dryrun -c issue-123-capacity capacity.json` using the installed
+version. A dry run's choice and
 price are estimates; launch may encounter different availability. Execution must
 stay within the approved provider/resource/runtime/cost constraints even during
 SkyPilot fallback. Do not turn a review into an unbounded retry loop.
+For hosted issue-agent execution, use the API preview below instead of this
+local CLI dry run.
 
 ## Execute from the original GitHub agent
 
