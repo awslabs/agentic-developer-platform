@@ -234,6 +234,27 @@ handler. Ordinary webhook tokens cannot authorize the fixture project.
 
 ## Interrupted operations and owned cleanup
 
+If `bind` completed its patch but failed during rollout observation or a
+postcondition, retain the original reviewed `gateway-root.patch.json`. Use
+`reconcile-bind --reviewed-sha256 <original patch SHA256>` to observe that
+binding without replaying the patch. It checks the original Deployment UID,
+the full reviewed environment, a completed current rollout, the fixture edge
+policy, the producer package/config and original resource generations before
+recording `gateway_bound` in the local ledger. A mismatch refuses without
+changing the cloud. Kubernetes may omit `value` on the two intentional empty
+root-source overrides; other environment entries must match exactly.
+Policy reads accept ordinary JSON, one JSON string containing an object, or
+API Gateway's escaped object without outer quotes, optionally URI-encoded once.
+Malformed, duplicate-key, non-object and recursively wrapped policies refuse.
+
+Reconciliation may run from a newer committed operator checkout with the
+original config, artifact directory, package and source binding unchanged.
+`gateway-bind-reconciliation.json` records the executing operator SHA separately
+from the artifact source SHA. It does not repackage, import, apply, install a
+hook or submit work. Preparation, plans, applies and cleanup still require the
+original selected source checkout; the reconciliation receipt is not a canary
+success or authorization for a later operation.
+
 An unknown webhook create response records intent before the native operation.
 Use `reconcile-hook` to resume an active fixture, or `stop-hook` to abort; do not
 repeat create. Resume requires exactly one new hook at

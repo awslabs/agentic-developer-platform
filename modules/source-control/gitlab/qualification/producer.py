@@ -39,6 +39,8 @@ ADDRESSES = IAM | {
     "aws_api_gateway_deployment.producer[0]", "aws_api_gateway_stage.producer[0]",
 }
 NATIVE_WRITE_SETTLE_SECONDS = 90
+CLEARED_ROOT_ENV = {"ADP_MODEL_ROOT_BINDINGS_PARAMETER", "ADP_GITLAB_AUTOMATION_TABLE"}
+ROOT_ENV = CLEARED_ROOT_ENV | {"ADP_MODEL_ROOT_BINDINGS"}
 
 
 class Refused(RuntimeError):
@@ -64,6 +66,71 @@ def private_json(path, value):
 
 def read_json(path):
     return json.loads(Path(path).read_text())
+
+
+def strict_json(value):
+    def object_pairs(pairs):
+        result = {}
+        for key, item in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = item
+        return result
+
+    def constant(value):
+        raise ValueError("non-JSON constant")
+
+    return json.loads(value, object_pairs_hook=object_pairs, parse_constant=constant)
+
+
+def api_gateway_policy(value):
+    """Decode one API policy representation without changing literal JSON values.
+
+    Accept an object, one JSON string containing an object, or the GetRestApi
+    escaped object without enclosing quotes, optionally URI-encoded once.
+    Never replace backslashes or recursively unwrap policy content.
+    """
+    require(isinstance(value, str), "invalid fixture edge policy encoding")
+
+    def decoded_json(text):
+        try:
+            document = strict_json(text)
+        except json.JSONDecodeError:
+            return strict_json(json.loads('"' + text.strip(" \t\r\n") + '"'))
+        return strict_json(document) if isinstance(document, str) else document
+
+    try:
+        try:
+            document = decoded_json(value)
+        except json.JSONDecodeError:
+            if not value.lstrip().startswith("%"):
+                raise
+            if re.search(r"%(?![0-9a-fA-F]{2})", value):
+                raise ValueError("invalid percent encoding")
+            document = decoded_json(urllib.parse.unquote(value, errors="strict"))
+        require(isinstance(document, dict), "fixture edge policy must be a JSON object")
+        return document
+    except (ValueError, TypeError):
+        raise Refused("invalid fixture edge policy encoding") from None
+
+
+def normalize_gateway_env(entries):
+    """Accept Kubernetes omission only for the two explicit root-source clears."""
+    require(isinstance(entries, list), "invalid fixture gateway environment")
+    names, result = set(), []
+    for entry in entries:
+        require(isinstance(entry, dict) and set(entry) <= {"name", "value", "valueFrom"}
+                and isinstance(entry.get("name"), str) and bool(entry["name"]), "invalid fixture gateway environment entry")
+        name = entry["name"]
+        require(name not in names, "duplicate fixture gateway environment name")
+        names.add(name)
+        require("value" not in entry or isinstance(entry["value"], str), "invalid fixture gateway environment value")
+        require("valueFrom" not in entry or (isinstance(entry["valueFrom"], dict) and bool(entry["valueFrom"])
+                and entry.get("value", "") == ""), "invalid fixture gateway environment reference")
+        if name in ROOT_ENV:
+            require("valueFrom" not in entry, "fixture root binding cannot use valueFrom")
+        result.append({**entry, "value": ""} if name in CLEARED_ROOT_ENV and "value" not in entry else entry)
+    return result
 
 
 def private_token(path):
@@ -349,17 +416,23 @@ class Lifecycle:
         entries = [e for e in self.ledger["k8s"] if e.get("kind", "").lower() == "deployment" and e.get("name") == self.b["deployment"] and e.get("namespace") == self.b["namespace"]]
         require(len(entries) == 1 and entries[0].get("created_by_this_run") is True and entries[0]["uid"] == deployment["metadata"]["uid"], "fixture deployment UID is not owned")
         containers = deployment["spec"]["template"]["spec"]["containers"]
-        gateway = next(c for c in containers if c["name"] == "bedrockgateway")
+        gateways = [c for c in containers if c["name"] == "bedrockgateway"]
+        require(len(gateways) == 1, "fixture must have one canonical gateway container")
+        gateway = gateways[0]
         require(re.fullmatch(r".+@sha256:[0-9a-f]{64}", self.b["gateway_image"])
                 and gateway["image"] == self.b["gateway_image"], "fixture gateway differs from reviewed digest")
         if bound:
-            containers = deployment["spec"]["template"]["spec"]["containers"]
-            gateway = next(c for c in containers if c["name"] == "bedrockgateway")
-            env = {e["name"]: e.get("value") for e in gateway["env"]}
+            env = {e["name"]: e.get("value") for e in normalize_gateway_env(gateway["env"])}
+            try:
+                roots = strict_json(env.get("ADP_MODEL_ROOT_BINDINGS", "null"))
+            except (ValueError, TypeError):
+                raise Refused("invalid fixture root binding") from None
             require(env.get("ADP_MODEL_ROOT_BINDINGS_PARAMETER") == "" and env.get("ADP_GITLAB_AUTOMATION_TABLE") == ""
-                    and json.loads(env.get("ADP_MODEL_ROOT_BINDINGS", "null")) == [root_binding(self.b)], "fixture root binding differs or inherits ordinary roots")
-            policy = json.loads(urllib.parse.unquote(api.get("policy", "{}")))
-            restrictions = [s.get("Condition", {}).get("StringNotLike", {}).get("aws:PrincipalArn") for s in policy.get("Statement", []) if s.get("Effect") == "Deny"]
+                    and roots == [root_binding(self.b)], "fixture root binding differs or inherits ordinary roots")
+            policy = api_gateway_policy(api.get("policy", "{}"))
+            statements = policy.get("Statement", [])
+            require(isinstance(statements, list) and all(isinstance(s, dict) for s in statements), "invalid fixture edge policy statements")
+            restrictions = [s.get("Condition", {}).get("StringNotLike", {}).get("aws:PrincipalArn") for s in statements if s.get("Effect") == "Deny"]
             require(any(isinstance(roles, list) and self.role in roles for roles in restrictions), "fixture edge must explicitly admit exact producer role through its canonical lifecycle")
         if terminal:
             require(all(int(attrs.get(k, "-1")) == 0 for k in ("ApproximateNumberOfMessages", "ApproximateNumberOfMessagesNotVisible", "ApproximateNumberOfMessagesDelayed")), "fixture queue has remaining work")
@@ -625,6 +698,69 @@ class Lifecycle:
         self.record(gateway_bound=True)
         return {"gateway_bound": True}
 
+    def reconcile_bind(self, reviewed_hash):
+        """Observe an already applied reviewed patch; never replay a mutation."""
+        require(isinstance(reviewed_hash, str) and re.fullmatch(r"[0-9a-f]{64}", reviewed_hash), "reviewed clone patch hash required")
+        path = self.directory / "gateway-root.patch.json"
+        require(digest(path) == reviewed_hash, "reviewed clone patch changed")
+        try:
+            patch = strict_json(path.read_text())
+        except (ValueError, TypeError):
+            raise Refused("invalid reviewed clone patch") from None
+        require(isinstance(patch, list) and len(patch) == 3 and all(isinstance(op, dict) for op in patch), "invalid reviewed clone patch")
+        resource_version, operation = patch[1].get("value"), patch[2].get("op")
+        require(isinstance(resource_version, str) and bool(resource_version) and operation in ("add", "replace"), "invalid reviewed clone patch preconditions")
+        operator_sha = run(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
+        require(re.fullmatch(r"[0-9a-f]{40}", operator_sha) and not run(
+            ["git", "status", "--porcelain", "--untracked-files=all", "--", "modules/source-control/gitlab/qualification",
+             "platform/scripts/operator/wave2/lib/ownership.py", "platform/scripts/operator/wave2/11-gitlab-producer.py"], cwd=ROOT),
+            "reconciliation operator source must be committed")
+
+        def verify_reviewed_env(deployment):
+            containers = deployment["spec"]["template"]["spec"]["containers"]
+            matches = [(i, c) for i, c in enumerate(containers) if c["name"] == "bedrockgateway"]
+            require(len(matches) == 1, "fixture must have one canonical gateway container")
+            index, gateway = matches[0]
+            actual = normalize_gateway_env(gateway.get("env", []))
+            expected = [{"op": "test", "path": "/metadata/uid", "value": deployment["metadata"]["uid"]},
+                        {"op": "test", "path": "/metadata/resourceVersion", "value": resource_version},
+                        {"op": operation, "path": f"/spec/template/spec/containers/{index}/env", "value": actual}]
+            require(patch == expected, "live fixture UID or full environment differs from reviewed clone patch")
+
+        self.cloud()
+        before = self.live_fixture(bound=True)
+        verify_reviewed_env(before)
+        run(["kubectl", "--context", self.b["kube_context"], "-n", self.b["namespace"], "rollout", "status",
+             "deployment/" + self.b["deployment"], "--timeout=180s"], env=self.env)
+        current = self.live_fixture(bound=True)
+        verify_reviewed_env(current)
+        generation, status = current["metadata"].get("generation"), current.get("status", {})
+        replicas = current["spec"].get("replicas", 1)
+        require(type(generation) is int and generation > 0 and generation == before["metadata"].get("generation")
+                and type(status.get("observedGeneration")) is int and status["observedGeneration"] == generation
+                and type(replicas) is int and replicas > 0 and current["spec"].get("paused", False) is False
+                and all(type(status.get(key)) is int and status[key] == replicas
+                        for key in ("replicas", "updatedReplicas", "readyReplicas", "availableReplicas"))
+                and type(status.get("unavailableReplicas", 0)) is int and status.get("unavailableReplicas", 0) == 0,
+                "fixture rollout is incomplete or generation changed during reconciliation")
+        conditions = status.get("conditions", [])
+        require(isinstance(conditions, list) and all(isinstance(c, dict) for c in conditions)
+                and all(sum(c.get("type") == kind for c in conditions) == 1 for kind in ("Available", "Progressing"))
+                and sum(c.get("type") == "Available" and c.get("status") == "True" for c in conditions) == 1
+                and sum(c.get("type") == "Progressing" and c.get("status") == "True"
+                        and c.get("reason") == "NewReplicaSetAvailable" for c in conditions) == 1,
+                "fixture rollout completion conditions are missing")
+        self.verify_producer()
+        self.verify_generations()
+        receipt = {"gateway_bound": True, "cloud_mutations": False, "operator_source_sha": operator_sha,
+                   "artifact_source_sha": self.b["source_sha"], "config_sha256": self.config_sha,
+                   "patch_sha256": reviewed_hash, "deployment_uid": current["metadata"]["uid"],
+                   "deployment_generation": generation, "deployment_resource_version": current["metadata"]["resourceVersion"],
+                   "producer_verified": True, "generations_verified": True}
+        self.record(gateway_bound=True)
+        private_json(self.directory / "gateway-bind-reconciliation.json", receipt)
+        return receipt
+
     def hook(self, action):
         self.cloud()
         if action != "stop":
@@ -742,7 +878,7 @@ class Lifecycle:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["prepare", "plan", "import-iam", "apply", "bind", "install-hook", "reconcile-hook", "stop-hook", "trigger", "reconcile-state"])
+    parser.add_argument("action", choices=["prepare", "plan", "import-iam", "apply", "bind", "reconcile-bind", "install-hook", "reconcile-hook", "stop-hook", "trigger", "reconcile-state"])
     parser.add_argument("--config", required=True)
     parser.add_argument("--artifacts", required=True)
     parser.add_argument("--stage", choices=["container", "full", "cleanup"], default="full")
@@ -761,6 +897,8 @@ def main():
             result = lifecycle.apply(args.stage, args.reviewed_sha256)
         elif args.action == "bind":
             result = lifecycle.bind(args.reviewed_sha256)
+        elif args.action == "reconcile-bind":
+            result = lifecycle.reconcile_bind(args.reviewed_sha256)
         elif args.action == "reconcile-state":
             result = lifecycle.reconcile_state()
         elif args.action == "trigger":

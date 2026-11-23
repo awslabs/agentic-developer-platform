@@ -791,3 +791,217 @@ def test_unowned_preexisting_marker_and_missing_recorded_note_are_never_reposted
     with pytest.raises(producer.Refused, match="missing recorded note"):
         life.trigger(path)
     assert native.posts == 1
+
+
+@pytest.mark.parametrize("representation", ["plain", "string", "escaped"])
+@pytest.mark.parametrize("uri", [False, True])
+def test_api_policy_service_representations_preserve_nested_escapes_and_literal_percents(representation, uri):
+    expected = {"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Condition": {
+        "StringNotLike": {"aws:PrincipalArn": [binding()["producer_role_arn"]]},
+        "StringEquals": {"literal": 'quote" backslash\\ newline\n unicode ☃ %2F %25 %ZZ +'}}}]}
+    text = json.dumps(expected)
+    if representation == "string":
+        text = json.dumps(text)
+    elif representation == "escaped":
+        text = json.dumps(text)[1:-1]
+        assert text.startswith(r'{\"Version\":')  # actual GetRestApi shape
+    if uri:
+        text = producer.urllib.parse.quote(" \n" + text, safe="")
+    assert producer.api_gateway_policy(text) == expected
+
+
+@pytest.mark.parametrize("raw", [
+    None, {}, [], 1, "null", "[]", "true", '"text"', '"{}" trailing',
+    '{"Statement": [], "Statement": []}', '{"Statement": [{"Effect":"Deny","Effect":"Allow"}]}',
+    '{"invalid":NaN}', '{"invalid":Infinity}', '{"x":"\\q"}', '{"x":"unterminated}',
+    r'{\"Statement\":[]', r'{\"Statement\":[],\"Statement\":[]}',
+    '%7B%22x%22%3A%22%GG%22%7D', '%7B%22x%22%3A%22%FF%22%7D',
+    '%257B%2522Statement%2522%253A%255B%255D%257D',
+    json.dumps(json.dumps('{"Statement":[]}')),
+])
+def test_api_policy_refuses_malformed_ambiguous_nonobject_or_recursive_wrappers(raw):
+    with pytest.raises(producer.Refused):
+        producer.api_gateway_policy(raw)
+
+
+def test_gateway_env_normalization_preserves_existing_name_only_values_and_secret_references():
+    ordinary = [{"name": "EXISTING_EMPTY"}, {"name": "EXISTING_EXPLICIT_EMPTY", "value": ""},
+                {"name": "SECRET", "valueFrom": {"secretKeyRef": {"name": "retained", "key": "value"}}}]
+    actual = ordinary + [{"name": name} for name in sorted(producer.CLEARED_ROOT_ENV)]
+    before = copy.deepcopy(actual)
+    assert producer.normalize_gateway_env(actual) == ordinary + [{"name": name, "value": ""} for name in sorted(producer.CLEARED_ROOT_ENV)]
+    assert actual == before
+
+
+@pytest.mark.parametrize("entry", [
+    None, [], {}, {"name": None}, {"name": ""}, {"name": "X", "value": None},
+    {"name": "X", "value": False}, {"name": "X", "value": 1}, {"name": "X", "unknown": "x"},
+    {"name": "X", "valueFrom": None}, {"name": "X", "valueFrom": {}},
+    {"name": "X", "value": "literal", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
+    *[{"name": name, "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}} for name in sorted(producer.ROOT_ENV)],
+])
+def test_gateway_env_refuses_ambiguous_malformed_or_indirect_binding_values(entry):
+    with pytest.raises(producer.Refused):
+        producer.normalize_gateway_env([entry])
+
+
+def test_gateway_env_refuses_duplicate_names_including_nonbinding_entries():
+    for name in ["ORDINARY", *producer.ROOT_ENV]:
+        with pytest.raises(producer.Refused, match="duplicate"):
+            producer.normalize_gateway_env([{"name": name, "value": ""}, {"name": name}])
+
+
+def bound_lifecycle(tmp_path, monkeypatch):
+    life = lifecycle(tmp_path, queue_url="https://sqs.us-east-1.amazonaws.com/123456789012/fixture.fifo",
+                     queue_arn="arn:aws:sqs:us-east-1:123456789012:fixture.fifo",
+                     control_endpoint="https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent",
+                     namespace="fixture", deployment="gateway", kube_context="fixture", gateway_image="example.test/gateway@sha256:" + "1" * 64)
+    life.ledger["queues"] = [{"url": life.b["queue_url"], "owner_tag_nonce": life.b["run_nonce"], "created_by_this_run": True}]
+    life.ledger["k8s"] = [{"kind": "Deployment", "name": "gateway", "namespace": "fixture", "uid": "owned-uid", "created_by_this_run": True}]
+    producer.private_json(life.ledger_path, life.ledger)
+    life.record(resources={"aws_lambda_function.producer[0]": "owned-function"}, live_generations={"aws_lambda_function.producer[0]": "original-generation"})
+    initial = {"metadata": {"uid": "owned-uid", "resourceVersion": "18", "generation": 2},
+               "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "bedrockgateway", "image": life.b["gateway_image"], "env": [
+                   {"name": "EXISTING_EMPTY"}, {"name": "EXPLICIT_EMPTY", "value": ""},
+                   {"name": "SECRET", "valueFrom": {"secretKeyRef": {"name": "retained", "key": "key"}}}]}]}}}}
+    patch = producer.clone_patch(initial, life.b)
+    producer.private_json(life.directory / "gateway-root.patch.json", patch)
+    current = copy.deepcopy(initial)
+    current["metadata"].update(resourceVersion="21", generation=3)
+    current["spec"]["template"]["spec"]["containers"][0]["env"] = [
+        {"name": entry["name"]} if entry["name"] in producer.CLEARED_ROOT_ENV else copy.deepcopy(entry) for entry in patch[2]["value"]]
+    current["status"] = {"observedGeneration": 3, "replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1,
+                         "conditions": [{"type": "Available", "status": "True"},
+                                        {"type": "Progressing", "status": "True", "reason": "NewReplicaSetAvailable"}]}
+    policy = {"Statement": [{"Effect": "Deny", "Condition": {"StringNotLike": {"aws:PrincipalArn": [life.role]}}}]}
+    api = {"tags": {"AdpFixtureRun": life.b["run_nonce"]}, "policy": json.dumps(json.dumps(policy))[1:-1]}
+    clients = {
+        "sqs": SimpleNamespace(get_queue_attributes=lambda **kwargs: {"Attributes": {"QueueArn": life.b["queue_arn"]}},
+                               list_queue_tags=lambda **kwargs: {"Tags": {"adp-w2-nonce": life.b["run_nonce"]}}),
+        "apigateway": SimpleNamespace(get_rest_api=lambda **kwargs: api),
+    }
+    life.session = SimpleNamespace(client=lambda name: clients[name])
+    life.cloud = Mock()
+    life.verify_producer = Mock()
+    life.verify_generations = Mock()
+    life.tf = Mock(side_effect=AssertionError("reconciliation must not call Terraform"))
+    life.native = Mock(side_effect=AssertionError("reconciliation must not call native APIs"))
+    commands = []
+
+    def command(args, **kwargs):
+        commands.append(args)
+        if args[:3] == ["git", "rev-parse", "HEAD"]:
+            return ("b" * 40).encode()
+        if args[:3] == ["git", "status", "--porcelain"]:
+            return b""
+        if args[:1] == ["kubectl"] and args[5:7] == ["get", "deployment"]:
+            return json.dumps(current).encode()
+        if args[:1] == ["kubectl"] and args[5:7] == ["rollout", "status"]:
+            return b"deployment successfully rolled out"
+        raise AssertionError("reconciliation attempted an unexpected command")
+
+    monkeypatch.setattr(producer, "run", command)
+    return life, current, api, commands
+
+
+def test_reconcile_bind_observes_actual_service_shapes_without_replaying_or_rebinding(tmp_path, monkeypatch):
+    life, current, _, commands = bound_lifecycle(tmp_path, monkeypatch)
+    original_ledger = producer.read_json(life.ledger_path)
+    files = {path: path.read_bytes() for path in (life.config, life.directory / "gateway-root.patch.json")}
+    reviewed = producer.digest(life.directory / "gateway-root.patch.json")
+    result = life.reconcile_bind(reviewed)
+    assert result["operator_source_sha"] == "b" * 40 and result["artifact_source_sha"] == "a" * 40
+    assert result["deployment_generation"] == 3 and result["gateway_bound"] and result["cloud_mutations"] is False
+    expected = copy.deepcopy(original_ledger)
+    expected["gitlab_producer"]["gateway_bound"] = True
+    assert producer.read_json(life.ledger_path) == expected
+    assert all(path.read_bytes() == contents for path, contents in files.items())
+    life.verify_producer.assert_called_once()
+    life.verify_generations.assert_called_once()
+    life.tf.assert_not_called()
+    life.native.assert_not_called()
+    receipt = life.directory / "gateway-bind-reconciliation.json"
+    assert producer.read_json(receipt) == result and receipt.stat().st_mode & 0o777 == 0o600
+    assert all(command[0] == "git" or command[5] in ("get", "rollout") for command in commands)
+    # Re-observation remains read-only and does not regenerate the old patch.
+    assert life.reconcile_bind(reviewed) == result
+
+
+@pytest.mark.parametrize("changed", [
+    "wrong-hash", "uid", "secret-ref", "ordinary-omission", "extra-env", "order", "duplicate", "root-valueFrom",
+    "nonempty-clear", "missing-root", "wrong-role", "malformed-policy", "stale-generation", "unready", "paused", "condition",
+    "producer", "generation", "during-rollout", "patch-op",
+])
+def test_reconcile_bind_refuses_changed_identity_environment_policy_or_unfinished_rollout(tmp_path, monkeypatch, changed):
+    life, current, api, commands = bound_lifecycle(tmp_path, monkeypatch)
+    env = current["spec"]["template"]["spec"]["containers"][0]["env"]
+    path = life.directory / "gateway-root.patch.json"
+    reviewed = producer.digest(path)
+    if changed == "wrong-hash":
+        reviewed = "0" * 64
+    elif changed == "uid":
+        current["metadata"]["uid"] = "replaced-uid"
+    elif changed == "secret-ref":
+        env[2]["valueFrom"]["secretKeyRef"]["name"] = "different"
+    elif changed == "ordinary-omission":
+        env[1].pop("value")
+    elif changed == "extra-env":
+        env.append({"name": "EXTRA", "value": "x"})
+    elif changed == "order":
+        env[0], env[1] = env[1], env[0]
+    elif changed == "duplicate":
+        env.append(copy.deepcopy(env[0]))
+    elif changed == "root-valueFrom":
+        env[-2]["valueFrom"] = {"fieldRef": {"fieldPath": "metadata.name"}}
+    elif changed == "nonempty-clear":
+        env[-2]["value"] = "inherited-ordinary-source"
+    elif changed == "missing-root":
+        env.pop()
+    elif changed == "wrong-role":
+        api["policy"] = api["policy"].replace(life.role, life.role + "-other")
+    elif changed == "malformed-policy":
+        api["policy"] = r'{\"Statement\": '
+    elif changed == "stale-generation":
+        current["status"]["observedGeneration"] = 2
+    elif changed == "unready":
+        current["status"]["availableReplicas"] = 0
+    elif changed == "paused":
+        current["spec"]["paused"] = True
+    elif changed == "condition":
+        current["status"]["conditions"][1]["reason"] = "ProgressDeadlineExceeded"
+    elif changed == "producer":
+        life.verify_producer.side_effect = producer.Refused("producer changed")
+    elif changed == "generation":
+        life.verify_generations.side_effect = producer.Refused("generation changed")
+    elif changed == "during-rollout":
+        original = producer.run
+        def concurrent(args, **kwargs):
+            if args[0] == "kubectl" and args[5:7] == ["rollout", "status"]:
+                current["metadata"]["generation"] = current["status"]["observedGeneration"] = 4
+            return original(args, **kwargs)
+        monkeypatch.setattr(producer, "run", concurrent)
+    elif changed == "patch-op":
+        patch = producer.read_json(path)
+        patch[0]["op"] = "replace"
+        producer.private_json(path, patch)
+        reviewed = producer.digest(path)
+    before = life.ledger_path.read_bytes()
+    with pytest.raises(producer.Refused):
+        life.reconcile_bind(reviewed)
+    assert life.ledger_path.read_bytes() == before
+    assert not (life.directory / "gateway-bind-reconciliation.json").exists()
+    assert all(command[0] == "git" or command[5] in ("get", "rollout") for command in commands)
+
+
+def test_new_reconciler_does_not_relax_original_package_and_plan_apply_source_binding(tmp_path, monkeypatch):
+    life = lifecycle(tmp_path)
+    package = life.directory / "producer.zip"
+    package.write_bytes(b"original-artifact")
+    producer.private_json(life.directory / "prepared.json", {"config_sha256": life.config_sha, "package_sha256": producer.digest(package)})
+    monkeypatch.setattr(producer, "run", lambda *args, **kwargs: ("b" * 40).encode())
+    with pytest.raises(producer.Refused, match="source commit mismatch"):
+        producer.package(life.b["source_sha"], package)
+    for stage in ("container", "full", "cleanup"):
+        with pytest.raises(producer.Refused, match="checkout changed"):
+            life.inputs(stage)
+    assert package.read_bytes() == b"original-artifact"
