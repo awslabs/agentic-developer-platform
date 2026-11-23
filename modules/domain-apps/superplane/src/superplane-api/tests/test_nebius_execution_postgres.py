@@ -791,3 +791,42 @@ async def test_serving_csr_receipt_uses_original_verified_identity(nebius_run):
     assert receipt["uid"] == node["metadata"]["uid"]
     assert receipt["provider_id"] == node["spec"]["providerID"]
     assert receipt["managed_instance_id"] in c.cloud.managed
+
+
+async def test_original_node_receipt_precedes_gpu_plugin_readiness(nebius_run):
+    c = nebius_run
+    request = c.kube.request
+
+    async def plugin_selection(operation, target, method, path, **kwargs):
+        if path.startswith("/api/v1/nodes/"):
+            node = c.kube.nodes.get(path.rsplit("/", 1)[1])
+            if node:
+                # The installed DaemonSet cannot publish GPUs until the original
+                # issue agent has applied its allocation label to this exact node.
+                selected = "superplane.ai/capacity" in node["metadata"]["labels"]
+                node["status"]["allocatable"]["nvidia.com/gpu"] = (
+                    "1" if selected else "0"
+                )
+        return await request(operation, target, method, path, **kwargs)
+
+    c.kube.request = plugin_selection
+    for action in (
+        "launch",
+        "wireguard-node-0",
+        "wireguard-gateway-0",
+        "join-node-0",
+        "finalize-node-0",
+    ):
+        pending = await c.invoke(action)
+    receipt = pending["nodes"][0]
+    assert receipt["gpus"] == 0
+    assert pending["requests"][-1]["status"] == "SUCCEEDED"
+    assert pending["requests"][-1]["observed"] is False
+    node = c.kube.nodes[receipt["name"]]
+    assert node["metadata"]["uid"] == receipt["uid"]
+    node["metadata"]["labels"]["superplane.ai/capacity"] = pending["cluster_name"]
+    ready = await c.invoke()
+    assert ready["nodes"][0]["uid"] == receipt["uid"]
+    assert ready["nodes"][0]["gpus"] == 1
+    assert ready["requests"][-1]["observed"] is True
+    assert len(c.hybrid_requests) == 3
