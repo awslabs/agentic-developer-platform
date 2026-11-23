@@ -11,6 +11,27 @@ const document = { schema_version: 'l5.setup-autofill.v1', context_id: 'ctx', ca
   values: { branch: 'main' }, sources: { branch: 'repository' }, notes: [] };
 const snapshot = { task_id: task.task_id!, status: 'completed', input_request: null, error: null,
   result: { artifact_ids: ['art_20000000-0000-4000-8000-000000000000'] } };
+it('accepts discoveries retained by this Task while rejecting invented or conflicting evidence', () => {
+  const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
+  const context = { ...task.request.inputs.l5_setup, capability: 'investigation' as const, discovery: { version: 1 }, evidence: [
+    { id: 'repository', kind: 'repository' }, { id: 'selected', kind: 'investigation_target', value: values },
+  ] };
+  const selected: SetupTask = { ...task, request: { inputs: { l5_setup: context } },
+    discovery_reads: [{ kind: 'repository_file' }, { kind: 'deployment', target_id: 'selected' }, { kind: 'alarms', target_id: 'selected' }],
+    discovery_evidence: [
+      { id: 'read:repo', kind: 'repository_file', value: { content: 'deployed service' } },
+      { id: 'read:alarms', kind: 'workload_alarms', value: { resource_arn: 'service-one', complete: true, alarms: [{ alarm_arn: 'alarm-one' }] } },
+    ],
+  };
+  const output = { ...document, capability: 'investigation', values: { ...values, investigation_guidance: 'Inspect the service logs.', alarm_arns: ['alarm-one'] },
+    sources: { ...Object.fromEntries(Object.keys(values).map(k => [k, 'selected'])), investigation_guidance: 'read:repo', alarm_arns: 'read:alarms' } };
+  const fields = Object.keys(output.values);
+  expect(parseSetupDocument(output, selected, fields)).toEqual(output);
+  expect(context.evidence.map(e => e.id)).toEqual(['repository', 'selected']);
+  expect(() => parseSetupDocument(output, { ...selected, discovery_evidence: [] }, fields)).toThrow();
+  expect(() => parseSetupDocument(output, { ...selected, discovery_evidence: [...selected.discovery_evidence!, { id: 'selected', kind: 'repository_file' }] }, fields)).toThrow();
+  expect(() => parseSetupDocument({ ...output, values: { ...output.values, alarm_arns: ['foreign-alarm'] } }, selected, fields)).toThrow();
+});
 it('requires retained reads of the returned workload before accepting discovery output', () => {
   const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
   const context = { ...task.request.inputs.l5_setup, capability: 'investigation' as const, discovery: { version: 1 }, evidence: [

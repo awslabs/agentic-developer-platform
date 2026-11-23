@@ -15,6 +15,15 @@ describe('ApiClient', () => {
     vi.restoreAllMocks();
   });
 
+  it('makes missing revisions explicit only for callers that support absent resources', async () => {
+    const value = { budget_amount_usd: null, policy_ref: null };
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify(value)));
+    await expect(client.requestWithOptionalEtag('/budget/daily')).resolves.toEqual({ value, etag: null });
+    await expect(client.requestWithEtag('/configuration')).rejects.toThrow('did not return a revision token');
+    mockFetch.mockImplementation(async () => new Response(JSON.stringify(value), { headers: { ETag: '"revision"' } }));
+    await expect(client.requestWithEtag('/configuration')).resolves.toEqual({ value, etag: '"revision"' });
+  });
+
   describe('GET requests', () => {
     it('keeps an activity-only 401 local without clearing the authenticated session', async () => {
       sessionStorage.setItem('cognito_access_token', 'fixture-token');

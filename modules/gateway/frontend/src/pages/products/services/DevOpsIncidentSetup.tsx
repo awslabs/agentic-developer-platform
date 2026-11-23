@@ -30,7 +30,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
     : workload.includes(':ecs:') ? { metric: 'CPUUtilization', threshold: 80, evaluation_periods: 3,
       label: 'Create CPU alarm', description: 'Raise an alarm if this ECS service averages more than 80% CPU for three consecutive minutes.' } : null;
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
-  const [budget, setBudget] = useState<Versioned<Budget> | null>(null), [allowance, setAllowance] = useState('');
+  const [budget, setBudget] = useState<{ value: Budget; etag: string | null } | null>(null), [allowance, setAllowance] = useState('');
   const [selected, setSelected] = useState<string[]>(sources.map(s => s.alarm_arn));
   const [guidance, setGuidance] = useState(sources[0]?.investigation_guidance || '');
   const [enabled, setEnabled] = useState(sources.length > 0 && (settings.devops.trigger_policies as Trigger[]).some(t => t.kind === 'native_event' && !t.paused));
@@ -62,7 +62,10 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
   }, [productId, projectId, manual?.binding_id, config.revision]);
   useEffect(() => {
     let active = true;
-    apiClient.requestWithEtag<Budget>(`${devOpsPath(productId, projectId)}/budget/daily`).then(value => {
+    apiClient.requestWithOptionalEtag<Budget>(`${devOpsPath(productId, projectId)}/budget/daily`).then(value => {
+      if ((value.value.policy_ref || value.value.budget_amount_usd !== null) && !value.etag) {
+        throw new Error('The service did not return a revision token. Refresh before editing.');
+      }
       if (active) { setBudget(value); setAllowance(value.value.budget_amount_usd || ''); }
     }).catch(e => { if (active) setError(explain(e)); });
     return () => { active = false; };

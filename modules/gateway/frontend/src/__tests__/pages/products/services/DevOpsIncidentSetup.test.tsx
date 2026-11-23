@@ -5,7 +5,7 @@ import DevOpsIncidentSetup from '@/pages/products/services/DevOpsIncidentSetup';
 import { apiClient } from '@/services/api';
 import { listOwnerGrants } from '@/services/l5OwnerConsent';
 import { saveDevOpsConfiguration, type DevOpsConfiguration } from '@/services/l5Services';
-vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), requestWithEtag: vi.fn(), request: vi.fn() } }));
+vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), requestWithEtag: vi.fn(), requestWithOptionalEtag: vi.fn(), request: vi.fn() } }));
 vi.mock('@/services/l5OwnerConsent', () => ({ listOwnerGrants: vi.fn() }));
 vi.mock('@/services/l5Services', async original => ({ ...await original<typeof import('@/services/l5Services')>(), saveDevOpsConfiguration: vi.fn() }));
 vi.mock('@/pages/products/services/DevOpsReleaseSetup', () => ({ ReleaseForm: () => <p>ADP Agent setup progress</p> }));
@@ -19,8 +19,30 @@ beforeEach(() => {
   vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
   vi.mocked(apiClient.get).mockResolvedValue({ configuration_revision: 1, receiver: { state: 'ready' }, alarms: [{ alarm_arn: arn, name: 'Application errors', state: 'OK', alarm_revision: 'revision' }] });
   vi.mocked(apiClient.requestWithEtag).mockResolvedValue({ value: { budget_amount_usd: '5', exposure_usd: '0', policy_ref: { record_id: 'product-allowance' } }, etag: 'budget' });
+  vi.mocked(apiClient.requestWithOptionalEtag).mockResolvedValue({ value: { budget_amount_usd: '5', exposure_usd: '0', policy_ref: { record_id: 'product-allowance' } }, etag: 'budget' });
 });
 afterEach(cleanup);
+it('creates a first allowance without an existing revision, using create-only preconditions', async () => {
+  vi.mocked(apiClient.requestWithOptionalEtag).mockResolvedValue({ value: { budget_amount_usd: null, exposure_usd: '0', policy_ref: null }, etag: null });
+  render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={vi.fn()} />);
+  await waitFor(() => expect(apiClient.requestWithOptionalEtag).toHaveBeenCalled());
+  expect(screen.queryByText(/did not return a revision token/)).not.toBeInTheDocument();
+  await userEvent.click(await screen.findByLabelText(/Application errors/));
+  await userEvent.click(screen.getByLabelText('Automatically investigate selected alarms'));
+  await userEvent.click(screen.getByText('Advanced: investigation allowance'));
+  await userEvent.type(screen.getByLabelText(/Daily allowance/), '5');
+  await userEvent.click(screen.getByRole('button', { name: 'Save alarm routing' }));
+  await waitFor(() => expect(apiClient.requestWithEtag).toHaveBeenCalledWith(expect.stringContaining('/budget/daily'), expect.objectContaining({
+    method: 'PUT', headers: { 'If-None-Match': '*' },
+  })));
+  expect(saveDevOpsConfiguration).toHaveBeenCalled();
+});
+it('still rejects an existing allowance without its revision token', async () => {
+  vi.mocked(apiClient.requestWithOptionalEtag).mockResolvedValue({ value: { budget_amount_usd: '5', exposure_usd: '0', policy_ref: { record_id: 'product-allowance' } }, etag: null });
+  render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={vi.fn()} />);
+  expect(await screen.findByRole('alert')).toHaveTextContent('did not return a revision token');
+  expect(apiClient.requestWithEtag).not.toHaveBeenCalled();
+});
 it.each([
   ['lambda:us-east-1:123456789012:function:app', 'Create error alarm', 'Errors', 0, 1],
   ['ecs:us-east-1:123456789012:service/cluster/service', 'Create CPU alarm', 'CPUUtilization', 80, 3],
