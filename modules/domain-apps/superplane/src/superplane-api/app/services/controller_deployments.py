@@ -336,7 +336,9 @@ async def admit_controller_deployment(
     from app.operation_activation import require_admission_enabled
 
     require_admission_enabled(
-        execution_mode=preview.request.parameters.get("registered_execution_mode")
+        execution_mode=getattr(getattr(preview, "request", None), "parameters", {}).get(
+            "registered_execution_mode"
+        )
     )
     cluster = await db.scalar(
         select(Cluster)
