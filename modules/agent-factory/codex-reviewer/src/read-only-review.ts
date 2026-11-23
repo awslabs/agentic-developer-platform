@@ -27,7 +27,8 @@ export async function runReadOnlyReview(
   const controller = supplied ?? createReviewServices({ ...runtime, repository: envelope.repository });
   const github = supplied?.github ?? (runtime.provider === "gitlab"
     ? new GitlabReviewClient(envelope.repository, target.number)
-    : new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken)));
+    : new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken),
+      { signal: runtime.observer?.control?.signal }));
   const identityMatches = (pr: Awaited<ReturnType<GitHubClient['getPullRequest']>>) =>
     pr.number === target.number && pr.head.sha === target.expected_head_sha
     && pr.head.ref === target.head_ref && pr.base.ref === target.base_ref && pr.base.sha === mode.base_sha

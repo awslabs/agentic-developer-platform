@@ -156,7 +156,8 @@ async function runIssueReview(
     throw new Error("Codex review requires the shared worker workspace, GitHub token, and gateway proxy");
   }
   const github = runtime.provider === "gitlab" ? new GitlabReviewClient(envelope.repository)
-    : new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken));
+    : new GitHubClient(envelope.repository, runtime.getGitHubToken ?? (async () => runtime.githubToken),
+      { signal: runtime.observer?.control?.signal });
   const [issue, persona] = await Promise.all([
     github.getIssue(envelope.issue.number),
     readFile(new URL("../prompts/reviewer.md", import.meta.url), "utf8").then(text => loadSharedInstructions("reviewer", text)),
