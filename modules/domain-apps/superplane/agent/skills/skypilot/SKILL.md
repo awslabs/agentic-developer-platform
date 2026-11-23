@@ -23,6 +23,23 @@ connect the machines to the workspace EKS cluster, then submit the workload and
 report its result to the issue. ADP provides the existing run, identity, credential
 delivery and authorized limits. A separate UI workflow is not required.
 
+## When execution inputs are already prepared
+
+If the issue or run supplies a registered workspace, installed profile, operation
+UUID, handoff file and workload settings, use those inputs directly with the
+hosted [preview/create flow](#execute-from-the-original-github-agent). Verify the
+workspace readiness and that the inputs match the requested workload and existing
+authorization. For batch, use the supplied batch-options file; for serving, use
+the supplied model settings. Preserve the operation UUID and inputs through
+preview and create, and reuse only an owner approval for that exact plan.
+
+Use the installed CLI and sibling helpers. A repository checkout, local `sky`
+binary or newly generated sizing plan is not a prerequisite for this hosted API
+path. Inspect source only when an actual missing capability or failure requires
+it. If required inputs are missing or conflict with the request, resolve that
+specific gap before execution. If a deployment already exists, observe its
+original execution rather than creating another one.
+
 ## Start with the issue
 
 The issue is a requirements request, not an execution runbook. Accept a short
@@ -329,9 +346,10 @@ from `sky down` submission alone. Distinguish estimates from provider bills.
 
 ## Current installation boundary
 
-The direct issue-agent path uses installed AWS-native EKS profiles. The existing
-Nebius/WireGuard requires its installed hybrid profile and current personal-credential consent; selecting direct execution
-does not install their credentials or networking. Use only the capabilities
+The direct issue-agent path supports installed AWS-native EKS and Nebius hybrid
+profiles. Nebius/WireGuard requires its installed hybrid profile and current
+personal-credential consent; selecting direct execution does not install
+credentials or networking. Use only the capabilities
 actually installed for the run. If a requested hybrid path is unavailable,
 retain the prepared task and report that exact gap rather than changing the
 user's provider or target.

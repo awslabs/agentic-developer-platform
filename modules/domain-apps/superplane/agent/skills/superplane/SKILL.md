@@ -22,6 +22,11 @@ For an issue requesting GPU capacity or a workload, read the sibling `skypilot`
 skill. SkyPilot owns machine selection/provisioning; the workspace EKS hosts the
 requested Kubernetes workload. The UI is an optional view of the same operations.
 
+When workspace/profile, operation and workload inputs are already supplied,
+follow the sibling skill's [prepared-input path](../skypilot/SKILL.md#when-execution-inputs-are-already-prepared)
+using the installed CLI. Preserve those inputs and the owner's exact-plan
+approval; repository exploration is not required to submit a hosted API preview.
+
 ## Discover the current target
 
 Use the workspace named by the issue or current run binding. If it cannot be
@@ -88,7 +93,8 @@ another step within already authorized scope.
 
 ## Current limits
 
-The direct issue-agent path launches AWS native EKS nodes using installed profiles.
+The direct issue-agent path supports installed AWS-native EKS and Nebius hybrid
+profiles.
 External-node networking/join,
 provider credentials and shared serving must be installed before a mixed-provider
 request can execute. Report the actual capability boundary to the issue. Source
