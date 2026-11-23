@@ -302,6 +302,16 @@ kubectl get networkpolicy -A
 kubectl get pods -A --show-labels     # cross-check selectors against real pods
 ```
 
+The workflow's controller scopes retain their original dev-only account guard.
+For a customer installation, use the portable, explicitly selected
+[`prepare-worker-network.py` stage](../../modules/agent-context/worker-door/README.md#prepare-network-enforcement-explicitly).
+It discovers the confirmed account's original platform state, records the live
+policy/pod inventory for review, and uses the same fixed ConfigMap saved-plan
+guard. It never adopts an unowned ConfigMap or changes IAM, EKS access,
+compute configuration or NodeClass. Run the plan-only command first, then pass
+the reviewed inventory hash to a fresh canonical run. Complete the same live
+traffic and telemetry verification described above before admitting workers.
+
 ---
 
 ## Related

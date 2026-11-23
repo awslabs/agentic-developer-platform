@@ -80,6 +80,49 @@ Role creation also needs the exact planned tags. No PassRole is required. Secret
 values remain inside the bootstrap Job and never enter Terraform variables or
 state.
 
+### Prepare network enforcement explicitly
+
+The Door requires EKS Auto Mode network-policy enforcement. GitLab hosting alone
+does not select it. Enabling it activates every existing NetworkPolicy in the
+cluster, so this is an explicit, reviewed prerequisite of protected worker
+execution. The portable preparation command works in the already-confirmed
+customer account and retains the original platform backend:
+
+```bash
+python3 modules/agent-context/scripts/prepare-worker-network.py \
+  --account 123456789012 --env test --region us-east-1 \
+  --work-dir /private/worker-network-preview --plan-only
+```
+
+Review `network-policy-review.json`, including selected live pods, namespaces,
+NodeClass configuration and any pods deliberately isolated without egress. The
+ADOT collector must already have its canonical DNS/HTTPS egress policy. The
+prepull DaemonSet may deliberately have no egress because its container only
+sleeps; verify the live command before accepting that case. This review never
+adds a permissive policy. The receipt records the canonical inventory hash.
+
+The saved Terraform plan must change only
+`module.eks.kubernetes_config_map.amazon_vpc_cni[0]`, in the original
+`<environment>/platform/terraform.tfstate`. The stage uses the same exact object
+guard as the existing scoped workflow, retains live cluster access and capacity
+inputs, and refuses IAM changes, unrelated drift or an unowned ConfigMap. It
+does not modify the workflow's original account guard or shared NodeClass.
+
+After reviewing the plan and inventory under the deployment authorization,
+rerun in a fresh private directory with
+`--reviewed-inventory-sha256 <hash-from-preview-receipt>` instead of
+`--plan-only`. It replans and refuses if the live inventory changed. It verifies
+the original state and same saved plan immediately before apply, then checks
+retained platform resources and PolicyEndpoint reconciliation. An already-owned,
+enabled controller is verified without another apply. Complete positive/negative
+traffic and fresh telemetry checks before treating worker isolation as qualified.
+
+For an explicitly authorized rollback after a connectivity regression, use the
+same sequence with `--rollback` in both commands. Only deletion of the exact
+owned ConfigMap is permitted by the separate rollback guard. This disables
+enforcement; it does not remove NetworkPolicies or alter worker admission. No
+rollback occurs automatically on a failed verification.
+
 If prerequisites are provisioned by an access coordinator, use
 `--iam-import-manifest /private/door-imports.json --import-only`. The manifest
 contains `schema_version: 1`, the handoff's exact `account_id`, `region`,
@@ -91,8 +134,8 @@ stops before infrastructure apply.
 
 Re-run in another fresh private directory without planning or import flags to
 apply a freshly reviewed plan. Add `--require-no-iam-changes` after coordinator
-imports. The supported platform `network-policy-controller` scope must be
-enabled before applying. The database bootstrap, migrations and Door rollout run
+imports. Complete the explicit network preparation above before applying. The
+database bootstrap, migrations and Door rollout run
 in dependency order and fail on errors. The database role has no administrative
 privileges; PostgreSQL 16's explicit SET requirement is granted only from the
 RDS master to that owned application role, never in the reverse direction.

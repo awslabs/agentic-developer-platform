@@ -370,8 +370,12 @@ class Installer(common.Installer):
         self.verify_namespace()
         self.verify_storage()
         self.verify_image()
-        network = json.loads(self.kubectl(["get", "configmap", "amazon-vpc-cni", "-n", "kube-system", "-o", "json"], label="network-controller"))
-        require(network.get("data", {}).get("enable-network-policy-controller") == "true", "Select network-policy-controller before applying the Door")
+        raw = self.kubectl(["get", "configmap", "amazon-vpc-cni", "-n", "kube-system", "--ignore-not-found", "-o", "json"], label="network-controller")
+        network = json.loads(raw) if raw.strip() else {}
+        require(network.get("data", {}).get("enable-network-policy-controller") == "true",
+                "Prepare network enforcement with python3 modules/agent-context/scripts/prepare-worker-network.py "
+                "--account <confirmed-account> --env <environment> --region <region> --work-dir <private-directory> --plan-only; "
+                "review its live policy inventory before the canonical preparation apply")
         require(digest(saved) == self.plan_sha, "Door saved plan changed after review")
         if self.args.require_no_iam_changes:
             require(not self.contract["checks"], "Door plan still mutates IAM")
