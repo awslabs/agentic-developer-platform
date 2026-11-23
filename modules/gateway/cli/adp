@@ -2408,6 +2408,21 @@ main() {
         esac
     fi
 
+    # Original issue workers use their protected run and local signing proxy.
+    # Resolve no laptop deployment, tenant or human token before this handoff.
+    if [ "${command}" = "superplane" ] && [ "${1:-}" = "deploy" ] && {
+        [ "${ADP_AGENT_AUTHORITY_ENABLED:-}" = "true" ] || [ -n "${ADP_RUN_CREDENTIAL_FILE:-}" ];
+    }; then
+        if [ -n "${requested_deployment}${requested_tenant}" ]; then
+            print_error "Issue-agent Superplane commands use the original run binding; deployment and tenant selectors are unsupported."
+            return 2
+        fi
+        case "${2:-}" in
+            preview|create|execution) exec_python_helper "adp-superplane.py" "$@"; return $? ;;
+            *) print_error "Issue-agent Superplane commands only support deploy preview, create and execution."; return 2 ;;
+        esac
+    fi
+
     if [ "${command}" = "mcp" ] && [ "$#" -eq 0 ] && {
         { [ -n "${SIGV4_PROXY_TARGET:-}" ] && [ -n "${SIGV4_PROXY_PORT:-}" ]; } || [ -n "${ADP_CREW_TOOLS_URL:-}" ];
     }; then
