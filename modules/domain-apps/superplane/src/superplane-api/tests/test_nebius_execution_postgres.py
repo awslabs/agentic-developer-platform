@@ -10,24 +10,26 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from app.adapters.harness_connection import HarnessConnections
+from app.config import settings
+from app.services import direct_execution as direct
+from app.services import nebius_execution as neo
 from harness_jobs.identity import OperationRefused
 from starlette.requests import Request
 from superplane_executor.node_inventory import hybrid_provider_id
 from superplane_executor.skypilot import SkyPilot
 from superplane_executor.workspace import Workspace
 
-from app.adapters.harness_connection import HarnessConnections
-from app.config import settings
-from app.services import direct_execution as direct
-from app.services import nebius_execution as neo
 from tests.controller_provider_support import Cloud, Kubernetes
-from tests.test_nebius_deployment_plan import nebius_profile
-from tests.test_registered_admission_postgres import registered as registered
 from tests.test_lifecycle_api_postgres import lifecycle as lifecycle
+from tests.test_nebius_deployment_plan import nebius_profile
 from tests.test_operation_budget_ledger_postgres import (
     installation_postgres_url as installation_postgres_url,
+)
+from tests.test_operation_budget_ledger_postgres import (
     ledger as ledger,
 )
+from tests.test_registered_admission_postgres import registered as registered
 
 pytest_plugins = ("tests.test_controller_deployment_postgres",)
 
@@ -74,9 +76,9 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
     ).hexdigest()
     installed["plan"] = plan
     c.policy_path.write_text(json.dumps(policy))
-    from app.schemas.proxy import CreateBatchRequest, BatchOptions
+    from app.routers.proxy import create_batch, preview_batch
+    from app.schemas.proxy import BatchOptions, CreateBatchRequest
     from superplane_executor.deployment_plan import BATCH_FIELDS
-    from app.routers.proxy import preview_batch, create_batch
 
     old = c.registered_body
     body = CreateBatchRequest(
@@ -577,7 +579,10 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
         await domain.aclose()
 
 
-async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(nebius_run):
+@pytest.mark.parametrize("interrupt_listing", [False, True])
+async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(
+    nebius_run, monkeypatch, interrupt_listing
+):
     c = nebius_run
     c.protected_delay = 0.25
     launched = await c.invoke("launch")
@@ -645,8 +650,40 @@ async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(nebius_ru
         if "shared_gateway_preserved" in value["StandardOutputContent"]
     )
     removal["Status"] = "InProgress"
+    if interrupt_listing:
+        original_discover = neo.NebiusFinalizer.discover
+        discovers = 0
+
+        async def interrupted_discover(self, *args):
+            nonlocal discovers
+            discovers += 1
+            if discovers == 2:
+                raise asyncio.CancelledError()
+            return await original_discover(self, *args)
+
+        monkeypatch.setattr(neo.NebiusFinalizer, "discover", interrupted_discover)
+        with pytest.raises(asyncio.CancelledError):
+            await c.invoke()
+        async with c.connections.connect() as connection:
+            interrupted = await connection.fetch(
+                "SELECT query_id FROM harness_provider_listing WHERE state='in_progress'"
+            )
+            assert len(interrupted) == 2
+            assert not await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM harness_allocation_seal)"
+            )
+        monkeypatch.setattr(neo.NebiusFinalizer, "discover", original_discover)
     pending = await c.invoke()
     assert pending["operation_state"] == "running"
+    if interrupt_listing:
+        async with c.connections.connect() as connection:
+            current = await connection.fetch(
+                "SELECT query_id,state FROM harness_provider_listing"
+            )
+            assert all(row["state"] == "completed" for row in current)
+            assert {row["query_id"] for row in current}.isdisjoint(
+                {row["query_id"] for row in interrupted}
+            )
     removal["Status"] = "Success"
     final = await c.invoke()
     assert final["operation_state"] == "succeeded"

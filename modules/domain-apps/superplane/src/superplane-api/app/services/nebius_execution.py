@@ -23,19 +23,19 @@ from harness_jobs.execution_plan import admitted_steps, step_key
 from harness_jobs.identity import OperationRefused, OperationState
 from harness_jobs.inventory import (
     AllocationResource,
+    ProviderEnumeration,
     ResourceObservation,
     ResourcePresence,
 )
 from harness_jobs.leases import lock_lease
 from superplane_executor.inventory import Finalizer
-from superplane_executor.node_inventory import hybrid_provider_id
 from superplane_executor.nebius_backend import NebiusBackend
+from superplane_executor.node_inventory import hybrid_provider_id
 from superplane_executor.plan import Plan
 from superplane_executor.provider import Provider
 from superplane_executor.skypilot import SkyPilot
 
 from app.config import settings
-
 
 KINDS = {
     "instances": ("instance_ids", "instance"),
@@ -496,6 +496,73 @@ class NebiusFinalizer(Finalizer):
         )
 
 
+async def fail_interrupted_listings(finalizer, context):
+    """Called only while execute owns the original operation's dispatch lock.
+
+    The previous serialized callback has ended. Its exact unfinished queries
+    failed; they prove no absence and must be replaced by fresh provider reads.
+    """
+    await context.verify(require_active=True)
+    lease = context.operation.grant.lease
+    require(not context.record.is_terminal)
+    allocation = context.operation.request.parameters["allocation_id"]
+    async with context.owner.operation_connect() as connection:
+        rows = await connection.fetch(
+            "SELECT * FROM harness_provider_listing "
+            "WHERE org_id=$1 AND workspace_id=$2 AND allocation_id=$3 "
+            "AND state='in_progress'",
+            lease.org_id,
+            lease.workspace_id,
+            allocation,
+        )
+        if not rows:
+            return
+        sealed = await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM harness_allocation_seal "
+            "WHERE org_id=$1 AND workspace_id=$2 AND allocation_id=$3)",
+            lease.org_id,
+            lease.workspace_id,
+            allocation,
+        )
+        generation = await connection.fetchval(
+            "SELECT generation FROM harness_allocation_epoch "
+            "WHERE org_id=$1 AND workspace_id=$2 AND allocation_id=$3",
+            lease.org_id,
+            lease.workspace_id,
+            allocation,
+        )
+        require(not sealed, "Interrupted listing allocation is already sealed")
+        # Check every token before failing any; never adopt another operation
+        # or an earlier grant, even when it targets this same allocation.
+        for row in rows:
+            require(
+                (
+                    row["operation_id"],
+                    row["attempt_id"],
+                    row["executor_id"],
+                    row["fence_token"],
+                    row["generation"],
+                )
+                == (
+                    lease.operation_id,
+                    lease.attempt_id,
+                    lease.holder,
+                    lease.fence_token,
+                    generation if generation is not None else 0,
+                )
+                and row["provider"] in {"nebius", "aws"},
+                "Interrupted listing does not belong to the current execution",
+            )
+        for row in rows:
+            await finalizer.authority.fail_provider_enumeration(
+                connection,
+                lease,
+                attempt=ProviderEnumeration(
+                    row["query_id"], row["provider"], row["generation"]
+                ),
+            )
+
+
 async def execute(context, action):
     if action is not None:
         require(allowed_action(action))
@@ -521,6 +588,7 @@ async def execute(context, action):
                 if action is not None:
                     await submit(provider, action)
                 observations = []
+                newly_observed = False
                 for row in await context.journal():
                     status, result = await status_for(provider, row)
                     observations.append(
@@ -532,7 +600,8 @@ async def execute(context, action):
                             "status": status,
                         }
                     )
-                    await observe(provider, row, status, result)
+                    changed = await observe(provider, row, status, result)
+                    newly_observed = newly_observed or bool(changed)
                     async with context.owner.operation_connect() as connection:
                         confirmed = await read_call(
                             connection, idempotency_key=row["idempotency_key"]
@@ -542,10 +611,12 @@ async def execute(context, action):
                     )
                 if (
                     action is None
+                    and not newly_observed
                     and observations
                     and all(item["observed"] for item in observations)
                     and len(observations) == len(admitted_steps(context.record))
                 ):
+                    await fail_interrupted_listings(finalizer, context)
                     assessment = await finalizer(context.operation.grant, {})
                     if assessment is not None and assessment.may_mark_released:
                         await context.verify()
@@ -1061,6 +1132,7 @@ async def observe(provider, row, status, result):
         detail="Exact original provider request and allocation observed",
         provider_ref=reference,
     )
+    return True
 
 
 async def cleanup_activation(provider, index):
