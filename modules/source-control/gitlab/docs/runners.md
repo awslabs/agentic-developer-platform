@@ -228,6 +228,34 @@ gh workflow run gitlab-runners-build.yml --ref main \
   -f account_id="$ACCOUNT_ID" -f region="$REGION"
 ```
 
+The installed-release operator path can use the same dedicated CodeBuild
+recipe without configuring a GitHub build workflow. Its private mode-0600 JSON
+config contains the foundation target/profile/source fields, a fixed
+`operation_id` UUID and `foundation_receipt` with the verified builder
+execution receipt's `path` and `sha256`. The selected source must be committed
+and reviewed through the deployment's native release gate.
+
+```bash
+python3 modules/source-control/gitlab/scripts/build-runner-images.py \
+  --config "$IMAGE_BUILD_CONFIG" --work-dir "$IMAGE_BUILD_WORK"
+# Review image-build.json and the immutable source archive hash before execution.
+python3 modules/source-control/gitlab/scripts/build-runner-images.py \
+  --config "$IMAGE_BUILD_CONFIG" --execute \
+  --receipt "$IMAGE_BUILD_WORK/image-build.json" \
+  --approved-source-sha256 "$REVIEWED_SOURCE_ARCHIVE_SHA256"
+```
+
+Preparation checks the exact project and immutable repositories, verifies or
+downloads the pinned connector, and archives only committed runner sources
+and their buildspec. Execution publishes verified bytes to an isolated source
+key and records the CodeBuild ID before polling. It verifies the actual ECR
+digests, recipe hashes and runtime checks from the private build receipt.
+An already-completed release can reuse its fully verified image receipt;
+partial tags or ambiguous starts require reconciliation. Use `--resume` with
+the original config and receipt only for a recorded running build. The receipt
+keeps AMI production and live qualification false; image publication alone
+cannot activate a manager or prove Product CI.
+
 The bootstrap image uses a complete wheel hash lock for CPython 3.12 on Linux
 x86_64. Its recipe gives the non-root process read access to the loader even
 when the build checkout has private file modes. Before publication, the build
