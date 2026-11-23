@@ -533,6 +533,21 @@ def run_approved(config_path, receipt_path, approved_hash):
     return work / 'foundation-execution.json'
 
 
+def same_trust_document(actual, expected):
+    """IAM may return one AWS principal as a scalar instead of a singleton list."""
+    def normalize(document):
+        value = json.loads(json.dumps(document))
+        if isinstance(value, dict) and isinstance(value.get('Statement'), list):
+            for statement in value['Statement']:
+                principal = statement.get('Principal') if isinstance(statement, dict) else None
+                if isinstance(principal, dict):
+                    aws = principal.get('AWS')
+                    if isinstance(aws, list) and len(aws) == 1 and isinstance(aws[0], str):
+                        principal['AWS'] = aws[0]
+        return value
+    return normalize(actual) == normalize(expected)
+
+
 def reviewed_iam_imports(managed, selections, config, sdk):
     """Only coordinator-provisioned, exact desired IAM may enter this backend."""
     iam = sdk.client('iam')
@@ -542,7 +557,7 @@ def reviewed_iam_imports(managed, selections, config, sdk):
     desired_role = handoff['roles'][0]
     role_name = desired_role['name']
     actual = iam.get_role(RoleName=role_name)['Role']
-    require(actual['Arn'] == desired_role['arn'] and actual['AssumeRolePolicyDocument'] == desired_role['trust']
+    require(actual['Arn'] == desired_role['arn'] and same_trust_document(actual['AssumeRolePolicyDocument'], desired_role['trust'])
             and actual.get('PermissionsBoundary', {}).get('PermissionsBoundaryArn') == desired_role['permissions_boundary']
             and {t['Key']: t['Value'] for t in actual.get('Tags', [])} == desired_role['tags'],
             'Existing IAM role differs from the approved trust, boundary or tags')

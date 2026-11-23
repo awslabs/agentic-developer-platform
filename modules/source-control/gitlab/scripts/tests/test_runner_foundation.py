@@ -217,6 +217,23 @@ def test_new_coordinator_role_requires_exact_trust_and_no_unrelated_permissions(
     sdk = SimpleNamespace(client=lambda service: Iam())
     selection = [{'address': 'aws_iam_role.runner_ca_exporter', 'id': 'adp-dev-gitlab-runner-ca-exporter'}]
     assert foundation.reviewed_iam_imports(managed, selection, config, sdk) == selection
+    expected = {'Version': '2012-10-17', 'Statement': [{'Effect': 'Allow', 'Action': 'sts:AssumeRole',
+                'Principal': {'AWS': [config['operator_role_arn']]}}]}
+    managed[0]['change']['after']['assume_role_policy'] = json.dumps(expected)
+    role['AssumeRolePolicyDocument'] = json.loads(json.dumps(expected))
+    role['AssumeRolePolicyDocument']['Statement'][0]['Principal']['AWS'] = config['operator_role_arn']
+    assert foundation.reviewed_iam_imports(managed, selection, config, sdk) == selection
+    for change in ({'Principal': {'AWS': [config['operator_role_arn'], 'arn:aws:iam::123456789012:role/extra']}},
+                   {'Principal': {'AWS': 'arn:aws:iam::123456789012:role/extra'}},
+                   {'Condition': {'StringEquals': {'sts:ExternalId': 'changed'}}},
+                   {'Action': ['sts:AssumeRole']}, {'Effect': 'Deny'}):
+        wrong = json.loads(json.dumps(role['AssumeRolePolicyDocument']))
+        wrong['Statement'][0].update(change)
+        assert not foundation.same_trust_document(wrong, expected)
+    # Only Principal.AWS is normalized; Service and every other field stay exact.
+    assert not foundation.same_trust_document(
+        {'Statement': [{'Principal': {'Service': 'ec2.amazonaws.com'}}]},
+        {'Statement': [{'Principal': {'Service': ['ec2.amazonaws.com']}}]})
     with pytest.raises(ValueError):
         foundation.reviewed_iam_imports(managed, [{'address': 'aws_iam_role.admin', 'id': 'admin'}], config, sdk)
     role['AssumeRolePolicyDocument']['Statement'] = [{'Effect': 'Allow', 'Principal': '*', 'Action': 'sts:AssumeRole'}]
