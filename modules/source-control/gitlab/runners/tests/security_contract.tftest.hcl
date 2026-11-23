@@ -1,3 +1,10 @@
+override_data {
+  target = data.terraform_remote_state.qualification_owner[0]
+  values = { outputs = { group_tenant_bindings = {
+    "40" = { tenant_id = "retained-product", path = "tenant-product" },
+    "41" = { tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a", path = "tenant-parent" }
+  } } }
+}
 mock_provider "kubernetes" {}
 mock_provider "helm" {}
 mock_provider "external" {
@@ -103,6 +110,8 @@ override_data {
 }
 
 variables {
+  qualification_parent = { group_id = "41", tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a" }
+
   host_ami_id      = "ami-0123456789abcdef0"
   job_image_digest = "registry.example.test/job@sha256:${sha256("synthetic offline fixture")}"
   job_endpoints = {
@@ -112,7 +121,7 @@ variables {
   aws_region          = "us-east-1"
   gitlab_private_zone = "example.test"
   platform_state = {
-    bucket = "example-state"
+    bucket = "adp-terraform-state-123456789012"
     key    = "test/platform/terraform.tfstate"
     region = "us-east-1"
   }
@@ -299,7 +308,7 @@ run "reject_other_platform_state" {
   command = plan
   variables {
     platform_state = {
-      bucket = "example-state"
+      bucket = "adp-terraform-state-123456789012"
       key    = "test/modules/gitlab/terraform.tfstate"
       region = "us-east-1"
     }
@@ -674,6 +683,39 @@ run "qualification_cannot_own_shared_eks_entry" {
   variables {
     qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
     deployment_role_arn  = "arn:aws:iam::123456789012:role/adp-test-gitlab-trusted-deployment"
+  }
+  expect_failures = [terraform_data.qualification_scope]
+}
+
+run "qualification_requires_a_bound_retained_parent" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    qualification_parent = null
+  }
+  expect_failures = [terraform_data.qualification_scope]
+}
+
+run "qualification_cannot_substitute_parent_tenant" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+    qualification_parent = { group_id = "41", tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/b" }
+  }
+  expect_failures = [terraform_data.qualification_scope]
+}
+
+run "qualification_cannot_own_any_group_in_the_original_state" {
+  command = plan
+  variables {
+    qualification_run_id = "4ed14edc-f4c3-4e42-b0e7-bc61466ab27f"
+  }
+  override_data {
+    target = data.terraform_remote_state.qualification_owner[0]
+    values = { outputs = { group_tenant_bindings = {
+      "41" = { tenant_id = "gitlab-runner-qualification/00000000-0000-4000-8000-000000000001/a", path = "tenant-parent" },
+      "42" = { tenant_id = "retained-product", path = "tenant-product" }
+    } } }
   }
   expect_failures = [terraform_data.qualification_scope]
 }

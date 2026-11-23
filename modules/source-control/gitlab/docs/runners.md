@@ -609,6 +609,17 @@ fixture parents. Registration records retain this binding through retries,
 activation and revocation. Product registration still requires a top-level
 tenant and does not accept this option together with product scope.
 
+The fixture Terraform stack also takes `qualification_parent` with the exact
+parent `group_id` (a string) and `tenant_id`. It reads `group_tenant_bindings`
+from the original account's `dev/modules/gitlab-runners/terraform.tfstate`,
+requires that parent binding to match, and excludes every retained group from
+fixture ownership. Apply the original stack's new non-secret ownership output
+before planning fixtures. There are no predefined parent or product group IDs.
+The private acceptance fixture records the same parent with an integer
+`group_id`, plus the full `retained_group_ids` list. Final verification rereads
+the original state and each parent/child group's canonical path, private
+visibility and exclusive service-owner membership before accepting cleanup.
+
 Pass the same private release lock and approved checksum used for the runner
 deployment. The dispatcher checks its bytes before any GitLab mutation and
 binds the checksum into the journal; changing the lock requires a new reviewed
