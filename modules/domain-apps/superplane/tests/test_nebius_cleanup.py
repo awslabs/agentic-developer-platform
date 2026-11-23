@@ -67,13 +67,14 @@ def provider(monkeypatch):
     provision = ModuleType("sky.provision")
     provision_nebius = ModuleType("sky.provision.nebius")
     provision_nebius.utils = utils
+    provision_nebius.adp_nebius_cleanup = cleanup
     for name, module in {
         "sky": sky,
         "sky.adaptors": adaptors,
         "sky.provision": provision,
         "sky.provision.nebius": provision_nebius,
         "sky.provision.nebius.utils": utils,
-        "adp_nebius_cleanup": cleanup,
+        "sky.provision.nebius.adp_nebius_cleanup": cleanup,
     }.items():
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(cleanup, "POLL_ATTEMPTS", 3)
@@ -284,7 +285,7 @@ def test_hash_guard_validates_both_files_before_any_write(tmp_path, monkeypatch)
     with pytest.raises(RuntimeError, match="utils.py"):
         installer.install(package, "0.12.3")
     assert {name: (directory / name).read_text() for name in sources} == sources
-    assert not (tmp_path / "adp_nebius_cleanup.py").exists()
+    assert not (directory / "adp_nebius_cleanup.py").exists()
 
 
 def test_installer_refuses_changed_termination_shape():

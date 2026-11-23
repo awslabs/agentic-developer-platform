@@ -73,7 +73,7 @@ def patched_sources(sources):
     instance = replace_once(
         instance,
         "import time\n",
-        "import time\nimport adp_nebius_cleanup as _adp_cleanup\n",
+        "import time\nfrom sky.provision.nebius import adp_nebius_cleanup as _adp_cleanup\n",
     )
     utils = sources["utils.py"]
     nodes = [
@@ -89,7 +89,7 @@ def patched_sources(sources):
         "".join(lines[: node.lineno - 1])
         + '''def delete_security_group(sg_id: str) -> None:
     """Delete through the qualified cleanup helper; propagate incomplete cleanup."""
-    from adp_nebius_cleanup import delete_security_group as delete
+    from sky.provision.nebius.adp_nebius_cleanup import delete_security_group as delete
     delete(sg_id)
 '''
         + "".join(lines[node.end_lineno :])
@@ -116,7 +116,9 @@ def install(package, installed_version):
     patched = patched_sources(sources)
     helper = Path(__file__).with_name("nebius_cleanup.py")
     compile(helper.read_text(), str(helper), "exec")
-    shutil.copyfile(helper, package.parent / "adp_nebius_cleanup.py")
+    # SkyPilot builds its remote runtime wheel from the sky package tree. A
+    # sibling in site-packages works on the API server but is absent on nodes.
+    shutil.copyfile(helper, directory / "adp_nebius_cleanup.py")
     for name, source in patched.items():
         (directory / name).write_text(source)
 

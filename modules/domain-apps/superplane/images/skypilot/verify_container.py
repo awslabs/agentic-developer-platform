@@ -31,6 +31,7 @@ def main():
     username = next(e["value"] for e in container["env"] if e["name"] == "USER")
     name = "security-skypilot-" + uuid.uuid4().hex[:12]
     volume = name + "-home"
+    remote_wheel = None
 
     def run(*command, timeout=120):
         return subprocess.check_output(command, text=True, timeout=timeout).strip()
@@ -136,10 +137,21 @@ def main():
         )
         if args.expected_version == "0.12.3":
             execute(
-                "import inspect, adp_nebius_cleanup; "
-                "from sky.provision.nebius import instance,utils; "
+                "import inspect; "
+                "from sky.provision.nebius import instance,utils,adp_nebius_cleanup; "
                 "assert '_adp_cleanup.wait_instances(terminated_ids)' in inspect.getsource(instance.terminate_instances); "
                 "assert 'adp_nebius_cleanup' in inspect.getsource(utils.delete_security_group)"
+            )
+            remote_wheel = json.loads(
+                run(
+                    "docker",
+                    "exec",
+                    name,
+                    "python3",
+                    "-c",
+                    Path(__file__).with_name("verify_nebius_wheel.py").read_text(),
+                    timeout=240,
+                )
             )
         execute(
             "import sky; task=sky.Task.from_yaml_config({'name':'security-test','resources':{'cloud':'aws','cpus':'4+','memory':'16+'},'run':'echo ok'}); assert task.run=='echo ok'; assert str(next(iter(task.resources)).cloud).lower()=='aws'"
@@ -204,6 +216,7 @@ def main():
                     "status_request_roundtrip": "passed",
                     "task_parser": "passed",
                     "security_runtime": "passed",
+                    "remote_wheel": remote_wheel,
                     "uid": 1000,
                     "python": "3.10.22",
                     "kubectl": "v1.35.9",
