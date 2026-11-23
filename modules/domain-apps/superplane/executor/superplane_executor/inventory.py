@@ -7,6 +7,8 @@ arithmetic or treating a successful stop request as proof of complete absence.
 
 import asyncio
 import json
+import logging
+from builtins import BaseExceptionGroup
 from datetime import UTC, datetime
 from urllib.parse import quote
 
@@ -24,6 +26,35 @@ from harness_jobs.leases import lock_lease
 from harness_jobs.store import OperationStore
 
 from .plan import Plan
+
+
+logger = logging.getLogger(__name__)
+
+
+def _failure_details(error):
+    """Bounded code metadata only; never format exceptions, source or locals."""
+    pending, names, locations = [error], [], []
+    for _ in range(8):
+        if not pending:
+            break
+        current = pending.pop()
+        name = type(current).__name__[:80]
+        if name not in names:
+            names.append(name)
+        frames, traceback = [], current.__traceback__
+        for _ in range(32):
+            if traceback is None:
+                break
+            code = traceback.tb_frame.f_code
+            basename = code.co_filename.rsplit("/", 1)[-1][-80:]
+            frames.append(f"{basename}:{code.co_name[:80]}:{traceback.tb_lineno}")
+            traceback = traceback.tb_next
+        for location in frames[-3:]:
+            if location not in locations and len(locations) < 8:
+                locations.append(location)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(reversed(current.exceptions[:8]))
+    return ",".join(names), ",".join(locations)
 
 
 class Finalizer:
@@ -597,13 +628,16 @@ class Finalizer:
                 for provider in providers
             }
         listing_returned = False
+        phase = "discover"
         try:
             # A fresh listing after begin, not a reused pre-intent snapshot.
             fresh = await self.discover(operation, target, plan, rows)
             present = set()
+            phase = "observe_listing"
             observed = await self.observe_resources(
                 operation, target, plan, fresh.values()
             )
+            phase = "validate_listing"
             for resource, observation in observed:
                 if observation.presence is ResourcePresence.UNKNOWN:
                     raise OperationRefused("provider listing incomplete")
@@ -613,10 +647,12 @@ class Finalizer:
             async with self.provider.execution_pool.acquire() as connection:
                 # Wrapper providers have no separate physical handles only when
                 # the domain's explicit listing contract has verified that fact.
+                phase = "validate_providers"
                 if set(await self.listing_providers(operation)) != set(attempts):
                     raise OperationRefused(
                         "inventory provider set changed during listing"
                     )
+                phase = "record_enumeration"
                 for provider, attempt in attempts.items():
                     await self.authority.record_provider_enumeration(
                         connection,
@@ -629,11 +665,15 @@ class Finalizer:
                         ),
                         attempt=attempt,
                     )
+                phase = "seal_allocation"
                 await self.authority.seal_allocation(connection, lease)
+                phase = "observe_report"
                 observations = await self.authority.observe_report(connection, lease)
+                phase = "publish_report"
                 await self.authority.publish_report(
                     connection, lease, observations=observations
                 )
+            phase = "assess_cleanup"
             token = self.token_for(operation)
             assessment = await self.authority.assess_cleanup(
                 executor_id=lease.holder,
@@ -642,14 +682,28 @@ class Finalizer:
                 operation_authority=token,
                 observations=observations,
             )
+            phase = "persist_accounting"
             await self.persist(operation, target, calls, assessment)
+            phase = "validate_accounting"
             if not assessment.inventory or not assessment.inventory.complete:
                 raise OperationRefused("complete allocation accounting unavailable")
+            phase = "capture_cleanup"
             await self.capture_cleanup(operation, target, plan, assessment)
+            phase = "validate_release"
             if record.action == "teardown" and not assessment.may_mark_released:
                 raise OperationRefused("teardown retains resource exposure")
             return assessment
-        except Exception:
+        except Exception as error:
+            # No exception text, traceback, request or credential-bearing objects.
+            # Record before failure bookkeeping, which can itself fail.
+            exception_types, locations = _failure_details(error)
+            logger.error(
+                "allocation reconciliation failed phase=%s exception_types=%s operation_id=%s locations=%s",
+                phase,
+                exception_types,
+                lease.operation_id,
+                locations,
+            )
             if not listing_returned:
                 # This coroutine's provider reads have returned unsuccessfully.
                 # Cancellation is a BaseException and deliberately leaves the
