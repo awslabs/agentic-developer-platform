@@ -102,6 +102,20 @@ def _write(directory: Path, *documents: dict, name: str = "manifest.yaml") -> Pa
     return directory
 
 
+def test_target_gpu_prerequisite_is_separate_and_still_refused_by_management_guard(tmp_path):
+    filename = "registered-gpu-device-plugin.yaml"
+    target = MODULE_ROOT / "installation" / "cluster-connectivity" / "k8s" / filename
+    assert target.is_file()
+    assert not (MANIFEST_DIR / filename).exists()
+    document = yaml.safe_load(target.read_text())
+    assert document["kind"] == "DaemonSet"
+    assert document["metadata"]["namespace"] == "kube-system"
+    assert document["spec"]["template"]["spec"]["nodeSelector"]["node.kubernetes.io/instance-type"] == "g4dn.xlarge"
+    result = _run_guard(_write(tmp_path, document))
+    assert result.returncode != 0
+    assert "DaemonSet" in result.stdout
+
+
 def _deployment(
     *,
     namespace: str = SKYPILOT_NAMESPACE,
