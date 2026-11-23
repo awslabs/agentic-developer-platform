@@ -85,3 +85,48 @@ original interface, existing peers or IAM grants. The output supplies the new
 interface ID and MAC for the installed hybrid profile. Keep this connection-level
 interface after individual test runs; per-run cleanup removes its own tunnel peers
 and rules. No new public IP or gateway instance is provisioned.
+
+## Optional hybrid API return routes
+
+A hybrid Pod can reach the private EKS API through WireGuard while the API's
+reply follows an older gateway. Inspect the real source address, gateway egress
+interface/NAT rules and API subnet route tables before selecting a repair.
+Successful node registration through the public API does not test this path.
+
+`hybrid_api_return_routes` adds only explicit reserved tunnel `/32` destinations
+to the existing API subnet route tables. Supply `gateway_eni_id`,
+`route_table_ids` and `tunnel_cidrs` in the existing private inputs; the gateway
+must match `hybrid_execution`, belong to the cluster VPC and already have
+source/destination checking disabled. Shared tunnel prefixes, other peers,
+security groups and host NAT rules retain their owners. No runtime role gains
+route-write permissions. These connection-level routes outlive individual
+allocations, so reserve the selected addresses for this gateway.
+
+Use this root's original backend and retain every existing input. Save the plan
+normally, then run the read-only checker from the initialized Terraform directory:
+
+```sh
+python3 /path/to/execution-prerequisites/check_hybrid_api_routes.py \
+  --inputs /private/node-setup/inputs.tfvars.json \
+  --plan /private/node-setup/reviewed.tfplan
+```
+
+It verifies the exact effective API subnet tables (including main-table fallback),
+the live gateway attachment, the saved plan inputs and every proposed effect.
+Only selected route additions and retained no-ops pass. An existing exact `/32`
+outside this state is refused even when it already points to the selected ENI;
+do not import or overwrite another owner's route automatically. Existing state
+drift, route replacement and unrelated changes require separate review. The only
+accepted computed drift is the additional gateway ENI reporting the exact
+attachment already owned by this state's unchanged separate attachment resource.
+
+Review the actual saved plan and rerun the checker immediately before applying
+that same plan through the authorized installation path. Afterward, replan and
+check the resulting no-op plan. There is no atomic lock against another AWS
+operator changing a route; coordinate ownership and retain native Terraform
+locking. This checker never applies a plan or supplies deployment approval.
+
+Route installation alone does not establish Pod connectivity. Verify an ordinary
+remote Pod's private API TLS, ClusterFirst DNS and external HTTPS paths, then
+retain its identity and real results. Keep DNS service capacity independent from
+transient GPU allocation; a host-only probe cannot prove Pod DNS or Cilium.
