@@ -42,7 +42,6 @@ async def selected_alarm(monkeypatch, request):
             handoff_state="linked",
         )
         manual = {
-            "trigger_id": "manual",
             "binding_id": "binding",
             "kind": "manual",
             "capability": "investigation",
@@ -188,6 +187,50 @@ async def test_stale_configuration_and_foreign_metrics_never_create_alarm(select
     with pytest.raises(HTTPException):
         await call(f, body=creation().model_copy(update={"metric": "CPUUtilization"}))
     f.native.put_metric_alarm.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["missing", "disabled", "manual", "paused"])
+async def test_alarm_test_requires_enabled_unpaused_native_trigger(selected_alarm, state):
+    f = selected_alarm
+    created = await call(f)
+    environment = {"record_id": "environment"}
+    trigger = {
+        **f.manual,
+        "kind": "native_event",
+        "trigger_id": "alarm",
+        "severities": ["high"],
+        "environment_refs": [environment],
+    }
+    if state == "disabled":
+        trigger["enabled"] = False
+    elif state == "manual":
+        trigger["kind"] = "manual"
+        f.manual = trigger
+    elif state == "paused":
+        trigger["paused"] = True
+    f.version.settings = {
+        **f.version.settings,
+        "devops": {
+            "trigger_policies": [f.manual] + ([trigger] if state not in {"missing", "manual"} else []),
+            "incident_sources": [
+                {
+                    "trigger_id": "alarm",
+                    "alarm_arn": created["alarm_arn"],
+                    "alarm_revision": created["alarm_revision"],
+                    "environment_ref": environment,
+                }
+            ],
+        },
+    }
+    await f.backend.db.commit()
+    f.service.selected_provider.reset_mock()
+    body = operations.TestAlarm(configuration_revision=1, alarm_arn=created["alarm_arn"])
+    with pytest.raises(HTTPException) as error:
+        await call(f, key="alarm-test-key-000001", body=body, test=True)
+    assert error.value.detail["code"] == ("trigger_paused" if state == "paused" else "alarm_source_not_enabled")
+    f.backend._devops_work_context.assert_not_awaited()
+    f.service.selected_provider.assert_not_awaited()
+    f.native.set_alarm_state.assert_not_called()
 
 
 async def test_child_integrity_failure_rolls_back_parent_without_claiming_pending(selected_alarm, monkeypatch):
