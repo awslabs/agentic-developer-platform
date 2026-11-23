@@ -200,6 +200,26 @@ If frontend publication must be repeated, use `--from frontend` instead. A
 timed-out activation patch requires readback before retrying; the checkpoint can
 verify an already enabled matching Deployment without patching again.
 
+### Guided Product onboarding (optional)
+
+Select guided setup in the same installation or full upgrade:
+
+```bash
+./deploy.sh --aws-profile customer --update --release v1.2.0 --product-onboarding on
+```
+
+This also selects Product profiles. An explicit `--product-profile off` conflicts
+with onboarding enabled. Fresh installations default onboarding to off; updates
+preserve the installed selection. Use `--product-onboarding off` to close new
+onboarding admissions while retaining saved sessions and history. Terraform owns
+`/adp/<env>/gateway/product-onboarding-enabled` and adopts an existing parameter.
+
+The Product checkpoint verifies both selections, the migrated database, and the
+matching frontend and CLI before opening admissions. Basic guided forms require
+an authenticated Product member; optional model guidance and connected-source
+actions retain their own access requirements. Selecting onboarding does not
+activate agent workers or GitLab CI runners.
+
 ### GitLab (optional)
 
 GitLab is off for fresh installations unless selected. Selecting it includes

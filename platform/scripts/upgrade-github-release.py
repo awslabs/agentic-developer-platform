@@ -50,6 +50,8 @@ def upgrade(args):
         raise ValueError('--dev-box-only cannot combine with --dev-box off')
     gitlab_only = getattr(args, 'gitlab_only', False)
     gitlab_plan_only = getattr(args, 'gitlab_plan_only', False)
+    if getattr(args, 'product_onboarding', None) == 'on' and getattr(args, 'product_profile', None) == 'off':
+        raise ValueError('Guided Product onboarding requires Product profiles; --product-onboarding on conflicts with --product-profile off')
     if getattr(args, 'gitlab', None) == 'on' and getattr(args, 'product_profile', None) == 'off':
         raise ValueError('GitLab Product homes require Product profiles; --gitlab on conflicts with --product-profile off')
     if gitlab_only and (not args.update or args.gateway_only or factory_only or dev_box_only
@@ -59,7 +61,7 @@ def upgrade(args):
         raise ValueError('--gitlab-plan-only requires --gitlab-only --update')
     if gitlab_only and (image_profile or args.local or getattr(args, 'confirm_destructive', False)
                         or getattr(args, 'allow_known_claude_gap', False)
-                        or any(getattr(args, key, None) is not None for key in ('chat', 'chat_exception', 'dev_box', 'product_profile'))):
+                        or any(getattr(args, key, None) is not None for key in ('chat', 'chat_exception', 'dev_box', 'product_profile', 'product_onboarding'))):
         raise ValueError('--gitlab-only does not rebuild core images or authorize destructive plans')
     release, sha = resolve(args.release)
     identity = json.loads(run(['aws', 'sts', 'get-caller-identity', '--output', 'json']))
@@ -79,7 +81,7 @@ def upgrade(args):
         flags.append('--gateway-only')
     if factory_only:
         flags.append('--agent-factory-only')
-    for option in ('chat', 'chat_exception', 'dev_box', 'product_profile', 'gitlab', 'gitlab_config'):
+    for option in ('chat', 'chat_exception', 'dev_box', 'product_profile', 'product_onboarding', 'gitlab', 'gitlab_config'):
         value = getattr(args, option, None)
         if value is not None:
             flags.extend(['--' + option.replace('_', '-'), value])
@@ -123,6 +125,7 @@ def upgrade(args):
         raise ValueError('This release does not support scripted worker migration')
     for flag in ('--confirm-destructive', '--allow-known-claude-gap', '--agent-factory-only',
                  '--chat', '--chat-exception', '--dev-box', '--dev-box-only', '--product-profile',
+                 '--product-onboarding',
                  '--gitlab', '--gitlab-only', '--gitlab-plan-only', '--gitlab-config'):
         if flag in flags and flag + ')' not in script.read_text():
             raise ValueError(f'This release does not support {flag}; select a release containing this fix')
@@ -188,6 +191,7 @@ def main():
     parser.add_argument('--chat-exception', help='Qualification/exception record for delegated chat')
     parser.add_argument('--dev-box', choices=('on', 'off'))
     parser.add_argument('--product-profile', choices=('on', 'off'), help='Select Product profiles; omitted updates preserve the current setting')
+    parser.add_argument('--product-onboarding', choices=('on', 'off'), help='Select guided Product onboarding; requires profiles and preserves omitted update settings')
     parser.add_argument('--dev-box-only', action='store_true', help='Upgrade platform and the optional Dev Box module')
     parser.add_argument('--gitlab', choices=('on', 'off'), default=os.environ.get('ADP_GITLAB') or None, help='Optional GitLab; omitted upgrades retain installed selection')
     parser.add_argument('--gitlab-only', action='store_true', help='Add/update GitLab on an existing gateway without redeploying core')

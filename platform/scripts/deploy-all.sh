@@ -77,6 +77,7 @@ GITLAB_CONFIG=""
 GITLAB_CORE_OPTIONS=false
 GITLAB_STATIC_VALIDATED=false
 PRODUCT_PROFILE_MODE=""
+PRODUCT_ONBOARDING_MODE=""
 GATEWAY_PRODUCT_ARGS=()
 
 while [ "$#" -gt 0 ]; do
@@ -114,6 +115,7 @@ while [ "$#" -gt 0 ]; do
     --gitlab-plan-only) GITLAB_PLAN_ONLY=true ;;
     --gitlab-config) GITLAB_CONFIG="${2:?--gitlab-config requires a private JSON file}"; shift ;;
     --product-profile) PRODUCT_PROFILE_MODE="${2:?--product-profile requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
+    --product-onboarding) PRODUCT_ONBOARDING_MODE="${2:?--product-onboarding requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --l5-source-config)
       ADP_L5_SOURCE_SETUP_CONFIG="${2:?--l5-source-config requires a private manifest}"
       export ADP_L5_SOURCE_SETUP_CONFIG; shift ;;
@@ -150,6 +152,7 @@ while [ "$#" -gt 0 ]; do
       echo "                         --ci plans only; runtime deployment remains in the tools workflow"
       echo "  --l5-source-config FILE Install selected Product source roles using operator authority"
       echo "  --product-profile on|off Select Product profiles (default off for fresh installs; preserved on updates)"
+      echo "  --product-onboarding on|off Select guided Product onboarding; on also selects profiles"
       echo ""
       echo "Skip:"
       echo "  --skip-frontend        Skip frontend build and deploy"
@@ -207,6 +210,18 @@ if [ -n "$GITLAB_CONFIG" ]; then
   [ "$GITLAB_MODE" != off ] || { echo "--gitlab-config cannot combine with --gitlab off" >&2; exit 2; }
   GITLAB_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$GITLAB_CONFIG") || exit 2
   export ADP_GITLAB_CONFIG="$GITLAB_CONFIG"
+fi
+case "$PRODUCT_ONBOARDING_MODE" in
+  on)
+    [ "$PRODUCT_PROFILE_MODE" != off ] || { echo "--product-onboarding on conflicts with --product-profile off" >&2; exit 2; }
+    PRODUCT_PROFILE_MODE=on ;;
+  off|"") ;;
+  *) echo "--product-onboarding requires on or off" >&2; exit 2 ;;
+esac
+if [ -n "$PRODUCT_ONBOARDING_MODE" ]; then
+  for excluded in "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+    [ "$excluded" = false ] || { echo "--product-onboarding requires a Gateway installation or update" >&2; exit 2; }
+  done
 fi
 if [ "$GITLAB_MODE" = on ] && [ "$UPDATE_MODE" = false ]; then
   PRODUCT_PROFILE_MODE=$(python3 "$SCRIPT_DIR/gitlab_inputs.py" --check-product --mode on \
@@ -659,9 +674,16 @@ if [ "$DEPLOY_GATEWAY" = true ] && [ "$CI_MODE" = false ] && [ "$DESTROY" = fals
     --mode "$PRODUCT_PROFILE_MODE" --receipt "$DEPLOY_CHECKPOINT_FILE.product-profile.json" \
     ${PRODUCT_INPUT_ARGS[@]+"${PRODUCT_INPUT_ARGS[@]}"}) || fail "Cannot preserve Product profile selection"
   GATEWAY_PRODUCT_ARGS=(-var "product_profile_enabled=$PRODUCT_PROFILE_SELECTED")
+  PRODUCT_ONBOARDING_SELECTED=$(python3 "$SCRIPT_DIR/product_onboarding_inputs.py" \
+    --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
+    --var-file "$GATEWAY_UPDATE_VAR_FILE" --product-profile-selected "$PRODUCT_PROFILE_SELECTED" \
+    --mode "$PRODUCT_ONBOARDING_MODE" --receipt "$DEPLOY_CHECKPOINT_FILE.product-onboarding.json" \
+    ${PRODUCT_INPUT_ARGS[@]+"${PRODUCT_INPUT_ARGS[@]}"}) || fail "Cannot preserve guided Product onboarding selection"
+  GATEWAY_PRODUCT_ARGS+=(-var "product_onboarding_enabled=$PRODUCT_ONBOARDING_SELECTED")
   [ "$PRODUCT_PROFILE_SELECTED" != true ] || [ "$SKIP_FRONTEND" = false ] \
     || fail "Enabled Product profiles require the matching frontend stage; omit --skip-frontend"
   deploy_checkpoint note product-profile-selection "$PRODUCT_PROFILE_SELECTED"
+  deploy_checkpoint note product-onboarding-selection "$PRODUCT_ONBOARDING_SELECTED"
 fi
 
 # ---------------------------------------------------------------------------
@@ -1341,6 +1363,7 @@ PYENGINE
   for pair in \
     "aws_ssm_parameter.feature_chat=/adp/${ENVIRONMENT}/gateway/feature-chat" \
     "aws_ssm_parameter.product_profile_enabled=/adp/${ENVIRONMENT}/gateway/product-profile-enabled" \
+    "aws_ssm_parameter.product_onboarding_enabled=/adp/${ENVIRONMENT}/gateway/product-onboarding-enabled" \
     "aws_ssm_parameter.feature_assistant_ui=/adp/${ENVIRONMENT}/gateway/feature-assistant-ui" \
     "aws_ssm_parameter.feature_crew_dashboard=/adp/${ENVIRONMENT}/gateway/feature-crew-dashboard" \
     "aws_ssm_parameter.crew_proxy_enabled=/adp/${ENVIRONMENT}/gateway/crew-proxy-enabled" \
@@ -1992,6 +2015,7 @@ print(json.dumps(v, separators=(",", ":")))')
   # A matching schema, served CLI and frontend must precede new admissions.
   # The desired value remains Terraform-owned in SSM for the final checkpoint.
   BG_PRODUCT_PROFILE_ENABLED=false
+  BG_PRODUCT_ONBOARDING_ENABLED=false
   FEATURE_AGENT_MODELS_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-agent-models" "$PERSONA_MODEL_MAPPING_ENABLED")
   # Chief-of-Staff surfaces (#7197): same parameters as gateway-deploy.yml; absent => off.
   FEATURE_CHAT_ENABLED=$(_get_ssm "/adp/${ENVIRONMENT}/gateway/feature-chat" "false")
@@ -2941,6 +2965,7 @@ if deploy_phase_begin product-profile; then
     python3 "$SCRIPT_DIR/activate-product-profile.py" --root "$ROOT_DIR" \
       --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
       --source "$SOURCE_SHA" --image "$GATEWAY_IMAGE" --checkpoint "$DEPLOY_CHECKPOINT_FILE" \
+      --require-onboarding-selection \
       || fail "Product profile activation is incomplete; inspect its checkpoint"
   fi
   deploy_phase_complete

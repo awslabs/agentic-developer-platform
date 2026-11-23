@@ -95,6 +95,12 @@ jobs:
           ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
           terraform show -json | python3 ../../../platform/scripts/product_profile_inputs.py --retain-from-stdin \
             --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" > "$PROFILE_INPUTS"
+          ONBOARDING_INPUTS="$RUNNER_TEMP/gateway-onboarding-inputs.tfvars.json"
+          PROFILE_SELECTED=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["product_profile_enabled"]).lower())' "$PROFILE_INPUTS")
+          terraform show -json | python3 ../../../platform/scripts/product_onboarding_inputs.py --retain-from-stdin \
+            --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$TF_VAR_environment" \
+            --product-profile-selected "$PROFILE_SELECTED" > "$ONBOARDING_INPUTS"
+          python3 -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.write_text(json.dumps({**json.loads(p.read_text()), **json.load(open(sys.argv[2]))}) + "\n")' "$PROFILE_INPUTS" "$ONBOARDING_INPUTS"
           echo "ADP_PROFILE_INPUTS=$PROFILE_INPUTS" >> "$GITHUB_ENV"
 
       - name: Retain Product dispatch input

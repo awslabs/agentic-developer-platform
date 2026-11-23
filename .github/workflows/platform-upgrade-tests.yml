@@ -10,6 +10,10 @@ on:
       - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
       - 'platform/scripts/product_profile_inputs.py'
+      - 'platform/scripts/product_onboarding_inputs.py'
+      - 'platform/scripts/tests/test_product_onboarding_entrypoint.py'
+      - 'platform/scripts/tests/test_product_onboarding_install.py'
+      - 'modules/gateway/infra/product-onboarding.tf'
       - 'platform/scripts/activate-product-profile.py'
       - 'platform/scripts/tests/test_product_profile_install.py'
       - 'modules/gateway/infra/product-profile.tf'
@@ -113,6 +117,10 @@ on:
       - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
       - 'platform/scripts/product_profile_inputs.py'
+      - 'platform/scripts/product_onboarding_inputs.py'
+      - 'platform/scripts/tests/test_product_onboarding_entrypoint.py'
+      - 'platform/scripts/tests/test_product_onboarding_install.py'
+      - 'modules/gateway/infra/product-onboarding.tf'
       - 'platform/scripts/activate-product-profile.py'
       - 'platform/scripts/tests/test_product_profile_install.py'
       - 'modules/gateway/infra/product-profile.tf'
@@ -357,9 +365,12 @@ jobs:
         working-directory: modules/gateway/infra
       - run: terraform test -no-color -filter=tests/test_users.tftest.hcl
         working-directory: modules/gateway/infra
+      - run: terraform test -no-color -filter=tests/product_onboarding.tftest.hcl
+        working-directory: modules/gateway/infra
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_product_profile_install.py -v
+      - run: python -m pytest platform/scripts/tests/test_product_onboarding_entrypoint.py platform/scripts/tests/test_product_onboarding_install.py -q
       - run: python -m unittest discover -s platform/scripts/tests -p test_gateway_engine_release.py -v
       - run: python -m pytest platform/scripts/tests/test_gateway_writer_release.py platform/scripts/tests/test_gateway_deploy_efficiency.py -q
       - run: python -m pytest platform/scripts/tests/test_gateway_deployment_apply.py platform/scripts/tests/test_gateway_deployment_apply_wire.py -q

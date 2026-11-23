@@ -49,6 +49,10 @@ PY
       on) PLAN_ARGS+=(-var product_profile_enabled=true) ;;
       off) PLAN_ARGS+=(-var product_profile_enabled=false) ;;
     esac
+    case "${PRODUCT_ONBOARDING_MODE:-}" in
+      on) PLAN_ARGS+=(-var product_onboarding_enabled=true) ;;
+      off) PLAN_ARGS+=(-var product_onboarding_enabled=false) ;;
+    esac
     if [ "$MODULE_NAME" = gateway-final ] && [ -z "${ADP_WORKER_MIGRATION_EVIDENCE:-}" ]; then
       PLAN_ARGS+=(-var orchestration_tick_upgrade_hold=false)
     else

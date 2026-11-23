@@ -34,6 +34,7 @@ set -euo pipefail
 #   --anthropic-use-case FILE  Organization first-use JSON, used only when needed
 #   --l5-source-config FILE  Explicit Product source installer manifest (operator authority)
 #   --product-profile on|off  Select Product profiles (fresh default: off; updates preserve selection)
+#   --product-onboarding on|off  Select guided Product onboarding (requires profiles)
 #   --gitlab on|off         Select the optional GitLab installation (fresh default: off)
 #   --gitlab-only           Add/update GitLab on the existing platform (requires --update)
 #   --gitlab-plan-only      Save GitLab plans without applying (requires --gitlab-only)
@@ -72,6 +73,7 @@ GITLAB_PLAN_ONLY=false
 DEV_BOX_ONLY=false
 GITLAB_CORE_OPTIONS=false
 PRODUCT_PROFILE_MODE=""
+PRODUCT_ONBOARDING_MODE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -127,6 +129,9 @@ while [[ $# -gt 0 ]]; do
     --product-profile)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--product-profile requires on or off" >&2; exit 2; }
       PRODUCT_PROFILE_MODE="$2"; GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
+    --product-onboarding)
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--product-onboarding requires on or off" >&2; exit 2; }
+      PRODUCT_ONBOARDING_MODE="$2"; GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --l5-source-config)
       [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--l5-source-config requires a private manifest" >&2; exit 2; }
       ADP_L5_SOURCE_SETUP_CONFIG="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$2")" || exit 2
@@ -141,6 +146,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ "$PRODUCT_ONBOARDING_MODE" = on ] && [ "$PRODUCT_PROFILE_MODE" = off ]; then
+  echo "Guided Product onboarding requires Product profiles; --product-onboarding on conflicts with --product-profile off" >&2; exit 2
+fi
 if [ "$GITLAB_MODE" = on ] && [ "$PRODUCT_PROFILE_MODE" = off ]; then
   echo "GitLab Product homes require Product profiles; --gitlab on conflicts with --product-profile off" >&2; exit 2
 fi
