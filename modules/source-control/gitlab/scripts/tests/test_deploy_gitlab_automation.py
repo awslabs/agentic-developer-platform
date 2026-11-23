@@ -138,7 +138,9 @@ class Runtime(module.AutomationInstaller):
         self.principal = f"arn:aws:iam::{ACCOUNT}:role/operator"
         self.variables = variables()
         self.contract = module.plan_contract(plan(actions), self.variables)
-        self.args = SimpleNamespace(require_no_iam_changes=True)
+        self.args = SimpleNamespace(require_no_iam_changes=True, env="test", region="us-east-1")
+        self.backend = {"bucket": "fixture-state", "key": "test/modules/gitlab-automation/terraform.tfstate"}
+        self.role_ids = {name: "id-" + name for key, name in self.variables.items() if key in module.POLICIES.values()}
         self.receipt = {"stages": {"infrastructure-plan": {"plan_sha256": ""}}}
         self.calls = []
         self.policies = {row["role_name"]: row["policy"] for row in self.contract["policies"]}
@@ -153,6 +155,9 @@ class Runtime(module.AutomationInstaller):
     def get_role_policy(self, *, RoleName, PolicyName):
         assert PolicyName == "adp-test-gitlab-automation"
         return {"PolicyDocument": self.policies[RoleName]}
+
+    def get_role(self, *, RoleName):
+        return {"Role": {"RoleId": "id-" + RoleName}}
 
     def terraform(self, root, argv, label):
         self.calls.append((argv, label))
@@ -179,6 +184,96 @@ def test_exact_imports_preserve_create_plan_evidence(tmp_path):
     for (argv, _), item in zip(runtime.calls, runtime.contract["imports"]):
         assert argv[0] == "import" and argv[-2:] == [item["address"], item["id"]]
     assert (tmp_path / "before-import-gitlab-automation.tfplan").read_text() == "original-evidence"
+
+
+def import_manifest(runtime):
+    row = runtime.contract["policies"][0]
+    identifier = next(item["id"] for item in runtime.contract["imports"] if item["address"] == row["address"])
+    return {"schema_version": 1, "account_id": runtime.account, "region": runtime.args.region,
+            "environment": runtime.args.env, "backend": runtime.backend, "principal_arn": runtime.principal,
+            "imports": [{"address": row["address"], "id": identifier, "role_arn": row["role_arn"], "policy": row["policy"]}]}
+
+
+def test_selected_import_does_not_require_unprovisioned_policies(tmp_path):
+    runtime = Runtime(tmp_path)
+    manifest = import_manifest(runtime)
+    selected = runtime.contract["policies"][0]
+    runtime.policies = {selected["role_name"]: selected["policy"]}
+    for name in ("gitlab-automation.tfplan", "gitlab-automation.plan.json", "iam-prerequisites.json"):
+        (tmp_path / name).write_text("original-evidence")
+    result = runtime.import_prerequisites(manifest)
+    assert result == {selected["address"]}
+    assert len(runtime.calls) == 1
+    assert runtime.calls[0][0][-2:] == [selected["address"], manifest["imports"][0]["id"]]
+
+
+@pytest.mark.parametrize("defect", ["account", "region", "environment", "backend", "principal", "duplicate",
+                                   "unknown", "empty", "id", "role", "policy", "noop"])
+def test_selected_import_rejects_unbound_or_unplanned_resources(tmp_path, defect):
+    runtime = Runtime(tmp_path)
+    manifest = copy.deepcopy(import_manifest(runtime))
+    entry = manifest["imports"][0]
+    if defect == "account":
+        manifest["account_id"] = "000000000999"
+    elif defect == "region":
+        manifest["region"] = "eu-west-1"
+    elif defect == "environment":
+        manifest["environment"] = "production"
+    elif defect == "backend":
+        manifest["backend"]["key"] = "other-state"
+    elif defect == "principal":
+        manifest["principal_arn"] += "-other"
+    elif defect == "duplicate":
+        manifest["imports"].append(copy.deepcopy(entry))
+    elif defect == "unknown":
+        entry["address"] = "aws_iam_role.operator"
+    elif defect == "empty":
+        manifest["imports"] = []
+    elif defect == "id":
+        entry["id"] += "-other"
+    elif defect == "role":
+        entry["role_arn"] += "-other"
+    elif defect == "policy":
+        entry["policy"]["Statement"][0]["Action"] = "*"
+    else:
+        runtime.contract["policies"][0]["actions"] = ["no-op"]
+    with pytest.raises(module.gitlab.InstallError):
+        runtime.import_prerequisites(manifest)
+    assert runtime.calls == []
+
+
+def test_import_rejects_replaced_service_role(tmp_path):
+    runtime = Runtime(tmp_path)
+    runtime.role_ids[next(iter(runtime.role_ids))] = "other-role-id"
+    with pytest.raises(module.gitlab.InstallError, match="replaced"):
+        runtime.import_prerequisites(import_manifest(runtime))
+    assert runtime.calls == []
+
+
+def test_import_only_stops_after_fresh_plan_and_retained_state_verification(tmp_path):
+    runtime = Runtime(tmp_path)
+    path = tmp_path / "selection.json"
+    path.write_text(json.dumps(import_manifest(runtime)))
+    runtime.args = SimpleNamespace(**vars(runtime.args), dry_run=False, plan_only=False,
+        import_existing_iam=False, iam_import_manifest=str(path), import_only=True)
+    stages = []
+    def fresh_plan():
+        stages.append("plan")
+        for name in ("gitlab-automation.tfplan", "gitlab-automation.plan.json", "iam-prerequisites.json"):
+            (tmp_path / name).write_text("plan-" + str(len(stages)))
+        if any(argv[0] == "import" for argv, _ in runtime.calls):
+            runtime.contract["policies"][0]["actions"] = ["no-op"]
+        return tmp_path / "gitlab-automation.tfplan"
+    runtime.discover = lambda: None
+    runtime.plan_module = fresh_plan
+    runtime.verify_retained_states = lambda: stages.append("retained")
+    runtime.apply_module = lambda _: pytest.fail("Import-only must never apply infrastructure")
+    runtime.run()
+    assert stages == ["plan", "plan", "retained"]
+    assert runtime.receipt["status"] == "imported"
+    assert len(runtime.calls) == 1
+    assert (tmp_path / "before-import-gitlab-automation.tfplan").read_text() == "plan-1"
+    assert (tmp_path / "gitlab-automation.tfplan").read_text() == "plan-2"
 
 
 def test_no_iam_gate_blocks_before_any_apply(tmp_path):

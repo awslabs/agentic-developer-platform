@@ -85,6 +85,18 @@ scoped prerequisites were provisioned separately, add `--import-existing-iam
 JSON before importing into the original backend, retains the old plan as
 evidence, and creates a fresh plan. It never replays the create plan.
 
+When only some prerequisites were provisioned, use
+`--iam-import-manifest /private/selected-imports.json --import-only`. The manifest
+contains `schema_version: 1`, the exact `account_id`, `region`, `environment`,
+`principal_arn` and `backend` from the reviewed handoff, plus an `imports` array.
+Each selected entry contains its exact `address`, import `id`, `role_arn` and
+materialized `policy` object. These must match the newly generated canonical
+plan and the live policy document. Other missing policies are not imported.
+The helper preserves the prior plan, imports only the selected addresses,
+requires their new plan actions to be unchanged, and verifies prerequisite owner
+states. Status **imported** means the fresh plan is ready for review; no apply or
+activation occurred. Re-run without import flags to apply remaining resources.
+
 The result is **prepared**, with `activation_performed=false`. Preparation does
 not establish live worker qualification, enable Product story dispatch, accept a
 flow or start agents. Complete these remaining stages through the platform's

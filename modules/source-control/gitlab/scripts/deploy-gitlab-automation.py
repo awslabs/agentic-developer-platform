@@ -125,6 +125,34 @@ def configuration(variables):
     }
 
 
+def selected_imports(contract, manifest, *, account, region, environment, backend, principal):
+    """Bind an explicitly selected subset to this fresh plan and original backend."""
+    candidates = {row["address"]: row for row in contract["policies"] if row["actions"] == ["create"]}
+    require(candidates, "No missing automation IAM prerequisites need import")
+    if manifest is None:
+        return candidates
+    expected = {"schema_version": 1, "account_id": account, "region": region,
+                "environment": environment, "backend": backend, "principal_arn": principal}
+    require(isinstance(manifest, dict) and set(manifest) == set(expected) | {"imports"}
+            and all(manifest.get(key) == value for key, value in expected.items()),
+            "IAM import manifest does not match the selected target, operator and original backend")
+    rows = manifest["imports"]
+    require(isinstance(rows, list) and 0 < len(rows) <= len(candidates), "IAM import selection is empty or invalid")
+    identifiers = {row["address"]: row["id"] for row in contract["imports"]}
+    selected = {}
+    for row in rows:
+        require(isinstance(row, dict) and set(row) == {"address", "id", "role_arn", "policy"},
+                "IAM import entry must bind an exact address, ID, role ARN and policy")
+        address = row["address"]
+        require(isinstance(address, str) and address in candidates and address not in selected,
+                "IAM import address is duplicated or absent from fresh create actions")
+        candidate = candidates[address]
+        require(row["id"] == identifiers[address] and row["role_arn"] == candidate["role_arn"]
+                and row["policy"] == candidate["policy"], "IAM import manifest differs from the canonical planned policy")
+        selected[address] = candidate
+    return selected
+
+
 class AutomationInstaller(gitlab.Installer):
     def record(self, stage, result):
         self.receipt["stages"][stage] = result
@@ -267,11 +295,16 @@ class AutomationInstaller(gitlab.Installer):
                                              "resource_changes": len(gitlab.changed_resources(document))})
         return plan
 
-    def import_prerequisites(self):
+    def import_prerequisites(self, manifest=None):
         """Explicit adoption only after exact API policy comparison, then re-plan."""
-        candidates = {row["address"]: row for row in self.contract["policies"] if row["actions"] == ["create"]}
-        require(candidates, "No missing automation IAM prerequisites need import")
-        # Verify every candidate before changing Terraform state.
+        candidates = selected_imports(self.contract, manifest, account=self.account, region=self.args.region,
+                                      environment=self.args.env, backend=self.backend, principal=self.principal)
+        require(self.identity() == self.principal, "Operator identity changed before automation import")
+        for name, identifier in self.role_ids.items():
+            require(self.client("iam").get_role(RoleName=name)["Role"]["RoleId"] == identifier,
+                    "An existing service role was replaced after planning")
+        # Verify every selected candidate before changing Terraform state. Other
+        # missing policies may be created by the reviewed operator apply later.
         for row in candidates.values():
             actual = self.client("iam").get_role_policy(RoleName=row["role_name"], PolicyName=row["policy_name"])
             require(actual.get("PolicyDocument") == row["policy"], f"Scoped prerequisite differs from its canonical policy: {row['address']}")
@@ -281,9 +314,12 @@ class AutomationInstaller(gitlab.Installer):
             shutil.copyfile(self.work / name, target)
             target.chmod(0o600)
         for item in self.contract["imports"]:
+            if item["address"] not in candidates:
+                continue
             self.terraform(MODULE / "automation/infra", ["import", "-input=false",
                            f"-var-file={self.work / 'gitlab-automation.tfvars.json'}", item["address"], item["id"]], "automation-import")
         self.record("iam-imports", {"status": "passed", "addresses": sorted(candidates)})
+        return set(candidates)
 
     def apply_module(self, plan):
         require(self.identity() == self.principal, "Operator identity changed before automation apply")
@@ -352,10 +388,20 @@ class AutomationInstaller(gitlab.Installer):
                 self.receipt["status"] = "dry_run"
             else:
                 plan = self.plan_module()
-                if self.args.import_existing_iam:
-                    self.import_prerequisites()
+                if self.args.import_existing_iam or self.args.iam_import_manifest:
+                    manifest = None
+                    if self.args.iam_import_manifest:
+                        manifest = json.loads(Path(self.args.iam_import_manifest).read_text())
+                        private_json(self.work / "iam-import-selection.json", manifest)
+                    imported = self.import_prerequisites(manifest)
                     plan = self.plan_module()  # Never apply the stale create plan.
-                if self.args.plan_only:
+                    require(all(row["actions"] == ["no-op"] for row in self.contract["policies"]
+                                if row["address"] in imported), "Imported policies still have a delta in the fresh plan")
+                    self.verify_retained_states()
+                if self.args.import_only:
+                    self.receipt["status"] = "imported"
+                    self.receipt["next_stage"] = "Review fresh plan, then re-run without import flags to apply remaining canonical resources"
+                elif self.args.plan_only:
                     self.receipt["status"] = "planned"
                 else:
                     self.apply_module(plan)
@@ -371,11 +417,14 @@ def main(argv=None):
     parser.add_argument("--env", default="dev")
     parser.add_argument("--region", default=os.environ.get("AWS_REGION", "us-east-1"))
     parser.add_argument("--work-dir", required=True)
-    parser.add_argument("--import-existing-iam", action="store_true", help="Import only exact matching coordinator-provisioned policies, then re-plan")
+    imports = parser.add_mutually_exclusive_group()
+    imports.add_argument("--import-existing-iam", action="store_true", help="Import all missing policies after exact API verification, then re-plan")
+    imports.add_argument("--iam-import-manifest", help="Import only the exact reviewed policy subset in this private manifest")
     parser.add_argument("--require-no-iam-changes", action="store_true", help="Refuse apply unless all four role policies are unchanged")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan-only", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--import-only", action="store_true", help="Import selected prerequisites and produce a fresh plan without applying infrastructure")
     args = parser.parse_args(argv)
     installer = None
     try:
@@ -383,7 +432,9 @@ def main(argv=None):
         require(re.fullmatch(r"[0-9]{12}", args.account), "Invalid AWS account")
         require(re.fullmatch(r"[a-z][a-z0-9-]{0,23}", args.env), "Invalid environment")
         require(re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d", args.region), "Invalid region")
-        require(not args.import_existing_iam or not (args.plan_only or args.dry_run), "IAM imports require execution mode")
+        importing = bool(args.import_existing_iam or args.iam_import_manifest)
+        require(not importing or not (args.plan_only or args.dry_run), "IAM imports require execution mode")
+        require(not args.import_only or importing, "Import-only requires an explicit IAM import selection")
         for tool in ("aws", "terraform", "git"):
             require(shutil.which(tool), f"GitLab automation requires {tool}")
         installer = AutomationInstaller(args, {})
