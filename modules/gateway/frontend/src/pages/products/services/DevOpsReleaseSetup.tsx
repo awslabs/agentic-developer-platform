@@ -267,8 +267,10 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
           {task?.execution && <div aria-label="Setup stages" role="status">
             <ol>{['discovering', 'validating', 'configuring', 'authorizing', 'testing', 'verifying', 'ready'].map((stage, index, stages) => {
               const active = stages.indexOf(task.execution!.phase);
+              const ended = terminalSetupTask(status);
+              const activeLabel = status === 'cancelled' ? 'Stopped' : ended || task.execution!.error ? 'Needs attention' : 'In progress';
               return <li key={stage} aria-current={active === index ? 'step' : undefined}>
-                {stage[0].toUpperCase() + stage.slice(1)} · {index < active || stage === 'ready' && active === index ? 'Completed' : index === active ? task.execution!.error ? 'Needs attention' : 'In progress' : 'Pending'}
+                {stage[0].toUpperCase() + stage.slice(1)} · {index < active || stage === 'ready' && active === index ? 'Completed' : index === active ? activeLabel : ended ? 'Not run' : 'Pending'}
               </li>;
             })}</ol>
             {task.execution.error && <p>Needs attention: {task.execution.error.code}</p>}

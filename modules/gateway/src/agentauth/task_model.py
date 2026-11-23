@@ -81,7 +81,13 @@ def messages_response_content(document, request):
     the complete provider response by the caller.
     """
     content = document.get("content")
-    if not isinstance(content, list) or not content or any(not _valid_response_block(block, request) for block in content):
+    # A provider refusal may deliberately contain no content and zero output
+    # tokens. It is still a known response whose input usage must be settled.
+    if (
+        not isinstance(content, list)
+        or (not content and document.get("stop_reason") != "refusal")
+        or any(not _valid_response_block(block, request) for block in content)
+    ):
         raise TaskStoreError("task provider returned unsupported content")
     if "tools" not in request:
         return [block for block in content if block["type"] == "text"]
@@ -130,7 +136,7 @@ async def invoke_task_messages(db, *, identity, binding, target, request, operat
     capture.response(document, metadata)
     stop_reason = document.get("stop_reason")
     has_tool = any(block["type"] == "tool_use" for block in content)
-    allowed_stops = {"end_turn", "max_tokens", "stop_sequence"}
+    allowed_stops = {"end_turn", "max_tokens", "stop_sequence", "refusal"}
     if "tools" in request:
         allowed_stops.add("tool_use")
     if not capture.provider_request_id or stop_reason not in allowed_stops or (stop_reason == "tool_use") != has_tool:

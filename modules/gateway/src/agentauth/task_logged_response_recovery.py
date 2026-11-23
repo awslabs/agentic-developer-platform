@@ -144,17 +144,26 @@ def _stopped(context, turn_id, audit_key):
     if not validation:
         from src.agentauth.task_model_binding import TASK_REQUEST_SHAPE
 
-        # Text-only Tasks have no validation executor or native close marker.
-        # Require the frozen text contract and no tool authority/operations;
-        # the apply transaction also guards absence of the validation marker.
+        # Text-only Tasks and the two intrinsic L5 setup capabilities have no
+        # detached validation executor or native close marker. Recognize only
+        # those frozen authorities; never infer safety for arbitrary tools.
+        # The apply transaction also guards absence of the validation marker.
+        tools = task.get("tool_grants")
+        setup_only = (
+            task.get("persona") == "agent-task-l5-setup"
+            and grant.get("persona") == task["persona"]
+            and isinstance(tools, list)
+            and bool(tools)
+            and all(isinstance(tool, str) and tool in {"l5_setup.inspect", "l5_setup.execute"} for tool in tools)
+        )
         if (
-            task.get("tool_grants") != []
-            or grant.get("tool_grants") != []
+            not (tools == [] or setup_only)
+            or grant.get("tool_grants") != tools
             or grant["model_binding"].get("transport") != "anthropic_messages"
             or grant["model_binding"].get("request_shape_version") != TASK_REQUEST_SHAPE
             or any(not row["arrived_at"].startswith("MODEL#") and row["arrived_at"] != audit_key for row in operations)
         ):
-            raise ValueError("Absent validation inventory requires a frozen text-only Task without tools")
+            raise ValueError("Absent validation inventory requires a frozen text-only or L5 setup Task without validation authority")
         return operation
     meta = [row for row in validation if row["arrived_at"] == "META"]
     if (

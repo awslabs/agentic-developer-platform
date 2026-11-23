@@ -243,6 +243,8 @@ def _read(repository, task_id, tenant, principal, validation_table):
             else:
                 return blocked("task_operation_outcome_unconfirmed", "A model or tool operation still has an unconfirmed outcome.")
         if key.startswith("MODEL#"):
+            if row.get("operation_status") == "confirmed" and row.get("stop_reason") == "refusal":
+                return blocked("task_model_provider_refused", "The model provider refused this request. This Task cannot be retried.")
             model_rows.append(row)
     if not validation_table:
         return blocked("task_validation_inventory_unavailable", "The deployment has not configured the native validation inventory reader.")

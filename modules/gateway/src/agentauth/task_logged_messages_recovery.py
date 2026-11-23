@@ -1,4 +1,4 @@
-"""Verify one original AWS Messages completion for stopped-Task accounting.
+"""Verify one original AWS Messages completion or refusal for stopped-Task accounting.
 
 This never resumes a Task or exposes signed reasoning as a result. The shared
 reconciler retains its stopped-work, exact-snapshot and positive-settlement gates.
@@ -56,19 +56,25 @@ def validate_logged_messages(operation, grant, event, request, *, account, regio
     except TaskStoreError as error:
         raise ValueError("Logged Messages response has unsupported content") from error
     usage = response.get("usage", {})
+    refusal = response.get("stop_reason") == "refusal" and response.get("content") == [] and usage.get("output_tokens") == 0
+    complete_text = (
+        response.get("stop_reason") == "end_turn"
+        and bool(content)
+        and any(b.get("type") == "thinking" for b in response["content"])
+        and type(usage.get("output_tokens")) is int
+        and usage["output_tokens"] > 0
+    )
     if (
         response.get("model") != canonical_billing_model_id(model).removeprefix("anthropic.")
-        or response.get("stop_reason") != "end_turn"
-        or not content
-        or not any(b.get("type") == "thinking" for b in response["content"])
+        or not (refusal or complete_text)
         or any(type(usage.get(k)) is not int or usage[k] < 0 for k in ("input_tokens", "output_tokens"))
-        or not 0 < usage["output_tokens"] <= native["max_tokens"]
+        or usage["output_tokens"] > native["max_tokens"]
         or event["output"].get("outputTokenCount") != usage["output_tokens"]
         or event["input"].get("inputTokenCount") != usage["input_tokens"]
         or event["input"].get("cacheReadInputTokenCount", 0) != usage.get("cache_read_input_tokens", 0)
         or event["input"].get("cacheWriteInputTokenCount", 0) != usage.get("cache_creation_input_tokens", 0)
     ):
-        raise ValueError("Only a complete, metered signed-reasoning text response is recoverable")
+        raise ValueError("Only a complete, metered signed-reasoning text response or explicit empty refusal is recoverable")
     return {
         "contract": CONTRACT,
         "account": account,
@@ -84,18 +90,18 @@ def validate_logged_messages(operation, grant, event, request, *, account, regio
         "completion_time_basis": "aws_invocation_log_timestamp",
         "provider_log_sha256": payload_digest(event),
         "provider_response_sha256": payload_digest(response),
-        "response": {"content": content, "stop_reason": "end_turn", "usage": usage},
+        "response": {"content": content, "stop_reason": response["stop_reason"], "usage": usage},
     }
 
 
 def confirmed_messages(operation, proof, decision):
     result = proof["response"]
+    refusal = result.get("stop_reason") == "refusal" and result.get("content") == [] and result.get("usage", {}).get("output_tokens") == 0
     if (
         proof.get("contract") != CONTRACT
         or proof.get("request_digest") != operation["request_digest"]
         or proof.get("model_id") != operation["model_id"]
-        or result.get("stop_reason") != "end_turn"
-        or not result.get("content")
+        or not (refusal or result.get("stop_reason") == "end_turn" and bool(result.get("content")))
         or messages_response_content(result, {}) != result["content"]
         or any(b["type"] != "text" for b in result["content"])
     ):
@@ -122,7 +128,7 @@ def confirmed_messages(operation, proof, decision):
         "completed_at": proof["completed_at"],
         "provider_request_id": proof["provider_request_id"],
         "content": result["content"],
-        "stop_reason": "end_turn",
+        "stop_reason": result["stop_reason"],
         "usage": {"input_tokens": result["usage"]["input_tokens"], "output_tokens": result["usage"]["output_tokens"], "estimated_usd": float(amount)},
         "pricing_decision": decision,
         "provider_response_sha256": proof["provider_response_sha256"],

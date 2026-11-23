@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preview/apply original AWS Messages usage after signed-metadata rejection."""
+"""Preview/apply original AWS Messages usage after metadata or refusal rejection."""
 
 import argparse
 import asyncio

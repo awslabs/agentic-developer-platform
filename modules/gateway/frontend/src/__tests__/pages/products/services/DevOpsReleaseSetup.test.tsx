@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import DevOpsReleaseSetup, { ReleaseForm } from '@/pages/products/services/DevOpsReleaseSetup';
@@ -36,6 +36,17 @@ beforeEach(() => {
   });
 });
 const view = () => render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="release_readiness" />);
+it.each([['failed', 'Needs attention'], ['cancelled', 'Stopped']])('shows stopped setup stages when the Task is %s', async (status, label) => {
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, task: { ...task, execution: { phase: 'configuring' } }, selection });
+  vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status });
+  view();
+  const stages = await screen.findByRole('status', { name: 'Setup stages' });
+  expect(await within(stages).findByText(`Configuring · ${label}`)).toBeVisible();
+  expect(within(stages).getByText('Discovering · Completed')).toBeVisible();
+  expect(within(stages).getByText('Testing · Not run')).toBeVisible();
+  expect(within(stages).queryByText(/In progress/)).not.toBeInTheDocument();
+  expect(api.submitSetupTask).not.toHaveBeenCalled();
+});
 it('prefills unique profile choices and retains typed user edits when the Task completes', async () => {
   let finish!: (value: api.SetupTaskSnapshot) => void;
   vi.mocked(api.readSetupTask).mockImplementation(() => new Promise(resolve => { finish = resolve; }));

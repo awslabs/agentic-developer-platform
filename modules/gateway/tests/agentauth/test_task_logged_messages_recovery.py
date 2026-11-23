@@ -49,10 +49,17 @@ def native_response(operation):
 
 
 @pytest.fixture
-async def messages(stopped):  # noqa: F811
+async def messages(stopped, request):  # noqa: F811
     s = stopped
+    refusal = getattr(request, "param", None) == "refusal"
     original = deepcopy(s.original)
     event, request = native_response(original)
+    if refusal:
+        response = event["output"]["outputBodyJson"]
+        response.update(content=[], stop_reason="refusal")
+        response["usage"]["output_tokens"] = 0
+        response["usage"].pop("output_tokens_details")
+        event["output"]["outputTokenCount"] = 0
     binding = {"model_id": original["model_id"], "transport": "anthropic_messages", "request_shape_version": TASK_REQUEST_SHAPE}
     s.base.grant["model_binding"] = binding
     s.base.client.put_item(TableName="requests", Item=_serialize(original))
@@ -102,6 +109,41 @@ async def test_original_messages_usage_settles_once_without_task_resume(messages
     assert operation["provider_request_id"] == "provider-original"
 
 
+@pytest.mark.parametrize("messages", ["refusal"], indirect=True)
+async def test_original_refusal_settles_input_usage_and_preserves_provider_stop(messages):
+    s = messages
+    before = s.base.repo.read_task(TASK)
+    preview = await reconcile_logged_response(**s.args)
+    assert preview["status"] == "review" and float(preview["actual_usd"]) > 0
+    result = await reconcile_logged_response(**s.args, apply=True, expected_snapshot=preview["snapshot"])
+    assert result["status"] == "complete" and result["task_resumed"] is False
+    assert await reconcile_logged_response(**s.args, apply=True, expected_snapshot=preview["snapshot"]) == result
+    # The accounting transaction advances the Task CAS version, preserving
+    # every other field, including the stopped outcome and original result.
+    assert s.base.repo.read_task(TASK) == {**before, "version": before["version"] + 1}
+    operation = s.base.repo._get(s.original["event_id"], s.original["arrived_at"])
+    assert operation["reservation_status"] == "settled" and operation["usage_logged"] is True
+    assert operation["content"] == [] and operation["stop_reason"] == "refusal"
+    assert operation["usage"]["input_tokens"] == 30 and operation["usage"]["output_tokens"] == 0
+    assert operation["automatic_replay_permitted"] is False
+
+
+@pytest.mark.parametrize("messages", ["refusal"], indirect=True)
+@pytest.mark.parametrize("change", ["wrong_stop", "nonzero_output", "missing_input_usage"])
+def test_refusal_recovery_requires_exact_empty_metered_refusal(messages, change):
+    s = messages
+    event = deepcopy(s.event)
+    response = event["output"]["outputBodyJson"]
+    if change == "wrong_stop":
+        response["stop_reason"] = "end_turn"
+    elif change == "nonzero_output":
+        response["usage"]["output_tokens"] = event["output"]["outputTokenCount"] = 1
+    else:
+        response["usage"].pop("input_tokens")
+    with pytest.raises(ValueError):
+        validate_logged_messages(s.original, s.base.grant, event, s.request, account="123456789012", region="us-east-1")
+
+
 @pytest.mark.asyncio
 async def test_text_only_task_without_validation_authority_settles_with_absence_guard(messages):
     s = messages
@@ -117,6 +159,33 @@ async def test_text_only_task_without_validation_authority_settles_with_absence_
     assert done["status"] == "complete" and done["task_resumed"] is False
     assert s.base.client.scan(TableName="validation")["Items"] == []
     assert await reconcile_logged_response(**s.args, apply=True, expected_snapshot=preview["snapshot"]) == done
+
+
+@pytest.mark.parametrize("messages", ["refusal"], indirect=True)
+@pytest.mark.parametrize("extra_tool", [None, "validation.run", "repository.write", "unknown.tool"])
+@pytest.mark.parametrize("authority_matches", [True, False])
+async def test_setup_refusal_accounting_requires_exact_known_non_validation_authority(messages, extra_tool, authority_matches):
+    s = messages
+    task = s.base.repo.read_task(TASK)
+    task["persona"] = "agent-task-l5-setup"
+    s.base.grant["persona"] = task["persona"] if authority_matches else "agent-task-investigator"
+    tools = ["l5_setup.execute", "l5_setup.inspect"] + ([extra_tool] if extra_tool else [])
+    task["tool_grants"] = tools
+    s.base.grant["tool_grants"] = tools
+    s.base.client.put_item(TableName="requests", Item=_serialize(task))
+    s.base.client.put_item(TableName="authority", Item=_serialize_authority(s.base.grant))
+    for table, row in [("requests", s.base.tool), ("validation", s.base.validation)]:
+        s.base.client.delete_item(TableName=table, Key=_serialize({k: row[k] for k in ("event_id", "arrived_at")}))
+    if extra_tool or not authority_matches:
+        with pytest.raises(ValueError, match="without validation authority"):
+            await reconcile_logged_response(**s.args)
+        s.args["writer"].write.assert_not_awaited()
+        return
+    preview = await reconcile_logged_response(**s.args)
+    done = await reconcile_logged_response(**s.args, apply=True, expected_snapshot=preview["snapshot"])
+    assert done["status"] == "complete" and done["task_resumed"] is False
+    assert s.base.client.scan(TableName="validation")["Items"] == []
+    assert s.base.repo.read_task(TASK)["state"] == "failed"
 
 
 @pytest.mark.asyncio

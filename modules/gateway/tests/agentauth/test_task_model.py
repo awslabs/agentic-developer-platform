@@ -102,6 +102,21 @@ async def test_confirmed_operation_replay_never_calls_provider_twice(model):
     assert stored["pricing_decision"]["ledger_cost_usd"] == "0.001"
 
 
+@pytest.mark.asyncio
+async def test_provider_refusal_is_metered_and_never_resent(model):
+    model.provider.return_value.update(content=[], stop_reason="refusal", usage={"input_tokens": 4, "output_tokens": 0})
+    receipt = await execute(model)
+    assert receipt["operation_status"] == "confirmed" and receipt["reservation_status"] == "settled"
+    assert receipt["content"] == [] and receipt["stop_reason"] == "refusal"
+    assert receipt["usage"] == {"input_tokens": 4, "output_tokens": 0, "estimated_usd": 0.001}
+    assert await execute(model) == receipt
+    model.provider.assert_awaited_once()
+    model.service.usage_writer.assert_awaited_once()
+    model.service.budget.verify_settlement.assert_awaited_once()
+    stored = model.service._read(model.identity.task_id, model.turn_id)
+    assert stored["usage_logged"] is True and stored["automatic_replay_permitted"] is False
+
+
 async def test_verified_usage_above_estimate_is_charged_within_provider_ceiling(model):
     module.quote_request.return_value.total_usd = Decimal("0.0001")
     result = await execute(model)

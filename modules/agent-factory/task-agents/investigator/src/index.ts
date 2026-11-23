@@ -191,7 +191,12 @@ class StdioHost implements HostBridge {
             message: 'the host refused the model operation',
           });
         } else if (frame.operation_status === 'confirmed') {
-          pending.resolve({ status: 'confirmed', text: textOf(frame.content) });
+          if (frame.stop_reason === 'refusal') {
+            // Refusal is a metered provider outcome, not malformed JSON that
+            // the setup loop may ask the model to correct with another call.
+            pending.resolve({ status: 'rejected', code: 'model_access_denied',
+              message: 'The model provider refused this request. The Task stopped without an automatic retry.' });
+          } else pending.resolve({ status: 'confirmed', text: textOf(frame.content) });
         }
         // `pending` is not terminal: the host will send a further model.result
         // for this turn, so the request stays outstanding deliberately.

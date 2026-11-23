@@ -371,6 +371,16 @@ async def test_unknown_board_update_needs_exact_audited_closure_without_mutating
     state.budget.settle_admission.assert_not_called()
 
 
+async def test_confirmed_provider_refusal_blocks_retry_even_after_accounting_settles(state):
+    state.operation.update(stop_reason="refusal", content=[])
+    state.put()
+    before = state.client.scan(TableName="requests")["Items"]
+    result = await inspect(state)
+    assert result["allowed"] is False and result["blocker"]["code"] == "task_model_provider_refused"
+    assert state.client.scan(TableName="requests")["Items"] == before
+    state.budget.settle_admission.assert_not_called()
+
+
 async def test_provider_not_started_requires_explicit_rejected_no_send_receipt(state):
     state.operation.update(operation_status="rejected", handoff="not_started", reservation_status="not_reserved", pricing_decision=None)
     state.put()

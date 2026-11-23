@@ -400,6 +400,29 @@ describe('embedded run over the real process protocol', () => {
     assert.equal(frames.some((f) => f.frame['type'] === 'result'), false);
   });
 
+  for (const setup of [false, true]) test(`provider refusal stops ${setup ? 'setup' : 'investigation'} without a correction call`, async () => {
+    let modelRequests = 0;
+    const { frames, exitCode } = await runChild({
+      setup,
+      start: startFrame(setup ? { inputs: { l5_setup: { schema_version: 'l5.setup-autofill.v1',
+        context_id: 'refusal-fixture', capability: 'release_readiness', current_values: {}, evidence: [] } } } : {}),
+      respond: (frame, send) => {
+        if (frame.type === 'model.request') {
+          modelRequests++;
+          send({ protocol_version: 1, type: 'model.result', request_id: randomUUID(),
+            task_id: frame.task_id, turn_id: frame.turn_id, operation_status: 'confirmed',
+            content: [], stop_reason: 'refusal', error_code: null });
+        }
+      },
+    });
+    assert.equal(exitCode, 1);
+    assert.equal(modelRequests, 1);
+    const error = frames.find(f => f.frame.type === 'error')?.frame;
+    assert.equal(error?.code, 'process_failed');
+    assert.match(String(error?.message), /model provider refused/);
+    assert.equal(frames.some(f => f.frame.type === 'result' || f.frame.type === 'tool.request'), false);
+  });
+
   test('typed cancellation yields a cancelled frame and no result', async () => {
     const startedAt = Date.now();
     const { frames, exitCode } = await runChild({

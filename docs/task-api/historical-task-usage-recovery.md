@@ -41,3 +41,23 @@ are present. It reports tracker consumption as `not_observed`: publishing the
 event is not evidence that the Lambda consumed it. Runtime acceptance must check
 that separately. Use the normal configured accounting session factory; no
 alternate database credentials or administrative write path is required.
+
+For a stopped text Task whose original AWS Messages response was rejected by
+ADP's response parser, `modules/gateway/scripts/reconcile-task-logged-messages.py`
+supports exact native-log reconciliation. It accepts a complete signed-metadata
+text response or an explicit empty `refusal` with zero output tokens. Input
+usage still requires a verified price. The original account, region, provider
+request, request digest, grant, time window and token counts must all match.
+Preview precedes apply with the exact snapshot; the original Task stays stopped.
+An absent detached-validation inventory is accepted only for the frozen text
+contract with no tools, or the L5 setup persona with matching grants restricted
+to `l5_setup.inspect` and `l5_setup.execute`. Neither exposes that executor. The
+operation inventory must contain only model operations, and the accounting
+transaction guards the validation marker's continued absence. Other tool grants
+still require the native validation close receipt.
+
+A provider refusal is a known outcome, not permission to resend the request.
+Live Tasks retain its usage and stop with a provider-refusal message. Accounting
+recovery preserves that stop reason, and retry eligibility refuses a Task with
+such an operation even after settlement. It does not change model selection,
+provider policy or budget configuration.
