@@ -22,6 +22,7 @@ async def selected_alarm(monkeypatch, request):
     url = "sqlite+aiosqlite:///:memory:" if request.param == "sqlite" else to_async_url(request.getfixturevalue("pg_url"))
     engine = create_async_engine(url)
     if request.param == "sqlite":
+
         @event.listens_for(engine.sync_engine, "connect")
         def enforce_foreign_keys(connection, _):
             connection.execute("PRAGMA foreign_keys=ON")

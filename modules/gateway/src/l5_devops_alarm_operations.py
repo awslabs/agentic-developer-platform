@@ -105,20 +105,26 @@ async def operate(backend, product_id, project_id, binding_id, body, key, *, tes
             await db.rollback()
             sqlstate = getattr(error.orig, "sqlstate", None) or getattr(error.orig, "pgcode", None)
             if sqlstate == "23505" or getattr(error.orig, "sqlite_errorcode", None) in {1555, 2067}:
-                original = await db.scalar(select(SetupIntent).where(
-                    SetupIntent.tenant_id == intent.tenant_id,
-                    SetupIntent.product_id == product_id,
-                    SetupIntent.project_id == project_id,
-                    SetupIntent.service_id == "devops",
-                    SetupIntent.actor_id == backend.actor.user_id,
-                    SetupIntent.idempotency_key == key,
-                ))
+                original = await db.scalar(
+                    select(SetupIntent).where(
+                        SetupIntent.tenant_id == intent.tenant_id,
+                        SetupIntent.product_id == product_id,
+                        SetupIntent.project_id == project_id,
+                        SetupIntent.service_id == "devops",
+                        SetupIntent.actor_id == backend.actor.user_id,
+                        SetupIntent.idempotency_key == key,
+                    )
+                )
                 if original is not None:
                     raise HTTPException(409, detail={"code": "alarm_operation_pending"}) from None
-            logger.error("DevOps alarm journal persistence failed", extra={
-                "event": "devops_alarm_persistence_failed", "operation_id": operation_id,
-                "database_error_type": sqlstate or type(error.orig).__name__,
-            })
+            logger.error(
+                "DevOps alarm journal persistence failed",
+                extra={
+                    "event": "devops_alarm_persistence_failed",
+                    "operation_id": operation_id,
+                    "database_error_type": sqlstate or type(error.orig).__name__,
+                },
+            )
             raise HTTPException(500, detail={"code": "alarm_persistence_failed"}) from None
     if intent.authorization["configuration_hash"] != version.hash:
         raise HTTPException(409, detail={"code": "alarm_operation_configuration_changed"})
