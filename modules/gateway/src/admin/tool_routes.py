@@ -237,15 +237,32 @@ async def put_user_tool_policy(
 ):
     await authorize(db, current_user, body.tenant_id)
     await require_policy_owner(db, body.tenant_id, user_id)
+    store = ToolsPolicyStore(table_name=runtime.store.table, client=runtime.store.client)
+    previous = await run_in_threadpool(store.get, tenant_id=body.tenant_id, owner_id=user_id)
+    if (previous.get("revision", 0) if previous else 0) != body.expected_revision or (previous and previous.get("status") != "active"):
+        raise HTTPException(409, "tool policy changed; reload and retry")
     catalog = await refreshed_tool_catalogue(request, tool_catalogue)
-    if not set(body.allowed_tools).issubset({tool["name"] for tool in catalog["tools"]}):
+    unavailable = set(body.allowed_tools) - {tool["name"] for tool in catalog["tools"]}
+    # A partial discovery result must not force an admin to revoke unrelated
+    # grants. Only carry forward unchanged stored grants; fresh/changed grants
+    # still require a deployed schema. Cached schemas confer no live provenance.
+    if unavailable and (
+        previous is None
+        or not unavailable.issubset(previous.get("allowed_tools", []))
+        or any(body.tool_max_cost_usd[name] != previous.get("tool_max_cost_usd", {}).get(name) for name in unavailable)
+    ):
         raise HTTPException(422, "Tool not found in deployed gateway catalogue")
     selected = [
         {"name": tool["name"].replace(".", "___", 1), "description": tool["description"], "inputSchema": tool["inputSchema"]}
         for tool in catalog["tools"]
         if tool["name"] in body.allowed_tools
     ]
-    store = ToolsPolicyStore(table_name=runtime.store.table, client=runtime.store.client)
+    if unavailable:
+        cached = previous.get("catalog", [])
+        if not isinstance(cached, list) or any(not isinstance(tool, dict) or not isinstance(tool.get("name"), str) for tool in cached):
+            raise HTTPException(503, "tool policy unavailable")
+        preserved_names = {name.replace(".", "___", 1) for name in unavailable}
+        selected.extend(tool for tool in cached if tool["name"] in preserved_names)
     mark_admin_effects()
     result = await run_in_threadpool(
         store.put_allowed,
