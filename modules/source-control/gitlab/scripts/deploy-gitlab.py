@@ -229,8 +229,11 @@ def discover_service_linked_roles(iam, requirements):
             require(role.get("Arn") == requirement["role_arn"], "Shared service-linked role has an unexpected ARN; reconcile its account ownership before apply")
             exists = True
         roles.append({**requirement, "exists": exists, "terraform_owned": False})
-        if not exists:
-            checks.append({"action": "iam:CreateServiceLinkedRole", "resource": requirement["role_arn"], "context": {"iam:AWSServiceName": requirement["service"]}})
+        # Existence is inventory, not authorization. SSM's implicit-role task
+        # registration can require this permission even when GetRole confirms
+        # the shared role exists. Always check the exact service-scoped action
+        # before the planned registration; never create the role directly here.
+        checks.append({"action": "iam:CreateServiceLinkedRole", "resource": requirement["role_arn"], "context": {"iam:AWSServiceName": requirement["service"]}})
     return {"roles": roles, "checks": checks}
 
 
@@ -426,9 +429,9 @@ asyncio.run(main())
     def apply_module(self, plan):
         require(digest(plan) == self.receipt["stages"]["infrastructure-plan"]["plan_sha256"], "Saved module plan changed")
         iam = self.client("iam")
-        # The account owner may have supplied the shared prerequisite since
-        # planning. Re-read it before apply; an existing role needs no creation
-        # grant. A newly missing role must not slip past the earlier snapshot.
+        # Refresh the shared-role inventory, but check the planned service API's
+        # authorization regardless of presence. Supplying a shared role does not
+        # establish permission to register a task through the implicit-role path.
         shared = discover_service_linked_roles(iam, getattr(self, "required_service_linked_roles", []))
         private_json(self.work / "service-linked-prerequisites-before-apply.json", shared)
         checks = getattr(self, "base_iam_checks", self.iam_checks) + shared["checks"]

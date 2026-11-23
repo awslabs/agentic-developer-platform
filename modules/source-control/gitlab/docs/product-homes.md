@@ -58,10 +58,12 @@ and obtain a fresh plan; temporary operator policies never belong in its state.
 
 Backup task registration also depends on the account-shared
 `AWSServiceRoleForAmazonSSM`. Plan-only reads its exact IAM identity and lists
-`iam:CreateServiceLinkedRole` for the `ssm.amazonaws.com` service only when the
-role is absent. The apply preflight checks that scoped permission before any
-infrastructure changes and rechecks the role if the account owner supplied it
-after planning. Terraform's normal maintenance-window registration remains the
+`iam:CreateServiceLinkedRole` scoped to `ssm.amazonaws.com` whenever a task
+registration using the implicit service role is planned. SSM can require this
+permission even when the shared role already exists; a successful role read is
+inventory evidence and does not replace authorization. The apply preflight
+checks the scoped permission before any infrastructure changes and refreshes
+the role inventory. Terraform's normal maintenance-window registration remains the
 creation path; the installer never creates, imports or deletes this shared IAM
 role itself. A denied role read or denied creation prerequisite stops deployment.
 

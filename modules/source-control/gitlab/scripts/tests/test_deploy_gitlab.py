@@ -207,13 +207,13 @@ def test_absent_service_linked_role_is_a_scoped_creation_prerequisite():
     iam.create_service_linked_role.assert_not_called()
 
 
-def test_present_service_linked_role_needs_no_creation_grant():
+def test_present_service_linked_role_still_requires_registration_permission():
     requirements = deploy.service_linked_requirements(backup_registration_plan(), "123456789012")
     iam = mock.Mock()
     iam.get_role.return_value = {"Role": {"Arn": requirements[0]["role_arn"]}}
     proof = deploy.discover_service_linked_roles(iam, requirements)
     assert proof["roles"][0]["exists"] is True
-    assert not proof["checks"]
+    assert proof["checks"] == [{"action": "iam:CreateServiceLinkedRole", "resource": requirements[0]["role_arn"], "context": {"iam:AWSServiceName": "ssm.amazonaws.com"}}]
     iam.create_service_linked_role.assert_not_called()
 
 
@@ -234,7 +234,7 @@ def test_same_name_outside_service_linked_path_is_rejected():
         deploy.discover_service_linked_roles(iam, deploy.service_linked_requirements(backup_registration_plan(), "123456789012"))
 
 
-@pytest.mark.parametrize("present,decision,applies", [(False, "allowed", True), (False, "explicitDeny", False), (True, "implicitDeny", True)])
+@pytest.mark.parametrize("present,decision,applies", [(False, "allowed", True), (False, "explicitDeny", False), (True, "allowed", True), (True, "implicitDeny", False), (True, "explicitDeny", False)])
 def test_service_linked_prerequisite_is_rechecked_before_any_apply(tmp_path, present, decision, applies):
     from botocore.exceptions import ClientError
     installer = object.__new__(deploy.Installer)
@@ -246,8 +246,8 @@ def test_service_linked_prerequisite_is_rechecked_before_any_apply(tmp_path, pre
     installer.base_iam_checks = []
     installer.required_service_linked_roles = deploy.service_linked_requirements(backup_registration_plan(), "123456789012")
     role_arn = installer.required_service_linked_roles[0]["role_arn"]
-    # Planning previously found a missing role; an account-owner change before
-    # apply must be recognized without requiring an unused creation grant.
+    # Planning previously found a missing role. A subsequently supplied role
+    # changes inventory but does not bypass SSM registration authorization.
     installer.iam_checks = [{"action": "iam:CreateServiceLinkedRole", "resource": role_arn, "context": {"iam:AWSServiceName": "ssm.amazonaws.com"}}]
     iam = mock.Mock()
     if present:
@@ -267,15 +267,14 @@ def test_service_linked_prerequisite_is_rechecked_before_any_apply(tmp_path, pre
             installer.apply_module(plan)
         installer.terraform.assert_not_called()
     iam.create_service_linked_role.assert_not_called()
-    if present:
-        iam.simulate_principal_policy.assert_not_called()
-    else:
-        request = iam.simulate_principal_policy.call_args.kwargs
-        assert request["ActionNames"] == ["iam:CreateServiceLinkedRole"]
-        assert request["ResourceArns"] == [role_arn]
-        context = {entry["ContextKeyName"]: entry for entry in request["ContextEntries"]}
-        assert context["iam:AWSServiceName"] == {"ContextKeyName": "iam:AWSServiceName", "ContextKeyValues": ["ssm.amazonaws.com"], "ContextKeyType": "string"}
-        assert context["aws:CurrentTime"]["ContextKeyType"] == "date"
+    request = iam.simulate_principal_policy.call_args.kwargs
+    assert request["ActionNames"] == ["iam:CreateServiceLinkedRole"]
+    assert request["ResourceArns"] == [role_arn]
+    context = {entry["ContextKeyName"]: entry for entry in request["ContextEntries"]}
+    assert context["iam:AWSServiceName"] == {"ContextKeyName": "iam:AWSServiceName", "ContextKeyValues": ["ssm.amazonaws.com"], "ContextKeyType": "string"}
+    assert context["aws:CurrentTime"]["ContextKeyType"] == "date"
+    inventory = json.loads((tmp_path / "service-linked-prerequisites-before-apply.json").read_text())
+    assert inventory["roles"][0]["exists"] is present
 
 
 def test_unresolved_distribution_set_fails_closed():
