@@ -3,7 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import boto3
 import pytest
@@ -221,7 +221,6 @@ async def test_current_project_scope_must_match_immutable_run(pending, monkeypat
 async def owner_http(pending, db_session_factory, monkeypatch):
     from src.activity import routes
     from src.activity.control_service import ControlService
-    from src.agentauth import external_roots
     from src.auth.dependencies import get_current_user
     from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
     from src.shared.database import get_db
@@ -259,8 +258,8 @@ async def owner_http(pending, db_session_factory, monkeypatch):
         )
         await db.commit()
     monkeypatch.setenv("AGENT_AUTHORITY_ENABLED", "true")
+    monkeypatch.setenv("AGENT_AUTHORITY_TABLE", pending.store.table)
     monkeypatch.setenv("FEATURE_AGENT_CONTROL_ENABLED", "true")
-    monkeypatch.setattr(external_roots, "root_store", lambda: pending.store)
     monkeypatch.setattr("src.shared.database.get_session_factory", lambda: db_session_factory)
     user = TokenContext(
         user_id="sub-human", org_id="tenant", team_id="", department_id="", account_type="human", expires_at=datetime.now(UTC) + timedelta(minutes=10)
@@ -309,7 +308,9 @@ async def test_http_real_identity_project_and_durable_readback(owner_http, pendi
         {"expires_at": datetime.now(UTC) - timedelta(minutes=1)},
     ],
 )
-async def test_http_foreign_admin_service_iam_and_expired_cannot_cancel(owner_http, pending, changes):
+async def test_http_foreign_admin_service_iam_and_expired_cannot_cancel(owner_http, pending, monkeypatch, changes):
+    monkeypatch.setenv("FEATURE_AGENT_CONTROL_ENABLED", "false")
+    monkeypatch.setenv("AGENT_AUTHORITY_ENABLED", "false")
     for key, value in changes.items():
         setattr(owner_http.user, key, value)
     response = await owner_http.client.post(PATH, json=BODY)
@@ -317,7 +318,9 @@ async def test_http_foreign_admin_service_iam_and_expired_cannot_cancel(owner_ht
     assert pending.capture()["execution"]["status"] == {"S": "pending"}
 
 
-async def test_worker_writable_activity_forgery_never_authorizes(owner_http, pending):
+async def test_worker_writable_activity_forgery_never_authorizes(owner_http, pending, monkeypatch):
+    monkeypatch.setenv("FEATURE_AGENT_CONTROL_ENABLED", "false")
+    monkeypatch.setenv("AGENT_AUTHORITY_ENABLED", "false")
     row = owner_http.table.scan()["Items"][0]
     row.update(user_id="other", root_human_id="other", actor_user_id="other")
     owner_http.table.put_item(Item=row)
@@ -327,10 +330,97 @@ async def test_worker_writable_activity_forgery_never_authorizes(owner_http, pen
     assert pending.store._read("TENANT#tenant", "EXEC#native-run")["status"] == {"S": "pending"}
 
 
-@pytest.mark.parametrize("flag", ["AGENT_AUTHORITY_ENABLED", "FEATURE_AGENT_CONTROL_ENABLED"])
-async def test_explicit_disabled_gate_blocks_pending_cancellation(owner_http, pending, monkeypatch, flag):
-    monkeypatch.setenv(flag, "false")
+@pytest.mark.parametrize("flags", [("false", "false"), ("false", "true"), ("true", "false"), (None, None), ("malformed", "malformed")])
+async def test_retained_pending_stop_and_receipt_do_not_activate_runtime(owner_http, pending, monkeypatch, flags):
+    from src.activity.control_service import ControlService
+    from src.agentauth.bootstrap import BootstrapStore
+
+    for flag, value in zip(("FEATURE_AGENT_CONTROL_ENABLED", "AGENT_AUTHORITY_ENABLED"), flags, strict=True):
+        if value is None:
+            monkeypatch.delenv(flag, raising=False)
+        else:
+            monkeypatch.setenv(flag, value)
+    forbidden = Mock(side_effect=AssertionError("stop-only recovery must not admit or issue runtime authority"))
+    for operation in ("provision_pending", "live_grant", "bind"):
+        monkeypatch.setattr(BootstrapStore, operation, forbidden)
+    forward = AsyncMock(side_effect=AssertionError("stop-only recovery must not forward to a worker"))
+    monkeypatch.setattr(ControlService, "command", forward)
+    response = await owner_http.client.post(PATH, json=BODY)
+    assert response.status_code == 200, response.text
+    assert response.json()["cancellation"] == pending.capture()["receipt"]
+    assert (await owner_http.client.post(PATH, json=BODY)).json() == response.json()
+    read = await owner_http.client.get(PATH.removesuffix("abort") + "cancellation/" + BODY["command_id"])
+    assert read.status_code == 200 and read.json() == response.json()["cancellation"]
+    assert (await owner_http.client.post(PATH, json={**BODY, "reason": "changed"})).status_code == 409
+    forbidden.assert_not_called()
+    forward.assert_not_called()
+
+
+@pytest.mark.parametrize("case", ["active", "registered", "raced_bootstrap", "claimed", "github", "pause", "resume", "steer"])
+async def test_disabled_live_or_unsupported_paths_stay_disabled(owner_http, pending, monkeypatch, case):
+    from src.activity.control_service import ControlService
+
+    monkeypatch.setenv("FEATURE_AGENT_CONTROL_ENABLED", "false")
+    monkeypatch.setenv("AGENT_AUTHORITY_ENABLED", "false")
+    forward = AsyncMock(side_effect=AssertionError("disabled live forwarding"))
+    monkeypatch.setattr(ControlService, "command", forward)
+    row = owner_http.table.scan()["Items"][0]
+    if case == "active":
+        row["status"] = "in_progress"
+    elif case == "registered":
+        row.update(control_address="10.1.1.1", control_port=8770, control_token="synthetic-test-control")
+    elif case == "github":
+        row["channel"] = "github"
+    elif case == "raced_bootstrap":
+        pending.store.bind(invocation_id="native-run", digest=envelope_digest(pending.envelope), pod=POD, now=datetime.now(UTC))
+    elif case == "claimed":
+        execution = pending.capture()["execution"]
+        context = {**pending.context, "work_claim_version": 1}
+        execution["gitlab_binding"] = {"S": json.dumps(context)}
+        pending.store.client.put_item(TableName=pending.store.table, Item=execution)
+    owner_http.table.put_item(Item=row)
+    action = case if case in {"pause", "resume", "steer"} else "abort"
+    body = {"command_id": BODY["command_id"], "instruction": "test instruction"} if action == "steer" else BODY
+    response = await owner_http.client.post(PATH.removesuffix("abort") + action, json=body)
+    assert response.status_code == 503, response.text
+    assert "abort_command_id" not in pending.store._read("TENANT#tenant", "EXEC#native-run")
+    forward.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("AGENT_AUTHORITY_TABLE", None),
+        ("WEBHOOK_EVENTS_TABLE", None),
+        ("AGENT_AUTHORITY_TABLE", ""),
+        ("WEBHOOK_EVENTS_TABLE", " "),
+        ("AGENT_AUTHORITY_TABLE", "unknown-table"),
+    ],
+)
+async def test_missing_or_unavailable_retained_storage_has_no_fallback(owner_http, pending, monkeypatch, field, value):
+    monkeypatch.setenv("FEATURE_AGENT_CONTROL_ENABLED", "false")
+    monkeypatch.setenv("AGENT_AUTHORITY_ENABLED", "false")
+    if value is None:
+        monkeypatch.delenv(field, raising=False)
+    else:
+        monkeypatch.setenv(field, value)
     assert (await owner_http.client.post(PATH, json=BODY)).status_code == 503
+    assert pending.capture()["receipt"] is None
+
+
+async def test_denied_retained_table_read_has_no_write_or_fallback(owner_http, pending, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    from src.agentauth import gitlab_pending_cancellation as cancellation
+
+    monkeypatch.setenv("FEATURE_AGENT_CONTROL_ENABLED", "false")
+    monkeypatch.setenv("AGENT_AUTHORITY_ENABLED", "false")
+    service = cancellation.pending_cancellation_service()
+    service.store.client.get_item = Mock(side_effect=ClientError({"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, "GetItem"))
+    service.store.client.transact_write_items = Mock(side_effect=AssertionError("no write after denied read"))
+    monkeypatch.setattr(cancellation, "pending_cancellation_service", lambda: service)
+    assert (await owner_http.client.post(PATH, json=BODY)).status_code == 503
+    service.store.client.transact_write_items.assert_not_called()
     assert pending.capture()["receipt"] is None
 
 

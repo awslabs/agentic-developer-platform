@@ -150,6 +150,14 @@ on the pending execution, so a concurrently bootstrapped worker is refused by
 this path and retains the existing live abort behavior. Conflicting command
 IDs, changed bodies, claimed work, child/delegating roots and unverifiable
 states refuse. Initial support covers unclaimed, monitor-only GitLab roots.
+This retained-state stop and its receipt remain available when
+`FEATURE_AGENT_CONTROL_ENABLED` or `AGENT_AUTHORITY_ENABLED` is off: stopping
+already admitted work does not activate new admission or live-worker controls.
+Both existing table names (`AGENT_AUTHORITY_TABLE` and `WEBHOOK_EVENTS_TABLE`)
+and the gateway's existing transactional permissions must be configured. The
+recovery path never discovers or creates storage, signs a live command, or
+forwards to a worker. Missing or denied storage returns HTTP 503; unsupported
+or raced executions do not gain an exception to the ordinary activation gates.
 An expired but unchanged admission can be stopped without granting new runtime
 authority. Repeated admission of a canceled run is refused; a publication that
 already raced past admission still cannot bootstrap.

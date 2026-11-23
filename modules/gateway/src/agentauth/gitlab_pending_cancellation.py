@@ -351,21 +351,48 @@ async def authorize_scope(db, actor, session, captured):
     )
 
 
+def pending_cancellation_service():
+    """Access configured retained state without enabling admission/live control.
+
+    Activation switches may be off precisely because an operator is stopping
+    work. This factory cannot discover tables, provision a root, issue a grant,
+    sign a command, or reach a worker. Missing storage remains a prerequisite.
+    """
+    import os
+
+    import boto3
+
+    from src.agentauth.bootstrap import BootstrapStore
+
+    authority, events = os.environ.get("AGENT_AUTHORITY_TABLE", ""), os.environ.get("WEBHOOK_EVENTS_TABLE", "")
+    if not authority or not events or authority.strip() != authority or events.strip() != events:
+        raise ControlError(503, "pending cancellation storage is not configured")
+    try:
+        store = BootstrapStore(table_name=authority, dynamodb_client=boto3.client("dynamodb", region_name=os.environ.get("AWS_REGION")))
+    except (ClientError, BotoCoreError):
+        raise ControlError(503, "pending cancellation storage is unavailable") from None
+    return GitlabPendingCancellation(store, events)
+
+
 async def pending_cancellation_request(invocation, actor, db, *, body=None, command_id=None):
-    """Authenticated HTTP adapter; body=None reads the exact durable receipt."""
+    """Stop/read an existing pending root; activation flags grant no authority."""
     import os
 
     from anyio import from_thread
 
-    from src.agentauth.external_roots import root_store
     from src.shared.database import get_session_factory
 
-    if os.environ.get("AGENT_AUTHORITY_ENABLED", "").lower() != "true":
-        raise ControlError(503, "agent authority is not enabled in this deployment")
-    service = GitlabPendingCancellation(root_store(), os.environ.get("WEBHOOK_EVENTS_TABLE", ""))
+    service = pending_cancellation_service()
     try:
         session = await authorize_human_session(actor, db)
-        captured = await run_in_threadpool(service.capture, session.tenant_id, invocation, session.user_id)
+        try:
+            captured = await run_in_threadpool(service.capture, session.tenant_id, invocation, session.user_id)
+        except BootstrapRefusedError:
+            # Unsupported/claimed/raced executions gain no exception to the
+            # ordinary activation gates, and are never auto-forwarded.
+            if any(os.environ.get(flag, "").lower() != "true" for flag in ("FEATURE_AGENT_CONTROL_ENABLED", "AGENT_AUTHORITY_ENABLED")):
+                raise ControlError(503, "execution is not eligible for retained pending cancellation") from None
+            raise
         await authorize_scope(db, actor, session, captured)
 
         async def reauthorize():

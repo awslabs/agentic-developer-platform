@@ -1009,7 +1009,8 @@ async def command_invocation_agent(
             ):
                 from src.agentauth.gitlab_pending_cancellation import pending_cancellation_request
 
-                control.require_enabled()
+                # Stop only an already-admitted, protected pending root. This
+                # branch cannot enable admission or forward to a live worker.
                 receipt = await pending_cancellation_request(invocation_id, current_user, db, body=await request.json())
                 return JSONResponse(
                     {
@@ -1047,7 +1048,6 @@ async def get_pending_gitlab_cancellation(
     user_id, tenant_id = await _control_identity(current_user, db)
     try:
         control.resolve_target(invocation_id, user_id=user_id, tenant_id=tenant_id)
-        control.require_enabled()
         receipt = await pending_cancellation_request(invocation_id, current_user, db, command_id=command_id)
         return JSONResponse(receipt, headers={"Cache-Control": "no-store"})
     except ControlError as exc:
