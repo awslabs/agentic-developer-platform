@@ -53,7 +53,10 @@ operation or invent another request ID. Retain the original provider request IDs
    nodes). These remove the original gateway peer and the operation-owned SSM
    activation/managed registration; they preserve the shared gateway and its
    preconfigured secondary addresses.
-8. Continue GET polling until `operation_state` is `succeeded` and the original
+8. Poll with `adp superplane deploy execution --workspace "$WORKSPACE_ID"
+   --id "$DEPLOYMENT_ID" --json`
+   **without `--action`**: this final GET settles the operation after cleanup.
+   Continue until `operation_state` is `succeeded` and the original
    actions are all observed. Keep at least fifteen minutes inside the existing
    authorization for cleanup. An asynchronous down handle or an ended worker
    is not proof of release. Report failed or uncertain actions and retained

@@ -60,6 +60,25 @@ def main():
         raise RuntimeError("API startup timeout: " + run("docker", "logs", name))
 
     try:
+        if args.expected_version == "0.12.3":
+            run(
+                "docker",
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--read-only",
+                "--entrypoint",
+                "python3",
+                args.image,
+                "-S",
+                "-c",
+                "from pathlib import Path; home=Path('/home/sky'); "
+                "assert home.stat().st_uid==1000; "
+                "paths=[home/name for name in ('.sky','.ssh')]; "
+                "assert all(p.stat().st_uid==1000 for root in paths if root.exists() "
+                "for p in [root,*root.rglob('*')])",
+            )
         run(
             "docker",
             "run",
@@ -115,6 +134,13 @@ def main():
             "import sky,OpenSSL,cryptography,anyio; assert sky.__version__=="
             + repr(args.expected_version)
         )
+        if args.expected_version == "0.12.3":
+            execute(
+                "import inspect, adp_nebius_cleanup; "
+                "from sky.provision.nebius import instance,utils; "
+                "assert '_adp_cleanup.wait_instances(terminated_ids)' in inspect.getsource(instance.terminate_instances); "
+                "assert 'adp_nebius_cleanup' in inspect.getsource(utils.delete_security_group)"
+            )
         execute(
             "import sky; task=sky.Task.from_yaml_config({'name':'security-test','resources':{'cloud':'aws','cpus':'4+','memory':'16+'},'run':'echo ok'}); assert task.run=='echo ok'; assert str(next(iter(task.resources)).cloud).lower()=='aws'"
         )
