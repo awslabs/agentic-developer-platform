@@ -162,6 +162,7 @@ def release_settings(state, module):
         security = {
             'platform': {'agent_authority_legacy_workers_drained', 'agent_legacy_worker_admin_retired'},
             'gateway': {'orchestration_agent_authority_enabled', 'gitlab_automation_table',
+                'gitlab_origin_arn', 'gitlab_origin_dns',
                 'enable_codex_validation_route', 'codex_validation_lambda_invoke_arn'},
             'webhook-ingress': {'agent_authority_prepared', 'agent_authority_enabled',
                 'agent_authority_runtime_ready', 'agent_authority_legacy_workers_drained',
@@ -512,6 +513,19 @@ def assert_integrations_preserved(before, after):
                 raise ValueError(f"Existing GitHub installation mapping changed in {table}")
 
 
+def gitlab_origin_settings(state):
+    """Recover routing even from releases predating its retained input fields."""
+    values = {}
+    for resource, attrs in resources(state):
+        if resource["type"] == "aws_cloudfront_vpc_origin" and "gitlab" in resource["name"]:
+            values["gitlab_origin_arn"] = attrs["vpc_origin_endpoint_config"][0]["arn"]
+        if resource["type"] == "aws_cloudfront_distribution":
+            for origin in attrs.get("origin", []):
+                if "gitlab" in origin.get("origin_id", "").lower():
+                    values["gitlab_origin_dns"] = origin["domain_name"]
+    return values
+
+
 def prepare(args):
     directory = Path(args.directory)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -575,15 +589,11 @@ def prepare(args):
     if brokers:
         broker_before = aws("lambda", "get-function-configuration", "--function-name", brokers[0]["function_name"])["Environment"]["Variables"]
         gateway.update(broker_settings(broker_before))
-    # Retain customer CloudFront hostnames and their certificates.
+    # Retain optional GitLab routing and customer CloudFront hostnames/certificates.
+    gateway.update(gitlab_origin_settings(gateway_state))
     for resource, attrs in resources(gateway_state):
-        if resource["type"] == "aws_cloudfront_vpc_origin" and "gitlab" in resource["name"]:
-            gateway["gitlab_origin_arn"] = attrs["vpc_origin_endpoint_config"][0]["arn"]
         if resource["type"] != "aws_cloudfront_distribution":
             continue
-        for origin in attrs.get("origin", []):
-            if "gitlab" in origin.get("origin_id", "").lower():
-                gateway["gitlab_origin_dns"] = origin["domain_name"]
         aliases = attrs.get("aliases") or []
         if len(aliases) > 1:
             raise ValueError("Multiple CloudFront aliases require explicit environment configuration")

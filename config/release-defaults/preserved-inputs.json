@@ -34,6 +34,8 @@
     "enable_mantle_passthrough",
     "enable_task_api_route",
     "gitlab_automation_table",
+    "gitlab_origin_arn",
+    "gitlab_origin_dns",
     "feature_assistant_ui_enabled",
     "feature_chat_enabled",
     "github_auth_allow_open_signup",

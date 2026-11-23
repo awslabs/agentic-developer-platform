@@ -34,6 +34,10 @@ set -euo pipefail
 #   --anthropic-use-case FILE  Organization first-use JSON, used only when needed
 #   --l5-source-config FILE  Explicit Product source installer manifest (operator authority)
 #   --product-profile on|off  Select Product profiles (fresh default: off; updates preserve selection)
+#   --gitlab on|off         Select the optional GitLab installation (fresh default: off)
+#   --gitlab-only           Add/update GitLab on the existing platform (requires --update)
+#   --gitlab-plan-only      Save GitLab plans without applying (requires --gitlab-only)
+#   --gitlab-config FILE    Private JSON sizing, DNS and backup options
 #
 # The script automatically rewrites environments/*.tfvars to match the target
 # region and account. Works with any AWS region (us-east-1, us-west-2, eu-west-1, etc.)
@@ -62,6 +66,12 @@ REUSE_IMAGES_FROM=""
 EXTRA_ARGS=()
 RESUME=false
 CONFIRM_DESTRUCTIVE=false
+GITLAB_MODE="${ADP_GITLAB:-}"
+GITLAB_ONLY=false
+GITLAB_PLAN_ONLY=false
+DEV_BOX_ONLY=false
+GITLAB_CORE_OPTIONS=false
+PRODUCT_PROFILE_MODE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -74,7 +84,7 @@ while [[ $# -gt 0 ]]; do
       unset AWS_ROLE_ARN AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_SESSION_NAME
       shift 2 ;;
     --confirm-destructive) CONFIRM_DESTRUCTIVE=true; EXTRA_ARGS+=("$1"); shift ;;
-    --allow-known-claude-gap) EXTRA_ARGS+=("$1"); shift ;;
+    --allow-known-claude-gap) GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1"); shift ;;
     --migrate-workers)
       [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--migrate-workers requires an evidence file" >&2; exit 2; }
       ADP_WORKER_MIGRATION_EVIDENCE="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$2")" || exit 2
@@ -99,15 +109,24 @@ while [[ $# -gt 0 ]]; do
     # delegated requires the qualification/exception record reference.
     --chat|--chat-exception)
       [ "$#" -ge 2 ] && [ -n "$2" ] && [[ "$2" != -* ]] || { echo "$1 requires a value" >&2; exit 2; }
-      EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
+      GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     # Dev Box (#7998): optional module; on|off, or --dev-box-only for an existing environment.
     --dev-box)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--dev-box requires on or off" >&2; exit 2; }
-      EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
-    --dev-box-only)  EXTRA_ARGS+=("$1"); shift ;;
+      GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
+    --dev-box-only)  DEV_BOX_ONLY=true; EXTRA_ARGS+=("$1"); shift ;;
+    --gitlab)
+      [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--gitlab requires on or off" >&2; exit 2; }
+      GITLAB_MODE="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
+    --gitlab-only) GITLAB_ONLY=true; EXTRA_ARGS+=("$1"); shift ;;
+    --gitlab-plan-only) GITLAB_PLAN_ONLY=true; EXTRA_ARGS+=("$1"); shift ;;
+    --gitlab-config)
+      [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--gitlab-config requires a private JSON file" >&2; exit 2; }
+      GITLAB_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$2") || exit 2
+      EXTRA_ARGS+=("$1" "$GITLAB_CONFIG"); shift 2 ;;
     --product-profile)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--product-profile requires on or off" >&2; exit 2; }
-      EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
+      PRODUCT_PROFILE_MODE="$2"; GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --l5-source-config)
       [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--l5-source-config requires a private manifest" >&2; exit 2; }
       ADP_L5_SOURCE_SETUP_CONFIG="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve(strict=True))' "$2")" || exit 2
@@ -122,6 +141,18 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [ "$GITLAB_MODE" = on ] && [ "$PRODUCT_PROFILE_MODE" = off ]; then
+  echo "GitLab Product homes require Product profiles; --gitlab on conflicts with --product-profile off" >&2; exit 2
+fi
+if [ "$GITLAB_ONLY" = true ] && { [ "$UPDATE_MODE" = false ] || [ "$SKIP_AGENTS" = true ] || [ "$AGENT_FACTORY_ONLY" = true ] || [ "$DEV_BOX_ONLY" = true ] || [ "$GITLAB_MODE" = off ]; }; then
+  echo "--gitlab-only requires --update and cannot combine with another scope or --gitlab off" >&2; exit 2
+fi
+if [ "$GITLAB_PLAN_ONLY" = true ] && [ "$GITLAB_ONLY" = false ]; then
+  echo "--gitlab-plan-only requires --gitlab-only --update" >&2; exit 2
+fi
+if [ "$GITLAB_ONLY" = true ] && { [ -n "$REUSE_IMAGES_FROM" ] || [ "$LOCAL_MODE" = true ] || [ "$CONFIRM_DESTRUCTIVE" = true ] || [ "$GITLAB_CORE_OPTIONS" = true ]; }; then
+  echo "--gitlab-only does not rebuild core images or authorize destructive plans" >&2; exit 2
+fi
 if [ -n "$REUSE_IMAGES_FROM" ] && { [ "$UPDATE_MODE" = false ] || [ -z "$RELEASE" ]; }; then
   echo "--reuse-images-from requires --update --release" >&2; exit 2
 fi

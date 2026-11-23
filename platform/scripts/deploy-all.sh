@@ -70,6 +70,12 @@ CHAT_EXCEPTION="${ADP_CHAT_EXCEPTION:-}"
 # dev-box.tfvars stage_enabled); --dev-box-only runs platform + Dev Box alone.
 DEV_BOX_MODE="${ADP_DEV_BOX:-}"
 DEV_BOX_ONLY=false
+GITLAB_MODE="${ADP_GITLAB:-}"
+GITLAB_ONLY=false
+GITLAB_PLAN_ONLY=false
+GITLAB_CONFIG=""
+GITLAB_CORE_OPTIONS=false
+GITLAB_STATIC_VALIDATED=false
 PRODUCT_PROFILE_MODE=""
 GATEWAY_PRODUCT_ARGS=()
 
@@ -96,14 +102,18 @@ while [ "$#" -gt 0 ]; do
     --ci) CI_MODE=true ;;
     --resume) RESUME=true ;;
     --from) FROM_PHASE="${2:?--from requires a phase}"; RESUME=true; shift ;;
-    --allow-known-claude-gap) ALLOW_KNOWN_CLAUDE_GAP=true ;;
+    --allow-known-claude-gap) ALLOW_KNOWN_CLAUDE_GAP=true; GITLAB_CORE_OPTIONS=true ;;
     --update) UPDATE_MODE=true ;;
     --confirm-destructive) CONFIRM_DESTRUCTIVE=true ;;
-    --chat) CHAT_MODE="${2:?--chat requires retire, delegated or keep-legacy}"; shift ;;
-    --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; shift ;;
-    --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; shift ;;
+    --chat) CHAT_MODE="${2:?--chat requires retire, delegated or keep-legacy}"; GITLAB_CORE_OPTIONS=true; shift ;;
+    --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; GITLAB_CORE_OPTIONS=true; shift ;;
+    --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --dev-box-only) DEV_BOX_ONLY=true; DEV_BOX_MODE=on ;;
-    --product-profile) PRODUCT_PROFILE_MODE="${2:?--product-profile requires on or off}"; shift ;;
+    --gitlab) GITLAB_MODE="${2:?--gitlab requires on or off}"; shift ;;
+    --gitlab-only) GITLAB_ONLY=true ;;
+    --gitlab-plan-only) GITLAB_PLAN_ONLY=true ;;
+    --gitlab-config) GITLAB_CONFIG="${2:?--gitlab-config requires a private JSON file}"; shift ;;
+    --product-profile) PRODUCT_PROFILE_MODE="${2:?--product-profile requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --l5-source-config)
       ADP_L5_SOURCE_SETUP_CONFIG="${2:?--l5-source-config requires a private manifest}"
       export ADP_L5_SOURCE_SETUP_CONFIG; shift ;;
@@ -122,7 +132,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --resume               Resume completed named phases for this source and target"
       echo "  --from PHASE           Rerun PHASE and later phases (requires matching checkpoints)"
       echo "  --allow-known-claude-gap Accept the reviewed pricing gap across accounts"
-      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend product-profile verify"
+      echo "  Phases: bootstrap platform gateway-infra gateway gateway-alb broker admin webhook factory tools-adapters dev-box context finalize l5-sources frontend product-profile gitlab verify"
       echo "Target: --env <dev|staging|prod> --region <aws-region> (AWS_PROFILE selects account)"
       echo ""
       echo "Scope:"
@@ -130,6 +140,10 @@ while [ "$#" -gt 0 ]; do
       echo "  --agent-factory-only   Platform + agent-factory only"
       echo "  --agent-context-only   Platform + agent-context only"
       echo "  --dev-box-only         Platform + Dev Box only (add the optional module to an existing environment)"
+      echo "  --gitlab-only          Add/update GitLab on an existing gateway; requires --update"
+      echo "  --gitlab-plan-only     Save private GitLab plans without applying; requires --gitlab-only"
+      echo "  --gitlab on|off        Optional GitLab (fresh default off; omitted updates retain selection)"
+      echo "  --gitlab-config FILE   Private JSON sizing, DNS and backup options"
       echo "  --insights-only        Deploy isolated Insights infrastructure only"
       echo "  --tools-only           Deploy the independently gated tools module"
       echo "  --tools-adapters-only  Install adapter foundations using ADP_TOOLS_ADAPTERS_CONFIG"
@@ -168,6 +182,36 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 export AWS_DEFAULT_REGION="$AWS_REGION" ADP_REGION="$AWS_REGION"
+case "$GITLAB_MODE" in
+  on|off|"") ;;
+  *) echo "--gitlab requires on or off" >&2; exit 2 ;;
+esac
+if [ "$GITLAB_ONLY" = true ]; then
+  [ "$UPDATE_MODE" = true ] && [ "$GITLAB_MODE" != off ] || { echo "--gitlab-only requires --update and cannot combine with --gitlab off" >&2; exit 2; }
+  for excluded in "$GATEWAY_ONLY" "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE" "$LOCAL_MODE" "$CONFIRM_DESTRUCTIVE" "$GITLAB_CORE_OPTIONS" "$SKIP_FRONTEND" "$SKIP_BROKER" "$SKIP_ADMIN_BOOTSTRAP" "$SKIP_WEBHOOK_INGRESS" "$SKIP_AGENT_CONTEXT"; do
+    [ "$excluded" = false ] || { echo "--gitlab-only cannot combine with another scope, build, destroy, or destructive-plan option" >&2; exit 2; }
+  done
+  [ -z "$FROM_PHASE" ] || [ "$FROM_PHASE" = gitlab ] || { echo "--gitlab-only accepts only --from gitlab" >&2; exit 2; }
+  [ -z "${ADP_RELEASE_DIR:-}${ADP_WORKER_MIGRATION_EVIDENCE:-}${ADP_L5_SOURCE_SETUP_CONFIG:-}" ] || { echo "--gitlab-only cannot combine with full-release artifacts, worker migration or Product source setup" >&2; exit 2; }
+  GITLAB_MODE=on
+fi
+if [ "$GITLAB_PLAN_ONLY" = true ] && [ "$GITLAB_ONLY" = false ]; then
+  echo "--gitlab-plan-only requires --gitlab-only --update" >&2; exit 2
+fi
+if [ "$GITLAB_MODE" = on ] && [ "$GITLAB_ONLY" = false ]; then
+  for excluded in "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE" "$SKIP_FRONTEND"; do
+    [ "$excluded" = false ] || { echo "--gitlab on requires a Gateway and frontend installation/update or --gitlab-only" >&2; exit 2; }
+  done
+fi
+if [ -n "$GITLAB_CONFIG" ]; then
+  [ "$GITLAB_MODE" != off ] || { echo "--gitlab-config cannot combine with --gitlab off" >&2; exit 2; }
+  GITLAB_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$GITLAB_CONFIG") || exit 2
+  export ADP_GITLAB_CONFIG="$GITLAB_CONFIG"
+fi
+if [ "$GITLAB_MODE" = on ] && [ "$UPDATE_MODE" = false ]; then
+  PRODUCT_PROFILE_MODE=$(python3 "$SCRIPT_DIR/gitlab_inputs.py" --check-product --mode on \
+    --product-mode "$PRODUCT_PROFILE_MODE" --env "$ENVIRONMENT" --region "$AWS_REGION") || exit 2
+fi
 case "$PRODUCT_PROFILE_MODE" in
   on) GATEWAY_PRODUCT_ARGS=(-var product_profile_enabled=true) ;;
   off) GATEWAY_PRODUCT_ARGS=(-var product_profile_enabled=false) ;;
@@ -175,7 +219,7 @@ case "$PRODUCT_PROFILE_MODE" in
   *) echo "--product-profile requires on or off" >&2; exit 2 ;;
 esac
 if [ -n "$PRODUCT_PROFILE_MODE" ]; then
-  for excluded in "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
+  for excluded in "$AGENT_FACTORY_ONLY" "$AGENT_CONTEXT_ONLY" "$DEV_BOX_ONLY" "$GITLAB_ONLY" "$INSIGHTS_ONLY" "$TOOLS_ONLY" "$TOOLS_ADAPTERS_ONLY" "$DESTROY" "$CI_MODE"; do
     [ "$excluded" = false ] || { echo "--product-profile requires a Gateway installation or update" >&2; exit 2; }
   done
   [ "$PRODUCT_PROFILE_MODE" != on ] || [ "$SKIP_FRONTEND" = false ] || { echo "Product activation requires the matching frontend stage" >&2; exit 2; }
@@ -186,6 +230,45 @@ step() { echo -e "\n${BLUE}━━━ $1 ━━━${NC}\n"; }
 ok()   { echo -e "${GREEN}✓ $1${NC}"; }
 warn() { echo -e "${YELLOW}⚠ $1${NC}"; }
 fail() { echo -e "${RED}✗ $1${NC}"; exit 1; }
+
+validate_gitlab_static() {
+  local args=(--validate-config --env "$ENVIRONMENT" --region "$AWS_REGION")
+  [ -z "$GITLAB_CONFIG" ] || args+=(--config "$GITLAB_CONFIG")
+  python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab.py" "${args[@]}" \
+    || fail "GitLab configuration or installer dependencies are invalid"
+  GITLAB_STATIC_VALIDATED=true
+}
+if [ "$GITLAB_MODE" = on ] || [ -n "$GITLAB_CONFIG" ]; then
+  validate_gitlab_static
+fi
+
+# A GitLab-only invocation keeps the installed core and its images in place.
+# Discovery retains the original gateway inputs and integration snapshot;
+# the module driver owns its saved plans, state reconciliation and receipts.
+if [ "$GITLAB_ONLY" = true ]; then
+  ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text) || fail "AWS CLI not configured"
+  [ -z "$ADP_ACCOUNT_ID" ] || [ "$ADP_ACCOUNT_ID" = "$ACCOUNT_ID" ] || fail "Configured account differs from caller identity"
+  GITLAB_WORK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/adp-gitlab-${ACCOUNT_ID}.XXXXXX")
+  export UPGRADE_RUN_DIR="$GITLAB_WORK_DIR/preservation"
+  echo "GitLab plans and receipts: $GITLAB_WORK_DIR"
+  python3 "$SCRIPT_DIR/upgrade-state.py" prepare --directory "$UPGRADE_RUN_DIR" \
+    --account "$ACCOUNT_ID" --environment "$ENVIRONMENT" --region "$AWS_REGION" \
+    || fail "Cannot retain the existing gateway configuration for GitLab"
+  export ADP_GATEWAY_UPDATE_TFVARS="$UPGRADE_RUN_DIR/gateway.tfvars.json"
+  GITLAB_ARGS=(--env "$ENVIRONMENT" --region "$AWS_REGION" --update --work-dir "$GITLAB_WORK_DIR")
+  [ -z "$GITLAB_CONFIG" ] || GITLAB_ARGS+=(--config "$GITLAB_CONFIG")
+  [ "$GITLAB_PLAN_ONLY" = false ] || GITLAB_ARGS+=(--plan-only)
+  python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab.py" "${GITLAB_ARGS[@]}" \
+    || fail "GitLab stage failed; inspect the private receipt and rerun after resolving its finding"
+  if [ "$GITLAB_PLAN_ONLY" = false ]; then
+    python3 "$SCRIPT_DIR/upgrade-state.py" verify --directory "$UPGRADE_RUN_DIR" --region "$AWS_REGION" \
+      --require-module gateway || fail "Existing integration preservation check failed"
+    ok "GitLab deployment and existing integration preservation verified"
+  else
+    ok "GitLab plans prepared; no deployment was executed"
+  fi
+  exit 0
+fi
 
 # =============================================================================
 # Chat rollout mode (#7899) — decided before preflight, builds or any apply.
@@ -391,6 +474,28 @@ if [ -n "$ADP_ACCOUNT_ID" ] && [ "$ADP_ACCOUNT_ID" != "$ACCOUNT_ID" ]; then
 fi
 
 ok "AWS Account: $ACCOUNT_ID | Region: $AWS_REGION | Env: $ENVIRONMENT"
+# Read selection only for a gateway-capable deployment. Unrelated module-only
+# maintenance does not acquire a new GitLab dependency or change its settings.
+if [ "$DESTROY" = false ] && [ "$CI_MODE" = false ] && [ "$AGENT_FACTORY_ONLY" = false ] && \
+   [ "$AGENT_CONTEXT_ONLY" = false ] && [ "$DEV_BOX_ONLY" = false ]; then
+  GITLAB_SELECTION_ARGS=(--mode "$GITLAB_MODE" --env "$ENVIRONMENT" --region "$AWS_REGION")
+  [ "$UPDATE_MODE" = false ] || GITLAB_SELECTION_ARGS+=(--update)
+  GITLAB_MODE=$(python3 "$SCRIPT_DIR/gitlab_inputs.py" "${GITLAB_SELECTION_ARGS[@]}") || fail "Cannot safely resolve the GitLab selection"
+else
+  GITLAB_MODE=off
+fi
+if [ "$GITLAB_MODE" = on ] && [ "$SKIP_FRONTEND" = true ]; then
+  fail "Installed GitLab requires the matching frontend stage; use --gitlab off to leave its existing runtime untouched"
+fi
+[ -z "$GITLAB_CONFIG" ] || [ "$GITLAB_MODE" = on ] || fail "--gitlab-config requires --gitlab on or an installed GitLab module"
+if [ "$GITLAB_MODE" = on ] && [ "$GITLAB_STATIC_VALIDATED" = false ]; then
+  validate_gitlab_static
+fi
+if [ "$GITLAB_MODE" = on ] && [ "$UPDATE_MODE" = true ]; then
+  python3 "$SCRIPT_DIR/gitlab_inputs.py" --check-product --mode on --update \
+    --product-mode "$PRODUCT_PROFILE_MODE" --env "$ENVIRONMENT" --region "$AWS_REGION" >/dev/null \
+    || fail "Resolve the GitLab Product profile dependency before updating this account"
+fi
 if [ "$RESUME" = true ] && { [ "$DESTROY" = true ] || [ "$CI_MODE" = true ]; }; then
   fail "--resume/--from cannot be combined with --destroy or --ci"
 fi
@@ -408,6 +513,7 @@ if [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
   if [ "$DEV_BOX_MODE" = on ]; then
     deploy_checkpoint note dev-box-mode "$DEV_BOX_MODE" || fail "Cannot record the Dev Box mode in the deployment journal"
   fi
+  deploy_checkpoint note gitlab-mode "$GITLAB_MODE" || fail "Cannot record the GitLab selection"
 fi
 
 
@@ -2836,6 +2942,21 @@ if deploy_phase_begin product-profile; then
       --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
       --source "$SOURCE_SHA" --image "$GATEWAY_IMAGE" --checkpoint "$DEPLOY_CHECKPOINT_FILE" \
       || fail "Product profile activation is incomplete; inspect its checkpoint"
+  fi
+  deploy_phase_complete
+fi
+
+if deploy_phase_begin gitlab; then
+  if [ "$GITLAB_MODE" = on ]; then
+    step "Install and verify optional GitLab"
+    GITLAB_ARGS=(--env "$ENVIRONMENT" --region "$AWS_REGION" --work-dir "${DEPLOY_CHECKPOINT_FILE%.json}.gitlab")
+    [ "$UPDATE_MODE" = false ] || GITLAB_ARGS+=(--update)
+    [ -z "$GITLAB_CONFIG" ] || GITLAB_ARGS+=(--config "$GITLAB_CONFIG")
+    ADP_GATEWAY_UPDATE_TFVARS="${ADP_GATEWAY_UPDATE_TFVARS:-$GATEWAY_UPDATE_VAR_FILE}" \
+      python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab.py" "${GITLAB_ARGS[@]}" \
+      || fail "GitLab stage failed; inspect its private receipt before resuming"
+  else
+    echo "GitLab stage not selected; existing GitLab resources remain unchanged"
   fi
   deploy_phase_complete
 fi

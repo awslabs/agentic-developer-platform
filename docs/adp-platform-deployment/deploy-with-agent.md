@@ -129,6 +129,16 @@ fix. Do not discard state or use a fresh install to bypass an upgrade refusal.
   Verify factory state and worker readiness before reporting full completion.
   Full `--update` runs include a missing factory through the saved-plan gate;
   explicit scope flags describe partial maintenance only.
+- GitLab remains optional. `--gitlab on` includes its complete hosting/SSO/Product
+  stage; `--update --gitlab-only` adds it to an existing compatible gateway
+  without redeploying core. Use `--gitlab-only --gitlab-plan-only` for its saved
+  plans before provisioning, and retain the private module receipt. Do not run
+  manual JWT, host SSO or reconciler bootstrap steps after a successful canonical
+  GitLab installation. Fresh GitLab selection includes Product profiles as a
+  dependency; an explicit profiles-off selection conflicts. Existing targets
+  must already enable compatible profiles or select them in a full update.
+  Guided onboarding, runners and agent execution remain separately selected
+  capabilities. Follow the [GitLab quickstart](deploy-quickstart.md#gitlab-optional).
 - **Never commit `agent_learning/*.md`** — that directory is gitignored; an
   explicit `git add` bypasses the ignore and has caused drift before.
 - **Never make a Lambda publicly invocable.** Do not create unauthenticated
@@ -187,6 +197,7 @@ Use [deployment recovery](deployment-recovery.md) for retries and checkpoints.
 | 6 | Publish frontend and account-connection templates after module deployment | `modules/gateway/scripts/deploy-frontend.sh` | Gateway |
 | — | Verify deployed state and default model invocations | `deploy-all.sh`, then launcher verification | Selected scope |
 | 8b | Connect/install the GitHub App after deployment | **UI:** Settings → Connections → "Set up GitHub App". **CLI fallback:** `register-github-app.sh <org>` | GitHub agents |
+| Optional GitLab | Host, ADP login, Product membership, routing, CLI OAuth and verification | `deploy.sh --gitlab on` or `--update --gitlab-only` | GitLab hosting |
 
 Webhook ingress installs KEDA before the factory stage creates resources that
 need its CRDs. Frontend publication runs near the end so account-connection

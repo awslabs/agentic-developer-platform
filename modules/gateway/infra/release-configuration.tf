@@ -47,6 +47,8 @@ output "release_configuration" {
     product_profile_enabled                      = var.product_profile_enabled
     model_root_bindings                          = var.model_root_bindings
     gitlab_automation_table                      = var.gitlab_automation_table
+    gitlab_origin_dns                            = var.gitlab_origin_dns
+    gitlab_origin_arn                            = var.gitlab_origin_arn
     chat_model_policy_posture                    = var.chat_model_policy_posture
     rds_allocated_storage                        = var.rds_allocated_storage
     rds_instance_class                           = var.rds_instance_class

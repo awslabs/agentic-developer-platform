@@ -1,0 +1,295 @@
+"""Offline contracts for the optional GitLab install boundary."""
+
+import argparse
+import copy
+import importlib.util
+import json
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "deploy-gitlab.py"
+spec = importlib.util.spec_from_file_location("deploy_gitlab", SCRIPT)
+deploy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deploy)
+
+
+def resource(address, before, after, actions=("update",), kind="aws_cloudfront_distribution"):
+    return {"address": address, "type": kind, "change": {"actions": list(actions), "before": before, "after": after}}
+
+
+def distribution():
+    return {"id": "existing", "enabled": True, "web_acl_id": "waf-protection", "etag": "old",
+            "origin": [{"origin_id": "frontend", "domain_name": "frontend.s3.amazonaws.com"}, {"origin_id": "api", "domain_name": "api.internal"}],
+            "ordered_cache_behavior": [{"path_pattern": "/api/*", "target_origin_id": "api", "cache_policy_id": "no-cache"}],
+            "default_cache_behavior": [{"target_origin_id": "frontend"}], "aliases": ["demo.example.com"]}
+
+
+def routed():
+    value = distribution()
+    value["etag"] = None
+    value["origin"].append({"origin_id": "bedrockgw-dev-gitlab-origin", "domain_name": "gitlab.internal"})
+    value["ordered_cache_behavior"].append({"path_pattern": "/gitlab/*", "target_origin_id": "bedrockgw-dev-gitlab-origin"})
+    return value
+
+
+def test_routing_only_adds_gitlab_and_preserves_protections():
+    plan = {"resource_changes": [resource(deploy.ROUTE, distribution(), routed()), resource(deploy.ORIGIN, None, {}, ("create",), "aws_cloudfront_vpc_origin")]}
+    deploy.guard_plan(plan, routing=True)
+
+
+@pytest.mark.parametrize("field,value", [("web_acl_id", ""), ("aliases", []), ("enabled", False), ("default_cache_behavior", [{"target_origin_id": "gitlab"}])])
+def test_routing_rejects_existing_configuration_changes(field, value):
+    after = routed()
+    after[field] = value
+    with pytest.raises(deploy.InstallError, match="outside GitLab"):
+        deploy.guard_plan({"resource_changes": [resource(deploy.ROUTE, distribution(), after)]}, routing=True)
+
+
+def test_routing_rejects_deleted_or_unknown_existing_origin():
+    after = routed()
+    after["origin"] = [after["origin"][-1]]
+    with pytest.raises(deploy.InstallError):
+        deploy.guard_plan({"resource_changes": [resource(deploy.ROUTE, distribution(), after)]}, routing=True)
+
+
+def test_routing_rejects_unrelated_resource_write():
+    with pytest.raises(deploy.InstallError, match="unrelated"):
+        deploy.guard_plan({"resource_changes": [resource("aws_ssm_parameter.worker_admission", {}, {}, kind="aws_ssm_parameter")]}, routing=True)
+
+
+@pytest.mark.parametrize("actions", [("delete",), ("delete", "create"), ("create", "delete")])
+def test_any_data_delete_or_replacement_is_refused(actions):
+    with pytest.raises(deploy.InstallError, match="deletion/replacement"):
+        deploy.guard_plan({"resource_changes": [resource("aws_instance.gitlab", {}, {}, actions, "aws_instance")]})
+
+
+@pytest.mark.parametrize("config", [
+    {"account_id": "999999999999"}, {"gateway_role_name": "admin"},
+    {"portal_operator_role_arns": ["*"]}, {"backup_enabled": "true"},
+    {"root_volume_size": True}, {"gitlab_domain": "bad;touch-file"},
+    {"gitlab_package_version": "19.*"}, {"root_volume_size": 20},
+    {"backup_schedule": "$(command)"}, {"certificate_arn": "not-an-arn"},
+])
+def test_config_cannot_override_account_bindings_or_inject_commands(config):
+    with pytest.raises(deploy.InstallError):
+        deploy.validate_config(config, "dev", "us-east-1")
+
+
+def test_portable_config_is_valid():
+    assert deploy.validate_config({"backup_enabled": True, "root_volume_size": 150, "gitlab_package_version": "19.5.1-ce.0"}, "dev", "us-east-1")
+
+
+def test_iam_manifest_keeps_unknown_values_explicit():
+    plan = {"resource_changes": [{"address": "aws_iam_role_policy.home_reconciler[0]", "type": "aws_iam_role_policy", "change": {"actions": ["create"], "after": {"policy": None}, "after_unknown": {"policy": True}}}]}
+    value = deploy.iam_manifest(plan, "123456789012", "us-east-1", "dev", "arn:aws:iam::123456789012:role/operator")
+    assert value["resources"][0]["after_unknown"]["policy"] is True
+    assert value["pass_role"] == [{"role_arn": "arn:aws:iam::123456789012:role/adp-dev-gitlab-instance", "service": "ec2.amazonaws.com"}]
+
+
+def test_plan_only_never_applies_or_seeds_credentials(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work = tmp_path
+    installer.args = argparse.Namespace(dry_run=False, plan_only=True)
+    installer.receipt = {}
+    installer.discover = mock.Mock()
+    installer.plan_module = mock.Mock(return_value=tmp_path / "plan")
+    installer.apply_module = mock.Mock()
+    installer.bootstrap_host = mock.Mock()
+    installer.run()
+    installer.discover.assert_called_once()
+    installer.plan_module.assert_called_once()
+    installer.apply_module.assert_not_called()
+    installer.bootstrap_host.assert_not_called()
+    assert json.loads((tmp_path / "gitlab-install.json").read_text())["status"] == "planned"
+
+
+def test_dry_run_does_not_initialize_terraform(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work = tmp_path
+    installer.args = argparse.Namespace(dry_run=True, plan_only=False)
+    installer.receipt = {}
+    installer.discover = mock.Mock()
+    installer.plan_module = mock.Mock()
+    installer.run()
+    installer.plan_module.assert_not_called()
+
+
+def test_apply_stops_on_changed_plan(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    plan = tmp_path / "plan"
+    plan.write_text("approved")
+    installer.receipt = {"stages": {"infrastructure-plan": {"plan_sha256": deploy.digest(plan)}}}
+    plan.write_text("replaced")
+    installer.terraform = mock.Mock()
+    with pytest.raises(deploy.InstallError, match="Saved module plan changed"):
+        installer.apply_module(plan)
+    installer.terraform.assert_not_called()
+
+
+def test_private_receipt_permissions(tmp_path):
+    target = tmp_path / "receipt.json"
+    deploy.private_json(target, {"status": "planned"})
+    assert target.stat().st_mode & 0o777 == 0o600
+
+
+def test_one_shot_order_activates_only_after_real_checks(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work = tmp_path
+    installer.args = argparse.Namespace(dry_run=False, plan_only=False)
+    installer.receipt = {}
+    called = []
+    for name in ("discover", "plan_module", "apply_module", "bootstrap_host", "route_gateway", "probe_public", "reconcile", "activate"):
+        setattr(installer, name, lambda *a, _name=name: called.append(_name))
+    installer.run()
+    assert called == ["discover", "plan_module", "apply_module", "bootstrap_host", "route_gateway", "probe_public", "reconcile", "activate"]
+
+
+def test_failed_host_never_routes_or_activates(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work = tmp_path
+    installer.args = argparse.Namespace(dry_run=False, plan_only=False)
+    installer.receipt = {}
+    for name in ("discover", "plan_module", "apply_module", "route_gateway", "activate"):
+        setattr(installer, name, mock.Mock())
+    installer.bootstrap_host = mock.Mock(side_effect=deploy.InstallError("host unhealthy"))
+    with pytest.raises(deploy.InstallError):
+        installer.run()
+    installer.route_gateway.assert_not_called()
+    installer.activate.assert_not_called()
+
+
+def test_iam_checks_preserve_policy_and_service_conditions():
+    role = resource("aws_iam_role_policy_attachment.ssm", None, {"role": "adp-dev-gitlab-instance", "policy_arn": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"}, ("create",), "aws_iam_role_policy_attachment")
+    role["name"] = "ssm"
+    instance = resource("aws_instance.gitlab", None, {}, ("create",), "aws_instance")
+    checks = deploy.planned_iam_checks({"resource_changes": [role, instance]}, "123456789012", "dev", "gateway")
+    assert checks == [
+        {"action": "iam:AttachRolePolicy", "resource": "arn:aws:iam::123456789012:role/adp-dev-gitlab-instance", "context": {"iam:PolicyARN": "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"}},
+        {"action": "iam:PassRole", "resource": "arn:aws:iam::123456789012:role/adp-dev-gitlab-instance", "context": {"iam:PassedToService": "ec2.amazonaws.com"}},
+    ]
+
+
+def test_imported_unchanged_iam_needs_no_write_grant():
+    unchanged = resource("aws_iam_role.gitlab", {"name": "role"}, {"name": "role"}, ("no-op",), "aws_iam_role")
+    assert not deploy.planned_iam_checks({"resource_changes": [unchanged]}, "123456789012", "dev", "gateway")
+
+
+def test_unresolved_distribution_set_fails_closed():
+    after = routed()
+    after["origin"] = None
+    with pytest.raises(deploy.InstallError, match="unknown"):
+        deploy.guard_plan({"resource_changes": [resource(deploy.ROUTE, distribution(), after)]}, routing=True)
+
+
+def test_denied_iam_stops_before_any_infrastructure_apply(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work = tmp_path
+    plan = tmp_path / "plan"
+    plan.write_text("approved")
+    installer.receipt = {"stages": {"infrastructure-plan": {"plan_sha256": deploy.digest(plan)}}}
+    installer.principal = "arn:aws:iam::123456789012:role/operator"
+    installer.iam_checks = [{"action": "iam:CreateRole", "resource": "arn:aws:iam::123456789012:role/gitlab", "context": {}}]
+    iam = mock.Mock()
+    iam.simulate_principal_policy.return_value = {"EvaluationResults": [{"EvalDecision": "explicitDeny"}]}
+    installer.client = mock.Mock(return_value=iam)
+    installer.terraform = mock.Mock()
+    with pytest.raises(deploy.InstallError, match="no infrastructure applied"):
+        installer.apply_module(plan)
+    installer.terraform.assert_not_called()
+    assert json.loads((tmp_path / "iam-access-check.json").read_text())["checks"][0]["allowed"] is False
+
+
+def test_host_command_binding_survives_poll_timeout_and_is_reused(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work, installer.instance, installer.source = tmp_path, "i-123", "a" * 40
+    ssm = mock.Mock()
+    ssm.list_commands.return_value = {"Commands": []}
+    ssm.send_command.return_value = {"Command": {"CommandId": "command-1"}}
+    installer.client = mock.Mock(return_value=ssm)
+    def interrupted(*args, **kwargs):
+        saved = json.loads((tmp_path / "host-bootstrap.json").read_text())
+        assert saved["command_id"] == "command-1"
+        assert saved["script_sha256"]
+        raise deploy.InstallError("timeout")
+    installer.wait_for = interrupted
+    with pytest.raises(deploy.InstallError, match="timeout"):
+        installer.host_command("safe bootstrap", "bootstrap")
+    with pytest.raises(deploy.InstallError, match="timeout"):
+        installer.host_command("safe bootstrap", "bootstrap")
+    ssm.send_command.assert_called_once()
+
+
+def test_failed_activation_restores_absent_runtime(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work, installer.portal_url = tmp_path, "https://portal.example.com"
+    installer.args = argparse.Namespace(env="dev")
+    installer.probe_public = mock.Mock()
+    installer.record = mock.Mock()
+    calls = []
+    def command(args, **kwargs):
+        calls.append(args)
+        if kwargs.get("label") == "runtime-readback":
+            raise deploy.InstallError("runtime mismatch")
+        return ""
+    installer.kubectl = command
+    ssm = mock.Mock()
+    ssm.get_parameter.return_value = {"Parameter": {"Value": "false"}}
+    installer.client = mock.Mock(return_value=ssm)
+    with pytest.raises(deploy.InstallError, match="runtime mismatch"):
+        installer.activate()
+    assert ["delete", "configmap", "adp-gitlab-runtime", "--ignore-not-found"] in calls
+    ssm.put_parameter.assert_not_called()
+    installer.record.assert_called_once_with("activation-restoration", {"status": "passed"})
+
+
+def test_failed_marker_write_restores_runtime_and_previous_selection(tmp_path):
+    import io
+    installer = object.__new__(deploy.Installer)
+    installer.work, installer.portal_url = tmp_path, "https://portal.example.com"
+    installer.args = argparse.Namespace(env="dev")
+    installer.probe_public = mock.Mock()
+    installer.record = mock.Mock()
+    calls = []
+    installer.kubectl = lambda args, **kw: calls.append(args) or ""
+    ssm = mock.Mock()
+    ssm.get_parameter.return_value = {"Parameter": {"Value": "false"}}
+    ssm.put_parameter.side_effect = RuntimeError("marker write failed")
+    installer.client = mock.Mock(return_value=ssm)
+    with mock.patch.object(deploy.urllib.request, "urlopen", return_value=io.BytesIO(b'{"status":"healthy"}')):
+        with pytest.raises(RuntimeError, match="marker write failed"):
+            installer.activate()
+    assert ["delete", "configmap", "adp-gitlab-runtime", "--ignore-not-found"] in calls
+    ssm.delete_parameter.assert_not_called()
+    installer.record.assert_called_once_with("activation-restoration", {"status": "passed"})
+
+
+def test_activation_preserves_existing_optional_runtime_settings(tmp_path):
+    import io
+    previous = {
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": "adp-gitlab-runtime", "namespace": "adp-gateway", "resourceVersion": "17", "annotations": {"owner.example/setting": "keep", "kubectl.kubernetes.io/last-applied-configuration": "old"}},
+        "data": {"FEATURE_GITLAB_ENABLED": "false", "ADP_GITLAB_AUTOMATION_TABLE": "existing-reviewed-table", "ADP_GITLAB_FLOW_ENABLED": "false"},
+    }
+    installer = object.__new__(deploy.Installer)
+    installer.work, installer.portal_url = tmp_path, "https://portal.example.com"
+    installer.args = argparse.Namespace(env="dev")
+    installer.probe_public = mock.Mock()
+    installer.record = mock.Mock()
+    applied = []
+    def command(args, **kwargs):
+        if kwargs.get("label") == "runtime-before":
+            return json.dumps(previous)
+        if kwargs.get("label") == "runtime-enable":
+            applied.append(json.loads(kwargs["input_text"]))
+        return ""
+    installer.kubectl = command
+    ssm = mock.Mock()
+    ssm.get_parameter.return_value = {"Parameter": {"Value": "true"}}
+    installer.client = mock.Mock(return_value=ssm)
+    with mock.patch.object(deploy.urllib.request, "urlopen", return_value=io.BytesIO(b'{"status":"healthy"}')):
+        installer.activate()
+    assert applied[0]["data"] == {**previous["data"], "FEATURE_GITLAB_ENABLED": "true"}
+    assert applied[0]["metadata"]["annotations"] == {"owner.example/setting": "keep"}
+    assert previous["data"]["FEATURE_GITLAB_ENABLED"] == "false"

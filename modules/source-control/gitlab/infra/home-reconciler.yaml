@@ -44,6 +44,16 @@ spec:
           env:
             - name: FEATURE_GITLAB_ENABLED
               value: "true"
+            - name: AWS_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-config
+                  key: BG_AWS_REGION
+            - name: AWS_DEFAULT_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: bedrockgateway-config
+                  key: BG_AWS_REGION
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -59,6 +59,25 @@ class ConfigTests(unittest.TestCase):
                     fixture = {'resources': [], 'outputs': {'release_configuration': {'value': saved}}}
                     self.assertEqual(state.release_settings(fixture, module), saved)
 
+    def test_gitlab_routing_survives_portable_and_legacy_upgrades(self):
+        saved = {'gitlab_origin_arn': 'arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/gitlab/123',
+                 'gitlab_origin_dns': 'internal-gitlab-123.us-east-1.elb.amazonaws.com'}
+        fixture = {'outputs': {'release_configuration': {'value': saved}}}
+        for portable in ('true', 'false'):
+            with self.subTest(portable=portable), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                self.assertEqual(state.release_settings(fixture, 'gateway'), saved)
+        # Older releases wired the origin but omitted these output fields.
+        legacy = {'resources': [
+            {'mode': 'managed', 'type': 'aws_cloudfront_vpc_origin', 'name': 'gitlab',
+             'instances': [{'attributes': {'vpc_origin_endpoint_config': [{'arn': saved['gitlab_origin_arn']}]}}]},
+            {'mode': 'managed', 'type': 'aws_cloudfront_distribution', 'name': 'frontend',
+             'instances': [{'attributes': {'origin': [
+                 {'origin_id': 'gateway', 'domain_name': 'internal-gateway.example'},
+                 {'origin_id': 'GitLab', 'domain_name': saved['gitlab_origin_dns']}]}}]},
+        ]}
+        self.assertEqual(state.gitlab_origin_settings(legacy), saved)
+        self.assertEqual(state.gitlab_origin_settings({}), {})
+
     def test_real_bundled_dev_settings_are_replaced_and_pass_foreign_account_gate(self):
         for account, environment, region in (('925091290508', 'dev', 'us-east-1'),
                                               ('111122223333', 'staging', 'eu-west-1')):

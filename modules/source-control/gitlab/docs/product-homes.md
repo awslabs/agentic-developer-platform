@@ -6,8 +6,8 @@ through an authenticated, short-lived login handoff. Ordinary members need no
 GitLab password or personal access token to open the home.
 
 The dedicated home reconciler creates stable namespaces, pre-provisions users,
-and synchronizes current ADP team membership. `member` maps to GitLab Developer;
-`lead` maps to Maintainer. Unknown team roles receive Reporter access. Parent
+and synchronizes current ADP team membership. `member` and `lead` map to GitLab
+Maintainer. Unknown team roles receive Reporter access. Parent
 tenant groups are owned by the provisioning service; ordinary users belong to
 Product subgroups, so access is not inherited across every Product in a tenant.
 
@@ -22,6 +22,51 @@ retaining the group and repository data. A removed member's other Product
 memberships and shared GitLab account are preserved.
 
 ## Install or recover
+
+The canonical installer runs the complete optional hosting setup. A fresh full
+install with `--gitlab on` also selects Product profiles unless explicitly
+configured incompatibly. To add GitLab to a current ADP deployment whose
+Product profiles are enabled:
+
+```bash
+./deploy.sh --aws-profile customer --release <published-tag> --update --gitlab-only
+```
+
+The module discovers account-local VPC, cluster, database, Cognito and dashboard
+bindings. It ignores the repository's account-specific GitLab tfvars. Defaults
+are an `m6i.xlarge` host, 100 GiB gp3 storage, the release-pinned GitLab CE package,
+and daily backups with 90-day retention. The existing CloudFront HTTPS origin
+serves `/gitlab/`; no public certificate or hostname input is required. A private
+DNS zone is created in the original VPC only when none exists there.
+
+Optional `--gitlab-config /private/gitlab.json` accepts sizing, package pin,
+private hostname/zone, optional private-listener certificate and backup settings.
+Account, gateway, database and operator bindings are discovered and cannot be
+overridden through that file. Subsequent same-version runs preserve saved
+configuration, keys, credentials and repositories. Changing the GitLab package
+on an existing host requires the [supported upgrade procedure](upgrades.md).
+An older installation without retained installer configuration must have its
+original configuration and ownership reconciled before this path updates it.
+
+`--gitlab-plan-only` (with `--update --gitlab-only`) creates the module's
+infrastructure saved plan and IAM handoff in the printed private work directory.
+It does not claim host, routing or runtime readiness. The apply path verifies
+the required scoped IAM permissions before provisioning and refuses every
+resource deletion/replacement. If prerequisites are provisioned by the account
+owner, import only those reviewed resources into this module's original backend
+and obtain a fresh plan; temporary operator policies never belong in its state.
+
+The installer performs host setup over SSM, stores the generated break-glass
+credential directly in Secrets Manager, installs both browser and CLI handlers,
+checks authenticated GitLab API readiness and reconciles Product memberships.
+It adds the GitLab VPC origin and behavior through the original gateway Terraform
+state, checking that other CloudFront configuration is preserved. Activation
+follows those checks; a failed activation restores its previous runtime setting.
+The private `gitlab-install.json` receipt records each stage, source, account,
+gateway image and completion status. Keep that directory when a run fails.
+
+Use the steps below for reviewed recovery or to understand the automated stages;
+they are not additional manual steps after a successful canonical installation.
 
 Follow the repository's [deployment guide](../../../../docs/adp-platform-deployment/deploy-with-agent.md)
 and confirm the target account before applying. Keep account-specific values,

@@ -21,6 +21,7 @@ deploy_checkpoint_init() {
   # mode would mix delegated activation with legacy retirement.
   local options="$UPDATE_MODE:$LOCAL_MODE:$GATEWAY_ONLY:$AGENT_FACTORY_ONLY:$AGENT_CONTEXT_ONLY:$SKIP_AGENT_CONTEXT:$AGENT_CONTEXT_ENABLED:$SKIP_FRONTEND:$SKIP_BROKER:$SKIP_ADMIN_BOOTSTRAP:$SKIP_WEBHOOK_INGRESS:${CHAT_MODE:-retire}:${CHAT_EXCEPTION:-}:${DEV_BOX_MODE:-off}:${DEV_BOX_ONLY:-false}"
   options+=":${PRODUCT_PROFILE_MODE:-preserve}"
+  options+=":${GITLAB_MODE:-off}"
   deploy_checkpoint init --root "$ROOT_DIR" --account "$ACCOUNT_ID" --region "$AWS_REGION" \
     --environment "$ENVIRONMENT" --source "$(git -C "$ROOT_DIR" rev-parse HEAD)" \
     --options "$options" "${flags[@]}" || fail "Cannot initialize deployment checkpoints"

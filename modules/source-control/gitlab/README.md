@@ -1,5 +1,26 @@
 # GitLab module infrastructure
 
+GitLab is optional. Select it in the canonical release installer to provision
+the service, ADP sign-in, Product homes, CLI OAuth, private routing and backups
+in one invocation:
+
+```bash
+# Include GitLab in a new ADP installation:
+./deploy.sh --aws-profile customer --release <published-tag> --gitlab on
+
+# Add GitLab to an existing compatible ADP installation:
+./deploy.sh --aws-profile customer --release <published-tag> --update --gitlab-only
+
+# Prepare its private infrastructure/IAM plan without applying:
+./deploy.sh --aws-profile customer --release <published-tag> --update --gitlab-only --gitlab-plan-only
+```
+
+Use the [Product-home install guide](docs/product-homes.md) for inputs,
+prerequisites, receipts and recovery. The default GitLab selection includes
+repository hosting and Product membership; runner fleets and issue-driven
+agent execution remain separate explicitly configured capabilities. Their
+source and runbooks below do not imply a qualified live fleet.
+
 The GitLab instance and runner fleet have their own Terraform roots in this
 module. They use the deployment's existing VPC, private subnets and EKS cluster.
 Separate state keeps runner teardown from deleting the GitLab instance,
@@ -38,7 +59,7 @@ invoke the module's code. Adding Terraform source does not supply the
 operator's IAM write or PassRole permissions. Those remain explicit account
 setup inputs controlled by the access owner.
 
-## Setup order
+## Runner fleet setup order
 
 1. Prepare the module's exporter, AMI-builder and CodeBuild prerequisite roots
    with the selected account and independent backend keys. Review their saved

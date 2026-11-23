@@ -24,7 +24,35 @@ output "alb_arn" {
 
 output "gitlab_url" {
   description = "GitLab URL (FQDN via Route53)"
-  value       = "https://${var.gitlab_domain}"
+  value       = var.cloudfront_domain != "" ? "https://${var.cloudfront_domain}/gitlab/" : "https://${var.gitlab_domain}"
+}
+
+output "target_group_arn" {
+  value = aws_lb_target_group.gitlab.arn
+}
+
+output "release_configuration" {
+  description = "Non-secret target inputs preserved by the optional module installer."
+  value = {
+    instance_type                    = var.instance_type
+    root_volume_size                 = var.root_volume_size
+    root_volume_type                 = var.root_volume_type
+    gitlab_package_version           = var.gitlab_package_version
+    gitlab_domain                    = var.gitlab_domain
+    route53_zone_name                = var.route53_zone_name
+    create_private_zone              = var.create_private_zone
+    certificate_arn                  = var.certificate_arn
+    backup_enabled                   = var.backup_enabled
+    backup_retention_days            = var.backup_retention_days
+    backup_schedule                  = var.backup_schedule
+    key_name                         = var.key_name
+    runner_group_ids                 = var.runner_group_ids
+    runner_registrar_role_name       = var.runner_registrar_role_name
+    runner_registrar_admin_role_arns = var.runner_registrar_admin_role_arns
+    runner_ca_exporter_role_name     = var.runner_ca_exporter_role_name
+    runner_manager_role_arns         = var.runner_manager_role_arns
+    portal_operator_role_arns        = var.portal_operator_role_arns
+  }
 }
 
 output "instance_security_group_id" {

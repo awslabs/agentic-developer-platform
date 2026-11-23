@@ -87,6 +87,17 @@ run "separate_reconciler_and_gateway_credentials" {
     error_message = "GitLab repository storage must survive instance termination."
   }
   assert {
+    condition = (
+      !contains(jsondecode(aws_secretsmanager_secret_policy.gitlab_root_password[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], "arn:aws:iam::123456789012:role/example-gateway") &&
+      contains(jsondecode(aws_secretsmanager_secret_policy.gitlab_root_password[0].policy).Statement[0].Condition.ArnNotEquals["aws:PrincipalArn"], "arn:aws:iam::123456789012:role/example-operator")
+    )
+    error_message = "Break-glass credentials must remain limited to the GitLab host and approved operator."
+  }
+  assert {
+    condition     = endswith(jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement[1].Resource[1], ":parameter/adp/test/gateway/model-root-bindings")
+    error_message = "The worker must read the exact model-root binding parameter used on every reconciliation pass."
+  }
+  assert {
     condition     = strcontains(aws_iam_role.home_reconciler[0].assume_role_policy, "system:serviceaccount:adp-gateway:gitlab-home-reconciler")
     error_message = "Only the dedicated reconciler service account may assume its role."
   }

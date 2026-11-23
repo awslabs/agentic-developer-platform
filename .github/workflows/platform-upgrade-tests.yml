@@ -4,6 +4,10 @@ on:
   workflow_call: {}
   pull_request:
     paths:
+      - 'modules/source-control/gitlab/infra/**'
+      - 'modules/source-control/gitlab/scripts/**'
+      - 'platform/scripts/gitlab_inputs.py'
+      - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
       - 'platform/scripts/product_profile_inputs.py'
       - 'platform/scripts/activate-product-profile.py'
@@ -103,6 +107,10 @@ on:
   push:
     branches: [main]
     paths:
+      - 'modules/source-control/gitlab/infra/**'
+      - 'modules/source-control/gitlab/scripts/**'
+      - 'platform/scripts/gitlab_inputs.py'
+      - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
       - 'platform/scripts/product_profile_inputs.py'
       - 'platform/scripts/activate-product-profile.py'
@@ -230,6 +238,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gitlab-install-contracts:
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+    env:
+      AWS_EC2_METADATA_DISABLED: 'true'
+      AWS_CONFIG_FILE: /dev/null
+      AWS_SHARED_CREDENTIALS_FILE: /dev/null
+      AWS_CREDENTIAL_FILE: /dev/null
+      BOTO_CONFIG: /dev/null
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      KUBECONFIG: /dev/null
+    defaults:
+      run:
+        shell: >-
+          env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN
+          -u AWS_SECURITY_TOKEN -u AWS_ROLE_ARN -u AWS_WEB_IDENTITY_TOKEN_FILE
+          -u AWS_CONTAINER_CREDENTIALS_FULL_URI -u AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
+          -u AWS_CONTAINER_AUTHORIZATION_TOKEN -u AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE
+          -u AWS_PROFILE -u AWS_DEFAULT_PROFILE
+          bash --noprofile --norc -e -o pipefail {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: pip install pytest pytest-socket boto3 cryptography PyYAML
+      - name: Verify optional selection and complete module orchestration
+        run: >-
+          python -m pytest -q --disable-socket
+          platform/scripts/tests/test_gitlab_install.py
+          modules/source-control/gitlab/scripts/tests/test_deploy_gitlab.py
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+      - run: terraform init -backend=false -input=false
+        working-directory: modules/source-control/gitlab/infra
+      - run: terraform test -no-color
+        working-directory: modules/source-control/gitlab/infra
+
   factory-lambda-build:
     runs-on: arc-runner-org
     # Packaging only: npm ci, esbuild, and pip-installed manylinux wheels. No `aws`

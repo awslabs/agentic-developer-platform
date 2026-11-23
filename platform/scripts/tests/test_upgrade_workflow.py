@@ -267,7 +267,8 @@ terraform_update_apply() { echo "terraform $1"; }
         self.assertFalse(network.collector_allowed(policy))
 
     def finalize(self, audit_fail=False, ci_mode=False, deferred=False, engine_fail=False,
-                 worker_migration=False, admission_fail=False, profile_fail=False):
+                 worker_migration=False, admission_fail=False, profile_fail=False,
+                 gitlab_mode="off", gitlab_fail=False):
         source = (ROOT / "platform/scripts/deploy-all.sh").read_text()
         start = source.index("if deploy_phase_begin finalize; then")
         block = source[start:source.index("# Summary\n", start)]
@@ -284,6 +285,7 @@ python3() {
   echo "python $*" >> "$CALLS"
   if [[ "$1" = */sync-gateway-engine.py ]] && [ "$ENGINE_FAIL" = true ]; then return 1; fi
   if [[ "$1" = */activate-product-profile.py ]] && [ "$PROFILE_FAIL" = true ]; then return 1; fi
+  if [[ "$1" = */deploy-gitlab.py ]] && [ "$GITLAB_FAIL" = true ]; then return 1; fi
   if [ "${2:-}" = audit ] && [ "$AUDIT_FAIL" = true ]; then return 1; fi
 }
 terraform_update_apply() {
@@ -311,6 +313,7 @@ curl() { echo '{"status":"healthy"}'; }
                        SOURCE_SHA="a" * 40, DEPLOY_CHECKPOINT_FILE=f"{tmp}/checkpoint.json",
                        GATEWAY_IMAGE="customer-gateway@sha256:" + "b" * 64, ACCOUNT_ID="925091290508",
                        ENGINE_FAIL=str(engine_fail).lower(), PROFILE_FAIL=str(profile_fail).lower(),
+                       GITLAB_MODE=gitlab_mode, GITLAB_CONFIG="", GITLAB_FAIL=str(gitlab_fail).lower(),
                        WORKER_MIGRATION=str(worker_migration).lower(), ADMISSION_FAIL=str(admission_fail).lower(),
                        ENVIRONMENT="test", AWS_REGION="us-east-1", CALLS=str(calls), AUDIT_FAIL=str(audit_fail).lower(),
                        CI_MODE=str(ci_mode).lower(), ADP_BEDROCK_VERIFY_DEFERRED=str(deferred).lower())
@@ -360,6 +363,31 @@ curl() { echo '{"status":"healthy"}'; }
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('activate-product-profile.py', calls[-1])
         self.assertFalse(any('migration admit' in line or 'upgrade-state.py verify' in line for line in calls))
+
+    def test_selected_gitlab_completes_after_product_activation_before_worker_admission(self):
+        result, calls = self.finalize(worker_migration=True, gitlab_mode="on")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        gitlab = next(index for index, line in enumerate(calls) if "deploy-gitlab.py" in line)
+        self.assertIn("activate-product-profile.py", calls[gitlab - 1])
+        self.assertIn("--env test --region us-east-1 --work-dir", calls[gitlab])
+        self.assertIn("--update", calls[gitlab])
+        self.assertEqual(calls[gitlab + 1], "migration admit")
+        complete = calls.index("migration complete")
+        self.assertEqual(calls[complete + 1], "terraform gateway-final check=false")
+        self.assertIn("upgrade-state.py verify", calls[complete + 2])
+
+    def test_disabled_gitlab_leaves_worker_admission_order_unchanged(self):
+        result, calls = self.finalize(worker_migration=True, gitlab_mode="off")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any("deploy-gitlab.py" in line for line in calls))
+        admitted = calls.index("migration admit")
+        self.assertIn("activate-product-profile.py", calls[admitted - 1])
+
+    def test_failed_gitlab_checkpoint_prevents_worker_admission_and_success(self):
+        result, calls = self.finalize(worker_migration=True, gitlab_mode="on", gitlab_fail=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deploy-gitlab.py", calls[-1])
+        self.assertFalse(any("migration admit" in line or "upgrade-state.py verify" in line for line in calls))
 
     def test_default_model_invocations_skip_ci_and_wrapper_deferred_checks(self):
         for ci_mode, deferred in ((True, False), (False, True)):

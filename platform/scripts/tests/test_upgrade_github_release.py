@@ -94,7 +94,7 @@ class ReleaseTests(unittest.TestCase):
                 for name in ('deploy-all.sh', 'bootstrap.sh', 'deploy-prerequisites.sh',
                              'gateway-rollout.sh', 'load-deploy-config.sh', 'terraform-update.sh',
                              'upgrade-scope.sh', 'gateway-alb-vars.sh', 'deploy-checkpoints.sh',
-                             'deploy-checkpoints.py', 'prepare-backends.py', 'prepare-release-config.py'):
+                             'deploy-checkpoints.py', 'prepare-backends.py', 'prepare-release-config.py', 'gitlab_inputs.py'):
                     shutil.copy(ROOT / 'platform/scripts' / name, scripts / name)
                 (scripts / 'preflight-check.sh').write_text(f'exit {preflight_exit}\n')
                 admin = origin / 'modules/gateway/scripts/bootstrap-admin.py'
@@ -187,6 +187,7 @@ class ReleaseTests(unittest.TestCase):
             (release_scripts / 'deploy-all.sh').write_text(
                 '# --update) --confirm-destructive) --allow-known-claude-gap) --agent-factory-only)\n'
                 '# --chat) --chat-exception) --dev-box) --dev-box-only) --product-profile)\n'
+                '# --gitlab) --gitlab-only) --gitlab-plan-only) --gitlab-config)\n'
                 'printf "%s\\0" "$@" > "$FORWARDED_FILE"\n')
             def git(*args):
                 return subprocess.check_output(['git', *args], cwd=origin, text=True).strip()
@@ -217,6 +218,8 @@ class ReleaseTests(unittest.TestCase):
                 'print(json.dumps({"Account": "123", "Arn": "caller"}))\n')
             for path in binaries.iterdir():
                 path.chmod(0o755)
+            gitlab_config = root / 'gitlab custom.json'
+            gitlab_config.write_text('{"backup_enabled": true}\n')
             cases = [
                 (True, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
                 (True, ['--chat', 'delegated', '--chat-exception', '#6937 reviewed evidence', '--dev-box', 'on'], 'full'),
@@ -226,6 +229,11 @@ class ReleaseTests(unittest.TestCase):
                 (False, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
                 (False, ['--product-profile', 'on'], 'full'),
                 (True, ['--product-profile', 'off'], 'full'),
+                (False, ['--gitlab', 'on'], 'full'),
+                (True, ['--gitlab', 'off'], 'full'),
+                (True, ['--gitlab-only'], 'gitlab-only'),
+                (True, ['--gitlab-only', '--gitlab-plan-only'], 'gitlab-only'),
+                (True, ['--gitlab-only', '--gitlab-config', str(gitlab_config)], 'gitlab-only'),
             ]
             for index, (update, options, scope) in enumerate(cases):
                 with self.subTest(update=update, options=options):
@@ -248,20 +256,20 @@ class ReleaseTests(unittest.TestCase):
                     iterator = iter(observed)
                     for flag in iterator:
                         flag_values[flag] = next(iterator) if flag in {
-                            '--env', '--region', '--chat', '--chat-exception', '--dev-box', '--product-profile'} else True
+                            '--env', '--region', '--chat', '--chat-exception', '--dev-box', '--product-profile', '--gitlab', '--gitlab-config'} else True
                     expected = {'--env': 'staging', '--region': 'us-west-2'}
                     if update:
                         expected['--update'] = True
                     iterator = iter(options)
                     for flag in iterator:
                         expected[flag] = next(iterator) if flag in {
-                            '--chat', '--chat-exception', '--dev-box', '--product-profile'} else True
+                            '--chat', '--chat-exception', '--dev-box', '--product-profile', '--gitlab', '--gitlab-config'} else True
                     self.assertEqual(flag_values, expected)
                     mode = 'upgrade' if update else 'install'
                     receipt_path, = case_directory.glob(f'adp-github-release-*/release-{mode}.json')
                     receipt = json.loads(receipt_path.read_text())
                     self.assertEqual(receipt['scope'], scope)
-                    self.assertEqual(receipt['status'], 'complete')
+                    self.assertEqual(receipt['status'], 'planned' if '--gitlab-plan-only' in options else 'complete')
 
     def test_restrictive_umask_release_build_uses_committed_source_permissions(self):
         # Exercise the real release checkout and CodeBuild packager. Only AWS

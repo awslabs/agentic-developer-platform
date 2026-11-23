@@ -181,7 +181,8 @@ Select Product profile creation in the same install or upgrade invocation:
 ./deploy.sh --aws-profile customer --release v1.2.0 --product-profile on
 ```
 
-Fresh installs default to off. Omitted upgrades retain the account's selection;
+Fresh installs default to off unless GitLab is selected, which requires Product
+profiles and selects them automatically. Omitted upgrades retain the account's selection;
 `--product-profile off` explicitly disables it. Terraform owns the selection in
 `/adp/<env>/gateway/product-profile-enabled` and adopts an existing parameter.
 Malformed values or unreadable settings stop the installer before applying.
@@ -198,6 +199,77 @@ checkout, target and original options with `platform/scripts/deploy-all.sh --res
 If frontend publication must be repeated, use `--from frontend` instead. A
 timed-out activation patch requires readback before retrying; the checkpoint can
 verify an already enabled matching Deployment without patching again.
+
+### GitLab (optional)
+
+GitLab is off for fresh installations unless selected. Selecting it includes
+the GitLab host, backups, ADP sign-in, Product membership reconciliation, the
+dashboard's `/gitlab/` route and CLI OAuth configuration in the same run.
+
+In addition to the common deployment tools above, the operator's selected
+`python3` needs `boto3` and `cryptography`. Prepare a virtual environment once,
+then keep it active while running the deployment:
+
+```bash
+python3 -m venv "$HOME/.venvs/adp-deploy"
+source "$HOME/.venvs/adp-deploy/bin/activate"
+python3 -m pip install boto3 cryptography
+```
+
+The installer installs the GitLab host's `python3-boto3` dependency automatically.
+
+```bash
+# Include GitLab with a new platform installation:
+./deploy.sh --aws-profile customer --release v1.2.0 --gitlab on
+
+# Add or update GitLab on an existing platform, keeping core workloads in place:
+./deploy.sh --aws-profile customer --update --release v1.2.0 --gitlab-only
+
+# Prepare private module plans for review without provisioning:
+./deploy.sh --aws-profile customer --update --release v1.2.0 \
+  --gitlab-only --gitlab-plan-only
+```
+
+Use a release containing the GitLab installer. `--gitlab-only` requires an
+existing compatible gateway and its original platform/gateway Terraform state.
+It retains the target's gateway configuration and verifies existing integrations
+after setup. It does not build or redeploy the core platform. For a full upgrade,
+omitting `--gitlab` retains the installed selection; `--gitlab off` skips this
+module's stage and preserves its existing service and data. Uninstallation is a
+separate, explicitly reviewed operation.
+
+The installer discovers the account's VPC, EKS, Cognito and dashboard bindings;
+it does not reuse another account's checked-in GitLab settings. Optional
+`--gitlab-config /private/gitlab.json` supplies reviewed sizing, private DNS,
+certificate and backup choices. Invalid configuration and missing local
+dependencies fail before provisioning. Scoped IAM prerequisites must be
+available to the deployment identity; the installer never expands its own
+access. The plan-only path records the exact GitLab infrastructure plan and IAM
+prerequisites. Routing and runtime steps remain deferred: the normal deployment
+plans routing with concrete load-balancer/origin identifiers and verifies the
+running service. An infrastructure preview alone does not establish deployment
+readiness.
+
+The command configures the host, signing keys and reconciler credential, waits
+for service readiness, applies the Product reconciler, and verifies routing and
+runtime activation before reporting success. Retain its printed private plan
+and receipt directory. Failed or interrupted runs must be diagnosed and then
+rerun through the same entrypoint; existing repositories and credentials are
+preserved, and a fresh saved plan is checked before any apply. Full-install
+recovery also has a `gitlab` checkpoint after frontend/Product activation.
+
+The GitLab hosting option does not select CI runners or issue-driven agent
+execution. Those retain their separate module configuration and qualification
+requirements. GitLab Product homes depend on Product profiles: a fresh
+`--gitlab on` installation automatically selects Product profiles when their
+mode is omitted, and rejects an explicit `--product-profile off`. Guided Product
+Onboarding remains independent. Existing installations retain their Product
+selection; if profiles are disabled, use a full
+`--update --gitlab on --product-profile on` to enable both in the same run.
+`--gitlab-only` requires compatible, enabled Product profiles and never changes
+core Product admissions itself.
+See [GitLab Product homes](../../modules/source-control/gitlab/docs/product-homes.md)
+for the authentication and membership contract.
 
 ## 3. Sign in and connect GitHub
 

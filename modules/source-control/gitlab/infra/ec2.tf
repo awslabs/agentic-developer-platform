@@ -26,6 +26,21 @@ locals {
 }
 
 resource "aws_instance" "gitlab" {
+  # First boot reads these parameters and uses these permissions immediately.
+  # Terraform must complete their creation before launching the instance.
+  depends_on = [
+    aws_ssm_parameter.oidc_client_id,
+    aws_ssm_parameter.oidc_client_secret,
+    aws_ssm_parameter.oidc_issuer,
+    aws_ssm_parameter.gitlab_url,
+    aws_iam_role_policy.ssm_oidc,
+    aws_iam_role_policy.instance_portal_sso,
+    aws_iam_role_policy.s3_backup_managed,
+    aws_iam_role_policy_attachment.ssm,
+    aws_secretsmanager_secret_policy.reconciler_admin,
+    aws_secretsmanager_secret_policy.gitlab_root_password,
+    aws_security_group_rule.secretsmanager_endpoint_from_gitlab,
+  ]
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type
   subnet_id              = local.private_subnets[0]

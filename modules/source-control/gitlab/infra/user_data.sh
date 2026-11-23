@@ -2,7 +2,7 @@
 # =============================================================================
 # GitLab CE Omnibus Installation — Cloud-Init User Data
 # =============================================================================
-# Installs GitLab CE 19.1.x (pin policy: vendor's current maintained minor at spec time)
+# Installs the exact GitLab CE package selected by the release configuration
 # via the official Omnibus package on Ubuntu 22.04 LTS.
 # ALB terminates TLS, so GitLab listens on HTTP:80 only.
 # =============================================================================
@@ -211,9 +211,8 @@ ${backup_script}
 BACKUP_SCRIPT
 chmod +x /opt/gitlab-backup/backup.sh
 
-# Schedule daily backup at 02:00 UTC via cron
-echo "0 2 * * * root /opt/gitlab-backup/backup.sh >> /var/log/gitlab-backup.log 2>&1" > /etc/cron.d/gitlab-backup
-chmod 644 /etc/cron.d/gitlab-backup
+# The Terraform-owned SSM maintenance window is the single backup scheduler.
+# A second local cron would run a duplicate backup at the same time.
 %{ endif ~}
 
 # -----------------------------------------------------------------------------
