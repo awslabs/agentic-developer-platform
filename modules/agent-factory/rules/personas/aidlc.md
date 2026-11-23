@@ -433,8 +433,11 @@ When the delivery-planning gate receives an "approve" answer:
       code and tests. The every-wave-gate transform is OFF by default, so an
       ungated plan runs every wave after acceptance with no human stop — declare
       the gates the plan needs rather than relying on a default
-   e. Emit and validate `proposal.json` (skill Step 7e), including wave metadata,
-      then commit the drafts to the work branch
+   e. Emit and validate `proposal.json` with the bundled `adp-flow-validate`
+      command (skill Step 7e), including Product defaults and wave metadata, then
+      commit the reviewed drafts. Flow creation is incomplete until the worker
+      confirms registration; a committed draft or successful model run is not
+      evidence that a delivery flow exists
 4. Post the `loop-proposal` gate comment:
    - First line: `<!-- aidlc-gate:loop-proposal -->`
    - Use the Gate Brief layout, adding these tables under **Validation and

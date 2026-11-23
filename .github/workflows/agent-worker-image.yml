@@ -124,6 +124,28 @@ env:
   CODEBUILD_PROJECT: adp-dev-agent-runtime
 
 jobs:
+  flow-authoring-tests:
+    name: Hosted flow authoring contract
+    runs-on: arc-runner-org
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: pip install pytest pytest-timeout 'pydantic>=2,<3' 'boto3>=1.34' 'requests>=2.31' 'PyJWT[crypto]>=2.9'
+      - name: Validate customer-repository authoring and registration completion
+        run: >-
+          python -m pytest
+          modules/agent-factory/agent-worker-image/tests/test_flow_authoring.py
+          modules/agent-factory/agent-worker-image/tests/test_engine_registration.py
+          modules/agent-factory/agent-worker-image/tests/test_engine_registration_amendment.py
+          modules/agent-factory/agent-worker-image/tests/test_entrypoint_handoff.py
+          modules/agent-factory/agent-worker-image/tests/test_entrypoint_pr_binding.py
+          -q
+
   installation-boundary-tests:
     name: GitHub Installation Boundary Tests
     runs-on: arc-runner-org
@@ -305,7 +327,7 @@ jobs:
         run: bash platform/scripts/enable-bedrock-models.sh --verify
 
   build:
-    needs: [model-readiness, installation-boundary-tests, invocability-manifest-drift, codex-tests, task-investigator-tests]
+    needs: [model-readiness, installation-boundary-tests, invocability-manifest-drift, codex-tests, task-investigator-tests, flow-authoring-tests]
     name: Build Agent Runtime Image
     if: github.ref == 'refs/heads/main' && (github.event_name != 'pull_request')
     runs-on: arc-runner-org

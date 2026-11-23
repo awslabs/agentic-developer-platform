@@ -149,3 +149,48 @@ def test_policyless_fixture_is_unbounded_and_authoring_refuses_it(app_with_route
     document["proposed_execution_policy"] = json.loads(FIXTURE.read_text(encoding="utf-8"))["proposed_execution_policy"]
     with pytest.raises(ValueError, match="preview is unbounded"):
         checker.check(document, body)
+
+
+async def test_hosted_worker_previews_registers_and_retries_same_inert_flow(session, app_with_router, monkeypatch, tmp_path):
+    """The shipped worker talks to real Gateway routes, not a registration-shaped mock."""
+    from sqlalchemy import func, select
+
+    from src.orchestration.genesis import APPROVAL_DECISION_KINDS
+    from src.orchestration.models import OrchestrationDecision, OrchestrationFlow
+    from tests.orchestration.product_fixture import seed_product
+
+    worker = Path(__file__).parents[4] / "modules/agent-factory/agent-worker-image"
+    monkeypatch.syspath_prepend(str(worker))
+    from lib import engine_registration
+
+    await registration.seed_org(session)
+    await seed_product(session, org_id=registration.ORG_A, actor_id=registration.AGENT_USER_ID, product_id="example-product")
+    document = preview_document("proposal.bounded.json")
+    document["org_id"] = ""
+    document["proposed_execution_policy"]["org_id"] = registration.ORG_A
+    artifact = engine_registration.proposal_artifact_path(tmp_path, 123)
+    artifact.parent.mkdir(parents=True)
+    artifact.write_text(json.dumps(document))
+    monkeypatch.setenv("ADP_GATEWAY_ENDPOINT", "https://gateway.invalid")
+    monkeypatch.setenv("ADP_TENANT_ID", registration.ORG_A)
+    monkeypatch.setenv("ADP_MESSAGE_ID", "test-hosted-author")
+    calls = []
+    with registration.client_for(app_with_router, permitted=True) as client:
+
+        def transport(url, document, **_kwargs):
+            route = url.partition("/agent")[2]
+            calls.append(route)
+            result = client.post(route, json=document)
+            assert result.status_code in (200, 201), result.text
+            return result.json()
+
+        monkeypatch.setattr(engine_registration, "_post_document", transport)
+        first = engine_registration.register_loop_proposal(work_dir=tmp_path, issue=123)
+        second = engine_registration.register_loop_proposal(work_dir=tmp_path, issue=123)
+    assert first["flow_id"] == second["flow_id"]
+    assert second["already_registered"] is True
+    assert calls == ["/orchestration/flows/drafts/preview", "/orchestration/flows/drafts"] * 2
+    assert await session.scalar(select(func.count()).select_from(OrchestrationFlow)) == 1
+    decisions = (await session.scalars(select(OrchestrationDecision))).all()
+    assert decisions and all(decision.kind not in APPROVAL_DECISION_KINDS for decision in decisions)
+    assert json.loads(artifact.read_text()) == document
