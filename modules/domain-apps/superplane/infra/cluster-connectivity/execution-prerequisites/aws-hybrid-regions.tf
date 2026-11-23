@@ -124,6 +124,16 @@ resource "aws_vpc_security_group_egress_rule" "aws_hybrid" {
   ip_protocol       = "-1"
 }
 
+# SkyPilot's head/worker bootstrap precedes WireGuard and uses private regional
+# addresses. Reuse the native path's same-group rule, never public ingress.
+resource "aws_vpc_security_group_ingress_rule" "aws_hybrid_self" {
+  for_each                     = local.aws_hybrid_regions
+  region                       = each.key
+  security_group_id            = aws_security_group.aws_hybrid[each.key].id
+  referenced_security_group_id = aws_security_group.aws_hybrid[each.key].id
+  ip_protocol                  = "-1"
+}
+
 # SkyPilot expects an existing instance profile. It intentionally grants no SSM
 # or EKS permissions: nodeadm registers the machine using its scoped activation,
 # in the cluster region, rather than the EC2 instance's automatic SSM identity.

@@ -116,6 +116,8 @@ jobs:
             dir: modules/domain-apps/superplane/infra/release-builders
           - name: cluster-connectivity
             dir: modules/domain-apps/superplane/infra/cluster-connectivity
+          - name: execution-prerequisites
+            dir: modules/domain-apps/superplane/infra/cluster-connectivity/execution-prerequisites
           - name: workspaces
             dir: modules/domain-apps/superplane/infra/workspaces
           - name: domain-runtime

@@ -67,12 +67,12 @@ run "two_compute_regions_keep_cluster_identity" {
   override_resource {
     override_during = plan
     target          = aws_security_group.aws_hybrid["us-west-2"]
-    values          = { arn = "arn:aws:ec2:us-west-2:444455556666:security-group/sg-0123456789abcdef0" }
+    values          = { id = "sg-0123456789abcdef0", arn = "arn:aws:ec2:us-west-2:444455556666:security-group/sg-0123456789abcdef0" }
   }
   override_resource {
     override_during = plan
     target          = aws_security_group.aws_hybrid["eu-west-1"]
-    values          = { arn = "arn:aws:ec2:eu-west-1:444455556666:security-group/sg-0123456789abcdef1" }
+    values          = { id = "sg-0123456789abcdef1", arn = "arn:aws:ec2:eu-west-1:444455556666:security-group/sg-0123456789abcdef1" }
   }
   override_resource {
     override_during = plan
@@ -114,6 +114,7 @@ run "two_compute_regions_keep_cluster_identity" {
     condition = (
       length(aws_vpc_security_group_ingress_rule.aws_hybrid_ssh) == 2 &&
       alltrue([for rule in aws_vpc_security_group_ingress_rule.aws_hybrid_ssh : rule.cidr_ipv4 == "203.0.113.10/32" && rule.from_port == 22 && rule.to_port == 22]) &&
+      alltrue([for region, rule in aws_vpc_security_group_ingress_rule.aws_hybrid_self : rule.referenced_security_group_id == aws_security_group.aws_hybrid[region].id && rule.cidr_ipv4 == null && rule.cidr_ipv6 == null]) &&
       jsondecode(aws_iam_policy.hybrid[0].policy).Statement[3].Condition.StringEquals["aws:RequestedRegion"] == "us-east-1" &&
       jsondecode(aws_iam_role.aws_hybrid_node[0].assume_role_policy).Statement[0].Principal.Service == "ec2.amazonaws.com" &&
       length(aws_iam_role_policy_attachment.node) == 3 &&

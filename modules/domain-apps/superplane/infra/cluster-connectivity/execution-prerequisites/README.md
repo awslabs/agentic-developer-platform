@@ -136,7 +136,8 @@ transient GPU allocation; a host-only probe cannot prove Pod DNS or Cilium.
 `aws_hybrid_execution` prepares up to eight explicit AWS compute regions in this
 same connection backend. Each region receives a dedicated VPC, a public subnet
 in every selected standard AZ, an internet gateway and a security group allowing
-SSH only from the supplied management egress `/32` addresses. The existing
+external SSH only from the supplied management egress `/32` addresses. A
+same-security-group rule supports SkyPilot's private head/worker bootstrap. The existing
 WireGuard gateway handles cluster connectivity; no peering, transit gateway or
 additional EKS cluster is created. The regional networks remain after individual
 workloads finish. Public IPv4 and any later GPU instances have their ordinary AWS
