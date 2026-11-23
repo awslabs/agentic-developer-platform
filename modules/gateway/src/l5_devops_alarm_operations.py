@@ -140,7 +140,16 @@ async def operate(backend, product_id, project_id, binding_id, body, key, *, tes
         source = next((s for s in version.settings["devops"].get("incident_sources", []) if s.get("alarm_arn") == body.alarm_arn), None)
         if source is None:
             raise HTTPException(409, detail={"code": "alarm_source_not_enabled"})
-        trigger = next(t for t in version.settings["devops"]["trigger_policies"] if t["trigger_id"] == source["trigger_id"])
+        trigger = next(
+            (
+                t
+                for t in version.settings["devops"]["trigger_policies"]
+                if t.get("kind") == "native_event" and t.get("trigger_id") == source["trigger_id"] and t.get("enabled") is True
+            ),
+            None,
+        )
+        if trigger is None:
+            raise HTTPException(409, detail={"code": "alarm_source_not_enabled"})
         from l5_services.devops.trigger_policy import require_new_work
 
         if not operation.attempts:
