@@ -180,6 +180,7 @@ def assert_gitlab_selected_environment(workflow, job, authority_index):
     checkout, preflight = target["steps"]
     assert checkout["uses"].startswith("actions/checkout@")
     assert checkout["with"] == {"ref": "${{ github.workflow_sha }}", "persist-credentials": False}
+    assert "if" not in checkout and "continue-on-error" not in checkout
     assert preflight["id"] == "target"
     assert "if" not in preflight and "continue-on-error" not in preflight
     assert preflight["run"] == "python3 -I .github/scripts/gitlab-reviewed-source.py --target-preflight"
