@@ -1,28 +1,30 @@
 """Real original-run admission/journals; only AWS, SkyPilot and Kubernetes are fake."""
 
-import json
 import asyncio
+import json
 import time
 import uuid
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from app.adapters.harness_connection import HarnessConnections
+from app.config import settings
+from app.services import direct_execution as direct
 from harness_jobs.identity import OperationRefused
 from starlette.requests import Request
 from superplane_executor.skypilot import SkyPilot
 from superplane_executor.workspace import Workspace
 
-from app.adapters.harness_connection import HarnessConnections
-from app.config import settings
-from app.services import direct_execution as direct
 from tests.controller_provider_support import Cloud, Kubernetes
-from tests.test_registered_admission_postgres import registered as registered
 from tests.test_lifecycle_api_postgres import lifecycle as lifecycle
 from tests.test_operation_budget_ledger_postgres import (
     installation_postgres_url as installation_postgres_url,
+)
+from tests.test_operation_budget_ledger_postgres import (
     ledger as ledger,
 )
+from tests.test_registered_admission_postgres import registered as registered
 
 pytest_plugins = ("tests.test_controller_deployment_postgres",)
 
@@ -41,9 +43,9 @@ async def direct_run(registered, monkeypatch):  # noqa: F811
     plan["regions"] = plan["regions"][:1]
     plan["accelerators"] = ["A10G:1"]
     region = plan["regions"][0]["region"]
-    from app.schemas.proxy import CreateBatchRequest, BatchOptions
+    from app.routers.proxy import create_batch, preview_batch
+    from app.schemas.proxy import BatchOptions, CreateBatchRequest
     from superplane_executor.deployment_plan import BATCH_FIELDS
-    from app.routers.proxy import preview_batch, create_batch
 
     old_body = context.registered_body
     plan["model_options"] = {}
@@ -418,3 +420,99 @@ async def test_direct_disable_preserves_paid_worker_pause(direct_run, monkeypatc
         await direct_run.invoke("launch")
     assert direct_run.cloud.launches == 0
     assert settings.superplane_operation_dispatch_enabled is False
+
+
+async def test_original_failed_launch_without_resources_settles_after_down(direct_run):
+    from app.models.operation_approval import OperationSettlementReceipt
+    from app.services.provisioning import get_operation_facade
+    from harness_jobs.approval import SpendEnvelope
+
+    c = direct_run
+    c.composition.ledger = get_operation_facade()._service.ledger
+    async with c.sessions() as db:
+        await (await db.connection()).run_sync(
+            lambda connection: OperationSettlementReceipt.__table__.create(
+                connection, checkfirst=True
+            )
+        )
+        await db.commit()
+    await c.composition.ledger.reserve(
+        job_id="other-job",
+        attempt_id="other-attempt",
+        org_id=str(c.org_id),
+        workspace_id=str(c.workload_id),
+        envelope=SpendEnvelope(1, 60, 100),
+    )
+    await c.invoke("launch")
+    c.cloud.exists = c.cloud.ever_created = False
+    c.sky_states[c.sky_handles["/launch"]] = "FAILED"
+    failed = await c.invoke()
+    assert failed["requests"][0]["status"] == "FAILED"
+    assert failed["operation_state"] == "running"
+    assert failed["cleanup_confirmed"] is False
+    assert failed["budget_released"] is False
+    cleaned = await c.invoke("down")
+    assert cleaned["operation_state"] == "failed"
+    assert cleaned["cleanup_confirmed"] is True
+    assert cleaned["budget_released"] is True
+    assert [r["status"] for r in cleaned["requests"]] == ["FAILED", "SUCCEEDED"]
+    assert c.cloud.launches == 1
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_allocation_resource"
+            )
+            == 0
+        )
+        assert (
+            await connection.fetchval("SELECT state FROM harness_operations")
+            == "failed"
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_settlements"
+            )
+            == 1
+        )
+        raw = await connection.fetchval(
+            "SELECT observation FROM controller_execution_accounting"
+        )
+        accounting = json.loads(raw) if isinstance(raw, str) else raw
+        assert accounting["zero_resource_failure"] is True
+        assert (
+            await connection.fetchval(
+                "SELECT state FROM operation_budget_reservations WHERE job_id='other-job'"
+            )
+            == "reserved"
+        )
+        assert all(
+            v["billed_cost"]["status"] == "unknown"
+            for v in accounting["cost_evidence"]["categories"].values()
+        )
+    terminal = await c.invoke()
+    assert terminal["operation_state"] == "failed" and terminal["budget_released"]
+    assert terminal["requests"][0]["status"] == "FAILED"
+
+
+async def test_failed_launch_with_leaked_volume_is_not_empty_settlement(direct_run):
+    c = direct_run
+    await c.invoke("launch")
+    c.cloud.exists = c.cloud.ever_created = False
+    c.cloud.leaked_volume = True
+    c.sky_states[c.sky_handles["/launch"]] = "FAILED"
+    answer = await c.invoke("down")
+    assert answer["operation_state"] == "running"
+    assert answer["cleanup_confirmed"] is False and answer["budget_released"] is False
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_settlements"
+            )
+            == 0
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT outcome FROM harness_provider_call_intent WHERE operation_kind='launch'"
+            )
+            is None
+        )

@@ -432,6 +432,11 @@ async def execute(request, db, org_id, workspace_id, deployment_id, action=None)
                         }
                     )
                     await observe(context, provider, plan, row, status)
+                from app.services.failed_launch import reconcile_empty
+
+                zero_failed = await reconcile_empty(
+                    context, provider, finalizer, plan, rows, observations
+                )
                 if any(
                     item["status"] in {"SUCCEEDED", "FAILED", "CANCELLED"}
                     for item in observations
@@ -442,8 +447,12 @@ async def execute(request, db, org_id, workspace_id, deployment_id, action=None)
 
                         await settle(
                             context,
-                            state=OperationState.SUCCEEDED,
-                            detail="direct capacity plan completed with verified allocation absence",
+                            state=OperationState.FAILED
+                            if zero_failed
+                            else OperationState.SUCCEEDED,
+                            detail="original failed launch cleaned up with verified empty allocation"
+                            if zero_failed
+                            else "direct capacity plan completed with verified allocation absence",
                         )
                 known = await finalizer.known(
                     context.operation.grant.lease,
@@ -457,9 +466,11 @@ async def execute(request, db, org_id, workspace_id, deployment_id, action=None)
                     "cluster_name": plan.cluster_name,
                     "requests": observations,
                     "workload_kind": intent.workload_kind,
-                    "operation_state": "succeeded"
+                    "operation_state": ("failed" if zero_failed else "succeeded")
                     if getattr(context, "settled", False)
                     else context.record.state.value,
+                    "cleanup_confirmed": bool(getattr(context, "settled", False)),
+                    "budget_released": bool(getattr(context, "budget_released", False)),
                     "target": {
                         key: context.target["registered_binding"][key]
                         for key in (
@@ -634,7 +645,13 @@ async def terminal_report(context):
                         call
                         and call.outcome is CallOutcome.ABSENT
                         and row["operation_kind"] == "launch"
-                        and row["request_id"] == failed_launch.get("request_id")
+                        and (
+                            row["request_id"] == failed_launch.get("request_id")
+                            or (
+                                context.record.state is OperationState.FAILED
+                                and accounting.get("zero_resource_failure") is True
+                            )
+                        )
                     )
                     else "UNKNOWN",
                 }

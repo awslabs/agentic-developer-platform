@@ -461,6 +461,18 @@ class Finalizer:
             operation.grant.lease.holder,
         ) != (lease.attempt_id, lease.fence_token, lease.holder):
             raise OperationRefused("inventory query authority changed")
+        if not resources:
+            # Empty proof needs a fresh complete listing too; iterating zero
+            # handles is not a provider observation. Discovery includes retained
+            # handles, terminated instances and all approved regional bindings.
+            async with self.provider.execution_pool.acquire() as connection:
+                calls = await connection.fetch(
+                    "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
+                    lease.operation_id,
+                )
+            if await self.discover(operation, target, plan, calls):
+                raise OperationRefused("empty allocation query found owned resources")
+            return {}
         observed = await self.observe_resources(operation, target, plan, resources)
         return {resource.resource_id: value for resource, value in observed}
 
@@ -503,6 +515,13 @@ class Finalizer:
             if assessment
             else [],
         }
+        if (
+            assessment
+            and assessment.inventory
+            and assessment.inventory.complete
+            and not assessment.inventory.resources
+        ):
+            payload["zero_resource_failure"] = True
         return payload
 
     async def accounting_with_costs(self, operation, target, calls, assessment=None):
@@ -601,8 +620,11 @@ class Finalizer:
             ]
         await self.persist(operation, target, calls)
         resources = await self.discover(operation, target, plan, rows)
-        if not resources:
-            raise OperationRefused("provider resource inventory is not established")
+        if not resources and not complete:
+            # A failed launch may not have created anything. Report its actual
+            # terminal provider status while original cleanup is still pending;
+            # empty discovery alone neither settles the call nor releases budget.
+            return None
         async with self.provider.execution_pool.acquire() as connection:
             # Membership is additive. Preserve a seal during retirement; inserting
             # a newly discovered member into a sealed allocation must fail closed.
@@ -612,7 +634,7 @@ class Finalizer:
                 lease.workspace_id,
                 record.admitted_request().parameters["allocation_id"],
             )
-            if not sealed:
+            if not sealed and resources:
                 await self.authority.enumerate_resources(
                     connection, lease, resources=tuple(resources.values())
                 )
