@@ -137,7 +137,7 @@ class SuperplaneCliPackagingTest(unittest.TestCase):
 
     def test_profiles_from_shipped_wrapper_reach_only_selected_catalog(self):
         paths = []
-        value = {"workspace_id": WORKSPACE, "profiles": [{"profile_id": "regional-gpu", "regions": ["eu-west-1"], "execution_mode": "issue-agent"}], "can_submit": True, "capacity_verified": False}
+        value = {"workspace_id": WORKSPACE, "target": {"cluster_name": "registered-fixture", "region": "us-east-1"}, "profiles": [{"profile_id": "regional-gpu", "regions": ["eu-west-1"], "execution_mode": "issue-agent"}], "can_submit": True, "capacity_verified": False}
 
         class Proxy(BaseHTTPRequestHandler):
             def do_GET(self):

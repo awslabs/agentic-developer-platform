@@ -850,6 +850,11 @@ async def test_registered_catalog_discovers_current_regional_profiles_without_ad
     assert result["capacity_verified"] is False
     assert result["can_submit"] is (fault is None)
     if fault in {None, "disabled"}:
+        cluster_arn = context.preview.deployment_target["cluster_arn"]
+        assert result["target"] == {
+            "cluster_name": cluster_arn.rsplit("/", 1)[-1],
+            "region": cluster_arn.split(":")[3],
+        }
         expected = ["batch-check"] if kind == "batch" else sorted(regions)
         assert [item["profile_id"] for item in result["profiles"]] == expected
         for item in result["profiles"]:
@@ -870,10 +875,13 @@ async def test_registered_catalog_discovers_current_regional_profiles_without_ad
                 "subnet_id",
                 "security_group",
                 "namespace_uid",
+                "cluster_arn",
+                "endpoint",
             )
         )
     else:
         assert result["profiles"] == []
+        assert "target" not in result
     async with context.connections.connect() as connection:
         for table in (
             "harness_operations",
@@ -923,6 +931,12 @@ async def test_issue_catalog_http_preserves_original_authority_without_paid_admi
         max_gpus_per_node=1,
         physical_gpus=1,
     )
+    if collection == "batch-profiles":
+        plan["model_options"] = {}
+        plan["serving_auth_contract"] = None
+        plan["workload"].update(
+            kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+        )
     context.policy_path.write_text(json.dumps(document))
     calls = []
     monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
@@ -1005,12 +1019,14 @@ async def test_issue_catalog_http_preserves_original_authority_without_paid_admi
         result = response.json()
         assert result["workspace_id"] == str(context.workload_id)
         assert result["capacity_verified"] is False
-        assert result["can_submit"] is (
-            direct_enabled and collection == "deployment-profiles"
-        )
-        assert len(result["profiles"]) == (
-            1 if collection == "deployment-profiles" else 0
-        )
+        assert result["can_submit"] is direct_enabled
+        assert len(result["profiles"]) == 1
+        cluster_arn = context.preview.deployment_target["cluster_arn"]
+        assert result["target"] == {
+            "cluster_name": cluster_arn.rsplit("/", 1)[-1],
+            "region": cluster_arn.split(":")[3],
+        }
+        assert result["profiles"][0]["regions"] != [result["target"]["region"]]
         assert (
             calls[0]["request_sha256"]
             == hashlib.sha256(b"GET\n" + path.encode() + b"\n").hexdigest()

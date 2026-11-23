@@ -42,6 +42,16 @@ means the catalog does not establish GPU availability. Preview, approval and
 normal execution checks still apply. A batch profile will not appear in the
 serving catalog.
 
+The catalog's `target` object identifies the registered EKS cluster. In CLI JSON
+it is under `detail.target`. Set `handoff.operation.target` to
+`target.cluster_name` and `handoff.operation.eks_region` to `target.region`.
+Use these returned values exactly; a workspace name or alias is not the cluster
+name. The selected profile's `regions` describes compute placement and may differ
+from `target.region`. Derive `join_path_by_region` using the cluster region:
+AWS compute in that region uses `native`; remote compute uses `hybrid`.
+If the catalog does not return target metadata, stop and report the discovery gap
+rather than guessing cluster identity or its region.
+
 ## Plan and execute
 
 Post the selected compute region, target cluster, GPU requirements, Spot choice,

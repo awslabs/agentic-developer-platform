@@ -245,6 +245,10 @@ async def registered_catalog(request, db, org_id, workspace_id, *, workload_kind
         enabled = any(profile["can_submit"] for profile in result["profiles"])
         return {
             **result,
+            "target": {
+                "cluster_name": receipt["cluster_arn"].rsplit("/", 1)[-1],
+                "region": receipt["region"],
+            },
             "can_submit": enabled,
             "can_review_teardown": enabled,
             "can_cancel": getattr(owner, "ledger", None) is not None,
