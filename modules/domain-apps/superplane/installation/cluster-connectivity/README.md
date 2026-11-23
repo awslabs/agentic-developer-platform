@@ -294,29 +294,25 @@ CSR `get/list` for discovery. Existing Node and Pod inventory permissions cover
 placement and cleanup checks. CNI and GPU device-plugin installation remain
 separate target-owner prerequisites; this profile cannot install or modify them.
 
-Nodeadm assigns unpredictable CSR names after joining. The hybrid profile alone
-cannot approve any CSR. First verify the original Node identity, the CSR's
-`kubernetes.io/kubelet-serving` signer, authenticated username, subject and SANs
-against the recorded allocation. Then render the same profile with an explicit
-`--csr-name` for each verified request:
+Nodeadm assigns unpredictable CSR names after joining. The hybrid profile grants
+approval-subresource `update/patch` and signer `approve` only for
+`kubernetes.io/kubelet-serving`, so repeated executions do not require a new
+operator grant for every CSR. `--csr-name` remains available to restrict an
+installation to explicitly listed requests. The profile does not itself approve
+requests. Kubernetes RBAC cannot express node ownership or SAN restrictions;
+the original execution agent must use the packaged `approve_serving_csr.py`
+validator before approving one exact request.
 
-```bash
-python execution_rbac.py --namespace models --profile hybrid \
-  --group adp-superplane-registration-00000000000000000000 \
-  --csr-name csr-example > hybrid-access.json
-kubectl --kubeconfig "$TARGET_OWNER_KUBECONFIG" diff -f hybrid-access.json
-kubectl --kubeconfig "$TARGET_OWNER_KUBECONFIG" apply -f hybrid-access.json
-```
+The helper verifies the original SSM node name, Kubernetes UID, provider ID and
+advertised IP against the live Node; the CSR's authenticated username/groups,
+serving signer, usages and undecided state; and its X509 signature, exact subject
+and restricted SANs. It rechecks the Node and updates the approval subresource
+with the original CSR UID and resourceVersion. It never approves a client
+certificate or a batch of pending requests. See the packaged
+[execution sequence](../../agent/skills/skypilot/references/nebius-issue-execution.md)
+for its evidence format and invocation.
 
-This adds approval-subresource `update/patch` only for those exact CSR names and
-signer approval only for `kubernetes.io/kubelet-serving`. It does not approve the
-requests itself. RBAC cannot validate a CSR's ownership or SANs; the original
-execution path must repeat those checks before approving. Do not grant wildcard
-CSR approvals or include unrelated pending requests.
-
-After the specific requests are handled, render and apply the hybrid profile
-without `--csr-name` to remove approval authority. The renderer uses the same
-Role/ClusterRole names for all profiles, so reapplying the default batch profile
-also removes hybrid exec and CSR-discovery grants. Other independently installed
-RBAC grants remain additive and require their own review. This source profile is
-not evidence of a successful node join, workload, or logs/exec connection.
+The renderer uses the same Role/ClusterRole names for all profiles. Reapplying
+the default batch profile removes hybrid exec and all CSR grants. Independently
+installed RBAC grants remain additive and require their own review. Source
+permissions are not evidence of a successful node join or logs/exec connection.

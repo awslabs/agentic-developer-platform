@@ -51,10 +51,44 @@ operation or invent another request ID. Retain the original provider request IDs
    resource identities without claiming a completed successful test.
 
 The finalization action waits for the original GPU node to become Ready. If a
-serving-certificate CSR needs approval, inspect the original node's CSR subject,
-SANs and public-key proof first; use the installer's exact-CSR-name grant rather
-than approving every cluster CSR. Installed Cilium, CoreDNS and training-operator
-placement must be observed, not replaced with another deployment automatically.
+serving CSR needs approval, use the installed `approve_serving_csr.py` helper
+with the existing registered-cluster authentication. The hybrid execution RBAC
+already grants only the serving signer, so no per-run operator grant is needed.
+Create a private evidence JSON from the original join/activation and observed
+Node binding, never from the candidate CSR:
+
+```json
+{
+  "node_name": "mi-0123456789abcdef0",
+  "managed_instance_id": "mi-0123456789abcdef0",
+  "node_uid": "original-node-uid",
+  "provider_id": "eks-hybrid:///us-east-1/example-cluster/mi-0123456789abcdef0",
+  "advertised_ip": "192.0.2.10"
+}
+```
+
+Before finalization has returned, obtain the Node UID by reading the exact
+original SSM node name and verifying its provider ID against the registered
+cluster and the operation's original activation. Use the advertised IP from the
+original WireGuard/join receipt. Discovery may list CSRs, but only consider the
+request authenticated as `system:node:<that original SSM ID>`.
+
+For an already returned API node receipt, map `name` to `node_name`, `uid` to
+`node_uid`, `gateway_vpc_ip` to `advertised_ip`, and retain `provider_id` and
+`managed_instance_id` unchanged. These are independently correlated execution
+identities; do not infer a different provider ID from a CSR.
+
+```bash
+python /app/skills/skypilot/scripts/approve_serving_csr.py \
+  --context "$REGISTERED_CLUSTER_CONTEXT" --node-evidence "$NODE_EVIDENCE" \
+  --csr "$ORIGINAL_CSR_NAME" --approve
+```
+
+Omit `--approve` for validation only. The helper validates signature, subject,
+SANs, usages and original live Node identity, and rejects a changed or decided
+CSR. Its approval update carries the original CSR UID/resourceVersion.
+Installed Cilium, CoreDNS and training-operator placement must be observed, not
+replaced with another deployment automatically.
 
 
 The pinned acceptance helpers ship alongside this skill; no separate checkout is
