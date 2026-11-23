@@ -558,38 +558,37 @@ binding rather than silently producing an unbound Product plan. Never infer a
 Product, repository id, or installation id from the issue number or examples.
 The policy's `repository_ids` must contain the bound repository identity.
 
-Before validation, fill missing facts with the shared resolver (use
-`/app/skills/_shared/` in a hosted worker):
+Validate using the command bundled into every hosted worker. It loads the shared
+Product defaults and prerequisite checker, then calls the authenticated Gateway
+preview for the current authoritative schema. It requires no ADP source checkout
+in the target repository and never registers, accepts or dispatches a flow.
 
 ```bash
-python3 modules/agent-factory/skills/_shared/prerequisite_defaults.py \
-  aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json \
-  aidlc/spaces/issue-<N>/construction/loop-proposal/authoring-facts.json \
-  --output aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json \
-  --report aidlc/spaces/issue-<N>/construction/loop-proposal/prerequisite-defaults.json
+adp-flow-validate --authored --write-defaults \
+  aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
 ```
 
-Review its applied values, unresolved candidates and policy suggestions. Include
-the selected defaults and their sources in the existing plan review. These facts
-and the report are companion authoring artifacts, not additional proposals; keep
-private environment identities out of public repositories. Refresh discovery and
-resolve only remaining choices before running the checker. Repeat default
-resolution after materialization if prerequisites changed, then revalidate.
+Read the existing `authoring-facts.json` companion described above. The command
+uses it automatically and writes `prerequisite-defaults.json`. Review the applied
+values and named unresolved choices; resolve only missing decisions. Include the
+selected defaults and their provenance in the existing gate review, then commit
+the proposal and appropriate companion artifacts. Keep private environment
+identities out of public repositories. The command exits nonzero on unresolved
+choices, policy suggestions, missing prerequisites, a refused preview or an
+unreachable Gateway. A local check alone is not a successful validation.
 
-Before committing, run `python3 modules/agent-factory/skills/_shared/check_proposal.py
-aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json` (use the staged
-`/app/skills/_shared/` path in a hosted worker). A missing policy or omitted eval
-address or incomplete node prerequisites is a failure even when the engine's structural validator accepts it.
+The worker repeats defaults, prerequisites and live schema preview at registration.
+It will not silently modify a committed proposal: any unsaved defaults require
+running the command above, reviewing and committing before retrying. After the
+loop-proposal gate has been approved, changed authorizing content must go through
+the existing review/amendment path; do not use default resolution to alter it.
 
-When preview access is available, POST the authored document to
-`/orchestration/flows/drafts/preview` with its *top-level* `org_id` set in the
-request body to the resolved tenant (leave the committed artifact blank). Save
-the JSON response to `preview.json` and run the same check with
-`--preview preview.json`. If the preview fails, `would_register` is not true,
-`proposed_execution_policy` is absent, or `execution_is_unbounded` is not
-explicitly false, STOP: correct the document and re-preview before committing.
-Do not treat a successful structural validator or a missing preview response
-as evidence that the proposal is bounded.
+A successful validation is an inert plan preview, not live deployment readiness.
+Registration is complete only when the Gateway returns the flow ID, version and
+the same plan hash as the preview. On a transient transport error, the worker
+retries the identical document a bounded number of times. On refusal or exhausted
+retries it reports flow creation as incomplete and retains the branch. Resume
+that proposal and existing issues; do not create replacements or change its slug.
 
 **Epic description:** For every epic in a new plan, emit one `epic_metadata`
 entry keyed by its stable `epic_ref`. Write the title and description yourself
@@ -662,24 +661,21 @@ retained waves, add it for new waves and remove it for deleted waves.
      cannot establish it, record the stage as `open` or leave it out rather than
      inventing a time.
 
-**Validate before committing** — the same rules the engine enforces, run locally:
+**Validate before committing** — bundled prerequisite checks plus the current Gateway schema:
 
 ```bash
-python3 .github/scripts/validate_loop_proposal.py --authored \
+adp-flow-validate --authored \
   aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
 ```
 
-`--authored` is required here and says "the tenant is not resolved yet", which is
-correct for the file you just wrote: rule 1 above mandates a blank `org_id`, and
-without the flag the validator rejects the document on that field alone. **If you
-see a complaint about `org_id`, add the flag — do not fill in a tenant id to make
-the validator happy.** Inventing one is the single worst edit you can make to this
-file: the engine compares the declared tenant against the one it resolved for the
-run, so a guessed value converts a working registration into a hard 422.
+`--authored` documents that the top-level tenant is unresolved. The bundled
+validator stamps the resolved run tenant only in the preview request, leaving the
+committed artifact blank. The nested policy must still name that same tenant.
+Never invent a tenant to get past a validation error.
 
 Exit 0 means the document is acceptable. **A non-zero exit is a lint failure: fix
 the document and re-run — do not commit a proposal that fails validation.** The
-check is advisory (nothing forces you to run it), which is exactly why you must.
+worker also enforces this preflight before registering a new flow.
 
 Commit this file alongside the Step 7a–7c drafts. Reference example (a valid
 two-wave document): `aidlc/spaces/issue-4120/construction/loop-proposal/example-proposal.json`.
@@ -687,9 +683,10 @@ two-wave document): `aidlc/spaces/issue-4120/construction/loop-proposal/example-
 **What happens after you commit it:** the worker's finish path finds this file,
 fills in `org_id`, and POSTs it to the gateway, which stores it as an **inert
 draft** — visible in the graph UI, executing nothing. The run's closing comment
-links the flow and names the one command a human types to make it live. If the file
-is absent, registration is silently skipped and the loop stays markdown-only, so
-omitting it is a silent regression rather than a visible error.
+links the flow and names the one command a human types to make it live. If
+final-stage state or delivery-loop drafts exist but `proposal.json` is absent,
+the worker reports flow creation as incomplete. Earlier inception stages do not
+require a proposal.
 
 Whatever you put in `description` and `design_history` is what an operator reads on
 the flows list before deciding whether to accept the plan — the description as the
@@ -843,9 +840,13 @@ not a patch, under every rule in Step 7e including the blank `org_id` (rule 1) a
 the four-segment addresses (rule 2). Validate it with the same command:
 
 ```bash
-python3 .github/scripts/validate_loop_proposal.py --authored \
+adp-flow-validate --authored --amendment \
   "$ADP_AMENDMENT_OUTPUT_PATH"
 ```
+
+`--amendment` checks the replacement schema without applying new-flow defaults or
+rewriting an existing policy. It does not validate commissioning or authorize an
+amendment; the amendment registration endpoint still enforces those checks.
 
 `flow_slug` MUST equal the amended flow's existing slug. The engine refuses an
 amendment whose slug names a different flow — an address is a node's identity, and
@@ -935,9 +936,7 @@ rules failed on which drafts.
 Re-validate it with its own checker instead, and refuse on a non-zero exit:
 
 ```bash
-python3 .github/scripts/validate_loop_proposal.py --authored \
-  aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
-python3 modules/agent-factory/skills/_shared/check_proposal.py \
+adp-flow-validate --authored \
   aidlc/spaces/issue-<N>/construction/loop-proposal/proposal.json
 ```
 

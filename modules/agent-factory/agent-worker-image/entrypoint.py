@@ -58,7 +58,8 @@ from lib.engine_registration import (
     FLOW_ID_ENV,
     amendment_artifact_path,
     amendment_registration_note,
-    draft_registration_note,
+    EngineRegistrationError,
+    required_draft_registration_note,
 )
 from lib.handoff_client import HANDOFF_EXPECT_ENV, HANDOFF_REQUIRED_ENV
 from lib.handoff_client import handoff_note as delivery_handoff_note
@@ -4715,14 +4716,12 @@ def _register_authored_draft(persona: str, issue: int) -> str:
     engine draft is a view of it, so the artifacts must be safe on the remote
     before anything tries to turn them into engine state.
 
-    Fail-soft with no error handling here: `draft_registration_note` never raises
-    and returns "" when registration does not apply. A failed registration becomes
-    a warning section in the closing comment and the run still succeeds — the
-    issue's third bug class ("compile failure kills the AIDLC run").
+    Earlier inception stages return no note. Final emission failures propagate to
+    the completion handler, which retains the branch and reports incomplete work.
     """
     if persona not in PERSONAS_REGISTERING_DRAFTS:
         return ""
-    return draft_registration_note(work_dir=WORK_DIR, issue=issue)
+    return required_draft_registration_note(work_dir=WORK_DIR, issue=issue)
 
 
 def _register_authored_amendment(persona: str) -> str:
@@ -5144,6 +5143,19 @@ def _handle_success(
             summary=f"{persona} — run ended; "
             + ("review transcripts pushed" if transcript_only else f"PR on {branch}"),
         )
+    except EngineRegistrationError as exc:
+        diagnostic = (
+            f"Delivery flow creation is incomplete: {exc}\n\n"
+            f"Artifacts remain on `{branch}`. Validate and resume the same proposal; "
+            "do not recreate issues or change its flow_slug to retry. "
+            "No execution approval was granted by this step."
+        )
+        _post_comment(repo, issue, message_id, "failed", diagnostic, check_run_url)
+        update_invocation_status(
+            message_id, arrived_at, "failed",
+            summary=f"{persona} — delivery flow creation incomplete; checkpoint retained on {branch}",
+        )
+        return 1
     except subprocess.CalledProcessError as exc:
         logger.error("Post-agent git/PR step failed: %s", exc.stderr or exc)
         update_invocation_status(

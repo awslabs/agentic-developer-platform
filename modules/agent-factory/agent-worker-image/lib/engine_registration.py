@@ -7,20 +7,18 @@ to the gateway, which stores it as an inert draft plan a human can see in the
 graph UI and accept with one comment.
 
 --------------------------------------------------------------------------------
-Fail-soft is the whole contract
+Completion and recovery
 --------------------------------------------------------------------------------
 
-Registration is an *addition* to a run whose real output — the wave-map and the
-issue drafts on the branch — is already committed by the time this runs. So a
-registration that fails must cost the run nothing: `draft_registration_note`
-never raises and never returns a non-zero anything. Every failure path
-(no artifact, no tenant, HTTP error, unreachable gateway, unparseable response)
-returns a *warning note* that the caller appends to the closing comment, and the
-run completes exactly as it would have before this module existed.
+The final emission stage is complete only after prerequisite validation, live
+schema preview and a matching registration receipt. The worker calls
+`required_draft_registration_note`; it raises on incomplete emission so the
+finish handler reports failure while preserving the committed branch. Earlier
+inception stages remain successful without a proposal. Registration retries only
+transient errors, using the identical document and the server's idempotency rules.
 
-That is the issue's third named bug class ("compile failure kills the AIDLC run"),
-and it is prevented structurally rather than by care: the caller receives a string,
-so there is no exception for it to mishandle and no exit code for it to propagate.
+`draft_registration_note` remains a warning-only compatibility helper. Amendment
+registration retains its separate commissioning and reporting protocol.
 
 --------------------------------------------------------------------------------
 Transport
@@ -71,6 +69,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
+import time
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -98,6 +98,7 @@ __all__ = [
     "authoring_assignment",
     "draft_registration_note",
     "proposal_artifact_path",
+    "required_draft_registration_note",
     "register_amendment_proposal",
     "register_loop_proposal",
     "registration_disabled",
@@ -268,25 +269,20 @@ def authoring_assignment() -> tuple[str, str] | None:
 
 
 def _sigv4_sign_request(method: str, url: str, headers: dict, data: bytes | None) -> dict:
-    """Sign a request with SigV4 using the pod's IRSA credentials.
-
-    Same shape as `lib/gateway_credential_client.py::_sigv4_sign_request` and
-    `lib/provenance_client.py`'s copy. Not imported from either: both are private
-    helpers of clients for a different plane, and importing one would couple this
-    module's transport to a client whose base URL must NOT carry `/agent`.
-    """
+    """Sign with platform identity even when invoked inside a customer's AWS shell."""
     import botocore.auth
     import botocore.awsrequest
     import botocore.session
+    from adp_trigger.transport_identity import gateway_signing_region, worker_credentials
 
     session = botocore.session.get_session()
-    credentials = session.get_credentials()
+    credentials = worker_credentials(session)
     if credentials is None:
         raise EngineRegistrationError("no AWS credentials available for SigV4 signing")
     credentials = credentials.get_frozen_credentials()
 
     aws_request = botocore.awsrequest.AWSRequest(method=method, url=url, headers=headers, data=data)
-    region = os.environ.get("AWS_REGION", "us-east-1")
+    region = gateway_signing_region(url)
     botocore.auth.SigV4Auth(credentials, "execute-api", region).add_auth(aws_request)
 
     return dict(aws_request.headers)
@@ -343,11 +339,19 @@ def register_loop_proposal(*, work_dir: Path, issue: int, timeout: int = _TIMEOU
         The gateway's `DraftRegisteredResponse` as a dict.
 
     Raises:
-        EngineRegistrationError: On any failure. Callers use
-            `draft_registration_note`, which turns this into a comment.
+        EngineRegistrationError: On refusal or incomplete registration. The worker
+            reports an incomplete final stage while preserving committed artifacts.
     """
     endpoint_base, tenant_id, run_id = _run_context()
-    document = _load_document(proposal_artifact_path(work_dir, issue), tenant_id=tenant_id, intent_ref=str(issue))
+    artifact = proposal_artifact_path(work_dir, issue)
+    document = _load_document(artifact, tenant_id=tenant_id, intent_ref=str(issue))
+    from lib.flow_authoring import prepare_document, preview_document
+
+    try:
+        document = prepare_document(document, artifact)
+        preview = preview_document(document, timeout=timeout)
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        raise EngineRegistrationError(f"flow preflight failed: {exc}") from exc
 
     logger.info(
         "Registering draft plan: flow=%s nodes=%s edges=%s intent=%s",
@@ -356,13 +360,24 @@ def register_loop_proposal(*, work_dir: Path, issue: int, timeout: int = _TIMEOU
         len(document.get("edges") or []),
         document.get("intent_ref"),
     )
-    return _post_document(
+    result = _post_document(
         f"{endpoint_base}{_DRAFT_PATH}",
         document,
         run_id=run_id,
         endpoint_base=endpoint_base,
         timeout=timeout,
+        retry=True,
     )
+    if (
+        not isinstance(result.get("flow_id"), str) or not result["flow_id"]
+        or type(result.get("plan_version")) is not int or result["plan_version"] < 1
+        or result.get("plan_hash") != preview["plan_hash"]
+    ):
+        raise EngineRegistrationError(
+            "registration receipt is missing or differs from the previewed plan; "
+            "retry the same proposal to reconcile it, without changing its flow_slug"
+        )
+    return result
 
 
 def _run_context() -> tuple[str, str, str]:
@@ -398,21 +413,28 @@ def _run_context() -> tuple[str, str, str]:
     return endpoint_base, tenant_id, run_id
 
 
-def _post_document(url: str, document: dict[str, Any], *, run_id: str, endpoint_base: str, timeout: int) -> dict[str, Any]:
+def _post_document(url: str, document: dict[str, Any], *, run_id: str, endpoint_base: str, timeout: int, retry: bool = False) -> dict[str, Any]:
     """Sign, POST, and parse. The one transport both registration paths share."""
     data = json.dumps(document).encode("utf-8")
     # Inside the signed header set, deliberately — see the module docstring.
     headers = _sigv4_sign_request("POST", url, {"Content-Type": "application/json", "X-Agent-RunId": run_id}, data)
 
     request = Request(url, data=data, headers=headers, method="POST")
-    try:
-        with urlopen(request, timeout=timeout) as response:
-            body = response.read().decode("utf-8")
-    except HTTPError as exc:
-        detail = exc.read().decode("utf-8") if exc.fp else ""
-        raise EngineRegistrationError(f"gateway returned HTTP {exc.code}: {detail}") from exc
-    except URLError as exc:
-        raise EngineRegistrationError(f"cannot reach gateway at {endpoint_base}: {exc.reason}") from exc
+    for attempt in range(3 if retry else 1):
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                body = response.read().decode("utf-8")
+            break
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8") if exc.fp else ""
+            if not retry or attempt == 2 or exc.code not in {429, 500, 502, 503, 504}:
+                raise EngineRegistrationError(f"gateway returned HTTP {exc.code}: {detail}") from exc
+        except (URLError, TimeoutError, ConnectionError) as exc:
+            if not retry or attempt == 2:
+                raise EngineRegistrationError(f"cannot reach gateway at {endpoint_base}: {exc}") from exc
+        # Registration is idempotent for the same document. Never revise a slug,
+        # regenerate defaults or widen scope to recover an ambiguous response.
+        time.sleep(0.25 * (2 ** attempt))
 
     try:
         parsed = json.loads(body)
@@ -701,11 +723,47 @@ def amendment_registration_note(*, work_dir: Path) -> str:
     return _amendment_success_note(result)
 
 
+def proposal_expected(work_dir: Path, issue: int) -> bool:
+    """Detect emission for this intent only; earlier inception must remain valid."""
+    artifact = proposal_artifact_path(work_dir, issue)
+    if artifact.exists() or any(artifact.parent.glob("*.md")):
+        return True
+    space = work_dir / "aidlc" / "spaces" / f"issue-{issue}"
+    for state in space.rglob("aidlc-state.*"):
+        if state.suffix == ".json":
+            data = json.loads(state.read_text())
+            if data.get("stage") == "loop-proposal":
+                return True
+        elif state.suffix == ".md" and re.search(r"\*\*Stage\*\*:\s*loop[- ]proposal\b", state.read_text(), re.I):
+            return True
+    return False
+
+
+def required_draft_registration_note(*, work_dir: Path, issue: int) -> str:
+    """Final-stage completion requires a confirmed draft; preserve artifacts on error."""
+    # Commissioned amendments have their own artifact and completion protocol.
+    if authoring_assignment() is not None:
+        return ""
+    try:
+        if not proposal_expected(work_dir, issue):
+            return ""
+        if registration_disabled():
+            raise EngineRegistrationError("flow registration is disabled for this worker")
+        if not proposal_artifact_path(work_dir, issue).is_file():
+            raise EngineRegistrationError("delivery-loop artifacts exist or the final stage was reached, but proposal.json is missing")
+        result = register_loop_proposal(work_dir=work_dir, issue=issue)
+        return _success_note(result)
+    except EngineRegistrationError:
+        raise
+    except Exception as exc:
+        raise EngineRegistrationError(f"flow creation incomplete: {exc}") from exc
+
+
 def draft_registration_note(*, work_dir: Path, issue: int) -> str:
     """Register the emitted proposal and return a closing-comment section.
 
-    The single entry point for the entrypoint's finish path, and the reason that
-    path needs no error handling of its own: **this function never raises**.
+    Warning-only compatibility helper. The worker finish path instead uses
+    `required_draft_registration_note` to enforce final-stage completion.
 
     Returns:
         Markdown to append to the run's closing comment: a success section, a
