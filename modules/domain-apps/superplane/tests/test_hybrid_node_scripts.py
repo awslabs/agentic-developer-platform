@@ -147,11 +147,13 @@ Path("""
     monkeypatch.setattr(
         node,
         "Path",
-        lambda value: ApprovedBinary()
-        if value == "/usr/local/bin/nodeadm"
-        else registration
-        if value == "/var/lib/amazon/ssm/registration"
-        else real_path(value),
+        lambda value: (
+            ApprovedBinary()
+            if value == "/usr/local/bin/nodeadm"
+            else registration
+            if value == "/var/lib/amazon/ssm/registration"
+            else real_path(value)
+        ),
     )
     state = tmp_path / "state"
     state.mkdir()
