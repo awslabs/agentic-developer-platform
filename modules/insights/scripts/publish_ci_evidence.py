@@ -143,7 +143,7 @@ class RecordedResult(unittest.TextTestResult):
         self.record(test, outcome)
 
 
-def run_tests(destination):
+def run_tests(destination, *, require_report_scenario=False):
     subject, source_timestamp = subprocess.check_output(
         ["git", "show", "-s", "--format=%H%n%ct", "HEAD"], cwd=INSIGHTS, text=True).splitlines()
     test_source_time = datetime.fromtimestamp(int(source_timestamp), UTC).isoformat().replace("+00:00", "Z")
@@ -159,6 +159,9 @@ def run_tests(destination):
     selection = list(cases(suite))
     if not selection:
         raise ValueError("no tests discovered")
+    required = "test_admission_contract.AdmissionContractTests.test_trace_report_objects"
+    if require_report_scenario and required not in selection:
+        raise ValueError("required trace/report admission scenario not discovered")
     missing = set(REQUIRED_SOURCE_SCENARIOS.values()) - set(selection)
     if missing:
         raise ValueError("required source refresh scenarios not discovered: " + ", ".join(sorted(missing)))
@@ -171,7 +174,8 @@ def run_tests(destination):
               "results": [{"test_id": test_id, "attempt": 1, "outcome": outcome}
                           for test_id, outcome in sorted(result.observations.items())]}
     destination.write_text(json.dumps(report, sort_keys=True))
-    return result.wasSuccessful() and source_scenarios_pass(selection, result.observations)
+    return (result.wasSuccessful() and source_scenarios_pass(selection, result.observations)
+            and (not require_report_scenario or result.observations.get(required) == "passed"))
 
 
 def publish_ci(report_path, *, environment=os.environ):
@@ -204,7 +208,7 @@ def main():
     parser.add_argument("report", type=Path)
     args = parser.parse_args()
     if args.command == "run-tests":
-        return 0 if run_tests(args.report) else 1
+        return 0 if run_tests(args.report, require_report_scenario=True) else 1
     receipt = publish_ci(args.report)
     print(json.dumps({"admission_id": receipt["admission_id"], "state": receipt["state"]}))
     return 0
