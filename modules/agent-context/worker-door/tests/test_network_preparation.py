@@ -28,6 +28,26 @@ def test_portable_create_and_idempotent_owned_noop_use_exact_guard():
     assert module.plan_contract(plan(["no-op"])) == ["no-op"]
 
 
+def test_known_pruned_checks_are_recorded_without_claiming_the_modules_passed():
+    p = plan()
+    p["checks"] = [{"address": {"to_display": name}, "status": "unknown"} for name in module.UNSELECTED_CHECKS]
+    assert module.plan_contract(p) == ["create"]
+    assert module.unselected_checks(p) == sorted(module.UNSELECTED_CHECKS)
+    p["checks"][0]["status"] = "fail"
+    with pytest.raises(module.common.InstallError, match="check"):
+        module.plan_contract(p)
+
+
+@pytest.mark.parametrize("name", sorted(module.UNSELECTED_CHECKS))
+def test_unresolved_check_refuses_when_its_consumer_enters_target_graph(name):
+    p = plan()
+    p["checks"] = [{"address": {"to_display": name}, "status": "unknown"}]
+    p["resource_changes"].append({"address": module.UNSELECTED_CHECKS[name][0] + "[0]",
+                                  "change": {"actions": ["no-op"]}})
+    with pytest.raises(module.common.InstallError, match="check"):
+        module.plan_contract(p)
+
+
 @pytest.mark.parametrize("defect", ["iam", "cluster", "data-read", "replacement", "wrong-name", "extra-key", "unknown", "drift", "deferred", "errored", "check", "missing", "duplicate", "move", "import"])
 def test_saved_plan_refuses_collateral_unknowns_and_drift(defect):
     p = plan()

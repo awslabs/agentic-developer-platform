@@ -33,6 +33,29 @@ common, require, private_json = door.common, door.require, door.private_json
 INFRA = ROOT / "platform/infra"
 TARGET = "module.eks.kubernetes_config_map.amazon_vpc_cni[0]"
 ENABLED = {"enable-network-policy-controller": "true"}
+# Terraform retains checks for pruned branches in a named target plan. These
+# exact source checks are outside the controller's dependency graph, not passes
+# for their modules. Refuse if any listed consumer enters this plan, or if a
+# check fails, is new, or belongs to a selected dependency.
+UNSELECTED_CHECKS = {
+    **{f"module.bedrock_invocation_logging.var.{name}": ("module.bedrock_invocation_logging.",)
+       for name in ("automation_permissions_boundary_arn", "retention_in_days")},
+    **{f"module.ecr.var.{name}": ("module.ecr.",) for name in ("image_tag_mutability", "repository_encryption")},
+    **{f"module.eks.aws_iam_role_policy.{name}": (f"module.eks.aws_iam_role_policy.{name}",)
+       for name in ("gateway_sts", "tools_facade_authorize", "tools_facade_executions", "tools_facade_invoke",
+                    "tools_reconciler", "tools_reconciler_native_cleanup")},
+    "module.eks.var.automation_permissions_boundary_arn": ("module.eks.aws_iam_role.",),
+    "module.eks.var.gateway_customer_role_arns": ("module.eks.aws_iam_role_policy.gateway_sts",),
+    "var.gateway_customer_role_arns": ("module.eks.aws_iam_role_policy.gateway_sts",),
+    "module.eks.var.tools_agentcore_gateway_arn": ("module.eks.aws_iam_role_policy.tools_facade_invoke",),
+    "module.eks.var.tools_execution_table_arn": ("module.eks.aws_iam_role_policy.tools_facade_executions", "module.eks.aws_iam_role_policy.tools_reconciler"),
+    "module.eks.var.tools_internal_authorize_api_arn": ("module.eks.aws_iam_role_policy.tools_facade_authorize", "module.eks.aws_iam_role_policy.tools_reconciler_native_cleanup"),
+    "terraform_data.worker_access_retirement": ("terraform_data.worker_access_retirement",),
+    **{f"var.{name}": ("kubernetes_role_v1.shared_tools_release", "kubernetes_role_binding_v1.shared_tools_release",
+                       "kubernetes_role_v1.tools_browser_observer", "kubernetes_role_binding_v1.tools_browser_observer")
+       for name in ("shared_tools_browser_namespace", "shared_tools_browser_resource_name")},
+    "var.tools_handoff_adapter_namespace": ("kubernetes_role_v1.tools_handoff", "kubernetes_role_binding_v1.tools_handoff", "kubernetes_config_map_v1.tools_adapter_runtime"),
+}
 
 
 def sha(value):
@@ -117,13 +140,29 @@ def inventory(policies, pods, namespaces, nodeclasses):
             "nodeclasses": sorted([{"metadata": meta(n), "spec": n["spec"]} for n in nodeclasses["items"]], key=order)}
 
 
+def unselected_checks(document):
+    addresses = [row["address"] for row in document.get("resource_changes", [])]
+    result = []
+    for check in document.get("checks", []):
+        if check.get("status") == "pass":
+            continue
+        name = check.get("address", {}).get("to_display")
+        excluded = UNSELECTED_CHECKS.get(name)
+        require(check.get("status") == "unknown" and excluded
+                and all(row.get("status") in {"pass", "unknown"} for row in check.get("instances", []))
+                and not any(address.startswith(prefix) for address in addresses for prefix in excluded),
+                "Network plan has an unresolved selected, failed or unrecognized check")
+        result.append(name)
+    return sorted(result)
+
+
 def plan_contract(document, *, rollback=False):
     require(document.get("errored") is False and not document.get("deferred_changes"), "Network plan errored or deferred")
-    require(all(row.get("status") == "pass" for row in document.get("checks", [])), "Network plan has unresolved checks")
     rows = document.get("resource_changes")
     require(isinstance(rows, list) and len({r["address"] for r in rows}) == len(rows), "Network plan resources missing or ambiguous")
     require(not any(row.get("previous_address") or row.get("importing") or row.get("change", {}).get("importing") for row in rows),
             "Network preparation does not move or import original platform resources")
+    unselected_checks(document)
     require(not document.get("resource_drift"), "Reconcile platform drift before network preparation")
     for name, change in document.get("output_changes", {}).items():
         if change.get("actions") == ["no-op"]:
@@ -298,7 +337,7 @@ class Installer(door.Installer):
         self.plan_sha = common.digest(saved)
         self.verify_before()
         self.record("plan", {"status": "passed", "sha256": self.plan_sha, "target": TARGET, "actions": self.actions,
-                             "apply_needed": self.apply_needed})
+                             "apply_needed": self.apply_needed, "unselected_unknown_checks": unselected_checks(document)})
         return saved
 
     def apply(self, saved):
