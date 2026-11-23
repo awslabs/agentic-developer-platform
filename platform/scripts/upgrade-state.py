@@ -20,6 +20,8 @@ import urllib.request
 # apply and an --update run cannot disagree about which subnets the cluster keeps.
 # This module is loaded by path in tests, so sys.path may not contain its directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "modules/agent-context/scripts"))
+from worker_door_build import build_only_state  # noqa: E402
 import capacity_subnets  # noqa: E402
 from native_credential_inputs import native_credential_settings  # noqa: E402
 from product_profile_inputs import retained_settings as product_profile_settings  # noqa: E402
@@ -600,6 +602,9 @@ def prepare(args):
             states[name] = state
     if "platform" not in states:
         raise ValueError("--update requires existing platform state")
+    build_only = [name for name in states if name == "agent-context" and build_only_state(
+        states[name], account=args.account, region=args.region, environment=args.environment)]
+    runtime_modules = [name for name in states if name not in build_only]
     cluster_name = output(states["platform"], "eks_cluster_name")
     if cluster_name != f"adp-{args.environment}-eks-cluster":
         raise ValueError("Platform state names an unexpected EKS cluster")
@@ -657,7 +662,7 @@ def prepare(args):
     if "agent-factory" in states and "github_org" not in factory:
         raise ValueError("Existing factory state has no organization; provide its original configuration before upgrading")
     factory.update(environment=args.environment, aws_region=args.region, gateway_deployed="gateway" in states,
-                   enable_agent_context_rbac="agent-context" in states)
+                   enable_agent_context_rbac="agent-context" in runtime_modules)
     write_json(directory / "agent-factory.tfvars.json", factory)
     write_json(directory / "agent-context.tfvars.json", {"environment": args.environment, "aws_region": args.region})
     ws = states.get("webhook-ingress", {})
@@ -679,6 +684,7 @@ def prepare(args):
     write_json(directory / "webhook-ingress.tfvars.json", webhook)
     snapshot = integration_snapshot(states, args.environment)
     snapshot.update(account=args.account, environment=args.environment, modules=list(states),
+                    preserved_image_builders=build_only,
                     outputs={name: integration_outputs(state) for name, state in states.items()},
                     broker_function=brokers[0]["function_name"] if brokers else None,
                     broker_settings={k: v for k, v in broker_before.items() if k in (
@@ -686,11 +692,13 @@ def prepare(args):
                         "ALLOWLIST_MODE", "ALLOWED_ORGS", "ALLOW_OPEN_SIGNUP", "GITHUB_TOKEN_SECRET_ARN")})
     write_json(directory / "integration-before.json", snapshot)
     old_cidrs = set(cluster["resourcesVpcConfig"].get("publicAccessCidrs", []))
-    env = {"UPGRADE_MODULES": ",".join(states), "UPGRADE_BROKER_ENABLED": str(bool(brokers)).lower(),
+    env = {"UPGRADE_MODULES": ",".join(runtime_modules), "UPGRADE_BROKER_ENABLED": str(bool(brokers)).lower(),
            "UPGRADE_NEEDS_EKS_ACCESS": str(cluster["resourcesVpcConfig"].get("endpointPublicAccess", False)
                and set(platform["eks_public_access_cidrs"]) != old_cidrs).lower()}
     (directory / "context.env").write_text("\n".join(f"export {k}={shlex.quote(v)}" for k, v in env.items()) + "\n")
-    print("Discovered existing modules: " + ", ".join(states))
+    print("Discovered existing modules: " + ", ".join(runtime_modules))
+    if build_only:
+        print("Preserving image builder outside runtime deployment scope: " + ", ".join(build_only))
     print(f"Saved GitHub preservation snapshot ({len(snapshot['secrets'])} secrets, "
           f"{sum(map(len, snapshot['mappings'].values()))} installation rows); secret values were not read")
 
@@ -782,6 +790,11 @@ def verify(args):
         aws("s3api", "get-object", "--bucket", f"adp-terraform-state-{before['account']}", "--key", key, str(target))
         target.chmod(0o600)
         current = json.loads(target.read_text())
+        if name in before.get("preserved_image_builders", []):
+            if current != states[name]:
+                raise ValueError("Preserved context-mcp image builder state changed during core upgrade")
+            if name in required:
+                raise ValueError("Image builder prerequisites do not establish agent-context runtime installation")
         if name in required and not list(resources(current)):
             raise ValueError(f"Required module {name} has no deployed resources")
         for key, value in expected.items():

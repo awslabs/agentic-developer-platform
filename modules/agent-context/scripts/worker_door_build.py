@@ -34,6 +34,38 @@ def resources(state):
     return result
 
 
+def build_only_state(state, *, account, region, environment):
+    """Identify completed image prerequisites without selecting the full runtime.
+
+    Runtime/mixed ownership is never exempted from the existing module gates.
+    A subset of the exact builder cannot be treated as an installed runtime or
+    completed prerequisites: it must first be reconciled by its own installer.
+    This is state classification, not a substitute for the builder's live checks.
+    """
+    if any(resource.get("module") != "module.images_build" or resource.get("name") != "agent_context_images"
+           or resource.get("type") not in {"aws_ecr_repository", "aws_ecr_lifecycle_policy", "aws_codebuild_project"}
+           for resource in state.get("resources", []) if resource.get("mode", "managed") == "managed"):
+        return False
+    owned = resources(state)
+    if not owned:
+        return False
+    if set(owned) != ADDRESSES:
+        raise ValueError("Partial context-mcp image builder requires canonical reconciliation")
+    name = f"adp-{environment}-agent-context-context-mcp"
+    repository = owned['module.images_build.aws_ecr_repository.agent_context_images["context-mcp"]']
+    lifecycle = owned['module.images_build.aws_ecr_lifecycle_policy.agent_context_images["context-mcp"]']
+    project = owned['module.images_build.aws_codebuild_project.agent_context_images["context-mcp"]']
+    if not (repository.get("id") == repository.get("name") == name
+            and repository.get("arn") == f"arn:aws:ecr:{region}:{account}:repository/{name}"
+            and lifecycle.get("id") == lifecycle.get("repository") == name
+            and json.loads(lifecycle.get("policy", "null")) == lifecycle_policy()
+            and project.get("name") == name + "-build"
+            and project.get("id") == project.get("arn") == f"arn:aws:codebuild:{region}:{account}:project/{name}-build"
+            and project.get("service_role") == f"arn:aws:iam::{account}:role/adp-{environment}-codebuild-agent-context-context-mcp"):
+        raise ValueError("Context-mcp image builder differs from its original target identity")
+    return True
+
+
 def role_binding(platform):
     roles, policies = [], []
     for resource in platform.get("resources", []):

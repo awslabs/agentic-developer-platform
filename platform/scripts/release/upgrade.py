@@ -16,6 +16,9 @@ import artifacts
 import acceptance
 import storage
 
+sys.path.insert(0, str(ROOT / 'modules/agent-context/scripts'))
+from worker_door_build import build_only_state
+
 
 def release_lock(dynamo, lock, owner, deployment_error=None):
     """Delete only this run's lock without hiding an earlier deployment error."""
@@ -48,6 +51,9 @@ def check_module_scope(s3, bucket):
         # Agent context is in deploy-all's installed-module update scope.
         if key.endswith('terraform.tfstate') and '/agent-context/' in key:
             state = json.loads(s3.get_object(Bucket=bucket, Key=key)['Body'].read())
+            if key == 'dev/modules/agent-context/terraform.tfstate' and build_only_state(
+                    state, account=bucket.removeprefix('adp-terraform-state-'), region=REGION, environment='dev'):
+                continue
             if state.get('resources'):
                 raise ValueError('Release contract does not cover installed agent-context')
 
