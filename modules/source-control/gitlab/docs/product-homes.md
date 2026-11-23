@@ -218,6 +218,24 @@ active, external human users with managed group membership. Normal GitLab OAuth
 refresh and revocation own the resulting grant lifecycle. The existing Product
 source-binding workflow still requires its explicit project approvals.
 
+## Create a repository
+
+In Product Profile, **Create and add repository** creates one private GitLab
+repository with a README and saves its verified source binding. The creation
+request explicitly disables Auto DevOps and instance runners
+(`auto_devops_enabled=false`, `shared_runners_enabled=false`) rather than
+inheriting the instance or group's defaults. Group runners remain enabled
+(`group_runners_enabled=true`): a team can later add an explicit
+`.gitlab-ci.yml` and use its separately configured group runner fleet.
+Creating the repository does not provision that fleet or add CI configuration.
+
+Before saving the binding, ADP independently reads the owned repository and
+requires those exact settings. Hidden, missing or unexpected settings leave the
+creation unfinished; ADP does not patch the repository or report it as verified.
+Retry an interrupted request with the same name and idempotency key. Completed
+request replays preserve later CI configuration, and linking or reading an
+existing repository does not impose these creation defaults.
+
 ## Verification
 
 Backend tests cover Product scope, retries, removal, role downgrade, archive,

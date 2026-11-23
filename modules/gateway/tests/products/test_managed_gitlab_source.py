@@ -222,6 +222,28 @@ async def test_fresh_native_binding_can_be_listed_and_verified(managed_source_se
     assert source["state"]["exchanges"] == source["state"]["revocations"] == 1
 
 
+async def test_existing_repository_ci_settings_do_not_prevent_link_or_verification(managed_source_setup, test_client):
+    source = managed_source_setup
+    source["repository"].update(
+        auto_devops_enabled=True,
+        shared_runners_enabled=True,
+        group_runners_enabled=False,
+        builds_access_level="enabled",
+        ci_config_path=".gitlab-ci.yml",
+    )
+    expected = dict(source["repository"])
+    created = await test_client.post(source["root"] + "/bindings", json=source["selection"], headers=mutation(1, "existing_ci_bind_1234"))
+    assert created.status_code == 201, created.text
+    verified = await test_client.post(
+        source["root"] + f"/bindings/{created.json()['id']}/verify", headers=mutation(2, "existing_ci_verify_1234")
+    )
+    assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
+    listed = await test_client.get(source["root"] + "/bindings")
+    assert listed.status_code == 200 and listed.json()["items"][0]["status"] == "healthy"
+    assert source["repository"] == expected
+    assert source["state"]["exchanges"] == source["state"]["revocations"] == 1
+
+
 @pytest.mark.parametrize("connector_mode", ["absent", "disabled", "tenant_disabled"])
 async def test_native_profile_works_without_devlake_admission(
     managed_source_setup, test_client, db_session, source_member, monkeypatch, connector_mode

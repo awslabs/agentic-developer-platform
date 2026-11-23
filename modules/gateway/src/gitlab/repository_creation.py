@@ -30,6 +30,12 @@ async def create_or_reconcile(connection, name, operation_id):
                     "visibility": "private",
                     "initialize_with_readme": True,
                     "description": marker,
+                    # Hosting does not select automatic CI or instance runners.
+                    # Explicit .gitlab-ci.yml jobs can use a separately set up
+                    # group runner without changing these project defaults.
+                    "auto_devops_enabled": False,
+                    "shared_runners_enabled": False,
+                    "group_runners_enabled": True,
                 },
             )
             row, _ = await response_json(client, "GET", endpoint + "/" + quote(path, safe=""), headers=authorization)
@@ -42,4 +48,13 @@ async def create_or_reconcile(connection, name, operation_id):
             or row.get("archived") is not False
         ):
             raise HTTPException(409, detail={"code": "gitlab_repository_name_taken"})
+        # Verify the independent GET, including an interrupted owned creation.
+        # Missing/hidden settings are unknown, never a confirmed false value.
+        # This check does not govern existing bindings or completed replays.
+        if (
+            row.get("auto_devops_enabled") is not False
+            or row.get("shared_runners_enabled") is not False
+            or row.get("group_runners_enabled") is not True
+        ):
+            raise HTTPException(409, detail={"code": "gitlab_repository_ci_defaults_unverified"})
         return row
