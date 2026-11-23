@@ -1,12 +1,11 @@
 """Parse the generated NVIDIA source alongside the Ubuntu GPU image's source."""
 
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
-
 from superplane_executor.nebius_hybrid_plan import setup
 
 
