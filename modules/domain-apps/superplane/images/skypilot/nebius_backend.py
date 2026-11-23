@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent
 CONNECTION = Path("/skypilot-bootstrap/nebius-connection.json")
 PREFIX = "/internal/nebius"
 MAX_BODY = 98304
+SETUP_MARKER = "/var/lib/adp-superplane/nebius-setup-complete.json"
 
 
 class Refusal(ValueError):
@@ -405,6 +406,41 @@ def script_input(value):
     return code, payload
 
 
+def setup_gate(value, deadline):
+    """Wait inside the existing bounded SSH command for this allocation's setup."""
+    expected = {
+        "version": 1,
+        "status": "complete",
+        **{
+            k: value[k]
+            for k in ("org_id", "workspace_id", "operation_id", "allocation_id")
+        },
+    }
+    return (
+        "import os,stat,json,time\n"
+        + "marker="
+        + repr(SETUP_MARKER)
+        + "\n"
+        + "expected="
+        + repr(expected)
+        + "\n"
+        + "deadline="
+        + repr(deadline)
+        + "\n"
+        + "while True:\n"
+        + " if time.time()>=deadline-5:raise RuntimeError('Original setup did not complete before hybrid deadline')\n"
+        + " try:fd=os.open(marker,os.O_RDONLY|os.O_NOFOLLOW)\n"
+        + " except FileNotFoundError:time.sleep(1);continue\n"
+        + " try:\n"
+        + "  parent=os.lstat(os.path.dirname(marker));info=os.fstat(fd)\n"
+        + "  assert stat.S_ISDIR(parent.st_mode) and parent.st_uid==0 and stat.S_IMODE(parent.st_mode)==0o700\n"
+        + "  assert stat.S_ISREG(info.st_mode) and info.st_uid==0 and stat.S_IMODE(info.st_mode)==0o600 and info.st_size<=4096\n"
+        + "  assert json.loads(os.read(fd,4097))==expected\n"
+        + " finally:os.close(fd)\n"
+        + " break\n"
+    )
+
+
 def hybrid_action(value, deadline):
     require(type(deadline) is int and time.time() < deadline)
     code, payload = script_input(value)
@@ -462,6 +498,10 @@ def hybrid_action(value, deadline):
         + repr(base64.b64encode(code).decode())
         + "),'<reviewed-hybrid-step>','exec'))"
     )
+    if value["script"] == "hybrid_wireguard" and payload.get("role") == "node":
+        # SkyPilot 0.12.3 returns from launch while task.setup runs in its job.
+        # Tool presence alone cannot prove the complete pinned setup succeeded.
+        bootstrap = setup_gate(value, deadline) + bootstrap
     remaining = int(deadline - time.time())
     require(remaining >= 5)
     # Calculate the remaining UTC window on the node after SSH connects.

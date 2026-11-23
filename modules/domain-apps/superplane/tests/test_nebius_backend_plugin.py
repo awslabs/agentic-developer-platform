@@ -292,6 +292,84 @@ def test_wrong_provider_instance_fails_before_ssh(plugin, monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "case", ["delayed", "wrong-scope", "wrong-owner", "symlink", "timeout"]
+)
+def test_setup_gate_requires_completed_original_setup(
+    plugin, monkeypatch, tmp_path, case
+):
+    """Execute the real remote gate against files; only emulate root ownership."""
+    import builtins
+    import os
+
+    marker = tmp_path / "nebius-setup-complete.json"
+    tmp_path.chmod(0o700)
+    monkeypatch.setattr(plugin, "SETUP_MARKER", str(marker))
+    value = selection()
+    expected = {
+        "version": 1,
+        "status": "complete",
+        **{
+            k: value[k]
+            for k in ("org_id", "workspace_id", "operation_id", "allocation_id")
+        },
+    }
+    ticks = [0]
+
+    def write():
+        marker.write_text(json.dumps(expected))
+        marker.chmod(0o600)
+
+    if case == "wrong-scope":
+        expected["operation_id"] = "55555555-5555-4555-8555-555555555555"
+        write()
+    elif case in {"wrong-owner", "symlink"}:
+        write()
+        if case == "symlink":
+            target = marker.with_suffix(".target")
+            marker.rename(target)
+            marker.symlink_to(target)
+
+    def sleep(_):
+        ticks[0] += 1
+        if case == "delayed":
+            write()
+
+    def ownership(observed):
+        return NS(
+            st_mode=observed.st_mode,
+            st_uid=1000 if case == "wrong-owner" else 0,
+            st_size=observed.st_size,
+        )
+
+    fake_os = NS(
+        **{
+            name: getattr(os, name)
+            for name in ("open", "close", "read", "O_RDONLY", "O_NOFOLLOW", "path")
+        }
+    )
+    fake_os.fstat = lambda fd: ownership(os.fstat(fd))
+    fake_os.lstat = lambda path: ownership(os.lstat(path))
+    original_import = builtins.__import__
+
+    def imports(name, *args, **kwargs):
+        if name == "os":
+            return fake_os
+        if name == "time":
+            return NS(time=lambda: ticks[0], sleep=sleep)
+        return original_import(name, *args, **kwargs)
+
+    namespace = {"__builtins__": {**vars(builtins), "__import__": imports}}
+    program = plugin.setup_gate(value, 10) + "\nworkload_started=True"
+    if case == "delayed":
+        exec(compile(program, "<actual-setup-gate>", "exec"), namespace)
+        assert ticks[0] == 1 and namespace["workload_started"] is True
+    else:
+        with pytest.raises((AssertionError, RuntimeError, OSError)):
+            exec(compile(program, "<actual-setup-gate>", "exec"), namespace)
+        assert "workload_started" not in namespace
+
+
+@pytest.mark.parametrize(
     "token,tenant",
     [("alternate-token", "tenant-" + "d" * 20), (None, "tenant-" + "e" * 20)],
 )
