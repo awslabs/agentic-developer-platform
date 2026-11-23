@@ -365,3 +365,171 @@ def test_registry_collision_or_failed_readback_refused(defect):
         runtime.pitr = "DISABLED"
     with pytest.raises(module.gitlab.InstallError):
         runtime.verify_registry_ownership(ready=True)
+
+
+class PreparationRuntime(Runtime):
+    def __init__(self, tmp_path):
+        super().__init__(tmp_path, actions=["no-op"])
+        self.source_dirty = False
+        self.existing = {"lineage": "original-automation-lineage"}
+        self.states = {"platform": {"outputs": {"eks_cluster_name": {"value": "fixture"}, "vpc_id": {"value": "vpc-fixture"}}}}
+        self.image = f"{ACCOUNT}.dkr.ecr.us-east-1.amazonaws.com/gateway@sha256:" + "a" * 64
+        self.home = {"metadata": {"uid": "original-home-uid", "resourceVersion": "12"},
+            "spec": {"template": {"metadata": {"annotations": {"existing": "retained"}}, "spec": {
+                "serviceAccountName": "gitlab-home-reconciler", "containers": [{"name": "reconciler",
+                "command": ["python", "-m", "src.gitlab.home_worker"], "image": self.image,
+                "envFrom": [{"configMapRef": {"name": "bedrockgateway-config"}}]}]}}}}
+        self.config = None
+        self.source_valid = True
+        self.ordinary_runtime = False
+        self.native_calls = []
+        self.service_role = self.variables["role_arns"]["home_reconciler_role_name"]
+
+    def client(self, name):
+        if name == "eks":
+            return SimpleNamespace(describe_cluster=lambda **kwargs: {"cluster": {
+                "arn": f"arn:aws:eks:us-east-1:{ACCOUNT}:cluster/fixture", "resourcesVpcConfig": {"vpcId": "vpc-fixture"}}})
+        return super().client(name)
+
+    def command(self, args, **kwargs):
+        assert args[:3] == ["aws", "eks", "update-kubeconfig"]
+        return ""
+
+    def verify_retained_states(self):
+        pass
+
+    def kubectl(self, args, *, label, **kwargs):
+        self.native_calls.append((args, label))
+        if label == "preparation-gateway":
+            return json.dumps({"status": {"readyReplicas": 2}, "spec": {"replicas": 2,
+                "template": {"spec": {"containers": [{"image": self.image}]}}}})
+        if label in {"preparation-home", "preparation-home-after", "preparation-home-recheck"}:
+            return json.dumps(self.home)
+        if label == "preparation-source-schema":
+            if not self.source_valid:
+                raise module.gitlab.InstallError("matching source/schema unavailable")
+            return ""
+        if label == "preparation-service-account":
+            return json.dumps({"metadata": {"annotations": {"eks.amazonaws.com/role-arn": self.service_role}}})
+        if label == "preparation-inert-runtime":
+            if self.ordinary_runtime:
+                raise module.gitlab.InstallError("Ordinary automation already configured")
+            return ""
+        if label.startswith("preparation-config-") and label != "preparation-config-create":
+            return json.dumps(self.config) if self.config else ""
+        raise AssertionError((args, label))
+
+
+def test_preparation_preview_has_only_store_access_and_preserves_runtime(tmp_path):
+    runtime = PreparationRuntime(tmp_path)
+    runtime.plan_credential_preparation()
+    doc = json.loads((tmp_path / "credential-preparation-preview.json").read_text())
+    assert set(doc["manifest"]["data"]) == set(module.PREPARATION_KEYS)
+    assert doc["manifest"]["metadata"]["annotations"]["adp.io/automation-state-lineage"] == "original-automation-lineage"
+    assert doc["patch"][:2] == [
+        {"op": "test", "path": "/metadata/uid", "value": "original-home-uid"},
+        {"op": "test", "path": "/metadata/resourceVersion", "value": "12"}]
+    assert next(item for item in doc["patch"] if item["path"].endswith("/envFrom"))["value"][0] == {"configMapRef": {"name": "bedrockgateway-config"}}
+    assert next(item for item in doc["patch"] if item["path"].endswith("/annotations"))["value"]["existing"] == "retained"
+    assert all(args[0] in {"get", "exec"} for args, _ in runtime.native_calls)
+    assert runtime.contract["checks"] == []
+
+
+@pytest.mark.parametrize("fault", ["source", "role", "ordinary", "foreign_config", "shadow", "later_env", "iam"])
+def test_preparation_refuses_unreviewed_dependencies_before_native_mutation(tmp_path, fault):
+    runtime = PreparationRuntime(tmp_path)
+    if fault == "source":
+        runtime.source_valid = False
+    elif fault == "role":
+        runtime.service_role += "-foreign"
+    elif fault == "ordinary":
+        runtime.ordinary_runtime = True
+    elif fault == "foreign_config":
+        runtime.config = {"metadata": {}, "data": {}}
+    elif fault == "shadow":
+        runtime.home["spec"]["template"]["spec"]["containers"][0]["env"] = [{"name": module.PREPARATION_KEYS[0], "value": "foreign"}]
+    elif fault == "later_env":
+        runtime.home["spec"]["template"]["spec"]["containers"][0]["envFrom"].insert(
+            0, {"configMapRef": {"name": module.PREPARATION_CONFIG, "optional": True}})
+    else:
+        runtime.contract["checks"] = [{"action": "iam:PutRolePolicy"}]
+    with pytest.raises(module.gitlab.InstallError):
+        runtime.plan_credential_preparation()
+    assert all(args[0] in {"get", "exec"} for args, _ in runtime.native_calls)
+
+
+def test_preparation_does_not_adopt_racing_configmap(tmp_path):
+    runtime = PreparationRuntime(tmp_path)
+    runtime.plan_credential_preparation()
+    runtime.config = {**runtime.preparation["manifest"], "metadata": {"uid": "raced-owner"}}
+    with pytest.raises(module.gitlab.InstallError, match="changed after preview"):
+        runtime.apply_credential_preparation()
+    assert all(args[0] in {"get", "exec"} for args, _ in runtime.native_calls)
+
+
+def test_preparation_checks_deployment_before_first_native_write(tmp_path):
+    runtime = PreparationRuntime(tmp_path)
+    runtime.plan_credential_preparation()
+    runtime.home["metadata"]["resourceVersion"] = "13"
+    with pytest.raises(module.gitlab.InstallError, match="Reconciler changed"):
+        runtime.apply_credential_preparation()
+    assert all(args[0] in {"get", "exec"} for args, _ in runtime.native_calls)
+
+
+def test_preparation_rechecks_owner_metadata_before_apply(tmp_path):
+    runtime = PreparationRuntime(tmp_path)
+    runtime.config = module.preparation_manifest(runtime.variables, runtime.existing["lineage"])
+    runtime.config["metadata"]["uid"] = "original-config-uid"
+    runtime.plan_credential_preparation()
+    runtime.config["metadata"]["annotations"]["adp.io/owner-role"] = "foreign"
+    with pytest.raises(module.gitlab.InstallError, match="configuration changed after preview"):
+        runtime.apply_credential_preparation()
+    assert all(args[0] in {"get", "exec"} for args, _ in runtime.native_calls)
+
+
+def test_preparation_rolls_only_original_home_and_waits_for_credential_readiness(tmp_path):
+    runtime = PreparationRuntime(tmp_path)
+    runtime.plan_credential_preparation()
+    original = runtime.kubectl
+
+    def api(args, *, label, **kwargs):
+        if label == "preparation-config-create":
+            runtime.config = json.loads(kwargs["input_text"])
+            runtime.config["metadata"]["uid"] = "created-config-uid"
+        elif label == "preparation-home-patch":
+            assert args[:4] == ["patch", "deployment", "gitlab-home-reconciler", "--type=json"]
+            for operation in json.loads(args[-1]):
+                keys = operation["path"].strip("/").split("/")
+                node = runtime.home
+                for key in keys[:-1]:
+                    node = node[int(key)] if isinstance(node, list) else node[key]
+                key = keys[-1]
+                if operation["op"] == "test":
+                    assert node[key] == operation["value"]
+                else:
+                    node[key] = operation["value"]
+        elif label == "preparation-status-readback":
+            runtime.native_calls.append((args, label))
+            return json.dumps({"pending_or_failed": 0})
+        elif label not in {"preparation-rollout", "preparation-runtime-readback", "preparation-worker-pass"}:
+            return original(args, label=label, **kwargs)
+        runtime.native_calls.append((args, label))
+        return ""
+
+    def wait(label, predicate, *, timeout):
+        assert label == "owner-selected credential preparation" and timeout == 300
+        assert predicate()
+
+    runtime.kubectl = api
+    runtime.wait_for = wait
+    runtime.apply_credential_preparation()
+    result = runtime.receipt["stages"]["credential-preparation-apply"]
+    assert result["status"] == "passed" and result["ordinary_automation_activation"] is False
+    assert result["deployment_uid"] == "original-home-uid" and result["configmap_uid"] == "created-config-uid"
+    assert any(label == "preparation-worker-pass" for _, label in runtime.native_calls)
+    mutations = [args for args, _ in runtime.native_calls if args[0] in {"patch", "create", "apply", "delete"}]
+    assert len(mutations) == 2 and mutations[0] == ["create", "-f", "-"]
+    runtime.native_calls.clear()
+    runtime.plan_credential_preparation()
+    runtime.apply_credential_preparation()
+    assert all(args[0] in {"get", "exec", "rollout"} for args, _ in runtime.native_calls)

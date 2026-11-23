@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
@@ -17,17 +18,29 @@ from src.products.models import ProductProjectBinding, Project
 from src.shared.models.base import utcnow
 
 
+@dataclass(frozen=True)
+class RepositoryBotBoundary:
+    """A verified native membership to retain; never an agent root binding."""
+
+    project_id: int
+    repo: str
+    agent_user_id: int
+
+
 class RepositoryAutomation:
     def __init__(self, static_bindings, store=None):
         self.static = static_bindings
         self.store = store or CredentialStore()
         self.pending = []
         self.managed_ids = set()
+        self.prepared_bots = []
 
     async def prepare(self, db, admin, product, home):
         self.pending = []
+        self.prepared_bots = []
         config = await db.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
-        registrations = await asyncio.to_thread(registry.bindings, include_pending=True, refresh=True)
+        configured = bool(os.getenv("ADP_GITLAB_AUTOMATION_TABLE"))
+        registrations = await asyncio.to_thread(registry.bindings, include_pending=True, refresh=True) if configured else []
         old = [
             b
             for b in registrations
@@ -38,7 +51,13 @@ class RepositoryAutomation:
         if config is not None and config.credential_preparation_project_id is not None and not inactive:
             if config.enabled:
                 raise ProvisioningError("credential_preparation_conflict")
-            return await self.prepare_credentials(db, admin, product, home, config, registrations)
+            self.prepared_bots = await self.prepare_credentials(db, admin, product, home, config, registrations)
+            return []
+        # Credential preparation can run before ordinary automation is wired.
+        # Its explicit owner intent must not enroll other Products or publish
+        # registrations, even when the normal reconciler scans all Products.
+        if not configured:
+            return []
         if config is None and not inactive:
             base = await active_base_project(db, product)
             if not base:
@@ -154,7 +173,7 @@ class RepositoryAutomation:
         return result
 
     async def prepare_credentials(self, db, admin, product, home, config, old):
-        """Prepare one owned bot; returning a binding only retains membership.
+        """Prepare one owned bot; the result retains native membership only.
 
         No registry publish/deactivate, hook create/update or lease appears in
         this branch. The Product row lock is held by the existing home worker.
@@ -207,12 +226,7 @@ class RepositoryAutomation:
                 or not summary["credential_secret_arn"].startswith("arn:aws:secretsmanager:")
             ):
                 raise ProvisioningError("credential_ownership_conflict")
-            return RootBinding(
-                source="gitlab", managed=False, producer_role=os.environ["ADP_GITLAB_AUTOMATION_PRODUCER_ROLE"],
-                tenant_id=product.tenant_id, instance=home.instance_url, project_id=project_id,
-                repo=project["path_with_namespace"], product_id=product.id, adp_project_id=config.default_project_id,
-                credential_secret_arn=summary["credential_secret_arn"], agent_user_id=summary["agent_user_id"], personas=config.personas,
-            )
+            return RepositoryBotBoundary(project_id=project_id, repo=project["path_with_namespace"], agent_user_id=summary["agent_user_id"])
 
         async def verify_bot(binding):
             user = await admin.request("GET", f"users/{binding.agent_user_id}")

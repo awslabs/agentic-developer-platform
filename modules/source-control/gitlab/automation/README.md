@@ -102,6 +102,16 @@ not establish live worker qualification, enable Product story dispatch, accept a
 flow or start agents. Complete these remaining stages through the platform's
 canonical deployment controls:
 
+For an isolated GitLab qualification before shared-worker admission, select
+`--prepare-credentials` on this helper instead of activating the ordinary
+runtime. This separate optional stage requires the matching deployed gateway,
+unchanged IAM, and the original automation backend. It configures only the
+reconciler's exact credential-store access and processes explicit Product owner
+requests. Use `--plan-only` for its native and Terraform preview. The
+[qualification guide](../qualification/README.md#prepare-the-product-through-its-owning-api)
+gives the complete command and owner API sequence. Basic `--gitlab on` remains
+the hosting selection; it does not claim shared agents are qualified.
+
 1. Review the saved plan and apply the registry/access prerequisites as above.
 2. Deploy the reviewed gateway (including its migration and home-reconciler
    image), frontend and GitLab webhook code through the normal source gates.

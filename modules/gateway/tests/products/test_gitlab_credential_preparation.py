@@ -121,7 +121,9 @@ async def test_prepare_once_retain_bot_with_fixture_hook_then_normal_enable_reus
         assert len(fixture.hooks[900]) == 1 and row.status == "ready" and row.enabled
 
 
-@pytest.mark.parametrize("conflict", ["foreign_repository", "ordinary_hook", "pending_registration", "foreign_product_registration"])
+@pytest.mark.parametrize("conflict", [
+    "foreign_repository", "ordinary_hook", "pending_registration", "foreign_product_registration", "malformed_registry",
+])
 async def test_conflicts_refuse_before_credential_effect(home_setup, automation_env, test_client, db_session, monkeypatch, conflict):
     product, _, _ = home_setup
     fixture, store = RetainedBotGitlab(), MemoryCredentials()
@@ -133,6 +135,8 @@ async def test_conflicts_refuse_before_credential_effect(home_setup, automation_
             fixture.projects[900]["path_with_namespace"] = "another-product/qualification"
         elif conflict == "ordinary_hook":
             fixture.hooks[900] = {1: {"id": 1, "url": "https://ordinary.example.test/gitlab", "note_events": True}}
+        elif conflict == "malformed_registry":
+            automation_env.items["malformed"] = {"id": "malformed", "binding": "invalid-json"}
         else:
             binding = RootBinding(
                 source="gitlab",
@@ -148,7 +152,7 @@ async def test_conflicts_refuse_before_credential_effect(home_setup, automation_
             key = registry.identity(URL, 900)
             automation_env.items[key] = {"id": key, "active": False, "lease_until": 0, "binding": binding.model_dump_json()}
         before = json.loads(json.dumps(automation_env.items))
-        with pytest.raises(ProvisioningError):
+        with pytest.raises(ValueError if conflict == "malformed_registry" else ProvisioningError):
             await reconcile_product(db_session, admin, product, URL, automation=worker)
         assert store.values == {} and fixture.tokens == [] and worker.pending == []
         assert automation_env.items == before
@@ -285,3 +289,104 @@ async def test_initial_preparation_refuses_reused_active_bot_with_foreign_projec
         assert row.repositories == [] and row.status == "credentials_preparing"
         assert len(fixture.tokens) == 1 and worker.pending == [] and not automation_env.items
         assert fixture.acl[901] == {credential["user_id"]: 30}
+
+
+async def test_canonical_preparation_drives_startup_without_enrolling_other_products(
+    home_setup, automation_env, test_client, db_session, db_session_factory, monkeypatch
+):
+    import importlib.util
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from src.gitlab import home_worker
+    from src.products.models import Product
+    from tests.products.test_i01 import HEADERS, REQUEST
+
+    product, _, _ = home_setup
+    fixture, store = RetainedBotGitlab(), MemoryCredentials()
+    for key in ("ADP_GITLAB_AUTOMATION_TABLE", "ADP_GITLAB_AUTOMATION_WEBHOOK_URL", "ADP_GITLAB_AUTOMATION_PRODUCER_ROLE"):
+        monkeypatch.delenv(key)
+    monkeypatch.setattr(registry, "bindings", lambda **kwargs: pytest.fail("Preparation must not query an unconfigured registry"))
+    monkeypatch.setattr("src.gitlab.automation_credentials.verify_token", AsyncMock())
+    monkeypatch.setattr("src.gitlab.automation_credentials.renew_admin", AsyncMock(side_effect=AssertionError("No admin rotation in preparation")))
+    monkeypatch.setattr("src.gitlab.automation_credentials.CredentialStore", lambda: store)
+    installer_path = Path(__file__).resolve().parents[3] / "source-control/gitlab/scripts/deploy-gitlab-automation.py"
+    spec = importlib.util.spec_from_file_location("credential_preparation_installer", installer_path)
+    installer = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(installer)
+    roles = {key: f"arn:aws:iam::123456789012:role/{key}" for key in installer.POLICIES.values()}
+    manifest = installer.preparation_manifest({"environment": "test", "role_arns": roles,
+        "gitlab_instance": URL, "webhook_url": "https://fixture.example.test/gitlab"}, "original-automation-lineage")
+    assert set(manifest["data"]) == set(installer.PREPARATION_KEYS)
+    for key in manifest["data"]:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(home_worker.boto3, "client", lambda name, **kwargs: SimpleNamespace(
+        get_parameter=lambda **kwargs: {"Parameter": {"Value": "[]"}},
+        get_secret_value=lambda **kwargs: {"SecretString": "fixture-admin-token"},
+    ))
+    monkeypatch.setattr(home_worker, "GitlabAdmin", lambda url, token: GitlabAdmin(url, token, transport=httpx.MockTransport(fixture.handle)))
+    async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        _, path = await prepare_fixture(product, admin, fixture, db_session, test_client)
+    response = await test_client.post("/v1/products", json={**REQUEST, "name": "Unrelated Product"},
+        headers={**HEADERS, "Idempotency-Key": "unrelated-preparation-product"})
+    assert response.status_code == 201, response.text
+    other = await db_session.get(Product, (product.tenant_id, response.json()["product_id"]))
+    await db_session.commit()
+    # The default hosting startup does not create credentials or enroll anyone
+    # while the explicit preparation configuration is still unselected.
+    await home_worker.reconcile_once(factory=db_session_factory, url=URL)
+    row = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
+    assert row.status == "credentials_preparing" and not fixture.tokens
+    assert await db_session.get(ProductGitlabAutomation, (other.tenant_id, other.id), populate_existing=True) is None
+    for key, value in manifest["data"].items():
+        monkeypatch.setenv(key, value)
+    await db_session.commit()
+    await home_worker.reconcile_once(factory=db_session_factory, url=URL)
+    row = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
+    assert row.status == "credentials_ready" and row.enabled is False
+    assert await db_session.get(ProductGitlabAutomation, (other.tenant_id, other.id), populate_existing=True) is None
+    assert len(fixture.tokens) == 1 and not fixture.hooks and not automation_env.items
+    bot = row.repositories[0]["agent_user_id"]
+    assert fixture.acl[900] == {bot: 30}
+    public = (await test_client.get(path)).json()
+    assert public["available"] is False and public["status"] == "credentials_ready"
+    assert not any(key in json.dumps(public) for key in ("secret", "token", "producer_role"))
+    values = dict(store.values)
+    fixture.hooks[900] = {42: {"id": 42, "note_events": True, "url": "https://fixture.example.test/gitlab"}}
+    store.read = AsyncMock(side_effect=AssertionError("Retained preparation must not read the bot token"))
+    await db_session.commit()
+    await home_worker.reconcile_once(factory=db_session_factory, url=URL)
+    assert fixture.acl[900] == {bot: 30} and len(fixture.tokens) == 1 and store.values == values
+    assert list(fixture.hooks[900]) == [42] and not automation_env.items
+    assert await db_session.get(ProductGitlabAutomation, (other.tenant_id, other.id), populate_existing=True) is None
+    fixture.hooks.clear()
+    assert (await test_client.put(path, json={"enabled": False, "expected_revision": 1})).status_code == 202
+    await home_worker.reconcile_once(factory=db_session_factory, url=URL)
+    assert fixture.users[bot]["state"] == "blocked" and not fixture.tokens
+
+
+@pytest.mark.parametrize("readers,writer", [
+    (None, None),
+    (None, "arn:aws:iam::123456789012:role/writer"),
+    ('["arn:aws:iam::123456789012:role/writer"]', None),
+    ("not-json", "arn:aws:iam::123456789012:role/writer"),
+    ('["*"]', "arn:aws:iam::123456789012:role/writer"),
+    ('["arn:aws:iam::123456789012:role/writer","arn:aws:iam::000000000999:role/foreign"]', "arn:aws:iam::123456789012:role/writer"),
+])
+async def test_malformed_preparation_fails_before_startup_native_effects(monkeypatch, readers, writer):
+    from src.gitlab import home_worker
+
+    monkeypatch.setenv("FEATURE_GITLAB_ENABLED", "true")
+    if readers is None and writer is None:
+        monkeypatch.setenv("ADP_GITLAB_AUTOMATION_TABLE", "fixture-registry")
+    else:
+        monkeypatch.delenv("ADP_GITLAB_AUTOMATION_TABLE", raising=False)
+    for key, value in (("ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS", readers), ("ADP_GITLAB_AUTOMATION_WRITER_ROLE", writer)):
+        if value is None:
+            monkeypatch.delenv(key, raising=False)
+        else:
+            monkeypatch.setenv(key, value)
+    monkeypatch.setattr(home_worker.boto3, "client", lambda *args, **kwargs: pytest.fail("No AWS calls before config validation"))
+    monkeypatch.setattr(home_worker, "GitlabAdmin", lambda *args, **kwargs: pytest.fail("No native calls before config validation"))
+    with pytest.raises(ProvisioningError, match="credential_readers_not_configured"):
+        await home_worker.reconcile_once(factory=lambda: None, url=URL)

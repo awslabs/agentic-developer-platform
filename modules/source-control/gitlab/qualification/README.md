@@ -22,8 +22,8 @@ native Maintainer access. Preserve the Product, repository, issues, credentials
 and prior evidence after testing. The fixture does not create users, grant
 administrator access or copy the instance administrator token.
 
-Before enabling automation runtime for a Product that has never enrolled,
-record the following authenticated Product intent. If runtime already exists,
+For a Product that has never enrolled, record the following authenticated
+Product intent. If runtime already exists,
 the Product must still be unenrolled; this route refuses any enabled or prior
 ordinary enrollment.
 
@@ -35,10 +35,36 @@ Authorization: Bearer <existing normal ADP human session>
 {"native_project_id":8,"expected_revision":0}
 ```
 
+For pre-admission qualification, use the explicit credential-preparation stage
+after deploying the matching gateway (including migration 205) and preparing or
+importing the existing [automation IAM prerequisites](../automation/README.md).
+Run from the clean checkout of the selected release, with `--work-dir` outside
+that checkout. A core deployment's generated configuration or journal can make
+its prepared checkout unsuitable; do not bypass the clean-source check.
+Preview it with `--plan-only`, review the saved Terraform and native previews,
+then run the same command without `--plan-only`:
+
+```bash
+python3 modules/source-control/gitlab/scripts/deploy-gitlab-automation.py \
+  --account 123456789012 --env test --region us-east-1 \
+  --work-dir /private/gitlab-credential-preparation --prepare-credentials --plan-only
+```
+
+This reusable stage uses the original six-resource automation backend and
+requires zero IAM changes. It verifies installed gateway source and schema,
+derives the exact credential writer/readers from the original owning states,
+and configures only the existing home reconciler through an owned optional
+ConfigMap and an identity-fenced rollout. It refuses an already configured
+ordinary automation runtime. No runtime table, producer role or webhook setting
+is needed for credential preparation. Other Products are not enrolled; their
+home reconciliation continues. Running the hosting installer without this
+selection does not configure credential preparation.
+
 The normal home reconciler discovers the exact owned private repository,
 verifies there is no existing registration or actionable note hook, and uses
 its existing credential store to prepare a project-only Developer bot. It
-publishes neither a root registration nor a lease or ordinary webhook.
+publishes neither a root registration nor a lease or ordinary webhook. Prepared
+bot membership has a separate inert representation; it is never a root binding.
 `GET /v1/products/{product_id}/gitlab/automation` reaches
 `credentials_ready`; the public response exposes only bot/project IDs and
 status. An operator binds the owning store's exact secret ARN **as metadata**
@@ -54,6 +80,13 @@ before runtime configuration; later ordinary `enabled:true` enrollment reuses
 the same stored bot through the established reconciler. The fixture must be
 cleaned up before ordinary enrollment.
 
+If preparation is interrupted, retain its private preview and receipt. Re-run
+the stage to verify the same original state, role and ConfigMap ownership;
+same-name foreign objects are refused. Cancel a Product's intent through the
+revision-checked API before retiring its prepared bot. Never delete or restore
+credential values as installer cleanup. A ready credential alone does not prove
+an agent run or satisfy ordinary shared-worker qualification.
+
 ## Private configuration and dependencies
 
 Prerequisites: Python 3 with boto3, Terraform 1.14+, AWS CLI/profile, kubectl,
@@ -66,6 +99,15 @@ plain-text files (0600) containing the existing normal ADP and GitLab human
 Bearer tokens. Provider errors and token values are never printed by the helper.
 Plans, state and tfvars may contain the **new fixture webhook token**; retain
 these only in protected local storage and the encrypted isolated S3 backend.
+
+The canonical Wave2 worker Job defaults to a 1,800-second deadline. A bounded
+15-minute smoke may select `--worker-deadline-seconds 900` on
+`10-create-fixture.sh`; use the same value for its `--prepare-worker-only` and
+actual worker creation stages. Start the owner cancellation and budget observer
+before posting the note, and record terminal state plus the exact Pod's exit.
+The Job deadline is a separate backstop from the observer and from the producer
+setup/admission expiry below; a note receipt or abort acknowledgment alone does
+not prove termination.
 
 The following is fictional example configuration. Obtain every identity,
 nonce, ARN, digest and endpoint from the selected account's current owning

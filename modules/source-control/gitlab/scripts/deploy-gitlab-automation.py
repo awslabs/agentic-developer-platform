@@ -125,6 +125,26 @@ def configuration(variables):
     }
 
 
+PREPARATION_CONFIG = "adp-gitlab-credential-preparation"
+PREPARATION_KEYS = ("ADP_GITLAB_AUTOMATION_WRITER_ROLE", "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS")
+PREPARATION_SOURCE = ("home_worker", "automation_worker", "automation_credentials")
+
+
+def preparation_manifest(variables, lineage):
+    """Only the owning reconciler receives inert credential-store configuration."""
+    require(isinstance(lineage, str) and bool(lineage), "Credential preparation requires the original automation state")
+    runtime = configuration(variables)["runtime_config_map"]
+    return {
+        "apiVersion": "v1", "kind": "ConfigMap",
+        "metadata": {"name": PREPARATION_CONFIG, "namespace": "adp-gateway",
+                     "labels": {"app.kubernetes.io/part-of": "adp-gitlab", "adp.io/purpose": "credential-preparation"},
+                     "annotations": {"adp.io/automation-state-lineage": lineage,
+                                     "adp.io/owner-role": variables["role_arns"]["home_reconciler_role_name"]}},
+        "data": {key: runtime[key] for key in PREPARATION_KEYS},
+    }
+
+
+
 def selected_imports(contract, manifest, *, account, region, environment, backend, principal):
     """Bind an explicitly selected subset to this fresh plan and original backend."""
     candidates = {row["address"]: row for row in contract["policies"] if row["actions"] == ["create"]}
@@ -178,6 +198,7 @@ class AutomationInstaller(gitlab.Installer):
                             source_dirty=self.source_dirty, source_files_sha256=self.source_files, activation_performed=False)
         self.states = {}
         platform = self.read_state(f"{self.args.env}/platform/terraform.tfstate", "platform")
+        self.states["platform"] = platform
         for name in ("gateway", "webhook-ingress", "gitlab"):
             self.states[name] = self.read_state(f"{self.args.env}/modules/{name}/terraform.tfstate", name)
         self.existing = self.read_state(f"{self.args.env}/modules/gitlab-automation/terraform.tfstate", "gitlab-automation", optional=True)
@@ -380,6 +401,148 @@ class AutomationInstaller(gitlab.Installer):
         private_json(self.work / "configuration.json", expected)
         self.record("infrastructure-apply", {"status": "passed", "configuration": str(self.work / "configuration.json")})
 
+    def plan_credential_preparation(self):
+        """Read-only native preview, bound to original state and current source."""
+        require(not self.source_dirty, "Credential preparation requires committed source")
+        require(not self.contract["checks"], "Prepare/import the exact IAM prerequisites before credential preparation")
+        platform = self.states["platform"]
+        cluster, vpc = (gitlab.state_output(platform, key) for key in ("eks_cluster_name", "vpc_id"))
+        require(cluster and vpc, "Original platform state lacks EKS/VPC identity")
+        live = self.client("eks").describe_cluster(name=cluster)["cluster"]
+        require(live["arn"] == f"arn:aws:eks:{self.args.region}:{self.account}:cluster/{cluster}"
+                and live["resourcesVpcConfig"]["vpcId"] == vpc, "Credential preparation EKS target changed")
+        self.command(["aws", "eks", "update-kubeconfig", "--name", cluster, "--region", self.args.region,
+                      "--kubeconfig", self.work / "kubeconfig"], label="preparation-kubeconfig")
+        gateway = json.loads(self.kubectl(["get", "deployment", "bedrockgateway", "-o", "json"], label="preparation-gateway"))
+        require(gateway.get("status", {}).get("readyReplicas", 0) == gateway["spec"]["replicas"] > 0,
+                "Credential preparation requires a healthy gateway")
+        image = gateway["spec"]["template"]["spec"]["containers"][0]["image"]
+        require(re.fullmatch(rf"{self.account}\.dkr\.ecr\.{self.args.region}\.amazonaws\.com/[^\s]+@sha256:[a-f0-9]{{64}}", image),
+                "Credential preparation requires the target's immutable gateway image")
+        # Verify the installed implementation, not an operator assertion about an
+        # image tag. Imports here read code only; the SQL query reads migration205.
+        hashes = {name: digest(ROOT / f"modules/gateway/src/gitlab/{name}.py") for name in PREPARATION_SOURCE}
+        check = """import asyncio,hashlib,importlib,json,pathlib
+from sqlalchemy import text
+from src.shared.database import get_session_factory
+expected = json.loads(__import__('sys').argv[1])
+for name,value in expected.items():
+ module=importlib.import_module('src.gitlab.'+name)
+ assert hashlib.sha256(pathlib.Path(module.__file__).read_bytes()).hexdigest()==value, 'Deploy matching gateway source first'
+async def main():
+ async with get_session_factory()() as db:
+  assert await db.scalar(text("SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='product_gitlab_automation' AND column_name='credential_preparation_project_id'")) == 1, 'Deploy migration205 first'
+asyncio.run(main())
+"""
+        self.kubectl(["exec", "deployment/bedrockgateway", "--", "python", "-c", check, json.dumps(hashes)], label="preparation-source-schema")
+        deployment = json.loads(self.kubectl(["get", "deployment", "gitlab-home-reconciler", "-o", "json"], label="preparation-home"))
+        metadata, spec = deployment["metadata"], deployment["spec"]["template"]["spec"]
+        require(metadata.get("uid") and metadata.get("resourceVersion") and spec.get("serviceAccountName") == "gitlab-home-reconciler"
+                and len(spec.get("containers", [])) == 1, "Credential preparation reconciler ownership is unavailable")
+        container = spec["containers"][0]
+        require(container.get("name") == "reconciler" and container.get("command") == ["python", "-m", "src.gitlab.home_worker"],
+                "Credential preparation found a different reconciler")
+        account = json.loads(self.kubectl(["get", "serviceaccount", "gitlab-home-reconciler", "-o", "json"], label="preparation-service-account"))
+        require(account["metadata"].get("annotations", {}).get("eks.amazonaws.com/role-arn")
+                == self.variables["role_arns"]["home_reconciler_role_name"], "Reconciler role differs from the original GitLab state")
+        # This stage cannot reconfigure an already enrolled platform or shadow an
+        # activation variable supplied through any current ConfigMap/explicit env.
+        manifest = preparation_manifest(self.variables, self.existing.get("lineage"))
+        absent = """import json,os,sys
+assert not any(os.getenv(k) for k in ('ADP_GITLAB_AUTOMATION_TABLE','ADP_GITLAB_AUTOMATION_WEBHOOK_URL','ADP_GITLAB_AUTOMATION_PRODUCER_ROLE')), 'Ordinary automation already configured'
+expected=json.loads(sys.argv[1])
+current={k:os.getenv(k) for k in expected}
+assert not any(v is not None for v in current.values()) or current==expected, 'Credential access is partial or differs from original roles'
+"""
+        self.kubectl(["exec", "deployment/gitlab-home-reconciler", "--", "python", "-c", absent, json.dumps(manifest["data"])], label="preparation-inert-runtime")
+        raw = self.kubectl(["get", "configmap", PREPARATION_CONFIG, "--ignore-not-found", "-o", "json"], label="preparation-config-before").strip()
+        previous = json.loads(raw) if raw else None
+        if previous is not None:
+            require(previous.get("data") == manifest["data"]
+                    and all(previous["metadata"].get(key, {}).get(k) == v
+                            for key in ("labels", "annotations") for k, v in manifest["metadata"][key].items()),
+                    "Credential preparation ConfigMap is not owned by the original state/roles")
+        refs = container.get("envFrom", [])
+        selected = [row for row in refs if row.get("configMapRef", {}).get("name") == PREPARATION_CONFIG]
+        require(len(selected) <= 1 and (not selected or selected == [{"configMapRef": {"name": PREPARATION_CONFIG, "optional": True}}]),
+                "Credential preparation ConfigMap reference changed")
+        require(not selected or refs[-1] == selected[0], "Credential preparation ConfigMap must be the final envFrom reference")
+        require(not any(row.get("name") in PREPARATION_KEYS for row in container.get("env", [])),
+                "Explicit credential access would shadow canonical configuration")
+        patch = [{"op": "test", "path": "/metadata/uid", "value": metadata["uid"]},
+                 {"op": "test", "path": "/metadata/resourceVersion", "value": metadata["resourceVersion"]}]
+        if not selected:
+            patch.append({"op": "add", "path": "/spec/template/spec/containers/0/envFrom",
+                          "value": [*refs, {"configMapRef": {"name": PREPARATION_CONFIG, "optional": True}}]})
+        if container["image"] != image:
+            patch.append({"op": "replace", "path": "/spec/template/spec/containers/0/image", "value": image})
+        annotations = deployment["spec"]["template"]["metadata"].get("annotations", {})
+        fingerprint = hashlib.sha256(json.dumps(manifest["data"], sort_keys=True).encode()).hexdigest()
+        if annotations.get("adp.io/credential-preparation") != fingerprint:
+            patch.append({"op": "add", "path": "/spec/template/metadata/annotations",
+                          "value": {**annotations, "adp.io/credential-preparation": fingerprint}})
+        self.preparation = {"manifest": manifest, "previous_uid": previous["metadata"]["uid"] if previous else None,
+                            "deployment_uid": metadata["uid"], "patch": patch, "image": image, "source_files_sha256": hashes}
+        private_json(self.work / "credential-preparation-preview.json", self.preparation)
+        self.record("credential-preparation-plan", {"status": "planned", "preview": str(self.work / "credential-preparation-preview.json"),
+                                                   "ordinary_automation_activation": False, "iam_changes": False})
+
+    def apply_credential_preparation(self):
+        require(self.identity() == self.principal, "Operator identity changed before credential preparation")
+        self.verify_retained_states()
+        selected = self.preparation
+        home = json.loads(self.kubectl(["get", "deployment", "gitlab-home-reconciler", "-o", "json"], label="preparation-home-recheck"))
+        require(home["metadata"]["uid"] == selected["deployment_uid"]
+                and home["metadata"]["resourceVersion"] == selected["patch"][1]["value"], "Reconciler changed after credential preparation preview")
+        account = json.loads(self.kubectl(["get", "serviceaccount", "gitlab-home-reconciler", "-o", "json"], label="preparation-service-account"))
+        require(account["metadata"].get("annotations", {}).get("eks.amazonaws.com/role-arn")
+                == self.variables["role_arns"]["home_reconciler_role_name"], "Reconciler role changed after credential preparation preview")
+        raw = self.kubectl(["get", "configmap", PREPARATION_CONFIG, "--ignore-not-found", "-o", "json"], label="preparation-config-recheck").strip()
+        current = json.loads(raw) if raw else None
+        require((current["metadata"]["uid"] if current else None) == selected["previous_uid"], "Credential preparation ConfigMap changed after preview")
+        if current is None:
+            # Create, never apply/adopt a same-name ConfigMap after an uncertain response.
+            self.kubectl(["create", "-f", "-"], input_text=json.dumps(selected["manifest"]), label="preparation-config-create")
+        else:
+            require(current.get("data") == selected["manifest"]["data"]
+                    and all(current["metadata"].get(key, {}).get(k) == v for key in ("labels", "annotations")
+                            for k, v in selected["manifest"]["metadata"][key].items()), "Credential preparation configuration changed after preview")
+        if len(selected["patch"]) > 2:
+            self.kubectl(["patch", "deployment", "gitlab-home-reconciler", "--type=json", "-p", json.dumps(selected["patch"])], label="preparation-home-patch")
+        self.kubectl(["rollout", "status", "deployment/gitlab-home-reconciler", "--timeout=300s"], label="preparation-rollout")
+        verify = """import json,os,sys
+from src.gitlab.automation_credentials import credential_access
+expected=json.loads(sys.argv[1])
+assert credential_access() is not None
+assert all(os.environ.get(k)==v for k,v in expected.items())
+assert not any(os.getenv(k) for k in ('ADP_GITLAB_AUTOMATION_TABLE','ADP_GITLAB_AUTOMATION_WEBHOOK_URL','ADP_GITLAB_AUTOMATION_PRODUCER_ROLE'))
+"""
+        self.kubectl(["exec", "deployment/gitlab-home-reconciler", "--", "python", "-c", verify, json.dumps(selected["manifest"]["data"])], label="preparation-runtime-readback")
+        actual = json.loads(self.kubectl(["get", "deployment", "gitlab-home-reconciler", "-o", "json"], label="preparation-home-after"))
+        require(actual["metadata"]["uid"] == selected["deployment_uid"]
+                and actual["spec"]["template"]["spec"]["containers"][0]["image"] == selected["image"], "Reconciler identity changed during credential preparation")
+        config = json.loads(self.kubectl(["get", "configmap", PREPARATION_CONFIG, "-o", "json"], label="preparation-config-after"))
+        require(config.get("data") == selected["manifest"]["data"], "Credential preparation ConfigMap changed during rollout")
+        check = """import asyncio,json
+from sqlalchemy import text
+from src.shared.database import get_session_factory
+async def main():
+ async with get_session_factory()() as db:
+  pending=await db.scalar(text("SELECT count(*) FROM product_gitlab_automation a JOIN products p ON p.tenant_id=a.tenant_id AND p.id=a.product_id WHERE a.credential_preparation_project_id IS NOT NULL AND p.archived_at IS NULL AND p.lifecycle_status != 'retired' AND (a.enabled OR a.status != 'credentials_ready' OR a.checked_at IS NULL OR a.checked_at < now() - interval '3 minutes')"))
+  print(json.dumps({'pending_or_failed':pending}))
+asyncio.run(main())
+"""
+        def prepared():
+            self.kubectl(["exec", "deployment/gitlab-home-reconciler", "--", "python", "-m", "src.gitlab.home_worker", "--once"], label="preparation-worker-pass")
+            result = self.kubectl(["exec", "deployment/gitlab-home-reconciler", "--", "python", "-c", check], label="preparation-status-readback")
+            return json.loads(result.strip().splitlines()[-1])["pending_or_failed"] == 0
+        self.wait_for("owner-selected credential preparation", prepared, timeout=300)
+        self.verify_retained_states()
+        self.receipt["credential_preparation_configured"] = True
+        self.record("credential-preparation-apply", {"status": "passed", "deployment_uid": selected["deployment_uid"],
+                                                    "configmap_uid": config["metadata"]["uid"], "image": selected["image"],
+                                                    "ordinary_automation_activation": False})
+
     def run(self):
         with (self.work / "installer.lock").open("a+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -398,6 +561,8 @@ class AutomationInstaller(gitlab.Installer):
                     require(all(row["actions"] == ["no-op"] for row in self.contract["policies"]
                                 if row["address"] in imported), "Imported policies still have a delta in the fresh plan")
                     self.verify_retained_states()
+                if getattr(self.args, "prepare_credentials", False):
+                    self.plan_credential_preparation()
                 if self.args.import_only:
                     self.receipt["status"] = "imported"
                     self.receipt["next_stage"] = "Review fresh plan, then re-run without import flags to apply remaining canonical resources"
@@ -405,8 +570,13 @@ class AutomationInstaller(gitlab.Installer):
                     self.receipt["status"] = "planned"
                 else:
                     self.apply_module(plan)
+                    if getattr(self.args, "prepare_credentials", False):
+                        self.apply_credential_preparation()
                     self.receipt["status"] = "prepared"
-                    self.receipt["next_stage"] = "Canonical gateway/webhook configuration and qualified worker readiness, then runtime reconciliation and native agent acceptance"
+                    self.receipt["next_stage"] = (
+                        "Record or observe revision-checked Product credential intent, then use the canonical isolated qualification fixture"
+                        if getattr(self.args, "prepare_credentials", False) else
+                        "Canonical gateway/webhook configuration and qualified worker readiness, then runtime reconciliation and native agent acceptance")
             private_json(self.work / "gitlab-automation-install.json", self.receipt)
             print(f"GitLab automation {self.receipt['status']}: {self.work / 'gitlab-automation-install.json'}", flush=True)
 
@@ -421,6 +591,7 @@ def main(argv=None):
     imports.add_argument("--import-existing-iam", action="store_true", help="Import all missing policies after exact API verification, then re-plan")
     imports.add_argument("--iam-import-manifest", help="Import only the exact reviewed policy subset in this private manifest")
     parser.add_argument("--require-no-iam-changes", action="store_true", help="Refuse apply unless all four role policies are unchanged")
+    parser.add_argument("--prepare-credentials", action="store_true", help="Configure only owner-requested bot preparation; requires unchanged IAM and matching gateway source")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan-only", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
@@ -435,7 +606,10 @@ def main(argv=None):
         importing = bool(args.import_existing_iam or args.iam_import_manifest)
         require(not importing or not (args.plan_only or args.dry_run), "IAM imports require execution mode")
         require(not args.import_only or importing, "Import-only requires an explicit IAM import selection")
-        for tool in ("aws", "terraform", "git"):
+        require(not args.prepare_credentials or not importing, "Import IAM prerequisites in a separate reviewed stage before credential preparation")
+        if args.prepare_credentials:
+            args.require_no_iam_changes = True
+        for tool in ("aws", "terraform", "git", *(("kubectl",) if args.prepare_credentials else ())):
             require(shutil.which(tool), f"GitLab automation requires {tool}")
         installer = AutomationInstaller(args, {})
         installer.run()
