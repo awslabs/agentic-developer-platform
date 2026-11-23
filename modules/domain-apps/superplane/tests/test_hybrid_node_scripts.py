@@ -1,12 +1,12 @@
 import hashlib
 import importlib.util
 import ipaddress
-from pathlib import Path
+import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
 
 SCRIPTS = Path(__file__).parents[1] / "agent/skills/skypilot/scripts"
 
@@ -20,6 +20,18 @@ def module(name):
 
 node = module("hybrid_node")
 network = module("hybrid_wireguard")
+
+
+def test_wireguard_skill_executor_and_image_bytes_match_manifest():
+    root = SCRIPTS.parents[3]
+    source = (SCRIPTS / "hybrid_wireguard.py").read_bytes()
+    for directory in (
+        root / "images/skypilot/hybrid",
+        root / "executor/superplane_executor/hybrid_scripts",
+    ):
+        assert (directory / "hybrid_wireguard.py").read_bytes() == source
+    manifest = json.loads((root / "images/skypilot/hybrid/manifest.json").read_text())
+    assert manifest["hybrid_wireguard"] == hashlib.sha256(source).hexdigest()
 
 
 def input_value():
@@ -98,12 +110,286 @@ def test_gateway_refuses_shared_node_ip_even_with_broad_or_comma_routes(monkeypa
 
 def test_gateway_detects_existing_dnat_for_another_node():
     rules = "-A PREROUTING -d 10.192.0.20/32 -p tcp -m tcp --dport 10250 -j DNAT --to-destination 10.100.0.2:10250"
-    assert network.conflicting_dnat(rules, "10.192.0.20", "10.100.0.3:10250")
+    owned = network.gateway_rules(
+        {"gateway_vpc_ip": "10.192.0.20", "node_tunnel_ip": "10.100.0.2"}
+    )
+    foreign = network.gateway_rules(
+        {"gateway_vpc_ip": "10.192.0.20", "node_tunnel_ip": "10.100.0.3"}
+    )
+    assert network.conflicting_dnat(rules, "10.192.0.20", foreign)
     assert network.conflicting_dnat(
-        rules, "10.192.0.20", ""
+        rules, "10.192.0.20", []
     )  # first installation cannot adopt it
-    assert not network.conflicting_dnat(rules, "10.192.0.20", "10.100.0.2:10250")
-    assert not network.conflicting_dnat(rules, "10.192.0.21", "10.100.0.3:10250")
+    assert not network.conflicting_dnat(rules, "10.192.0.20", owned)
+    assert not network.conflicting_dnat(rules, "10.192.0.21", foreign)
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["target", "port", "protocol", "broad", "all", "negated", "selector", "duplicate"],
+)
+def test_gateway_vxlan_conflicts_are_not_adopted(change):
+    value = {"gateway_vpc_ip": "10.192.0.20", "node_tunnel_ip": "10.100.0.2"}
+    rule = "-A PREROUTING -d 10.192.0.20/32 -p udp -m udp --dport 8472 -j DNAT --to-destination 10.100.0.2:8472"
+    assert not network.conflicting_dnat(
+        rule, value["gateway_vpc_ip"], network.gateway_rules(value)
+    )
+    if change == "target":
+        rule = rule.replace("10.100.0.2:8472", "10.100.0.3:8472")
+    elif change == "port":
+        rule = rule.replace("--dport 8472", "--dport 8473")
+    elif change == "protocol":
+        rule = rule.replace("udp", "tcp")
+    elif change == "broad":
+        rule = rule.replace("10.192.0.20/32", "10.192.0.0/24")
+    elif change == "all":
+        rule = rule.replace("-d 10.192.0.20/32 ", "")
+    elif change == "negated":
+        rule = rule.replace("-d 10.192.0.20/32", "! -d 10.192.0.21/32")
+    elif change == "selector":
+        rule += " -s 10.0.0.0/8"
+    else:
+        rule += "\n" + rule
+    assert network.conflicting_dnat(
+        rule, value["gateway_vpc_ip"], network.gateway_rules(value)
+    )
+
+
+@pytest.fixture
+def gateway_host(monkeypatch, tmp_path):
+    mac = tmp_path / "eth0/address"
+    mac.parent.mkdir()
+    mac.write_text("00:11:22:33:44:55")
+    forward = tmp_path / "ip_forward"
+    forward.write_text("1")
+    monkeypatch.setattr(
+        network,
+        "Path",
+        lambda path: forward
+        if path == "/proc/sys/net/ipv4/ip_forward"
+        else tmp_path
+        if path == "/sys/class/net"
+        else Path(path),
+    )
+    value = {
+        "action": "add",
+        "role": "gateway",
+        "operation_id": "11111111-1111-4111-8111-111111111111",
+        "gateway_eni_mac": "00:11:22:33:44:55",
+        "gateway_vpc_ip": "10.192.0.20",
+        "node_tunnel_ip": "10.100.0.2",
+        "node_public_key": "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHg=",
+    }
+    host = SimpleNamespace(
+        value=value,
+        marker=tmp_path / "marker.json",
+        peers={},
+        rules=[],
+        writes=[],
+        ip_present=True,
+        fail_on=None,
+    )
+
+    def run(args, **kwargs):
+        if args[:4] == ["ip", "-j", "route", "get"]:
+            return '[{"dev":"wg0"}]', 0
+        if args[:3] == ["ip", "-j", "address"]:
+            return json.dumps(
+                [
+                    {
+                        "addr_info": [{"local": value["gateway_vpc_ip"]}]
+                        if host.ip_present
+                        else []
+                    }
+                ]
+            ), 0
+        if args[:4] == ["wg", "show", "wg0", "allowed-ips"]:
+            return "\n".join(
+                key + "\t" + address for key, address in host.peers.items()
+            ), 0
+        if args[:4] == ["iptables", "-t", "nat", "-S"]:
+            return "\n".join(
+                "-A " + " ".join(rule) for rule in host.rules if rule[0] == "PREROUTING"
+            ), 0
+        if args[:4] == ["iptables", "-t", "nat", "-C"]:
+            return "", 0 if args[4:] in host.rules else 1
+        host.writes.append(args)
+        assert host.marker.exists(), "Ownership must be saved before effects"
+        if (
+            host.fail_on is not None
+            and args[:4] == ["iptables", "-t", "nat", host.fail_on]
+            and "8472" in args
+        ):
+            host.fail_on = None
+            raise network.Refusal("injected partial failure")
+        if args[:4] == ["iptables", "-t", "nat", "-A"]:
+            host.rules.append(args[4:])
+        elif args[:4] == ["iptables", "-t", "nat", "-D"]:
+            host.rules.remove(args[4:])
+        elif args[:3] == ["wg", "set", "wg0"]:
+            if args[-1] == "remove":
+                host.peers.pop(args[4], None)
+            else:
+                host.peers[args[4]] = args[-1]
+        elif args[:2] == ["ip", "address"]:
+            host.ip_present = args[2] == "add"
+        else:
+            raise AssertionError(args)
+        return "", 0
+
+    monkeypatch.setattr(network, "run", run)
+    return host
+
+
+def test_gateway_add_retry_and_cleanup_exact_kubelet_and_vxlan(gateway_host):
+    host = gateway_host
+    foreign = [
+        "PREROUTING",
+        "-d",
+        "10.192.0.21",
+        "-p",
+        "udp",
+        "--dport",
+        "8472",
+        "-j",
+        "DNAT",
+        "--to-destination",
+        "10.100.0.3:8472",
+    ]
+    host.rules.append(foreign)
+    host.peers["foreign-key"] = "10.100.0.3/32"
+    network.gateway(host.value, host.marker)
+    expected_udp = [
+        [
+            "PREROUTING",
+            "-d",
+            "10.192.0.20",
+            "-p",
+            "udp",
+            "--dport",
+            "8472",
+            "-j",
+            "DNAT",
+            "--to-destination",
+            "10.100.0.2:8472",
+        ],
+        [
+            "POSTROUTING",
+            "-d",
+            "10.100.0.2",
+            "-p",
+            "udp",
+            "--dport",
+            "8472",
+            "-j",
+            "MASQUERADE",
+        ],
+    ]
+    assert all(rule in host.rules for rule in expected_udp)
+    assert len(host.rules) == 5
+    added = [
+        call for call in host.writes if call[:4] == ["iptables", "-t", "nat", "-A"]
+    ]
+    assert len(added) == 4
+    network.gateway(host.value, host.marker)
+    assert (
+        len(
+            [
+                call
+                for call in host.writes
+                if call[:4] == ["iptables", "-t", "nat", "-A"]
+            ]
+        )
+        == 4
+    )
+    host.value["action"] = "remove"
+    network.gateway(host.value, host.marker)
+    network.gateway(host.value, host.marker)
+    assert host.rules == [foreign] and host.peers == {"foreign-key": "10.100.0.3/32"}
+    assert host.ip_present  # Original gateway alias is retained.
+
+
+@pytest.mark.parametrize("phase", ["add", "remove"])
+def test_gateway_partial_effects_reconcile_only_recorded_rules(gateway_host, phase):
+    host = gateway_host
+    if phase == "remove":
+        network.gateway(host.value, host.marker)
+        host.value["action"] = "remove"
+    host.fail_on = "-A" if phase == "add" else "-D"
+    with pytest.raises(network.Refusal, match="partial failure"):
+        network.gateway(host.value, host.marker)
+    assert len(json.loads(host.marker.read_text())["rules"]) == 4
+    network.gateway(host.value, host.marker)
+    assert len(host.rules) == (4 if phase == "add" else 0)
+
+
+@pytest.mark.parametrize(
+    "legacy,foreign",
+    [(False, "dnat"), (False, "snat"), (True, "dnat"), (True, "snat"), (True, None)],
+)
+def test_new_or_legacy_marker_never_adopts_existing_vxlan(
+    gateway_host, legacy, foreign
+):
+    host = gateway_host
+    rules = network.gateway_rules(host.value)
+    if legacy:
+        host.marker.write_text(
+            json.dumps(
+                {
+                    "binding": {k: v for k, v in host.value.items() if k != "action"},
+                    "ip_was_present": True,
+                }
+            )
+        )
+        host.rules.extend(rules[:2])
+        host.peers[host.value["node_public_key"]] = "10.100.0.2/32"
+    if foreign:
+        host.rules.append(rules[2 if foreign == "dnat" else 3])
+        with pytest.raises(network.Refusal):
+            network.gateway(host.value, host.marker)
+        assert host.writes == []
+    else:
+        network.gateway(host.value, host.marker)
+        assert host.rules == rules
+        assert json.loads(host.marker.read_text())["rules"] == rules
+
+
+def test_legacy_cleanup_does_not_add_vxlan_or_remove_original_alias(gateway_host):
+    host = gateway_host
+    host.marker.write_text(
+        json.dumps(
+            {
+                "binding": {k: v for k, v in host.value.items() if k != "action"},
+                "ip_was_present": True,
+            }
+        )
+    )
+    host.rules.extend(network.gateway_rules(host.value)[:2])
+    host.peers[host.value["node_public_key"]] = "10.100.0.2/32"
+    host.value["action"] = "remove"
+    network.gateway(host.value, host.marker)
+    assert not host.rules and not host.peers and host.ip_present
+    assert all("8472" not in command for command in host.writes)
+
+
+def test_gateway_only_removes_alias_added_by_original_operation(gateway_host):
+    host = gateway_host
+    host.ip_present = False
+    network.gateway(host.value, host.marker)
+    assert host.ip_present
+    host.value["action"] = "remove"
+    network.gateway(host.value, host.marker)
+    assert not host.ip_present
+
+
+def test_gateway_changed_marker_binding_refuses_all_mutations(gateway_host):
+    host = gateway_host
+    network.gateway(host.value, host.marker)
+    host.writes.clear()
+    host.value["operation_id"] = "22222222-2222-4222-8222-222222222222"
+    with pytest.raises(network.Refusal, match="binding changed"):
+        network.gateway(host.value, host.marker)
+    assert not host.writes
 
 
 def test_activation_reaches_nodeadm_only_through_private_inherited_fd(

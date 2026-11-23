@@ -11,7 +11,6 @@ import fcntl
 import ipaddress
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import socket
@@ -19,7 +18,7 @@ import subprocess
 import sys
 import time
 import uuid
-
+from pathlib import Path
 
 STATE = Path("/var/lib/adp-superplane-wireguard")
 
@@ -215,21 +214,74 @@ def peer_conflicts(peers, key, address):
     return False
 
 
-def conflicting_dnat(output, address, target):
-    """One gateway VPC IP belongs to one hybrid node, never first-match wins."""
+def conflicting_dnat(output, address, owned_rules):
+    """Only exact journaled rules may already target this node's VPC alias."""
+    seen = set()
     for line in output.splitlines():
         args = shlex.split(line)
-        if "-d" not in args or "-j" not in args or args[args.index("-j") + 1] != "DNAT":
+        if "-j" not in args or args[args.index("-j") + 1] != "DNAT":
             continue
-        destination = ipaddress.IPv4Network(args[args.index("-d") + 1], strict=False)
-        if ipaddress.IPv4Address(address) not in destination:
+        destination = ipaddress.IPv4Network(
+            args[args.index("-d") + 1] if "-d" in args else "0.0.0.0/0",
+            strict=False,
+        )
+        matches = ipaddress.IPv4Address(address) in destination
+        if "-d" in args and args[args.index("-d") - 1] == "!":
+            matches = not matches
+        if not matches:
             continue
-        if (
-            "--to-destination" not in args
-            or args[args.index("--to-destination") + 1] != target
-        ):
+        if "!" in args or destination != ipaddress.IPv4Network(address + "/32"):
             return True
+        # iptables -S adds /32 and the protocol match module. Normalize only
+        # these two spellings; extra selectors, ports or targets are foreign.
+        if args[:2] != ["-A", "PREROUTING"] or "-p" not in args:
+            return True
+        if "-m" in args:
+            index = args.index("-m")
+            if args[index + 1] != args[args.index("-p") + 1]:
+                return True
+            del args[index : index + 2]
+        args[args.index("-d") + 1] = address
+        normalized = tuple(args[1:])
+        if args[1:] not in owned_rules or normalized in seen:
+            return True
+        seen.add(normalized)
     return False
+
+
+def gateway_rules(value):
+    """Forward kubelet HTTPS and Cilium VXLAN only to this original node."""
+    rules = []
+    for protocol, port in (("tcp", "10250"), ("udp", "8472")):
+        rules.extend(
+            [
+                [
+                    "PREROUTING",
+                    "-d",
+                    value["gateway_vpc_ip"],
+                    "-p",
+                    protocol,
+                    "--dport",
+                    port,
+                    "-j",
+                    "DNAT",
+                    "--to-destination",
+                    value["node_tunnel_ip"] + ":" + port,
+                ],
+                [
+                    "POSTROUTING",
+                    "-d",
+                    value["node_tunnel_ip"],
+                    "-p",
+                    protocol,
+                    "--dport",
+                    port,
+                    "-j",
+                    "MASQUERADE",
+                ],
+            ]
+        )
+    return rules
 
 
 def gateway(value, marker):
@@ -257,41 +309,27 @@ def gateway(value, marker):
         "Another gateway peer owns this node tunnel IP",
     )
     require(key not in peers or peers[key] == [tunnel], "Gateway peer address differs")
+    rules = gateway_rules(value)
+    original = {k: v for k, v in value.items() if k != "action"}
+    saved = json.loads(marker.read_text()) if marker.exists() else None
+    owned_rules = []
+    if saved is not None:
+        require(saved["binding"] == original, "Original gateway peer binding changed")
+        # Older markers own only kubelet rules. A retry may add VXLAN only after
+        # proving its rules absent, then journaling them before the first write.
+        owned_rules = saved.get("rules", rules[:2])
+        require(owned_rules in (rules[:2], rules), "Original gateway rules changed")
     require(
         not conflicting_dnat(
             run(["iptables", "-t", "nat", "-S", "PREROUTING"])[0],
             value["gateway_vpc_ip"],
-            value["node_tunnel_ip"] + ":10250" if marker.exists() else "",
+            owned_rules,
         ),
         "This gateway VPC IP is already mapped to another node",
     )
-    dnat = [
-        "PREROUTING",
-        "-d",
-        value["gateway_vpc_ip"],
-        "-p",
-        "tcp",
-        "--dport",
-        "10250",
-        "-j",
-        "DNAT",
-        "--to-destination",
-        value["node_tunnel_ip"] + ":10250",
-    ]
-    snat = [
-        "POSTROUTING",
-        "-d",
-        value["node_tunnel_ip"],
-        "-p",
-        "tcp",
-        "--dport",
-        "10250",
-        "-j",
-        "MASQUERADE",
-    ]
     present_rules = [
         run(["iptables", "-t", "nat", "-C", *rule], allowed=(0, 1))[1] == 0
-        for rule in (dnat, snat)
+        for rule in rules
     ]
     addresses = json.loads(run(["ip", "-j", "address", "show", "dev", device])[0])
     ip_present = any(
@@ -299,22 +337,24 @@ def gateway(value, marker):
         for interface in addresses
         for item in interface.get("addr_info", [])
     )
-    original = {k: v for k, v in value.items() if k != "action"}
-    if marker.exists():
-        saved = json.loads(marker.read_text())
-        require(saved["binding"] == original, "Original gateway peer binding changed")
-    else:
+    if saved is None:
         require(
             value["action"] == "add" and key not in peers and not any(present_rules),
             "Refusing to adopt an existing gateway peer/rule",
         )
-        saved = {"binding": original, "ip_was_present": ip_present}
+        saved = {"binding": original, "ip_was_present": ip_present, "rules": rules}
         save(marker, saved)
+        owned_rules = rules
+    elif value["action"] == "add" and owned_rules != rules:
+        require(not any(present_rules[2:]), "Refusing to adopt existing VXLAN rules")
+        saved["rules"] = rules
+        save(marker, saved)
+        owned_rules = rules
     if value["action"] == "remove":
         if key in peers:
             run(["wg", "set", "wg0", "peer", key, "remove"])
-        for rule, present in zip((dnat, snat), present_rules):
-            if present:
+        for rule, present in zip(rules, present_rules):
+            if present and rule in owned_rules:
                 run(["iptables", "-t", "nat", "-D", *rule])
         if not saved["ip_was_present"] and ip_present:
             run(
@@ -324,7 +364,7 @@ def gateway(value, marker):
     if not ip_present:
         run(["ip", "address", "add", value["gateway_vpc_ip"] + "/32", "dev", device])
     run(["wg", "set", "wg0", "peer", key, "allowed-ips", tunnel])
-    for rule, present in zip((dnat, snat), present_rules):
+    for rule, present in zip(rules, present_rules):
         if not present:
             run(["iptables", "-t", "nat", "-A", *rule])
     return {"status": "gateway-peer-configured", "verified": False}
