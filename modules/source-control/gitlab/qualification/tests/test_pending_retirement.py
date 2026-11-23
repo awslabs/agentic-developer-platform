@@ -102,9 +102,135 @@ def test_invalid_cancellation_receipt_never_receives(retirement, field, value):
     assert "queue_retirement" not in retirement.life.owned
 
 
-def test_queue_absence_without_verified_receive_cannot_claim_retirement(retirement):
-    with pytest.raises(producer.Refused, match="history"):
+def empty_polls(case, monkeypatch, before_receive=None):
+    receive = case.sqs.receive_message
+    calls = []
+    def bounded(**kwargs):
+        assert kwargs["WaitTimeSeconds"] == 20 and kwargs["MaxNumberOfMessages"] == 1 and kwargs["VisibilityTimeout"] == 30
+        intent = case.life.owned["queue_retirement"]
+        assert intent["status"] == "absence_observation_pending"
+        assert "message_id" not in intent and "received_at" not in intent
+        calls.append(kwargs)
+        if before_receive:
+            before_receive(len(calls))
+        return receive(**{**kwargs, "WaitTimeSeconds": 0})
+    monkeypatch.setattr(case.sqs, "receive_message", bounded)
+    return calls
+
+
+def test_empty_queue_records_only_bounded_absence_and_replay_reauthenticates(retirement, monkeypatch):
+    polls = empty_polls(retirement, monkeypatch)
+    delete = Mock()
+    monkeypatch.setattr(retirement.sqs, "delete_message", delete)
+    result = execute(retirement)
+    assert result["status"] == "empty_observed_without_verified_receive"
+    assert result["delete_attempted"] is False and result["delete_acknowledged"] is False
+    assert result["deletion_outcome"] == "not_attempted" and result["absence_cause"] == "unknown"
+    assert result["queue_empty_observed"] is True and result["bootstrap_fenced"] is True
+    assert "message_id" not in result and "received_at" not in result
+    assert "queue_settled" not in result and "workload_absence_verified" not in result
+    assert len(polls) == result["empty_long_polls"] == 2 and result["quiescent_snapshots"] == 3
+    assert retirement.native.pages.call_count == retirement.lam.list_event_source_mappings.call_count == 3
+    assert retirement.api.call.call_count == 4  # Initial authorization and each complete quiescence snapshot.
+    delete.assert_not_called()
+    assert execute(retirement) == result and len(polls) == 2
+    retirement.api.call.side_effect = producer.Refused("session revoked")
+    with pytest.raises(producer.Refused, match="revoked"):
         execute(retirement)
+
+
+@pytest.mark.parametrize("poll", [1, 2])
+def test_exact_delivery_encountered_during_absence_uses_original_envelope_verifier(retirement, monkeypatch, poll):
+    published = []
+    polls = empty_polls(retirement, monkeypatch,
+                        lambda number: published.append(retirement.publish()) if number == poll else None)
+    result = execute(retirement)
+    assert len(polls) == poll
+    assert result["status"] == "settled" and result["delete_acknowledged"] is True and result["message_id"] == published[0]
+    assert counts(retirement)["ApproximateNumberOfMessages"] == "0"
+
+
+@pytest.mark.parametrize("poll", [1, 2])
+def test_unknown_delivery_during_absence_stays_unacknowledged_with_durable_blocker(retirement, monkeypatch, poll):
+    polls = empty_polls(retirement, monkeypatch,
+                        lambda number: retirement.publish({**retirement.body, "tenant_id": "foreign"}) if number == poll else None)
+    delete = Mock()
+    monkeypatch.setattr(retirement.sqs, "delete_message", delete)
+    with pytest.raises(producer.Refused, match="exact cancelled"):
+        execute(retirement)
+    assert len(polls) == poll and counts(retirement)["ApproximateNumberOfMessagesNotVisible"] == "1"
+    intent = retirement.life.owned["queue_retirement"]
+    assert intent["status"] == "absence_observation_pending" and "message_id" not in intent and "received_at" not in intent
+    with pytest.raises(producer.Refused):
+        execute(retirement)
+    assert len(polls) == poll
+    delete.assert_not_called()
+
+
+@pytest.mark.parametrize("message_received", [False, True])
+def test_failed_absence_receive_cannot_be_retried_as_clean_absence(retirement, monkeypatch, message_received):
+    receive = retirement.sqs.receive_message
+    calls = []
+    def unknown(**kwargs):
+        calls.append(kwargs)
+        assert retirement.life.owned["queue_retirement"]["status"] == "absence_observation_pending"
+        if message_received:
+            retirement.publish()
+            receive(**{**kwargs, "WaitTimeSeconds": 0})
+        raise RuntimeError("receive response unavailable")
+    monkeypatch.setattr(retirement.sqs, "receive_message", unknown)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        execute(retirement)
+    intent = retirement.life.owned["queue_retirement"]
+    assert intent["status"] == "absence_observation_pending" and intent["delete_attempted"] is False
+    assert "message_id" not in intent and "received_at" not in intent
+    with pytest.raises(producer.Refused):
+        execute(retirement)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("prior_status", ["absence_observation_pending", "receive_pending"])
+def test_interrupted_unverified_intent_is_not_rewritten_as_absence(retirement, monkeypatch, prior_status):
+    polls = empty_polls(retirement, monkeypatch)
+    complete = execute(retirement)
+    retirement.life.owned["queue_retirement"] = {k: complete[k] for k in
+        ("invocation_id", "command_id", "run_nonce", "cancellation_sha256", "envelope_digest")}
+    retirement.life.owned["queue_retirement"]["status"] = prior_status
+    with pytest.raises(producer.Refused, match="review|history"):
+        execute(retirement)
+    assert len(polls) == 2
+    assert retirement.life.owned["queue_retirement"]["status"] == prior_status
+
+
+@pytest.mark.parametrize("change", ["receipt", "ownership", "consumer", "visible_delivery"])
+def test_absence_requires_unchanged_full_quiescence_after_each_empty_poll(retirement, monkeypatch, change):
+    polls = empty_polls(retirement, monkeypatch)
+    receive = retirement.sqs.receive_message
+    def changed(**kwargs):
+        result = receive(**kwargs)
+        if change == "receipt":
+            retirement.receipt["completed_at"] = "changed"
+        elif change == "ownership":
+            retirement.life.live_fixture.side_effect = producer.Refused("fixture ownership changed")
+        elif change == "consumer":
+            retirement.lam.list_event_source_mappings.return_value = {"EventSourceMappings": [{"UUID": "new-consumer"}]}
+        else:
+            retirement.publish()
+        return result
+    monkeypatch.setattr(retirement.sqs, "receive_message", changed)
+    with pytest.raises(producer.Refused):
+        execute(retirement)
+    assert len(polls) == 1 and retirement.life.owned["queue_retirement"]["status"] == "absence_observation_pending"
+
+
+def test_late_delivery_after_absence_observation_requires_review_without_receive(retirement, monkeypatch):
+    polls = empty_polls(retirement, monkeypatch)
+    original = execute(retirement)
+    retirement.publish()
+    with pytest.raises(producer.Refused, match="late delivery"):
+        execute(retirement)
+    assert len(polls) == 2 and retirement.life.owned["queue_retirement"] == original
+    assert counts(retirement)["ApproximateNumberOfMessages"] == "1"
 
 
 def test_retained_hook_or_consumer_blocks_receive(retirement):

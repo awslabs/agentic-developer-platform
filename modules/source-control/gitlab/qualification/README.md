@@ -188,7 +188,21 @@ recorded visibility timeout expires, a retry either verifies the same message
 or observes an empty bounded long poll and fresh queue counts. That latter
 receipt explicitly reports `deletion_outcome=unconfirmed` and
 `delete_acknowledged=false`; it does not invent a successful delete. A later
-unexpected delivery requires review. Continue original producer cleanup only
+unexpected delivery requires review.
+
+If the delivery is already unobservable and there is no prior retirement
+intent, the operator records an absence-observation intent before two bounded
+20-second empty long polls. Full ownership, stopped-hook, consumer, queue-count
+and authoritative-receipt checks bracket those observations. It reports
+`empty_observed_without_verified_receive`, `delete_attempted=false`,
+`deletion_outcome=not_attempted` and `absence_cause=unknown`, without a message ID
+or verified receive time. This does not establish deletion, expiration, worker
+history or accounting. A lost receive response or interruption preserves the
+pending observation and requires explicit review before any automated retry.
+A message encountered during observation must pass the same exact-envelope
+checks before acknowledgement; an unknown message remains unacknowledged.
+
+Continue original producer cleanup only
 after actual queue observations are 0/0/0 and independent worker/accounting
 closure is complete, then destroy the fixture edge before the ALB.
 

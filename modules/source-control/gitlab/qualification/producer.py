@@ -931,7 +931,37 @@ class Lifecycle:
         binding = {"invocation_id": invocation, "command_id": command_id, "run_nonce": self.b["run_nonce"],
                    "cancellation_sha256": hashlib.sha256(canonical(receipt).encode()).hexdigest(), "envelope_digest": receipt["envelope_digest"]}
         require(intent is None or all(intent.get(k) == v for k, v in binding.items()), "another queue retirement owns this ledger")
-        if int(attrs["ApproximateNumberOfMessages"]) == 0:
+        require(not intent or intent.get("status") != "absence_observation_pending",
+                "incomplete absence observation may have received a message; preserve intent for explicit review")
+        require(int(attrs["ApproximateNumberOfMessages"]) == 0 or not intent or intent.get("status") not in {
+                    "settled", "empty_observed_after_verified_receive", "empty_observed_without_verified_receive"},
+                "late delivery after completed retirement requires explicit review")
+        messages = None
+        if int(attrs["ApproximateNumberOfMessages"]) == 0 and intent is None:
+            # Record the real observation operation BEFORE receiving. A lost
+            # response or process crash must not become a clean no-receive claim
+            # on retry. This intent contains no fabricated verified message.
+            observation = {**binding, "status": "absence_observation_pending", "observation_started_at": time.time(),
+                           "delete_attempted": False, "delete_acknowledged": False}
+            self.record(queue_retirement=observation)
+            for _ in range(2):
+                messages = sqs.receive_message(QueueUrl=self.b["queue_url"], MaxNumberOfMessages=1,
+                                               WaitTimeSeconds=20, VisibilityTimeout=30, AttributeNames=["All"]).get("Messages", [])
+                if messages:
+                    break  # Only the unchanged exact-envelope path below may acknowledge it.
+                final = quiescent()
+                require(int(final["ApproximateNumberOfMessages"]) == 0,
+                        "queue changed during absence observation; preserve intent for explicit review")
+            if not messages:
+                result = {**observation, "status": "empty_observed_without_verified_receive",
+                          "observed_at": time.time(), "queue_empty_observed": True, "bootstrap_fenced": True,
+                          "deletion_outcome": "not_attempted", "absence_cause": "unknown",
+                          "empty_long_polls": 2, "empty_long_poll_seconds": 20, "quiescent_snapshots": 3}
+                self.record(queue_retirement=result)
+                return result
+        elif int(attrs["ApproximateNumberOfMessages"]) == 0 and intent.get("status") == "empty_observed_without_verified_receive":
+            return intent  # Reauthorized current quiescence; preserve the original observation record.
+        elif int(attrs["ApproximateNumberOfMessages"]) == 0:
             require(intent is not None and intent.get("message_id"), "no exact verified receive history; queue absence alone is insufficient")
             if intent.get("delete_acknowledged") is True:
                 result = {**intent, "status": "settled", "queue_empty_observed": True}
@@ -939,14 +969,13 @@ class Lifecycle:
                 return result
             require(time.time() >= intent.get("received_at", float("inf")) + 32,
                     "prior receive visibility window has not elapsed; retain unknown delete outcome")
-        require(int(attrs["ApproximateNumberOfMessages"]) == 0 or not intent or intent.get("status") not in {"settled", "empty_observed_after_verified_receive"},
-                "late delivery after completed retirement requires explicit review")
-        self.record(queue_retirement={**binding, **({"message_id": intent["message_id"], "received_at": intent["received_at"]}
-                                                   if intent and intent.get("message_id") else {}),
-                                      "delete_acknowledged": bool(intent and intent.get("delete_acknowledged") is True), "status": "receive_pending"})
-        messages = sqs.receive_message(QueueUrl=self.b["queue_url"], MaxNumberOfMessages=1,
-                                       WaitTimeSeconds=20 if int(attrs["ApproximateNumberOfMessages"]) == 0 else 0,
-                                       VisibilityTimeout=30, AttributeNames=["All"]).get("Messages", [])
+        if messages is None:
+            self.record(queue_retirement={**binding, **({"message_id": intent["message_id"], "received_at": intent["received_at"]}
+                                                       if intent and intent.get("message_id") else {}),
+                                          "delete_acknowledged": bool(intent and intent.get("delete_acknowledged") is True), "status": "receive_pending"})
+            messages = sqs.receive_message(QueueUrl=self.b["queue_url"], MaxNumberOfMessages=1,
+                                           WaitTimeSeconds=20 if int(attrs["ApproximateNumberOfMessages"]) == 0 else 0,
+                                           VisibilityTimeout=30, AttributeNames=["All"]).get("Messages", [])
         if not messages and int(attrs["ApproximateNumberOfMessages"]) == 0 and intent is not None and intent.get("message_id"):
             final = quiescent()
             require(int(final["ApproximateNumberOfMessages"]) == 0, "queue observation is inconsistent; retain unknown delete outcome")
