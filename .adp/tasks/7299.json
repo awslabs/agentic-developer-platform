@@ -1,0 +1,630 @@
+{
+  "version": 2,
+  "issue": 7299,
+  "updated_at": "2026-11-23T04:38:17.248Z",
+  "node_address": "adp-10182/epic-10182/w1/lineage-export",
+  "flow_id": "4bc2b7b5-baa3-4296-8587-298e87050d26",
+  "scope_hash": "fbd1a9a0fed44eb00aab3e238757ff1a5b71e80b33207574c517af303e40c02b",
+  "plan": [
+    {
+      "id": "history",
+      "title": "Export retained delivery history without changing the engine",
+      "status": "done",
+      "taskIds": [
+        "EI-S04-AC01-c1",
+        "EI-S04-AC01-c-wire",
+        "EI-S04-AC01-t1",
+        "EI-S04-AC01-t2",
+        "EI-S04-AC01-t3",
+        "EI-S04-AC01-i1",
+        "R2",
+        "R3"
+      ],
+      "completed": 8,
+      "total": 8
+    },
+    {
+      "id": "identity",
+      "title": "Keep unresolved project identity out of project evidence",
+      "status": "done",
+      "taskIds": [
+        "EI-S04-AC02-c1",
+        "EI-S04-AC02-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "replay",
+      "title": "Resume exports safely after retries",
+      "status": "done",
+      "taskIds": [
+        "EI-S04-AC04-c1",
+        "EI-S04-AC04-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "access",
+      "title": "Keep the source export read-only and authorized",
+      "status": "done",
+      "taskIds": [
+        "EI-S04-AC05-c1",
+        "EI-S04-AC05-t1",
+        "EI-S04-AC05-t2",
+        "EI-S04-AC05-c2",
+        "EI-S04-AC05-t3",
+        "EI-S04-AC05-t4",
+        "R1"
+      ],
+      "completed": 7,
+      "total": 7
+    },
+    {
+      "id": "documentation",
+      "title": "Explain how to operate and verify the new export",
+      "status": "done",
+      "taskIds": [
+        "EI-S04-AC09-c1",
+        "EI-S04-AC09-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "review-validation",
+      "title": "Verify repairs and hand off for current-head CI",
+      "status": "in_progress",
+      "taskIds": [
+        "review-current-head-ci",
+        "required-checks-failed",
+        "base-integration"
+      ],
+      "completed": 2,
+      "total": 3
+    }
+  ],
+  "tasks": [
+    {
+      "id": "EI-S04-AC01-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC01",
+      "title": "Expose bounded retained delivery facts from the engine",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published implementation preserved unchanged through the prepared merge.",
+      "planStep": {
+        "id": "history",
+        "title": "Export retained delivery history without changing the engine"
+      },
+      "commits": [
+        "fcc9488"
+      ],
+      "started_at": "2026-11-23T00:42:11.856Z",
+      "finished_at": "2026-11-23T00:45:52.035Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Published implementation preserved unchanged through the prepared merge."
+    },
+    {
+      "id": "EI-S04-AC01-c-wire",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC01",
+      "title": "Map source facts into project lineage records and wire the emitter",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published emitter and mapping repairs preserved unchanged.",
+      "planStep": {
+        "id": "history",
+        "title": "Export retained delivery history without changing the engine"
+      },
+      "commits": [
+        "45f6b75",
+        "7bc2a98"
+      ],
+      "started_at": "2026-11-23T00:45:52.035Z",
+      "finished_at": "2026-11-23T00:49:13.102Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Published emitter and mapping repairs preserved unchanged."
+    },
+    {
+      "id": "EI-S04-AC01-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC01",
+      "title": "Run source-read unit fixture for bounded retained history",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC01-c1",
+        "R2"
+      ],
+      "files": [
+        "modules/gateway/tests/internal/test_insights_export.py"
+      ],
+      "note": "All 11 export tests passed on the combined tree within the 85-test run.",
+      "planStep": {
+        "id": "history",
+        "title": "Export retained delivery history without changing the engine"
+      },
+      "started_at": "2026-11-23T00:45:52.035Z",
+      "finished_at": "2026-11-23T00:45:52.035Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "All 11 export tests passed on the combined tree within the 85-test run."
+    },
+    {
+      "id": "EI-S04-AC02-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC02",
+      "title": "Quarantine and count records without resolvable project identity",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep unresolved project identity out of project evidence"
+      },
+      "commits": [
+        "550f153"
+      ],
+      "started_at": "2026-11-23T00:49:13.102Z",
+      "finished_at": "2026-11-23T00:50:32.830Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved."
+    },
+    {
+      "id": "EI-S04-AC02-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC02",
+      "title": "Run missing-project quarantine unit fixture",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC02-c1"
+      ],
+      "files": [],
+      "note": "Quarantine assertions passed again in the lineage suite.",
+      "planStep": {
+        "id": "identity",
+        "title": "Keep unresolved project identity out of project evidence"
+      },
+      "started_at": "2026-11-23T00:50:32.830Z",
+      "finished_at": "2026-11-23T00:50:32.830Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Quarantine assertions passed again in the lineage suite."
+    },
+    {
+      "id": "EI-S04-AC04-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC04",
+      "title": "Commit cursor only after admitting or quarantining an entire range",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Prior implementation preserved.",
+      "planStep": {
+        "id": "replay",
+        "title": "Resume exports safely after retries"
+      },
+      "commits": [
+        "7cd2e03"
+      ],
+      "started_at": "2026-11-23T00:50:32.830Z",
+      "finished_at": "2026-11-23T00:52:49.579Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Prior implementation preserved."
+    },
+    {
+      "id": "EI-S04-AC04-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC04",
+      "title": "Run replay and crash-barrier unit fixtures",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC04-c1"
+      ],
+      "files": [],
+      "note": "Replay and crash-barrier assertions passed again in the lineage suite.",
+      "planStep": {
+        "id": "replay",
+        "title": "Resume exports safely after retries"
+      },
+      "started_at": "2026-11-23T00:52:49.579Z",
+      "finished_at": "2026-11-23T00:52:49.579Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Replay and crash-barrier assertions passed again in the lineage suite."
+    },
+    {
+      "id": "EI-S04-AC05-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC05",
+      "title": "Register a service-authorized read-only export endpoint",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published route and corrected inventory preserved unchanged.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep the source export read-only and authorized"
+      },
+      "commits": [
+        "c526c76"
+      ],
+      "started_at": "2026-11-23T00:52:49.579Z",
+      "finished_at": "2026-11-23T00:57:29.677Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Published route and corrected inventory preserved unchanged."
+    },
+    {
+      "id": "EI-S04-AC05-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC05",
+      "title": "Run missing-service-identity endpoint unit fixture",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC05-c1",
+        "R1"
+      ],
+      "files": [],
+      "note": "Identity, delegation, and relationship denial tests passed on the combined tree.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep the source export read-only and authorized"
+      },
+      "started_at": "2026-11-23T00:57:29.677Z",
+      "finished_at": "2026-11-23T00:57:29.677Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Identity, delegation, and relationship denial tests passed on the combined tree."
+    },
+    {
+      "id": "EI-S04-AC05-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC05",
+      "title": "Run write-verb endpoint unit fixture",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC05-c1"
+      ],
+      "files": [],
+      "note": "GET-only registration and write-verb rejection passed again.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep the source export read-only and authorized"
+      },
+      "started_at": "2026-11-23T00:57:29.677Z",
+      "finished_at": "2026-11-23T00:57:29.677Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "GET-only registration and write-verb rejection passed again."
+    },
+    {
+      "id": "EI-S04-AC09-c1",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC09",
+      "title": "Document the source contract, emitter and deferred live obligations",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published documentation preserved; no documentation edits.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain how to operate and verify the new export"
+      },
+      "commits": [
+        "813b7b1",
+        "168123b",
+        "1c76b5a"
+      ],
+      "started_at": "2026-11-23T00:57:29.677Z",
+      "finished_at": "2026-11-23T01:16:17.235Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Published documentation preserved; no documentation edits."
+    },
+    {
+      "id": "EI-S04-AC09-t1",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC09",
+      "title": "Check documentation sections and public-doc safety locally",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC09-c1"
+      ],
+      "files": [],
+      "note": "Prior public-doc safety verification preserved; documentation assertions passed in the lineage suite.",
+      "planStep": {
+        "id": "documentation",
+        "title": "Explain how to operate and verify the new export"
+      },
+      "commits": [
+        "286d781",
+        "0ed2e22"
+      ],
+      "started_at": "2026-11-23T01:16:17.235Z",
+      "finished_at": "2026-11-23T01:16:17.235Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "Prior public-doc safety verification preserved; documentation assertions passed in the lineage suite."
+    },
+    {
+      "id": "EI-S04-AC01-t2",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC01",
+      "title": "Run closed-story unit fixture through source and emitter boundaries",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC01-c-wire",
+        "R3"
+      ],
+      "files": [
+        "modules/insights/tests/test_lineage_export.py"
+      ],
+      "note": "All 13 lineage scenarios passed again with the discovery/no-skips gate. Synthetic verification only.",
+      "planStep": {
+        "id": "history",
+        "title": "Export retained delivery history without changing the engine"
+      },
+      "started_at": "2026-11-23T00:49:13.102Z",
+      "finished_at": "2026-11-23T00:49:13.102Z",
+      "run_id": "orch:bd23e730-5008-534a-93e2-d77331162f42",
+      "attempt": 1,
+      "checkpoint_note": "All 13 lineage scenarios passed again with the discovery/no-skips gate. Synthetic verification only."
+    },
+    {
+      "id": "EI-S04-AC05-c2",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC05",
+      "title": "Place authorized lineage reads on a security-approved route plane",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Published service-plane implementation preserved.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep the source export read-only and authorized"
+      },
+      "commits": [
+        "6a019d1"
+      ],
+      "started_at": "2026-11-23T01:24:49.278Z",
+      "finished_at": "2026-11-23T01:38:34.182Z",
+      "run_id": "orch:c68264c1-fd21-5b98-a007-0080a5d0f3da",
+      "attempt": 1,
+      "checkpoint_note": "Published service-plane implementation preserved."
+    },
+    {
+      "id": "EI-S04-AC05-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC05",
+      "title": "Run the Gateway plane guard after the approved route repair",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC05-c2",
+        "R1",
+        "R3"
+      ],
+      "files": [],
+      "note": "Prior guard verification preserved; route and endpoint security checks passed on the combined tree.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep the source export read-only and authorized"
+      },
+      "started_at": "2026-11-23T01:38:34.182Z",
+      "finished_at": "2026-11-23T01:38:34.182Z",
+      "run_id": "orch:c68264c1-fd21-5b98-a007-0080a5d0f3da",
+      "attempt": 1,
+      "checkpoint_note": "Prior guard verification preserved; route and endpoint security checks passed on the combined tree."
+    },
+    {
+      "id": "EI-S04-AC01-t3",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC01",
+      "title": "Run full Insights CI contracts with declared dependencies without competing Gateway load",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC01-c-wire"
+      ],
+      "files": [],
+      "note": "Prior 286-contract result preserved. The merge leaves Insights implementation unchanged; its 13 lineage scenarios were rerun successfully.",
+      "planStep": {
+        "id": "history",
+        "title": "Export retained delivery history without changing the engine"
+      },
+      "started_at": "2026-11-23T01:38:34.182Z",
+      "finished_at": "2026-11-23T01:40:39.477Z",
+      "run_id": "orch:c68264c1-fd21-5b98-a007-0080a5d0f3da",
+      "attempt": 1,
+      "checkpoint_note": "Prior 286-contract result preserved. The merge leaves Insights implementation unchanged; its 13 lineage scenarios were rerun successfully."
+    },
+    {
+      "id": "EI-S04-AC05-t4",
+      "kind": "test",
+      "criterion": "aws-e/adp#7299:EI-S04-AC05",
+      "title": "Run remaining Gateway CI-equivalent package and frontend checks",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC05-c2"
+      ],
+      "files": [],
+      "note": "Historical task status preserved. Full Ruff 0.9.6 lint and format checks passed on the combined tree, covering 3,454 formatted files. Broad frontend/build checks were not duplicated; final-head hosted CI remains pending.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep the source export read-only and authorized"
+      },
+      "commits": [
+        "c79b823",
+        "ee91574",
+        "238befc"
+      ],
+      "started_at": "2026-11-23T03:31:06.421Z",
+      "finished_at": "2026-11-23T03:34:03.720Z",
+      "run_id": "orch:2fdba7bd-ca26-5cf8-a6f9-57114301d118",
+      "attempt": 3,
+      "checkpoint_note": "Historical task status preserved. Full Ruff 0.9.6 lint and format checks passed on the combined tree, covering 3,454 formatted files. Broad frontend/build checks were not duplicated; final-head hosted CI remains pending."
+    },
+    {
+      "id": "EI-S04-AC01-i1",
+      "kind": "infra",
+      "criterion": "aws-e/adp#7299:EI-S04-AC01",
+      "title": "Install pinned lineage test dependency before Insights contract discovery",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC01-t3"
+      ],
+      "files": [
+        ".github/workflows/insights-ci.yml"
+      ],
+      "note": "Story dependency-order and scenario-selection changes preserved through the merge.",
+      "planStep": {
+        "id": "history",
+        "title": "Export retained delivery history without changing the engine"
+      },
+      "commits": [
+        "e881f75"
+      ],
+      "started_at": "2026-11-23T03:20:39.859Z",
+      "finished_at": "2026-11-23T03:20:39.859Z",
+      "run_id": "orch:2fdba7bd-ca26-5cf8-a6f9-57114301d118",
+      "attempt": 1,
+      "checkpoint_note": "Story dependency-order and scenario-selection changes preserved through the merge."
+    },
+    {
+      "id": "R1",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC05",
+      "title": "Reject export when the current Product–Project relationship changes",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Repair unchanged; relationship and cursor authorization regressions passed.",
+      "planStep": {
+        "id": "access",
+        "title": "Keep the source export read-only and authorized"
+      },
+      "started_at": "2026-11-23T04:26:09.238Z",
+      "finished_at": "2026-11-23T04:26:09.238Z",
+      "run_id": "90fb2d93-15cb-51c1-a4c3-de2c847810d6",
+      "attempt": 1,
+      "checkpoint_note": "Repair unchanged; relationship and cursor authorization regressions passed."
+    },
+    {
+      "id": "R2",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC01",
+      "title": "Retain every source record across fractional-second pagination boundaries",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Repair unchanged; pagination regression passed on the combined tree.",
+      "planStep": {
+        "id": "history",
+        "title": "Export retained delivery history without changing the engine"
+      },
+      "started_at": "2026-11-23T04:26:09.238Z",
+      "finished_at": "2026-11-23T04:26:09.238Z",
+      "run_id": "90fb2d93-15cb-51c1-a4c3-de2c847810d6",
+      "attempt": 1,
+      "checkpoint_note": "Repair unchanged; pagination regression passed on the combined tree."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "aws-e/adp#7299:EI-S04-AC01",
+      "title": "Map authoritative native deployment receipts into lineage",
+      "status": "done",
+      "covers": [],
+      "files": [],
+      "note": "Repair unchanged; native receipt integration and lineage scenarios passed.",
+      "planStep": {
+        "id": "history",
+        "title": "Export retained delivery history without changing the engine"
+      },
+      "started_at": "2026-11-23T04:26:09.238Z",
+      "finished_at": "2026-11-23T04:26:09.238Z",
+      "run_id": "90fb2d93-15cb-51c1-a4c3-de2c847810d6",
+      "attempt": 1,
+      "checkpoint_note": "Repair unchanged; native receipt integration and lineage scenarios passed."
+    },
+    {
+      "id": "review-current-head-ci",
+      "kind": "infra",
+      "criterion": "Required current-head CI and controller merge authorization",
+      "title": "Publish the repairs and verify final integration through the controller",
+      "status": "open",
+      "covers": [
+        "R1",
+        "R2",
+        "R3",
+        "required-checks-failed",
+        "base-integration"
+      ],
+      "files": [],
+      "note": "Controller-owned. The shared prerequisite is confirmed merged by the operator and included in the prepared base. Finalization/publication of the prepared merge, required checks for its resulting head, independent review, and PR merge remain pending.",
+      "planStep": {
+        "id": "review-validation",
+        "title": "Verify repairs and hand off for current-head CI"
+      },
+      "started_at": null,
+      "finished_at": null,
+      "run_id": null,
+      "attempt": 0,
+      "checkpoint_note": "Controller-owned. The shared prerequisite is confirmed merged by the operator and included in the prepared base. Finalization/publication of the prepared merge, required checks for its resulting head, independent review, and PR merge remain pending."
+    },
+    {
+      "id": "required-checks-failed",
+      "kind": "test",
+      "criterion": "Gateway exact route-inventory check",
+      "title": "Include the authorized export endpoint in the exact route inventory",
+      "status": "done",
+      "covers": [
+        "EI-S04-AC05-c1"
+      ],
+      "files": [
+        "modules/gateway/tests/infra/test_task_api_route.py"
+      ],
+      "note": "Published one-line correction preserved; all 19 route-inventory checks passed again.",
+      "planStep": {
+        "id": "review-validation",
+        "title": "Verify repairs and hand off for current-head CI"
+      },
+      "started_at": "2026-11-23T04:29:43.315Z",
+      "finished_at": "2026-11-23T04:29:43.315Z",
+      "run_id": "90fb2d93-15cb-51c1-a4c3-de2c847810d6",
+      "attempt": 1,
+      "checkpoint_note": "Published one-line correction preserved; all 19 route-inventory checks passed again."
+    },
+    {
+      "id": "base-integration",
+      "kind": "test",
+      "criterion": "Preserve story and current-base behavior during controller-prepared integration",
+      "title": "Verify the prepared base merge preserves lineage and worker recovery",
+      "status": "done",
+      "covers": [
+        "R1",
+        "R2",
+        "R3",
+        "required-checks-failed"
+      ],
+      "files": [],
+      "note": "No unresolved index entries, no unstaged changes, and all eight staged base files match a8c60afd5ef62193172dd7be74ec86d832388791. From modules/gateway: PYTHONPATH=$PWD /tmp/lineage-gateway-venv/bin/python -m pytest tests/infra/test_task_api_route.py tests/internal/test_insights_export.py tests/internal/test_native_credential_catalogue.py tests/orchestration/test_work_admission.py tests/orchestrati",
+      "planStep": {
+        "id": "review-validation",
+        "title": "Verify repairs and hand off for current-head CI"
+      },
+      "started_at": "2026-11-23T04:38:17.248Z",
+      "finished_at": "2026-11-23T04:38:17.248Z",
+      "run_id": "90fb2d93-15cb-51c1-a4c3-de2c847810d6",
+      "attempt": 1,
+      "checkpoint_note": "No unresolved index entries, no unstaged changes, and all eight staged base files match a8c60afd5ef62193172dd7be74ec86d832388791. From modules/gateway: PYTHONPATH=$PWD /tmp/lineage-gateway-venv/bin/python -m pytest tests/infra/test_task_api_route.py tests/internal/test_insights_export.py tests/internal/test_native_credential_catalogue.py tests/orchestration/test_work_admission.py tests/orchestrati"
+    }
+  ]
+}

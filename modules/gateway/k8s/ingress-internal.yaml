@@ -96,11 +96,19 @@ spec:
   rules:
     - http:
         paths:
-          # Only the internal plane is served here. Anything else falls through
+          # Only the internal plane and the exact IAM-only lineage service route
+          # are served here. Anything else falls through
           # to the listener's default action (the controller's 404), so this ALB
           # deliberately exposes no other surface.
           - path: /internal
             pathType: Prefix
+            backend:
+              service:
+                name: bedrockgateway
+                port:
+                  number: 80
+          - path: /service/v1/insights/export
+            pathType: Exact
             backend:
               service:
                 name: bedrockgateway

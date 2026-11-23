@@ -1,9 +1,10 @@
 # Engineering Insights — shared ADP capability
 
 Status: proposed capability architecture; requirements/test lineage updated
-2026-10-10. This document is
-an implementation proposal, not evidence of an available API or a deployed
-service. The ADP regression catalog and selector exist; Insights onboarding,
+2026-10-10. The [native delivery lineage export](../../doc/engineering-insights/native-lineage-export.md) has a
+bounded Gateway source and a default-off Insights emitter callable, but this is
+not evidence of a deployed Insights service. The ADP regression catalog and
+selector exist; Insights onboarding,
 publishing, ingestion and query APIs do not exist as a result of this document.
 ADP CI uses the existing private S3 evidence bucket for reports and diagnostics;
 see [implemented CI artifact storage and remaining handoffs](ci-artifact-storage.md).

@@ -61,15 +61,17 @@ The engine delivers **issues**. Before any plan:
 - Every story names its completion boundary (reviewed / merged / live-verified) and
   uses `Refs #N`, not closing keywords, when live acceptance belongs to the issue.
 
-**Engineering Insights project binding is a target, not a current plan option.**
-The [project registry (#5411 §11)](https://github.com/aws-e/adp/issues/5411)
-will mint the stable `project_id` and bind each delivery flow to one registered
-project (EI-S03); the current examples use `org_id` and do not establish that
-binding. Planned typed node `lineage` replaces issue-body lineage comments
-(EI-S02), while the emitter reads the resulting project-scoped records (EI-S04).
-Do not add unsupported fields to a current proposal or infer project access
-from an issue comment. The [Insights delivery architecture](../engineering-insights/architecture.md)
-separates those planned steps from today's engine behavior.
+**Engineering Insights project binding requires a registered Project and current
+authorization.** The [project registry (#5411 §11)](https://github.com/aws-e/adp/issues/5411)
+provides the stable `project_id` for bound delivery flows (EI-S03); older
+examples using only `org_id` do not establish that binding. Typed node `lineage`
+replaces issue-body lineage comments (EI-S02). The bounded Gateway source
+export now reads retained flow, node, decision, run/attempt, PR-binding and action
+facts without giving Insights table access. Its [default-off emitter](../../doc/engineering-insights/native-lineage-export.md)
+can admit authorized Project records, manifests and unresolved-identity quarantine
+facts (EI-S04); a PR binding is not a deployment receipt. This does not imply a
+deployed emitter or backdated membership for older flows. Do not infer Project
+access from an issue comment; live evaluation `EI-S04-AC03` remains separate.
 
 ## 2. Author the plan document
 
