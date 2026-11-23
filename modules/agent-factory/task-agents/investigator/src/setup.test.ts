@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { TaskControlAdapter, isControlCancellation } from './control.js';
 import { loadFixture } from './fixtures.js';
-import { type HostBridge } from './investigator.js';
+import { type HostBridge, ModelRejectedError } from './investigator.js';
 import { type StartFrame } from './protocol.js';
 import { populateSetup, validateSetupDocument } from './setup.js';
 const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'context-one', capability: 'release_readiness',
@@ -169,6 +169,89 @@ test('version two discovery follows code past eight reads within the prepared li
   const result = await populateSetup({ ...start(), tool_grants: ['l5_setup.inspect'], inputs: { l5_setup: selected }, limits: { max_turns: 8 } }, bridge, new TaskControlAdapter());
   assert.equal(reads, 12);
   assert.equal(result.turnsRequested, 5);
+});
+
+for (const execute of [false, true]) test(`new incident setup advertises and follows its ${execute ? 'execution' : 'autofill'} contract`, async () => {
+  const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
+  const selected = { ...context, capability: 'investigation', discovery: { version: 2, max_reads: 16 }, evidence: [
+    { id: 'repository', kind: 'repository', value: { head_revision: 'a'.repeat(40) } },
+    { id: 'saved', kind: 'investigation_target', value: values },
+  ], ...(execute ? { execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + 3600000).toISOString() } } : {}) };
+  const output = { ...document, capability: 'investigation', values: { ...values, alarm_arns: ['alarm-one'] },
+    sources: { ...Object.fromEntries(Object.keys(values).map(k => [k, 'saved'])), alarm_arns: 'observed-alarms' }, notes: [] };
+  const bridge = host(), actions: unknown[] = [];
+  let calls = 0, reads = 0;
+  const procedure = readFileSync(new URL('../skills/l5-service-devops-agent/references/task-setup.md', import.meta.url), 'utf8');
+  bridge.model = async request => {
+    const advertised = JSON.parse(request.system.split('Verified host capabilities for this Task: ')[1]!.split('\n')[0]!);
+    assert.deepEqual(advertised, {
+      inspection: { tool: 'l5_setup.inspect', invocation: 'inspect_response' },
+      execution: execute ? { tool: 'l5_setup.execute', mode: 'configure_and_test', invocation: 'host_after_validated_setup' } : null,
+    });
+    // A Markdown link is insufficient: the text-only model cannot open it.
+    assert.equal(request.system.includes(procedure), execute);
+    calls++;
+    if (calls === 1) return { status: 'confirmed', text: JSON.stringify({ inspect: [
+      { kind: 'repository_file', path: 'infra/service.tf' }, { kind: 'deployment', target_id: 'saved' }, { kind: 'alarms', target_id: 'saved' },
+    ] }) };
+    if (calls === 2) return { status: 'confirmed', text: JSON.stringify({ inspect: [{ kind: 'reader', target_id: 'saved' }] }) };
+    assert.equal(calls, 3, 'The host executor must not need another model invocation');
+    assert.equal(reads, 4);
+    return { status: 'confirmed', text: JSON.stringify(output) };
+  };
+  bridge.inspectSetup = async query => {
+    reads++;
+    return { evidence: [{ id: query.kind === 'alarms' ? 'observed-alarms' : `read:${reads}`, kind: query.kind === 'alarms' ? 'workload_alarms' : String(query.kind),
+      value: query.kind === 'alarms' ? { resource_arn: values.resource_arn, complete: true, alarms: [{ alarm_arn: 'alarm-one' }] } : { exists: true } }] };
+  };
+  bridge.executeSetup = async payload => {
+    assert.ok(execute, 'Autofill must never invoke setup execution');
+    actions.push(payload.action);
+    if (payload.action === 'plan') assert.deepEqual(payload.document, output);
+    return { evidence: [{ id: 'setup', kind: 'setup_execution', value: {
+      phase: payload.action === 'status' ? 'discovering' : payload.action === 'plan' ? 'validating' : 'ready',
+      ...(payload.action === 'advance' ? { run_id: 'accepted-run', finding_count: 0 } : {}),
+    } }] };
+  };
+  // The handler and even an unused grant do not authorize execution without the
+  // prepared mode. Conversely, admitted execution must be visible to the model.
+  const result = await populateSetup({ ...start(), tool_grants: ['l5_setup.inspect', 'l5_setup.execute'], inputs: { l5_setup: selected } }, bridge, new TaskControlAdapter());
+  assert.deepEqual(actions, execute ? ['status', 'plan', 'advance'] : []);
+  assert.equal(result.turnsRequested, 3);
+  assert.deepEqual(JSON.parse(result.report.documents![0]!.content), output);
+  assert.equal(result.report.documents!.length, execute ? 2 : 1);
+  if (execute) assert.equal(JSON.parse(result.report.documents![1]!.content).phase, 'ready');
+});
+
+for (const missing of ['grant', 'handler', 'mode']) test(`setup never advertises execution with an invalid ${missing}`, async () => {
+  const bridge = host();
+  bridge.model = async () => { throw new Error('No model request should be sent'); };
+  if (missing !== 'handler') bridge.executeSetup = async () => { throw new Error('No execution should be attempted'); };
+  await assert.rejects(populateSetup({ ...start(), tool_grants: missing === 'grant' ? [] : ['l5_setup.execute'], inputs: { l5_setup: {
+    ...context, execution: { mode: missing === 'mode' ? 'unrecognized' : 'configure_and_test', expires_at: new Date(Date.now() + 3600000).toISOString() },
+  } } }, bridge, new TaskControlAdapter()), /Setup execution was not admitted/);
+});
+
+test('provider refusal after discovery never hands off to the admitted executor', async () => {
+  const bridge = host(), actions: unknown[] = [];
+  let calls = 0, reads = 0;
+  bridge.executeSetup = async payload => {
+    actions.push(payload.action);
+    return { evidence: [{ id: 'setup', kind: 'setup_execution', value: { phase: 'discovering' } }] };
+  };
+  bridge.inspectSetup = async () => ({ evidence: [{ id: `read:${++reads}`, kind: 'repository_tree', value: {} }] });
+  bridge.model = async () => {
+    calls++;
+    if (calls <= 2) return { status: 'confirmed', text: JSON.stringify({ inspect: [0, 1, 2].map(i => ({ kind: 'repository_tree', path: '', offset: (calls - 1) * 3 + i })) }) };
+    return { status: 'rejected', code: 'task_model_provider_refused', message: 'Provider refused the request' };
+  };
+  await assert.rejects(populateSetup({ ...start(), tool_grants: ['l5_setup.inspect', 'l5_setup.execute'], inputs: { l5_setup: {
+    ...context, capability: 'investigation', discovery: { version: 2, max_reads: 32 },
+    execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + 3600000).toISOString() },
+  } } }, bridge, new TaskControlAdapter()), ModelRejectedError);
+  assert.equal(calls, 3);
+  assert.equal(reads, 6);
+  assert.deepEqual(actions, ['status']);
 });
 
 test('a recovered setup resumes the saved stage without repeating discovery or model work', async () => {

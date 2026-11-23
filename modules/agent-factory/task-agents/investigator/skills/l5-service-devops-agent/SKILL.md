@@ -38,9 +38,14 @@ Older incident and release Tasks receive only their supplied evidence. Shell,
 arbitrary API calls and unrestricted web research are unavailable. Return
 `setup-autofill.json` with typed values, source IDs and concise unresolved gaps.
 
-Only `execution.mode=configure_and_test` with the separately admitted
-`l5_setup.execute` tool permits [Task-owned setup](references/task-setup.md).
-Otherwise populate fields only. The host uses the ADP backend shared by UI/CLI,
+The runtime supplies verified host capabilities. `l5_setup.inspect` and
+`l5_setup.execute` are host-bridge operations; the model uses the typed JSON
+response contract supplied in the prompt. For inspection, return an `inspect`
+batch. When `execution.mode=configure_and_test` and the runtime confirms
+`l5_setup.execute`, the host loads the [Task-owned setup](references/task-setup.md)
+procedure and executes it after you return validated setup values. No separate
+model tool call or execute JSON is needed. Otherwise populate fields only.
+The host uses the ADP backend shared by UI/CLI,
 preserves native gates and resumes recorded effects. Discovery alone does not
 authorize budget, permission, pause or configuration changes. Keep follow-ups in
 this Task; no additional agent or repeated review is needed.
