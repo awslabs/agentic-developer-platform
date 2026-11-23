@@ -56,7 +56,7 @@ export function NebiusCredentialForm({ onSaved, onCancel }: {
     }
   };
 
-  return <form aria-label="Add Nebius credential" onSubmit={event => void submit(event)} className="space-y-3 rounded border p-4">
+  return <form aria-label="Add Nebius compute credentials" onSubmit={event => void submit(event)} className="space-y-3 rounded border p-4">
     <label className="block">Credential label<input required maxLength={255} value={label} disabled={busy || submitted}
       onChange={event => setLabel(event.target.value)} className="block rounded border p-2" /></label>
     <label className="block">Nebius tenant ID<input required maxLength={255} value={tenant} disabled={busy || submitted}
@@ -73,7 +73,7 @@ export function NebiusCredentialForm({ onSaved, onCancel }: {
     <p className="text-sm text-gray-600 dark:text-gray-400">Stored in your encrypted ADP vault. Agent access is controlled separately in My Credentials.</p>
     {error && <p role="alert">{error}</p>}
     <div className="flex gap-3">
-      <button type="submit" disabled={busy} className="rounded bg-blue-600 px-3 py-2 text-white">{busy ? 'Storing…' : submitted ? 'Retry same registration' : 'Store Nebius credential'}</button>
+      <button type="submit" disabled={busy} className="rounded bg-blue-600 px-3 py-2 text-white">{busy ? 'Storing…' : submitted ? 'Retry same registration' : 'Store compute credentials'}</button>
       <button type="button" disabled={busy} onClick={onCancel} className="rounded border px-3 py-2">Cancel</button>
     </div>
   </form>;

@@ -38,7 +38,7 @@ describe('Nebius personal vault registration', () => {
     const saved = renderForm();
     await metadata();
     await upload(fixture);
-    fireEvent.submit(screen.getByRole('form', { name: 'Add Nebius credential' }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Add Nebius compute credentials' }));
     await waitFor(() => expect(saved).toHaveBeenCalledOnce());
     const [path, body] = vi.mocked(apiClient.put).mock.calls[0];
     expect(path).toMatch(/^\/auth\/credentials\/[0-9a-f-]{36}$/);
@@ -56,7 +56,7 @@ describe('Nebius personal vault registration', () => {
     const token = screen.getByLabelText('IAM access token');
     expect(token).toHaveAttribute('type', 'password');
     await userEvent.type(token, 'fixture-iam-token');
-    fireEvent.submit(screen.getByRole('form', { name: 'Add Nebius credential' }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Add Nebius compute credentials' }));
     await waitFor(() => expect(saved).toHaveBeenCalledOnce());
     expect(vi.mocked(apiClient.put).mock.calls[0][1]).toMatchObject({ credential_type: 'bearer', value: 'fixture-iam-token' });
     expect(token).toHaveValue('');
@@ -67,7 +67,7 @@ describe('Nebius personal vault registration', () => {
       renderForm();
       await metadata();
       await upload(value);
-      fireEvent.submit(screen.getByRole('form', { name: 'Add Nebius credential' }));
+      fireEvent.submit(screen.getByRole('form', { name: 'Add Nebius compute credentials' }));
       expect(await screen.findByRole('alert')).toHaveTextContent('Check the label and tenant ID');
       expect(document.body.textContent).not.toContain(value);
       expect(apiClient.put).not.toHaveBeenCalled();
@@ -78,7 +78,7 @@ describe('Nebius personal vault registration', () => {
     const saved = renderForm();
     await metadata();
     await upload(fixture);
-    fireEvent.submit(screen.getByRole('form', { name: 'Add Nebius credential' }));
+    fireEvent.submit(screen.getByRole('form', { name: 'Add Nebius compute credentials' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Registration was not confirmed');
     expect(document.body.textContent).not.toContain('sensitive-upstream-fixture');
     expect(screen.getByLabelText('Credential label')).toBeDisabled();

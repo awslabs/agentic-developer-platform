@@ -160,14 +160,14 @@ export default function SettingsCredentials() {
           <section className="mb-8">
             <h2 className="text-lg font-semibold mb-3">Nebius</h2>
             <p className="text-sm text-gray-600 dark:text-gray-400 mb-3">
-              Store a service account credential file or IAM access token for GPU provisioning.
+              Store compute credentials: a service account credential file or IAM access token.
             </p>
             {addingNebius ? <NebiusCredentialForm onCancel={() => setAddingNebius(false)} onSaved={(credential) => {
               setCredentials(previous => [...previous.filter(item => item.id !== credential.id), credential]);
               setAddingNebius(false);
               setSavedNebius(true);
             }} /> : <button type="button" className="px-4 py-2 bg-blue-600 text-white text-sm rounded-md"
-              onClick={() => { setAddingNebius(true); setSavedNebius(false); }}>+ Add Nebius credential</button>}
+              onClick={() => { setAddingNebius(true); setSavedNebius(false); }}>+ Add Nebius compute credentials</button>}
             {savedNebius && <p role="status" className="mt-3 text-sm">
               Nebius credential stored. Use its Available to agents switch below to grant access.
             </p>}

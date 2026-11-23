@@ -64,12 +64,12 @@ describe('Credentials and service connections', () => {
       ...pat, id: operationId, service: 'nebius', label: 'gpu-cloud', credential_type: 'bearer',
     }));
     renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: '+ Add Nebius credential' }));
+    await userEvent.click(await screen.findByRole('button', { name: '+ Add Nebius compute credentials' }));
     await userEvent.type(screen.getByLabelText('Credential label'), 'gpu-cloud');
     await userEvent.type(screen.getByLabelText('Nebius tenant ID'), 'tenant-example');
     await userEvent.selectOptions(screen.getByLabelText('Credential type'), 'bearer');
     await userEvent.type(screen.getByLabelText('IAM access token'), 'fixture-token');
-    await userEvent.click(screen.getByRole('button', { name: 'Store Nebius credential' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Store compute credentials' }));
     await screen.findByText(/Nebius credential stored/);
     expect(screen.getByRole('checkbox', { name: 'Available to agents: gpu-cloud' })).not.toBeChecked();
     expect(setCredentialAgentConsent).not.toHaveBeenCalled();
