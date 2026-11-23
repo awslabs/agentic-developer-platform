@@ -62,4 +62,21 @@ run "add_gitlab_preserving_api_routing" {
     condition     = contains([for route in aws_cloudfront_distribution.frontend.ordered_cache_behavior : route.path_pattern], "/gitlab/*")
     error_message = "The existing API routes must coexist with the newly selected GitLab route."
   }
+  assert {
+    condition = alltrue([for origin in aws_cloudfront_distribution.frontend.origin :
+      origin.vpc_origin_config[0].owner_account_id == ""
+      if origin.origin_id == "adp-test-vpc-api-origin"
+    ])
+    error_message = "The existing same-account API origin must keep a known absent cross-account owner."
+  }
+  assert {
+    condition = alltrue([for route in aws_cloudfront_distribution.frontend.ordered_cache_behavior :
+      route.default_ttl == 0 && route.max_ttl == 0 && route.response_headers_policy_id == "" &&
+      route.realtime_log_config_arn == "" && route.field_level_encryption_id == "" &&
+      length(route.trusted_key_groups) == 0 && length(route.trusted_signers) == 0 &&
+      route.smooth_streaming == false && route.grpc_config[0].enabled == false
+      if route.path_pattern == "/.well-known/*"
+    ])
+    error_message = "Inserting GitLab must keep the existing well-known route defaults explicit and known."
+  }
 }

@@ -65,6 +65,62 @@ def test_routing_rejects_unrelated_resource_write():
         deploy.guard_plan({"resource_changes": [resource("aws_ssm_parameter.worker_admission", {}, {}, kind="aws_ssm_parameter")]}, routing=True)
 
 
+@pytest.mark.parametrize("before_id,after_id", [("", None), (None, ""), ("retained-oac", "retained-oac")])
+def test_routing_preserves_known_vpc_oac_absence_or_exact_nonempty_id(before_id, after_id):
+    before, after = distribution(), routed()
+    before["origin"][1].update(vpc_origin_config=[{"vpc_origin_id": "vo-api"}], origin_access_control_id=before_id)
+    after["origin"][1].update(vpc_origin_config=[{"vpc_origin_id": "vo-api"}], origin_access_control_id=after_id)
+    deploy.guard_plan({"resource_changes": [resource(deploy.ROUTE, before, after)]}, routing=True)
+
+
+@pytest.mark.parametrize("before_id,after_id", [("retained-oac", None), ("retained-oac", ""), ("retained-oac", "replacement-oac"), ("", "new-oac")])
+def test_routing_never_normalizes_a_nonempty_oac_change(before_id, after_id):
+    before, after = distribution(), routed()
+    before["origin"][1].update(vpc_origin_config=[{"vpc_origin_id": "vo-api"}], origin_access_control_id=before_id)
+    after["origin"][1].update(vpc_origin_config=[{"vpc_origin_id": "vo-api"}], origin_access_control_id=after_id)
+    with pytest.raises(deploy.InstallError, match="outside GitLab"):
+        deploy.guard_plan({"resource_changes": [resource(deploy.ROUTE, before, after)]}, routing=True)
+
+
+@pytest.mark.parametrize("unknown", [
+    {"origin": [{}, {"origin_access_control_id": True}, {}]},
+    {"origin": [{}, {"vpc_origin_config": [{"owner_account_id": True}]}, {}]},
+    {"ordered_cache_behavior": [{"grpc_config": True}, {}]},
+    {"ordered_cache_behavior": [{"grpc_config": [{"enabled": True}]}, {}]},
+    {"web_acl_id": True},
+])
+def test_routing_rejects_unknown_retained_values_even_when_nulls_compare_equal(unknown):
+    before, after = distribution(), routed()
+    before["origin"][1].update(vpc_origin_config=[{"vpc_origin_id": "vo-api"}], origin_access_control_id=None)
+    after["origin"][1].update(vpc_origin_config=[{"vpc_origin_id": "vo-api"}], origin_access_control_id=None)
+    change = resource(deploy.ROUTE, before, after)
+    change["change"]["after_unknown"] = unknown
+    with pytest.raises(deploy.InstallError, match="unknown"):
+        deploy.guard_plan({"resource_changes": [change]}, routing=True)
+
+
+def test_routing_allows_unknowns_only_in_the_new_gitlab_scope_and_existing_volatile_fields():
+    change = resource(deploy.ROUTE, distribution(), routed())
+    change["change"]["after_unknown"] = {
+        "etag": True, "origin": [{}, {}, {"response_completion_timeout": True}],
+    }
+    deploy.guard_plan({"resource_changes": [change]}, routing=True)
+
+
+@pytest.mark.parametrize("field,before_value,after_value", [
+    ("default_ttl", 600, 0), ("max_ttl", 3600, 0), ("grpc_config", [{"enabled": True}], [{"enabled": False}]),
+    ("trusted_signers", ["retained-signer"], []), ("trusted_key_groups", ["retained-group"], []),
+    ("smooth_streaming", True, False), ("response_headers_policy_id", "retained-policy", ""),
+    ("realtime_log_config_arn", "retained-log", ""), ("field_level_encryption_id", "retained-encryption", ""),
+])
+def test_routing_explicit_defaults_cannot_erase_nondefault_behavior(field, before_value, after_value):
+    before, after = distribution(), routed()
+    before["ordered_cache_behavior"][0][field] = before_value
+    after["ordered_cache_behavior"][0][field] = after_value
+    with pytest.raises(deploy.InstallError, match="outside GitLab"):
+        deploy.guard_plan({"resource_changes": [resource(deploy.ROUTE, before, after)]}, routing=True)
+
+
 @pytest.mark.parametrize("actions", [("delete",), ("delete", "create"), ("create", "delete")])
 def test_any_data_delete_or_replacement_is_refused(actions):
     with pytest.raises(deploy.InstallError, match="deletion/replacement"):

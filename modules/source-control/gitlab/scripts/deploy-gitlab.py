@@ -132,17 +132,46 @@ def guard_plan(plan, *, routing=False):
             if resource["address"] == ROUTE:
                 require(actions == ["update"], "GitLab must reuse the existing gateway distribution")
                 before, after = resource["change"]["before"], resource["change"]["after"]
-                require(routing_projection(before) == routing_projection(after), "Routing plan changes existing CloudFront configuration outside GitLab")
+                require(routing_projection(before) == routing_projection(after, resource["change"].get("after_unknown")), "Routing plan changes existing CloudFront configuration outside GitLab")
 
 
-def routing_projection(value):
+def contains_unknown(value):
+    if isinstance(value, dict):
+        return any(contains_unknown(item) for item in value.values())
+    if isinstance(value, list):
+        return any(contains_unknown(item) for item in value)
+    return value is True
+
+
+def routing_projection(value, unknown=None):
     require(isinstance(value, dict), "CloudFront configuration is unknown; refuse routing apply")
     value = copy.deepcopy(value)
+    unknown = copy.deepcopy(unknown) if unknown is not None else {}
+    require(isinstance(unknown, dict), "CloudFront configuration is unknown; refuse routing apply")
     for key in ("etag", "last_modified_time", "status", "in_progress_validation_batches", "trusted_signers", "trusted_key_groups"):
         value.pop(key, None)
-    require(isinstance(value.get("origin", []), list) and isinstance(value.get("ordered_cache_behavior", []), list), "CloudFront origin/behavior set is unknown; refuse routing apply")
-    value["origin"] = sorted([o for o in value.get("origin", []) if not o.get("origin_id", "").endswith("-gitlab-origin")], key=lambda o: o["origin_id"])
-    value["ordered_cache_behavior"] = [b for b in value.get("ordered_cache_behavior", []) if b.get("path_pattern") != "/gitlab/*"]
+        unknown.pop(key, None)
+    for key, selector in (("origin", "origin_id"), ("ordered_cache_behavior", "path_pattern")):
+        items, masks = value.get(key, []), unknown.get(key, [])
+        require(isinstance(items, list) and isinstance(masks, list) and (not masks or len(masks) == len(items)), "CloudFront origin/behavior set is unknown; refuse routing apply")
+        retained, retained_masks = [], []
+        for index, item in enumerate(items):
+            mask = masks[index] if masks else {}
+            require(isinstance(mask, dict) and isinstance(item.get(selector), str) and not contains_unknown(mask.get(selector)), "CloudFront origin/behavior identity is unknown; refuse routing apply")
+            selected = item[selector].endswith("-gitlab-origin") if key == "origin" else item[selector] == "/gitlab/*"
+            if not selected:
+                retained.append(item)
+                retained_masks.append(mask)
+        value[key], unknown[key] = retained, retained_masks
+    require(not contains_unknown(unknown), "Retained CloudFront configuration is unknown; refuse routing apply")
+    for origin in value["origin"]:
+        # AWS returns an empty OAC ID on VPC origins. Provider 6.x rejects an
+        # explicit empty ID (NoZeroValues), so omitted HCL plans known null.
+        # Only these two absent representations are equivalent; a nonempty ID
+        # or any unknown above must still block a changed routing plan.
+        if origin.get("vpc_origin_config") and origin.get("origin_access_control_id") in (None, ""):
+            origin["origin_access_control_id"] = None
+    value["origin"].sort(key=lambda origin: origin["origin_id"])
     return value
 
 
