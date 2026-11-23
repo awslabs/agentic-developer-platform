@@ -193,7 +193,9 @@ async def test_public_registration_replay_shared_access_and_external_protection(
             plan_failures.append(error.args[0])
             raise
 
-    monkeypatch.setattr(registered_dispatch, "validate_registration_profile", observe_validation)
+    monkeypatch.setattr(
+        registered_dispatch, "validate_registration_profile", observe_validation
+    )
 
     def token(subject="owner"):
         return {

@@ -30,6 +30,15 @@ FLOW = "flow-1"
 PLAN_VERSION = 1
 
 
+@pytest.fixture
+def retired_exit(monkeypatch):
+    # These tests isolate SQL claim/continuation rules; the real DynamoDB outcome
+    # and FIFO recovery are exercised in test_unreported_worker_exit.py.
+    repair = Mock(return_value="failed")
+    monkeypatch.setattr("src.orchestration.work_admission._retire_unreported_exit", repair)
+    return repair
+
+
 async def start(session, *, run="run-1", owner=FLOW, kind=OwnerKind.ENGINE_FLOW, org=ORG, issue=5161):
     return await admit(session, org_id=org, repository_id=1234, issue=issue, owner=ClaimOwner(kind, owner), invocation_id=run)
 
@@ -132,7 +141,7 @@ async def test_worker_missing_claim_is_refused_before_work(session, monkeypatch)
 
 
 @pytest.mark.parametrize("exited", [False, True])
-async def test_crash_recovery_requires_positive_workload_exit(session, exited):
+async def test_crash_recovery_requires_positive_workload_exit(session, exited, retired_exit):
     receipt = await start(session)
     store = SimpleNamespace(
         _read=Mock(
@@ -149,6 +158,7 @@ async def test_crash_recovery_requires_positive_workload_exit(session, exited):
     row = await session.get(OrchestrationWorkClaim, receipt["claim_id"])
     assert row.state == (ClaimState.RELEASED.value if exited else ClaimState.HELD.value)
     workloads.has_exited.assert_called_once_with(name="worker-1", uid="uid-1")
+    assert retired_exit.call_count == int(exited)
 
 
 async def test_other_tenants_execution_cannot_release_claim(session):
@@ -158,7 +168,7 @@ async def test_other_tenants_execution_cannot_release_claim(session):
     assert (await session.get(OrchestrationWorkClaim, receipt["claim_id"])).state == ClaimState.HELD.value
 
 
-async def test_recovery_cursor_reaches_later_claims_behind_live_workers(session):
+async def test_recovery_cursor_reaches_later_claims_behind_live_workers(session, retired_exit):
     from sqlalchemy import select
 
     for i in range(3):
@@ -235,7 +245,7 @@ class TestTerminalStatusCannotStrandACommittedContinuation:
         assert claim.state == ClaimState.RELEASED.value
         assert (await session.scalar(select_execution(identity))).handoff_receipt_ref == receipt_ref
 
-    async def test_recovery_rechecks_handoff_after_external_observation(self, session, monkeypatch):
+    async def test_recovery_rechecks_handoff_after_external_observation(self, session, monkeypatch, retired_exit):
         from src.orchestration import work_admission
 
         claim_id, run, identity, _ = await handed_off_lane(session, commit=False)
@@ -261,7 +271,7 @@ class TestTerminalStatusCannotStrandACommittedContinuation:
         assert report.released == 0
         assert (await session.get(OrchestrationWorkClaim, claim_id)).state == ClaimState.HELD.value
 
-    async def test_recovery_skips_the_claim_instead_of_abandoning_the_sweep(self, session):
+    async def test_recovery_skips_the_claim_instead_of_abandoning_the_sweep(self, session, retired_exit):
         """Positive exit evidence is exactly when this fires — and it must not release.
 
         A worker that hands off correctly and then exits without reporting is precisely
@@ -435,13 +445,8 @@ class TestAbortedRunsAreReportedOnlyAfterTheyStop:
         assert report.aborts_repaired == 0
         assert report.released == 1
 
-    async def test_an_exited_run_that_was_never_aborted_does_not_reach_the_events_table(self, session):
-        """No marker, no repair — and no write attempt at all.
-
-        The overwhelmingly common case: an exited pod with nothing to reconcile. Pinned
-        because a repair invoked unconditionally would put an events-table write on the
-        hot path of ordinary claim recovery, for every released claim on the platform.
-        """
+    async def test_incomplete_protected_exit_cannot_release_claim(self, session):
+        """A missing protected run identity cannot retire authority or free work."""
         receipt = await start(session, run="ordinary-exit")
         raw = self.aborted_execution()
         del raw["abort_command_id"]
@@ -450,8 +455,8 @@ class TestAbortedRunsAreReportedOnlyAfterTheyStop:
         report = await recover_exited_claims(session, store=self.store_for(raw), workloads=workloads)
 
         assert report.aborts_repaired == 0
-        assert report.released == 1
-        assert (await session.get(OrchestrationWorkClaim, receipt["claim_id"])).state == ClaimState.RELEASED.value
+        assert report.released == 0
+        assert (await session.get(OrchestrationWorkClaim, receipt["claim_id"])).state == ClaimState.HELD.value
 
     async def test_an_exited_aborted_run_is_repaired_through_the_real_sweep(self, session, monkeypatch):
         """The positive case, end to end through `recover_exited_claims`.

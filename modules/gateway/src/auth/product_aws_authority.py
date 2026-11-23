@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from src.agentauth.grants import AUTHORITY_GITHUB_EVENT
 from src.products.models import Product, ProductProjectBinding, Project, ProjectRun
 from src.shared.identity.product_scope import product_member, product_visibility_scope
 from src.shared.models.vault import UserCredential
@@ -137,7 +138,7 @@ def _run_matches_grant(run, grant):
     # Standalone GitHub admissions have no orchestration flow. Their protected
     # EXEC/GRANT uses the event correlation, recorded as the run's parent instead.
     # Resolve that existing representation without changing immutable attribution.
-    if getattr(grant.authority, "kind", None) == "github_event" and run.flow_id is None:
+    if getattr(grant.authority, "kind", None) == AUTHORITY_GITHUB_EVENT and run.flow_id is None:
         return (
             bool(grant.flow_id)
             and run.parent_run_id == grant.flow_id == grant.authority.reference_id

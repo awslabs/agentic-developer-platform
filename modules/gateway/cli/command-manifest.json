@@ -2150,6 +2150,7 @@
         "--expires-at",
         "--json",
         "--label",
+        "--nebius-tenant-id",
         "--operation-id",
         "--scope",
         "--service",
@@ -4120,7 +4121,9 @@
       "operation": "superplane.workspace.write",
       "flags": [
         "--approval-id",
+        "--batch-options-file",
         "--dry-run",
+        "--execution-mode",
         "--gpu-per-replica",
         "--handoff-file",
         "--json",
@@ -4136,6 +4139,7 @@
         "--replicas",
         "--serving-framework",
         "--tensor-parallel-size",
+        "--workload-kind",
         "--workspace",
         "--yes"
       ],
@@ -4208,6 +4212,34 @@
       ]
     },
     {
+      "command": "adp superplane deploy execution",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--action",
+        "--dry-run",
+        "--id",
+        "--json",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": ["GET", "POST"],
+        "paths": ["/superplane/v1/workspaces/{workspace_id}/deployments/{dep_id}/execution"],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": ["tests/cli/test_superplane_dispatch.py", "tests/cli/test_command_manifest.py"],
+      "required_capabilities": ["superplane.workspace.write"]
+    },
+    {
       "command": "adp superplane deploy list",
       "helper": "adp-superplane.py",
       "status": "shipped",
@@ -4247,7 +4279,9 @@
       "mutates": true,
       "operation": "superplane.workspace.write",
       "flags": [
+        "--batch-options-file",
         "--dry-run",
+        "--execution-mode",
         "--gpu-per-replica",
         "--handoff-file",
         "--json",
@@ -4264,6 +4298,7 @@
         "--request-approval",
         "--serving-framework",
         "--tensor-parallel-size",
+        "--workload-kind",
         "--workspace",
         "--yes"
       ],

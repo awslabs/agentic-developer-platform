@@ -271,7 +271,8 @@ async def test_registered_reads_do_not_pretend_managed_health_or_admit_managed_w
 
     admission_modes = []
     monkeypatch.setattr(
-        operation_activation, "require_admission_enabled",
+        operation_activation,
+        "require_admission_enabled",
         lambda *, execution_mode=None: admission_modes.append(execution_mode),
     )
     async with async_session_test() as db:
