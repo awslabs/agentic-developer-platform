@@ -97,6 +97,7 @@ UNIT_MODULES = [
     # unconditioned DynamoDBWebhookEventsUpdate permission and onto a service that
     # derives the row key from the protected execution record.
     "src.agentauth.registration_routes",
+    "src.agentauth.repository_context_routes",
     "src.agentauth.run_services",
     "src.agentauth.knowledge_service",
     "src.internal.tools_knowledge",

@@ -10,6 +10,8 @@ envelope is final: its digest is persisted before publication.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import os
 from datetime import UTC, datetime, timedelta
@@ -93,6 +95,59 @@ async def canonical_team(session: AsyncSession, binding: RootBinding, human_id: 
     return team.id if team else ""
 
 
+def restore_repository_context(envelope, execution):
+    """Use the first sealed advisory snapshot; old dispatches had no field."""
+    encoded = execution.get("repository_context", {}).get("S")
+    envelope.pop("repository_context", None)
+    if encoded is not None:
+        if not isinstance(encoded, str) or len(encoded.encode()) > 16384:
+            raise BootstrapRefusedError("repository context snapshot invalid")
+        context = json.loads(encoded)
+        if not isinstance(context, dict) or context.get("schema_version") != 1:
+            raise BootstrapRefusedError("repository context snapshot invalid")
+        if context.get("status") == "resolved" and (
+            context.get("product", {}).get("id") != envelope.get("product_id") or context.get("project", {}).get("id") != envelope.get("project_id")
+        ):
+            raise BootstrapRefusedError("repository context attribution changed")
+        envelope["repository_context"] = context
+
+
+async def enrich_gitlab_context(envelope, context, store):
+    """Optional metadata read after Product admission, before protected sealing."""
+    from src.agentauth.repository_context_routes import planning_context
+
+    envelope.pop("repository_context", None)
+    original = await run_in_threadpool(store._read, f"TENANT#{envelope['tenant_id']}", f"EXEC#{envelope['message_id']}")
+    if original is not None:
+        restore_repository_context(envelope, original)
+        return
+    source = {
+        "provider": "gitlab",
+        "instance": context["instance"],
+        "repository_id": context["project_id"],
+        "repository": context["repo"],
+        "issue": context["issue"],
+    }
+    try:
+        # The protected GitLab transport allows 12s. Keep this optional read
+        # within 4s, with its own database session so failures cannot poison the
+        # required admission/attribution transaction.
+        async with asyncio.timeout(4):
+            result = await planning_context(
+                tenant_id=envelope["tenant_id"],
+                human_id=context["human_id"],
+                source=source,
+                admitted_project={
+                    "product_id": context["product_id"],
+                    "project_id": context["adp_project_id"],
+                    "relationship_revision": context["relationship_revision"],
+                },
+            )
+    except Exception:
+        result = {"schema_version": 1, "status": "unavailable", "source": source, "choices": []}
+    envelope["repository_context"] = result
+
+
 def provision_root(
     store: BootstrapStore,
     envelope: dict,
@@ -103,6 +158,7 @@ def provision_root(
     now: datetime,
     service_identity: str | None = None,
     gitlab_context: dict | None = None,
+    _context_retry: bool = True,
 ) -> None:
     """Model authority, with bounded child dispatch only for registered GitLab PM.
 
@@ -111,6 +167,10 @@ def provision_root(
     principal's own row or team from the envelope.
     """
     invocation, tenant = envelope["message_id"], envelope["tenant_id"]
+    if source == "gitlab":
+        original = store._read(f"TENANT#{tenant}", f"EXEC#{invocation}")
+        if original is not None:
+            restore_repository_context(envelope, original)
     repo = envelope["source_ref"]["repo"]
     created = datetime.fromisoformat(envelope["arrived_at"].replace("Z", "+00:00"))
     if created.tzinfo is None or created > now + timedelta(seconds=30):
@@ -184,6 +244,8 @@ def provision_root(
         metadata["provider_instance"] = {"S": gitlab_context["instance"]}
         metadata["provider_repository_id"] = {"N": str(gitlab_context["project_id"])}
         metadata["issue_number"] = {"N": str(gitlab_context["issue"])}
+        if "repository_context" in envelope:
+            metadata["repository_context"] = {"S": canonical_json(envelope["repository_context"]).decode()}
         event_table = os.environ.get("WEBHOOK_EVENTS_TABLE")
         if not event_table:
             raise BootstrapRefusedError("GitLab Activity storage unavailable")
@@ -211,22 +273,45 @@ def provision_root(
         }
         serializer = TypeSerializer()
         event_item = {key: serializer.serialize(value) for key, value in event.items()}
-    store.provision_pending(
-        envelope=envelope,
-        grant=grant,
-        now=now,
-        execution_metadata=metadata,
-        grant_metadata={
-            "dispatch_personas": {"SS": ["agent-codex-developer"]},
-            "max_total_dispatches": {"N": "4"},
-            "work_item_issue": {"N": str(gitlab_context["issue"])},
-        }
-        if gitlab_pm
-        else None,
-        retained_chat_input=retained_chat_input,
-        events_table=event_table,
-        event_item=event_item,
-    )
+    try:
+        store.provision_pending(
+            envelope=envelope,
+            grant=grant,
+            now=now,
+            execution_metadata=metadata,
+            grant_metadata={
+                "dispatch_personas": {"SS": ["agent-codex-developer"]},
+                "max_total_dispatches": {"N": "4"},
+                "work_item_issue": {"N": str(gitlab_context["issue"])},
+            }
+            if gitlab_pm
+            else None,
+            retained_chat_input=retained_chat_input,
+            events_table=event_table,
+            event_item=event_item,
+        )
+    except BootstrapRefusedError:
+        # A concurrent first delivery may have won with another optional lookup
+        # outcome. Retry only with its sealed context; every original digest,
+        # grant and live-authority check still executes in provision_pending.
+        original = store._read(f"TENANT#{tenant}", f"EXEC#{invocation}") if source == "gitlab" and _context_retry else None
+        if original is None:
+            raise
+        before = envelope.get("repository_context")
+        restore_repository_context(envelope, original)
+        if before == envelope.get("repository_context"):
+            raise
+        provision_root(
+            store,
+            envelope,
+            source=source,
+            human_id=human_id,
+            team_id=team_id,
+            now=now,
+            service_identity=service_identity,
+            gitlab_context=gitlab_context,
+            _context_retry=False,
+        )
 
 
 router = APIRouter(prefix="/internal/v1/agent/roots", tags=["agent-authority"])
@@ -338,6 +423,8 @@ async def admit_root(
                 # supply one (popped above) and ephemeral envelopes stay byte-identical.
                 if selected_mode == "persistent" and selected.get("executor") is not None:
                     envelope["executor"] = selected["executor"]
+        if gitlab_context is not None:
+            await enrich_gitlab_context(envelope, gitlab_context, store)
         await run_in_threadpool(
             provision_root,
             store,

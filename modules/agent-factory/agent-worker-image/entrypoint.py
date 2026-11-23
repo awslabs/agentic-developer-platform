@@ -1185,6 +1185,8 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
         with tempfile.TemporaryDirectory(prefix="adp-gitlab-") as directory:
             session = post_self("/gitlab/session", {})
             env = prepare(session, envelope, WORK_DIR, directory)
+            from lib.repository_context import repository_context_environment
+            env.update(repository_context_environment(envelope))
             session.pop("token", None)
             if flow_delivery is not None:
                 for name in ("ADP_REPOSITORY_PROVIDER", "ADP_GITLAB_INSTANCE", "ADP_GITLAB_PROJECT_ID", "ADP_GITLAB_TOKEN_FILE", "TARGET_REPO", "ISSUE_NUMBER"):
@@ -2584,6 +2586,8 @@ def _main(*, task_heartbeat: VisibilityHeartbeat | None = None) -> int:
 
     # Recovery is advisory context from the sealed launch envelope, not authority.
     # Clear inherited context for ordinary invocations in a reused worker.
+    from lib.repository_context import repository_context_environment
+    env_vars.update(repository_context_environment(envelope))
     recovery = orchestration.get("developer_recovery")
     env_vars["ADP_DEVELOPER_RECOVERY_CONTEXT"] = (
         json.dumps(recovery) if isinstance(recovery, dict) else ""

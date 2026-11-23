@@ -32,6 +32,16 @@ async function main() {
       flowId: process.env.ADP_BOARD_FLOW_ID, nodeAddress: process.env.ADP_BOARD_NODE_ADDRESS,
     });
   }
+  if (embedded && process.env.ADP_REPOSITORY_CONTEXT) {
+    const moduleUrl = new URL("../../dist/repository-context.js", import.meta.url).href;
+    const loaded = await import(moduleUrl);
+    task.repositoryContext = (loaded.default ?? loaded).repositoryContextPrompt(
+      process.env.ADP_REPOSITORY_CONTEXT,
+      { provider: task.provider, repository: task.repository, issue: task.issue,
+        ...(task.provider === "gitlab" ? { repositoryId: process.env.ADP_GITLAB_PROJECT_ID, instance: process.env.ADP_GITLAB_INSTANCE } : {}) },
+      process.env.AGENT_TYPE ?? "",
+    );
+  }
   if (!embedded && !value("--workspace")) throw new Error("Standalone execution requires --workspace pointing to a new clone directory");
   // Use the same broker/token-file renewal already used by the Codex reviewer.
   // Mediated credentials require their typed tools; do not silently bypass them.

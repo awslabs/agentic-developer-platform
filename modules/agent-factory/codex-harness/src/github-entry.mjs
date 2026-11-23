@@ -48,6 +48,11 @@ async function main() {
     const initial = await admitCodexPersonaModel(persona, lifetime);
     const context = contextSchema.parse(initial.context);
     const repositoryProvider = context.provider ?? 'github';
+    const repositoryPlanningContext = process.env.ADP_REPOSITORY_CONTEXT
+      ? (await shared('repository-context')).repositoryContextPrompt(process.env.ADP_REPOSITORY_CONTEXT,
+        { provider: repositoryProvider, repository: context.repository, repositoryId: context.repositoryId,
+          instance: context.providerInstance, issue: context.issue }, persona)
+      : '';
     if (repositoryProvider !== (process.env.ADP_REPOSITORY_PROVIDER ?? 'github')) throw new Error('Repository provider binding mismatch');
     const gitlab = repositoryProvider === 'gitlab' ? gitlabHost(context) : undefined;
     const snapshot = verifySnapshot(context.snapshot);
@@ -156,7 +161,7 @@ async function main() {
           ? { task: { title: input.title, workflows: input.workflows, issue: input.number }, correction, saved_story_board: storyBoard?.context,
             output_contract: 'Own diagnosis, repair publication, CI verification, merge and deployment recovery until runtime verification passes. Use repair tools and Actions tools; observe automatic deployment before dispatching. Continue fixing when tests or runtime fail. Report PRs, revisions, runs, evidence and actual blockers. Do not claim engine acceptance.' }
           : { task: planningIssueContext(input, artifactComment, artifactBlock),
-            source_refs: [...refs], previous_artifact: previousArtifact, backlog, correction, output_contract: planningContract(planner, true) }),
+            source_refs: [...refs], previous_artifact: previousArtifact, backlog, correction, output_contract: planningContract(planner, true) }) + repositoryPlanningContext,
         signal,
       }, {
         assertCurrent: current,

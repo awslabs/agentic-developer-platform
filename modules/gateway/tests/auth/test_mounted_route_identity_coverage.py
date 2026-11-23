@@ -100,6 +100,11 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         # --- Agent routes: STS GetCallerIdentity SigV4 proof (/agent/ subrouter) ---
         # work_routes.py: STS SigV4 proof + signed invocation header + role allowlist
         (frozenset({"POST"}), "/internal/v1/agent/work/admit"),
+        # repository_context_routes.py: the same producer role allowlist and STS
+        # proof, bound to SHA256 of the complete source/tenant/human request.
+        # test_repository_context_routes.py rejects shared keys, worker roles
+        # and changed identities before any lookup; execution authority is separate.
+        (frozenset({"POST"}), "/internal/v1/agent/work/repository-context"),
         (frozenset({"POST"}), "/internal/v1/agent/roots/admit"),
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/admit"),
         (frozenset({"POST"}), "/internal/v1/agent/chat/data/exit"),
@@ -305,8 +310,8 @@ class TestReviewedExceptionsAreStable:
         token and revocation rejection tests live in test_collection_jobs.py.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 41, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 41. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 42, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 42. If a new exception was reviewed and added, update this count."
         )
 
     def test_disabled_metadata_keeps_reviewed_private_transport_verifier(self, internal_routes):

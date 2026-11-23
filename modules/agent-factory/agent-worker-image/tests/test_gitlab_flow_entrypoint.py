@@ -63,6 +63,20 @@ def test_completed_report_replay_never_clones_or_launches_agent(worker, monkeypa
     worker.heartbeat.stop.assert_called_once()
 
 
+def test_gitlab_queue_context_reaches_the_real_agent_environment(worker):
+    fixture = {"channel": "gitlab", "product_id": "product-a", "project_id": "project-a",
+        "source_ref": {"repo": "tenant/product/repo", "issue": 3, "provider_repository_id": 5},
+        "payload": {"provider": "gitlab", "source": {"instance": "https://gitlab.example.test", "project_id": 5}},
+        "repository_context": {"schema_version": 1, "status": "resolved",
+            "source": {"provider": "gitlab", "instance": "https://gitlab.example.test", "repository_id": 5,
+                       "repository": "tenant/product/repo", "issue": 3},
+            "product": {"id": "product-a", "name": "Product"}, "project": {"id": "project-a", "name": "Project"}}}
+    worker.envelope.update(fixture)
+    assert run(worker) == 0
+    actual = worker.agent.call_args.kwargs["env"]["ADP_REPOSITORY_CONTEXT"]
+    assert json.loads(actual) == fixture["repository_context"]
+
+
 def test_unknown_handoff_outcome_preserves_queue_and_durable_work(worker):
     worker.finish.side_effect = RuntimeError("delivery acknowledgement unavailable")
     assert run(worker) == worker.entry.AGENT_EXIT_RETRYABLE

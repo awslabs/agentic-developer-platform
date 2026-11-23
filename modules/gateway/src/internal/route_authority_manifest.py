@@ -47,6 +47,7 @@ INLINE_VERIFIERS = {
     "/internal/v1/agent/roots/admit": ("src.agentauth.external_roots.admit_root", "verify_producer"),
     "/internal/v1/agent/chat/model-decision": ("src.agentauth.chat_model.chat_model_decision", "verify"),
     "/internal/v1/agent/work/admit": ("src.agentauth.work_routes.admit_work", "verify_producer"),
+    "/internal/v1/agent/work/repository-context": ("src.agentauth.repository_context_routes.read_context", "verify_producer"),
     "/internal/v1/tasks/admit": ("src.agentauth.task_admission_routes.admit", "verify_admission_binding"),
     "/internal/v1/agent/arc/cyber/jobs": ("src.agentauth.cyber_jobs.create_job", "caller"),
     "/internal/v1/agent/arc/cyber/result": ("src.agentauth.cyber_jobs.result", "caller"),

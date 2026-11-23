@@ -17,6 +17,28 @@ post a plan, progress and measured results. Required native approvals still
 apply. Workspace discovery and execution depend on the installed runtime;
 these instructions do not create missing connections or an execution profile.
 
+## Product and workspace context
+
+For protected GitHub Superplane operator requests, ingress looks up the verified
+repository's current Product/Project associations and the requesting user's
+authorized registered workspaces. Protected GitLab admission reuses its existing
+Product/Project association. The queued planning context contains IDs and names;
+credentials remain in the existing credential service. The worker presents this
+context to the agent before planning.
+
+A unique workspace can be used directly. With several choices, the agent uses a
+unique workspace explicitly named in the request or asks in the issue before
+provisioning. Ambiguous Product/Project associations require selection first.
+Missing, unavailable or oversized context must not cause the agent to guess a
+target. Execution APIs still check current authorization; a queued snapshot is
+not permission to provision. Webhook retries retain their original snapshot.
+
+This requires the updated Gateway, webhook ingress and worker, plus the exact
+ingress lookup permission defined in Terraform. Other GitHub personas keep their
+existing dispatch behavior. GitLab context is available to its supported agent
+paths; this change does not enable a GitLab Superplane operator or establish
+GitLab GPU execution support.
+
 ## Build the optional assets
 
 The shared worker image includes core personas and skills by default. To build a

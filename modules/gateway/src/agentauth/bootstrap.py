@@ -148,6 +148,7 @@ class BootstrapStore:
             "gitlab_binding",
             "provider",
             "provider_instance",
+            "repository_context",
             "chat_user_turn",
             "chat_delivery",
             "issue_number",
