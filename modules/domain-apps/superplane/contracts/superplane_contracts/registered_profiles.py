@@ -97,6 +97,59 @@ def matches_registered_target(profile, binding):
     return all(profile[key][field] == binding.get(field) for field in profile[key])
 
 
+def valid_compute_connection(value):
+    """Public, canonical identity binding; contains no provider key material."""
+    return (
+        isinstance(value, dict)
+        and set(value) == {"provider", "credential_id", "tenant_id", "project_id"}
+        and value.get("provider") == "nebius"
+        and all(
+            isinstance(value.get(key), str) and re.fullmatch(pattern, value[key])
+            for key, pattern in (
+                (
+                    "credential_id",
+                    r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+                ),
+                ("tenant_id", r"tenant-[a-zA-Z0-9]{8,64}"),
+                ("project_id", r"project-[a-zA-Z0-9]{8,64}"),
+            )
+        )
+    )
+
+
+def valid_nebius_capacity(plan):
+    return (
+        isinstance(plan, dict)
+        and valid_compute_connection(plan.get("compute_connection"))
+        and isinstance(plan.get("region"), str)
+        and re.fullmatch(r"[a-z]{2}-[a-z]+[0-9]", plan["region"])
+        and type(plan.get("spot")) is bool
+        and type(plan.get("node_count")) is int
+        and 1 <= plan["node_count"] <= 2
+        and type(plan.get("max_gpus_per_node")) is int
+        and 1 <= plan["max_gpus_per_node"] <= 8
+        and plan.get("accelerators") == [f"H100:{plan['max_gpus_per_node']}"]
+        and type(plan.get("cpus")) is int
+        and 1 <= plan["cpus"] <= 1024
+        and type(plan.get("memory_gb")) is int
+        and 1 <= plan["memory_gb"] <= 16384
+        and type(plan.get("disk_size")) is int
+        and 20 <= plan["disk_size"] <= 2048
+        and not any(
+            key in plan
+            for key in (
+                "image_id",
+                "instance_type",
+                "instance_profile",
+                "vpc_name",
+                "security_group",
+                "regions",
+                "provider_probe",
+            )
+        )
+    )
+
+
 def valid_profile(profile):
     if not isinstance(profile, dict) or set(profile) not in (
         {"binding", "plan"},
@@ -111,12 +164,26 @@ def valid_profile(profile):
             else valid_binding(profile["binding"])
         )
         and isinstance(plan, dict)
-        and plan.get("provider") == "aws"
-        and plan.get("spot") is True
+        and (
+            (plan.get("provider") == "aws" and plan.get("spot") is True)
+            or (
+                plan.get("provider") == "nebius"
+                and valid_nebius_capacity(plan)
+                and isinstance(plan.get("workload"), dict)
+                and plan["workload"].get("kind") == "batch"
+                and isinstance(plan.get("hybrid"), dict)
+            )
+        )
         and type(plan.get("node_count")) is int
         and 1 <= plan["node_count"] <= 8
         and type(plan.get("physical_gpus")) is int
-        and 1 <= plan["physical_gpus"] <= 8
+        and 1
+        <= plan["physical_gpus"]
+        <= (16 if plan.get("provider") == "nebius" else 8)
+        and (
+            plan.get("provider") != "nebius"
+            or plan["physical_gpus"] == plan["node_count"] * plan["max_gpus_per_node"]
+        )
         and type(plan.get("max_cost_micros")) is int
         and plan["max_cost_micros"] > 0
         and type(plan.get("max_runtime_seconds")) is int

@@ -34,6 +34,7 @@ class Plan:
     node_bootstrap: dict | None = None
     cleanup_graph: dict | None = None
     spot_only: bool = False
+    hybrid: dict | None = None
 
     @classmethod
     def read(cls, operation, target):
@@ -114,11 +115,11 @@ class Plan:
                 "certificate_authority",
                 "workload",
             }
-            if data.get("version") in {2, 3, 4}:
+            if data.get("version") in {2, 3, 4, 5}:
                 fields = (required - {"certificate_authority"}) | {
                     "certificate_authority_sha256"
                 }
-                if data["version"] in {3, 4}:
+                if data["version"] in {3, 4, 5}:
                     fields = (fields - {"instance_type"}) | {
                         "accelerators",
                         "max_gpus_per_node",
@@ -127,6 +128,11 @@ class Plan:
                     }
                 if data["version"] == 4:
                     fields = (fields - REGIONAL_BINDING_FIELDS) | {"regions_sha256"}
+                if data["version"] == 5:
+                    fields = (
+                        fields
+                        - {"image_id", "instance_profile", "vpc_name", "security_group"}
+                    ) | {"compute_connection", "spot"}
                 if set(data) != fields:
                     raise ValueError("unsupported versioned plan")
                 ca = request.parameters["controller_certificate_authority"]
@@ -208,6 +214,15 @@ class Plan:
                     or not 20 <= data["disk_size"] <= 2048
                 ):
                     raise ValueError("unbounded resources")
+            elif data["version"] == 5:
+                from superplane_contracts.registered_profiles import (
+                    valid_nebius_capacity,
+                )
+
+                if not valid_nebius_capacity(data) or not re.fullmatch(
+                    r"\d{12}", data["provider_account_id"]
+                ):
+                    raise ValueError("unbounded Nebius resources")
             elif (
                 not re.fullmatch(r"\d{12}", data["provider_account_id"])
                 or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d", data["region"])
@@ -231,7 +246,7 @@ class Plan:
                 raise ValueError("unbounded resources")
             control = (
                 request.action == "teardown"
-                and data["version"] in {2, 3, 4}
+                and data["version"] in {2, 3, 4, 5}
                 and bool(request.parameters.get("controller_deployment_id"))
                 and bool(request.parameters.get("controller_source_operation_id"))
             )
@@ -253,7 +268,7 @@ class Plan:
             # approved compute region SkyPilot selects (#5926 carries the resulting
             # cross-region traffic). Versions 1-3 keep the stricter same-region
             # check: their one compute region must be the cluster's own region.
-            if data["version"] == 4:
+            if data["version"] in {4, 5}:
                 if data["cluster_arn"].split(":")[4] != data["provider_account_id"]:
                     raise ValueError("cloud target mismatch")
             elif data["cluster_arn"].split(":")[3:5] != [
@@ -262,7 +277,8 @@ class Plan:
             ]:
                 raise ValueError("cloud target mismatch")
             if (
-                request.parameters.get("provider") != "aws"
+                request.parameters.get("provider")
+                != ("nebius" if data["version"] == 5 else "aws")
                 or request.parameters.get("provider_account_id")
                 != data["provider_account_id"]
             ):
@@ -286,13 +302,34 @@ class Plan:
                 read as read_node_bootstrap,
             )
 
-            node_bootstrap = read_node_bootstrap(request.parameters, data, target)
+            if data["version"] == 5:
+                if request.action != "provision":
+                    raise ValueError("Nebius cleanup remains in the original execution")
+                if any(
+                    key.startswith("controller_network_")
+                    or key == "controller_node_bootstrap"
+                    for key in request.parameters
+                ):
+                    raise ValueError("AWS bootstrap cannot be used for Nebius")
+                from .nebius_hybrid_plan import (
+                    validate as validate_hybrid,
+                    steps as hybrid_steps,
+                )
+
+                hybrid = json.loads(request.parameters["registered_hybrid"])
+                validate_hybrid(hybrid, data["node_count"], data["cluster_arn"])
+                node_bootstrap = None
+            else:
+                node_bootstrap = read_node_bootstrap(request.parameters, data, target)
             actions = node_actions(
                 request.action,
                 node_bootstrap is not None,
                 cleanup=request.parameters.get("registered_retention") == "cleanup",
             )
-            if "registered_execution_mode" in request.parameters:
+            if (
+                "registered_execution_mode" in request.parameters
+                and data["version"] != 5
+            ):
                 if (
                     request.parameters["registered_execution_mode"] != "issue-agent"
                     or request.action != "provision"
@@ -313,6 +350,10 @@ class Plan:
                 }
                 for index, action in enumerate(actions)
             )
+            if data["version"] == 5:
+                expected = tuple(
+                    hybrid_steps(org_id, workspace_id, allocation, data["node_count"])
+                )
             from .cleanup_graph import (
                 PARAMETER as GRAPH,
                 read as read_graph,
@@ -321,7 +362,7 @@ class Plan:
 
             graph = None
             if GRAPH in request.parameters:
-                if not control:
+                if not control or data["version"] == 5:
                     raise ValueError("staged cleanup requires governed teardown")
                 from .workspace import Workspace
 
@@ -344,6 +385,8 @@ class Plan:
                 "auth_secret",
             }:
                 raise ValueError("unsupported workload")
+            if data["version"] == 5 and workload["kind"] != "batch":
+                raise ValueError("Nebius currently supports batch workloads")
             if workload["kind"] not in ("batch", "serving") or not re.fullmatch(
                 r"[a-z][a-z0-9-]{0,50}", workload["name"]
             ):
@@ -366,7 +409,7 @@ class Plan:
                 or not 0 <= workload["gpu_count"] <= 8
             ):
                 raise ValueError("invalid GPU request")
-            if data["version"] in {3, 4}:
+            if data["version"] in {3, 4, 5}:
                 choices = data["accelerators"]
                 limit = data["max_gpus_per_node"]
                 if (
@@ -397,7 +440,7 @@ class Plan:
                 r"[1-9][0-9]{0,4}m?", workload["cpu"]
             ) or not re.fullmatch(r"[1-9][0-9]{0,4}[MG]i", workload["memory"]):
                 raise ValueError("invalid workload resources")
-            if data["version"] in {3, 4}:
+            if data["version"] in {3, 4, 5}:
                 cpu_millis = int(workload["cpu"].removesuffix("m")) * (
                     1 if workload["cpu"].endswith("m") else 1000
                 )
@@ -445,7 +488,33 @@ class Plan:
                 allocation_id=allocation,
             )
             spot_only = any(key.startswith("registered_") for key in request.parameters)
-            if spot_only:
+            if data["version"] == 5:
+                if "registered_compute_connection" in request.parameters:
+                    if request.parameters[
+                        "registered_compute_connection"
+                    ] != json.dumps(
+                        data["compute_connection"],
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ):
+                        raise ValueError("Nebius compute binding changed")
+                # The producer's first profile preview has only the public hybrid
+                # descriptor; final registered execution also seals its admission.
+                if "registered_spot" in request.parameters and (
+                    request.parameters.get("registered_spot")
+                    != str(data["spot"]).lower()
+                    or request.parameters.get("registered_regions")
+                    != json.dumps([data["region"]], separators=(",", ":"))
+                    or request.parameters.get("registered_execution_mode")
+                    != "issue-agent"
+                    or request.parameters.get("registered_bootstrap")
+                    != "skypilot-hybrid"
+                    or request.parameters.get("registered_retention") != "cleanup"
+                    or "registered_compute_connection" not in request.parameters
+                ):
+                    raise ValueError("registered Nebius hybrid binding changed")
+                spot_only = data["spot"]
+            elif spot_only:
                 regions = (
                     [binding["region"] for binding in data["regions"]]
                     if data["version"] == 4
@@ -475,7 +544,16 @@ class Plan:
                     raise ValueError(
                         "registered Spot plan requires an exact regional bootstrap"
                     )
-            return cls(data, name, expected, network, node_bootstrap, graph, spot_only)
+            return cls(
+                data,
+                name,
+                expected,
+                network,
+                node_bootstrap,
+                graph,
+                spot_only,
+                hybrid if data["version"] == 5 else None,
+            )
         except (KeyError, TypeError, ValueError, AttributeError, ssl.SSLError):
             raise OperationRefused(
                 "approved controller plan is invalid or unsupported"
@@ -490,6 +568,8 @@ class Plan:
         every approved region -- pre-create authorization and inventory discovery
         -- iterate this instead of special-casing `data["regions"]`.
         """
+        if self.data["version"] == 5:
+            return ({"region": self.data["region"]},)
         if self.data["version"] == 4:
             return tuple(self.data["regions"])
         return (
@@ -507,6 +587,14 @@ class Plan:
 
     def resource_reference(self, kind, reference, region):
         """Use one durable identity in launch receipts, recovery and inventory."""
+        if self.data["version"] == 5:
+            if (
+                region != self.data["region"]
+                or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", kind)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", reference)
+            ):
+                raise OperationRefused("Nebius resource identity outside approval")
+            return f"nebius://{self.data['compute_connection']['project_id']}/{region}/{kind}/{reference}"
         if self.data["version"] != 4:
             return reference
         if region not in {binding["region"] for binding in self.region_bindings}:
@@ -522,9 +610,18 @@ class Plan:
     def join_path(self, region):
         if region not in {binding["region"] for binding in self.region_bindings}:
             raise OperationRefused("compute region is outside approval")
-        return "native" if region == self.cluster_region else "hybrid"
+        return (
+            "native"
+            if self.data["version"] != 5 and region == self.cluster_region
+            else "hybrid"
+        )
 
     def require_supported_join(self):
+        if self.data["version"] == 5:
+            from .nebius_hybrid_plan import validate
+
+            validate(self.hybrid, self.data["node_count"], self.data["cluster_arn"])
+            return
         if self.data["version"] == 4 and any(
             self.join_path(binding["region"]) == "hybrid"
             for binding in self.region_bindings
@@ -609,6 +706,10 @@ class Plan:
 
     def task(self, operation):
         data = self.data
+        if data["version"] == 5:
+            from .nebius_task import task
+
+            return task(self, operation)
         config = self.node_config(operation)
         # JSON is YAML-compatible. This generated nodeadm configuration contains
         # only public EKS discovery data. Node auth uses the existing instance role;

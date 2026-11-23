@@ -94,6 +94,9 @@ REGIONAL_BINDING_TUPLE = (
 )
 REGIONAL_BINDING_FIELDS = frozenset(REGIONAL_BINDING_TUPLE)
 REGIONAL_PROFILE_FIELDS = (GPU_PROFILE_FIELDS - REGIONAL_BINDING_FIELDS) | {"regions"}
+NEBIUS_PROFILE_FIELDS = (
+    GPU_PROFILE_FIELDS - {"image_id", "instance_profile", "vpc_name", "security_group"}
+) | {"compute_connection", "spot", "hybrid"}
 
 
 def compact(value):
@@ -128,6 +131,7 @@ def execution_steps(
     node_bootstrap=False,
     cleanup=False,
     direct=False,
+    provider="aws",
 ):
     name = (
         "sp-"
@@ -137,7 +141,17 @@ def execution_steps(
     )
     from .node_command_plan import actions as node_actions
 
+    if provider not in {"aws", "nebius"}:
+        raise OperationRefused("unsupported compute provider")
     actions = node_actions(action, node_bootstrap, cleanup=cleanup)
+    if provider == "nebius":
+        if node_bootstrap or action not in {"provision", "teardown"}:
+            raise OperationRefused("unsupported Nebius execution steps")
+        actions = (
+            ("launch", "delete_cluster")
+            if action == "provision"
+            else ("delete_cluster",)
+        )
     if direct:
         if action != "provision" or node_bootstrap or not cleanup:
             raise OperationRefused("direct execution requires native bounded cleanup")
@@ -146,7 +160,7 @@ def execution_steps(
         [
             {
                 "step_id": str(index),
-                "provider": "aws",
+                "provider": provider,
                 "operation_kind": value,
                 "target": name,
             }
@@ -204,6 +218,7 @@ def build_deployment_preview(
             PROFILE_FIELDS,
             GPU_PROFILE_FIELDS,
             REGIONAL_PROFILE_FIELDS,
+            NEBIUS_PROFILE_FIELDS,
             REGIONAL_PROFILE_FIELDS | {"network"},
         ) or not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", profile_id):
             raise ValueError("unsupported profile")
@@ -298,6 +313,7 @@ def build_deployment_preview(
                 allocation_id=allocation_id,
                 target=target,
             )
+        is_nebius = "compute_connection" in profile
         is_regional = "regions" in profile
         shared_fields = (
             "cluster_arn",
@@ -308,13 +324,19 @@ def build_deployment_preview(
             "disk_size",
             "service_cidr",
             "certificate_authority",
-        ) + (() if is_regional else REGIONAL_BINDING_TUPLE)
+        ) + (
+            ("region", "compute_connection", "spot")
+            if is_nebius
+            else (() if is_regional else REGIONAL_BINDING_TUPLE)
+        )
         data = {key: profile[key] for key in shared_fields}
         certificate = data.pop("certificate_authority")
         if is_regional:
             data["regions_sha256"] = document_digest(profile["regions"])
         data.update(
-            version=4 if is_regional else (3 if "accelerators" in profile else 2),
+            version=5
+            if is_nebius
+            else (4 if is_regional else (3 if "accelerators" in profile else 2)),
             workload=workload,
             certificate_authority_sha256=hashlib.sha256(
                 certificate.encode()
@@ -322,7 +344,7 @@ def build_deployment_preview(
         )
         capacity_fields = (
             ("accelerators", "max_gpus_per_node", "cpus", "memory_gb")
-            if data["version"] in (3, 4)
+            if data["version"] in (3, 4, 5)
             else ("instance_type",)
         )
         data.update({key: profile[key] for key in capacity_fields})
@@ -344,7 +366,7 @@ def build_deployment_preview(
             "controller_profile_id": profile_id,
             "controller_profile_sha256": document_digest(profile),
             "allocation_id": allocation_id,
-            "provider": "aws",
+            "provider": "nebius" if is_nebius else "aws",
             "provider_account_id": profile["provider_account_id"],
             "max_resource_units": str(physical_gpus),
             "max_runtime_seconds": str(profile["max_runtime_seconds"]),
@@ -355,9 +377,26 @@ def build_deployment_preview(
                 allocation_id,
                 "provision",
                 node_bootstrap="node_bootstrap" in profile,
+                provider="nebius" if is_nebius else "aws",
             ),
             **reference,
         }
+        if is_nebius:
+            from .nebius_hybrid_plan import (
+                validate as validate_hybrid,
+                steps as hybrid_steps,
+            )
+
+            validate_hybrid(
+                profile["hybrid"], profile["node_count"], profile["cluster_arn"]
+            )
+            parameters["registered_hybrid"] = compact(profile["hybrid"])
+            parameters["registered_compute_connection"] = compact(
+                profile["compute_connection"]
+            )
+            parameters["execution_steps"] = compact(
+                hybrid_steps(org_id, workspace_id, allocation_id, profile["node_count"])
+            )
         if "node_bootstrap" in profile:
             from .node_command_plan import PARAMETER, validate
 
@@ -390,6 +429,8 @@ def validate_request(request, target, *, org_id, workspace_id):
     )
     if json.loads(request.parameters.get("controller_plan", "{} ")).get("version") == 4:
         fields = fields | {"controller_regions"}
+    if json.loads(request.parameters.get("controller_plan", "{}")).get("version") == 5:
+        fields |= {"registered_compute_connection", "registered_hybrid"}
     if "registered_spot" in request.parameters:
         fields |= {
             "registered_binding_sha256",
@@ -450,7 +491,11 @@ def teardown_request(
     parameters["max_resource_units"] = "0"
     parameters["max_cost_micros"] = "0"
     parameters["execution_steps"] = execution_steps(
-        org_id, workspace_id, parameters["allocation_id"], "teardown"
+        org_id,
+        workspace_id,
+        parameters["allocation_id"],
+        "teardown",
+        provider=parameters["provider"],
     )
     if cleanup_graph is not None:
         from .cleanup_graph import PARAMETER, canonical, read, steps
