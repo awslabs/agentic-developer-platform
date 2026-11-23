@@ -168,6 +168,11 @@ def access_handoff(managed, config, stage):
                                'resource_arn': profile['arn'], 'role_arn': profile['role_arn']})
     pass_role = [{'role_arn': roles[0]['arn'], 'service': 'codebuild.amazonaws.com'}] if (
         stage == 'builder' and any(r['type'] == 'aws_codebuild_project' and r['change']['actions'] == ['create'] for r in managed)) else []
+    if any(profile['actions'] == ['create'] for profile in profiles):
+        # IAM requires PassRole when adding the role to the instance profile,
+        # before a later EC2 launch ever occurs. Surface this prerequisite now.
+        pass_role.append({'role_arn': roles[0]['arn'], 'service': 'ec2.amazonaws.com',
+                          'required_at': 'iam:AddRoleToInstanceProfile'})
     future_pass_role = [{'role_arn': roles[0]['arn'], 'service': 'ec2.amazonaws.com',
                          'required_at': 'separately reviewed AMI builder launch'}] if stage == 'image-builder' else []
     return {'roles': roles, 'inline_policies': policies, 'instance_profiles': profiles, 'pass_role': pass_role,

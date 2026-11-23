@@ -101,6 +101,24 @@ def test_materialized_handoff_never_approves_activation(config):
     assert result['pass_role'] == [] and result['grant_requested_by_this_tool'] is False
 
 
+def test_instance_profile_add_requires_current_passrole_before_an_ec2_launch(config):
+    managed = [{
+        'type': 'aws_iam_role', 'address': 'aws_iam_role.image_builder',
+        'change': {'actions': ['create'], 'after': {'name': 'adp-dev-gitlab-runner-image-builder',
+                                                 'assume_role_policy': '{"Statement": []}', 'tags': {}}},
+    }, {
+        'type': 'aws_iam_instance_profile', 'address': 'aws_iam_instance_profile.image_builder',
+        'change': {'actions': ['create'], 'after': {'name': 'adp-dev-gitlab-runner-image-builder', 'tags': {}}},
+    }]
+    handoff = foundation.access_handoff(managed, config, 'image-builder')
+    assert handoff['pass_role'] == [{
+        'role_arn': 'arn:aws:iam::123456789012:role/adp-dev-gitlab-runner-image-builder',
+        'service': 'ec2.amazonaws.com', 'required_at': 'iam:AddRoleToInstanceProfile',
+    }]
+    managed[1]['change']['actions'] = ['no-op']
+    assert foundation.access_handoff(managed, config, 'image-builder')['pass_role'] == []
+
+
 def test_existing_work_directory_rejected_before_any_command(config, tmp_path):
     config_path = tmp_path / 'config.json'
     config_path.write_text(json.dumps(config)); config_path.chmod(0o600)
