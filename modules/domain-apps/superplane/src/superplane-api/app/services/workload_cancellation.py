@@ -25,6 +25,7 @@ async def cancel(
     request, db, org_id, workspace_id, deployment_id, operation_id, *, kind
 ):
     owner = deployment_operations.composition(request)
+    unused_proof = None
     if getattr(owner, "ledger", None) is None:
         raise ProvisioningUnavailable("workload cancellation accounting is unavailable")
     principal = await GrantBackedAuthority(async_session_factory).resolve(
@@ -79,19 +80,42 @@ async def cancel(
             or decode_payload(row["request_payload"]) != original.request
         ):
             raise ProvisioningRefused("original workload operation binding changed")
+        recovered_unused = await connection.fetchrow(
+            "SELECT c.reservation_id,o.job_id,o.attempt_id,l.fence_token "
+            "FROM harness_operations o JOIN harness_operation_leases l USING(operation_id) "
+            "JOIN harness_approval_consumption c USING(operation_id) "
+            "WHERE o.operation_id=$1 AND o.org_id=$2 AND o.workspace_id=$3 "
+            "AND c.org_id=o.org_id AND c.workspace_id=o.workspace_id AND c.requester=$4 "
+            "AND l.org_id=o.org_id AND l.workspace_id=o.workspace_id "
+            "AND o.state='cancelled' AND o.cancel_requested_at IS NOT NULL AND NOT o.cleanup_required "
+            "AND l.closed_at IS NOT NULL AND l.holder IS NULL AND l.fence_token>0 "
+            "AND c.reservation_state IN ('retained','released') "
+            "AND NOT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=$1) "
+            "AND NOT EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$2 "
+            "AND workspace_id=$3 AND allocation_id=$5) "
+            "AND EXISTS(SELECT 1 FROM harness_execution_audit a WHERE a.operation_id=$1 "
+            "AND a.org_id=$2 AND a.workspace_id=$3 AND a.fence_token=l.fence_token "
+            "AND a.event IN ('recovery.cancellation_ready','recovery.retry') AND a.allowed)",
+            operation_id,
+            str(org_id),
+            str(workspace_id),
+            principal.subject,
+            registration.allocation_id,
+        )
         try:
-            await request_cancellation(
-                connection, operation_id=operation_id, principal=principal
-            )
-            # This call commits its fence/withdrawal before touching the budget ledger.
-            # Never wrap it in a domain-owned shared-store transaction.
-            await settle_unheld_cancellation(
-                connection,
-                owner.ledger,
-                operation_id=operation_id,
-                principal=principal,
-                reason="authenticated workload cancellation",
-            )
+            if recovered_unused is None:
+                await request_cancellation(
+                    connection, operation_id=operation_id, principal=principal
+                )
+                # This call commits its fence/withdrawal before touching the budget ledger.
+                # Never wrap it in a domain-owned shared-store transaction.
+                await settle_unheld_cancellation(
+                    connection,
+                    owner.ledger,
+                    operation_id=operation_id,
+                    principal=principal,
+                    reason="authenticated workload cancellation",
+                )
         except Exception as error:
             raise _translate(error) from error
         unused = await connection.fetchrow(
@@ -190,10 +214,41 @@ async def cancel(
         )
         if not effects:
             # Dispatch happened, so this is not CancelledBeforeDispatch. No
-            # provider call started; budget and unknown cleanup/cost stay intact.
+            # provider call started. Budget stays held unless the ledger verifies
+            # the original closed cancellation; observed cost remains unknown.
             intent.status = "Failed"
             intent.actual_replicas = 0
+            if recovered_unused is not None:
+                from app.adapters.unused_cancellation_settlement import (
+                    UnusedCancellation,
+                )
+                from harness_jobs.admission import Reservation
+
+                unused_proof = (
+                    Reservation(
+                        recovered_unused["reservation_id"],
+                        recovered_unused["job_id"],
+                        recovered_unused["attempt_id"],
+                    ),
+                    UnusedCancellation(
+                        principal,
+                        operation_id,
+                        str(deployment_id),
+                        recovered_unused["fence_token"],
+                    ),
+                )
     await db.commit()
+    if unused_proof is not None:
+        # Release only after domain locks are committed. The ledger independently
+        # revalidates the closed native fence and both stores, and replays its receipt.
+        try:
+            await owner.ledger.release(
+                reservation=unused_proof[0],
+                reason="authenticated cancellation before any provider call",
+                unused_cancellation=unused_proof[1],
+            )
+        except Exception as error:
+            raise _translate(error) from error
     return {
         "deployment_id": str(intent.id),
         "workspace_id": str(workspace_id),
@@ -202,7 +257,8 @@ async def cancel(
         "cancellation_requested": state["requested"],
         "status": intent.status,
         "cleanup_status": "not-required"
-        if unused
+        if unused or unused_proof is not None
         else ("confirmed" if intent.status == "Deleted" else "unconfirmed"),
         "observed_cost_micros": None,
+        "budget_released": bool(unused or unused_proof is not None),
     }

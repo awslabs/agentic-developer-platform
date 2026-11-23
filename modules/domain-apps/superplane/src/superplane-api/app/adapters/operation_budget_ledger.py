@@ -312,7 +312,9 @@ class OperationBudgetLedger:
                 reservation.attempt_id,
             )
 
-    async def release(self, *, reservation: Any, reason: str) -> None:
+    async def release(
+        self, *, reservation: Any, reason: str, unused_cancellation=None
+    ) -> str | None:
         """Return a reservation as unused. Only with established absence.
 
         Terminal and idempotent. Releasing an already-released reservation is a
@@ -322,10 +324,15 @@ class OperationBudgetLedger:
 
         A *confirmed* reservation may still be released: confirm records the
         approved envelope, and absence can be established afterwards. What may not
-        happen is releasing something retained — retained means "we do not know",
-        and freeing budget on an unknown is the double-spend this distinction
-        exists to prevent.
+        happen on the generic path is releasing something retained — retained
+        means "we do not know". The internal cancellation proof must establish
+        the original closed fence and absence of calls/effects in both stores
+        before releasing a retained reservation and returning its receipt.
         """
+        if unused_cancellation is not None:
+            from app.adapters.unused_cancellation_settlement import release
+
+            return await release(self, reservation, unused_cancellation)
         await self._settle(reservation, STATE_RELEASED, reason)
 
     async def retain(self, *, reservation: Any, reason: str) -> None:
@@ -380,33 +387,45 @@ class OperationBudgetLedger:
             raise BudgetDenied("settling a reservation requires a reason")
 
         async with self._session() as connection:
-            existing = await self._fetch_locked(
-                connection, reservation.job_id, reservation.attempt_id
+            await self._settle_on(connection, reservation, state, text)
+
+    async def _settle_on(
+        self, connection, reservation, state, text, *, unused_proven=False
+    ):
+        """Private transaction body; unused_proven comes only from locked evidence."""
+        from harness_jobs.admission import BudgetDenied
+
+        existing = await self._fetch_locked(
+            connection, reservation.job_id, reservation.attempt_id
+        )
+        if existing is None:
+            raise BudgetDenied(
+                "no budget reservation exists for this attempt to settle"
             )
-            if existing is None:
-                raise BudgetDenied(
-                    "no budget reservation exists for this attempt to settle"
-                )
-            if existing["reservation_id"] != reservation.reservation_id:
-                raise BudgetDenied("reservation identity does not match this attempt")
-            if existing["state"] == state:
-                return
-            if existing["state"] == STATE_RETAINED and state == STATE_RELEASED:
-                raise BudgetDenied(
-                    "a retained reservation is held pending reconciliation and "
-                    "may not be released without establishing absence"
-                )
-            if existing["state"] == STATE_RELEASED:
-                raise BudgetDenied("this attempt's reservation is already released")
-            await self._execute(
-                connection,
-                f"UPDATE {_TABLE} SET state=$1, reason=$2, updated_at=now() "
-                "WHERE job_id=$3 AND attempt_id=$4",
-                state,
-                text[:1000],
-                reservation.job_id,
-                reservation.attempt_id,
+        if existing["reservation_id"] != reservation.reservation_id:
+            raise BudgetDenied("reservation identity does not match this attempt")
+        if existing["state"] == state:
+            return
+        if (
+            existing["state"] == STATE_RETAINED
+            and state == STATE_RELEASED
+            and not unused_proven
+        ):
+            raise BudgetDenied(
+                "a retained reservation is held pending reconciliation and "
+                "may not be released without establishing absence"
             )
+        if existing["state"] == STATE_RELEASED:
+            raise BudgetDenied("this attempt's reservation is already released")
+        await self._execute(
+            connection,
+            f"UPDATE {_TABLE} SET state=$1, reason=$2, updated_at=now() "
+            "WHERE job_id=$3 AND attempt_id=$4",
+            state,
+            text[:1000],
+            reservation.job_id,
+            reservation.attempt_id,
+        )
 
     async def _check_limits(
         self,
