@@ -142,6 +142,7 @@ def check_native(binding, gitlab, adp, *, cleanup=False):
             and home.get("url") == binding["instance"] + "/" + binding["home_path"], "current Product home changed or is not ready")
     config = adp.call("GET", f"/v1/products/{binding['product_id']}/gitlab/automation")
     require(config.get("enabled") is False and config.get("credential_preparation_project_id") == binding["project_id"]
+            and config.get("default_project_id") == binding["adp_project_id"]
             and config.get("status") == "credentials_ready"
             and config.get("repositories") == [{"project_id": binding["project_id"], "agent_user_id": binding["agent_user_id"], "status": "credentials_ready"}],
             "owning Product must have ready, inert one-repository credentials")

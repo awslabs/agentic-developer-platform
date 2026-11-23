@@ -50,7 +50,7 @@ class Gitlab:
 class Adp:
     def __init__(self):
         self.data = {"/v1/products/product/gitlab": {"status": "ready", "group_id": 5, "url": "https://gitlab.example.test/tenant/product"},
-                     "/v1/products/product/gitlab/automation": {"enabled": False, "credential_preparation_project_id": 8,
+                     "/v1/products/product/gitlab/automation": {"enabled": False, "credential_preparation_project_id": 8, "default_project_id": "adp-project",
                                                                "status": "credentials_ready", "repositories": [{"project_id": 8, "agent_user_id": 44, "status": "credentials_ready"}]}}
 
     def call(self, method, path):
@@ -75,7 +75,8 @@ def test_native_identity_changes_refuse(path, field, value):
         producer.check_native(binding(), gitlab, Adp())
 
 
-@pytest.mark.parametrize("field,value", [("enabled", True), ("status", "credentials_expired"), ("credential_preparation_project_id", 9)])
+@pytest.mark.parametrize("field,value", [("enabled", True), ("status", "credentials_expired"), ("credential_preparation_project_id", 9),
+                                        ("default_project_id", "substituted-project")])
 def test_ordinary_enrollment_and_stale_preparation_cannot_be_used(field, value):
     adp = Adp()
     adp.data["/v1/products/product/gitlab/automation"][field] = value
@@ -385,3 +386,27 @@ def test_cleanup_refuses_foreign_role_consumer(tmp_path):
     life.session = SimpleNamespace(client=lambda name: client)
     with pytest.raises(producer.Refused, match="retained Lambda consumer"):
         life.no_retained_consumers()
+
+
+def test_native_oauth_calls_preserve_hosted_gitlab_prefix(monkeypatch):
+    seen = []
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def read(self, limit):
+            return b'{"id":12}'
+
+    def request(value, **kwargs):
+        seen.append(value)
+        return Response()
+
+    monkeypatch.setattr(producer.urllib.request, "build_opener", lambda *args: SimpleNamespace(open=request))
+    client = producer.Native("https://adp.example.test/gitlab", "test-normal-oauth-token")
+    assert client.call("GET", "/api/v4/user") == {"id": 12}
+    assert seen[0].full_url == "https://adp.example.test/gitlab/api/v4/user"
+    assert seen[0].get_header("Authorization") == "Bearer test-normal-oauth-token"
+    with pytest.raises(producer.Refused):
+        producer.Native("https://adp.example.test/gitlab/../other", "test-normal-oauth-token")
