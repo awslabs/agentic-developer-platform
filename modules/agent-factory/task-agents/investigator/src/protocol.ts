@@ -174,12 +174,12 @@ export interface CancelFrame {
 }
 
 export interface SetupToolResultFrame {
-  protocol_version: 1; type: 'tool.result'; request_id: string; task_id: string; tool: 'l5_setup.inspect';
+  protocol_version: 1; type: 'tool.result'; request_id: string; task_id: string; tool: 'l5_setup.inspect' | 'l5_setup.execute';
   operation_status: OperationStatus; result: { evidence?: Array<{ id: string; kind: string; value: unknown }> };
   artifact?: { artifact_id: string; content_type: string; content_sha256: string; byte_length: number }; error_code?: string;
 }
 export interface SetupToolRequestFrame {
-  protocol_version: 1; type: 'tool.request'; request_id: string; task_id: string; tool: 'l5_setup.inspect'; payload: Record<string, unknown>;
+  protocol_version: 1; type: 'tool.request'; request_id: string; task_id: string; tool: 'l5_setup.inspect' | 'l5_setup.execute'; payload: Record<string, unknown>;
 }
 export type HostFrame = ArtifactChunkFrame | WireStartFrame | TurnFrame | ModelResultFrame | ReportAckFrame | CancelFrame | SetupToolResultFrame;
 
@@ -549,7 +549,7 @@ export function parseHostFrame(line: string, maxTurns: 8 | 32 | 100 | 1000 = 100
   switch (type) {
     case 'tool.result':
       requireEnvelope(parsed, type);
-      if (parsed.tool !== 'l5_setup.inspect' || !['pending', 'confirmed', 'unknown', 'rejected'].includes(String(parsed.operation_status))
+      if (!['l5_setup.inspect', 'l5_setup.execute'].includes(String(parsed.tool)) || !['pending', 'confirmed', 'unknown', 'rejected'].includes(String(parsed.operation_status))
         || !isPlainObject(parsed.result)) throw new ProtocolViolation('Invalid setup tool result');
       if (parsed.operation_status === 'confirmed' && (!isPlainObject(parsed.artifact)
         || !ARTIFACT_ID.test(String(parsed.artifact.artifact_id)) || parsed.artifact.content_type !== 'application/json'
@@ -898,7 +898,7 @@ export function assertChildFrame(frame: ChildFrame): void {
   switch (frame.type) {
     case 'tool.request':
       requireEnvelope(frame as unknown as Record<string, unknown>, frame.type);
-      if (frame.tool !== 'l5_setup.inspect' || !isPlainObject(frame.payload)) throw new ProtocolViolation('Invalid setup inspection request');
+      if (!['l5_setup.inspect', 'l5_setup.execute'].includes(String(frame.tool)) || !isPlainObject(frame.payload)) throw new ProtocolViolation('Invalid setup inspection request');
       break;
     case 'ready': {
       if (

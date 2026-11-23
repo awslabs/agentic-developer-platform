@@ -55,7 +55,9 @@ ordinary JSON report artifact, using schema `l5.setup-autofill.v1`. Values and
 source identifiers are typed and tied to the prepared context and capability.
 Unknown values remain absent, with explanatory notes. The browser downloads the
 artifact through the authenticated Task API and verifies its content digest.
-The agent cannot save settings, invoke shell tools or create native jobs.
+Ordinary field population cannot save settings or create native jobs. Incident
+setup additionally offers explicitly authorized configuration and testing; shell
+access remains unavailable.
 
 The capability procedures were rechecked against AWS documentation on 2026-11-23.
 AWS now calls release readiness **Code Change Risk Analysis**. Its optional
@@ -131,3 +133,37 @@ submit once, observe authored progress, verify the completed artifact, and save
 and reread the editable values. Check that reopening the page reconnects, edits
 survive completion, and investigation configuration remains unchanged. Record
 live IDs and deployment evidence privately rather than in this repository.
+
+## Configure and test an incident setup in the same Task
+
+For an existing verified investigation workload, select **Configure and test
+automatically** in the agent card, choose the authorization duration, and select
+**Set up and test**. The Task discovers repository definitions and live AWS
+resources, validates the selected alarm and reader, saves routing through the
+normal Product backend, and follows one controlled alarm test through its native
+report and registered findings. Existing settings remain editable. Concurrent
+saved edits stop the prepared operation instead of being overwritten.
+
+API clients add `inspection_limit` (8–64, default 32) and an `execution` object
+with `mode: configure_and_test` and an explicit `expires_at` to the investigation
+prepare request. Optional `execution.alarm_definition` supplies metric, threshold,
+period_seconds and evaluation_periods when a new alarm is needed. No model-derived
+threshold silently becomes permission to create an alarm. The existing daily
+investigation allowance must have room; this operation never writes a budget.
+
+Version 2 inspection supports pinned repository path search and verified reader
+capabilities. The separately admitted `l5_setup.execute` tool accepts typed plans
+and advances retained backend operations. The prepared scope binds account,
+workload, source revisions, current configuration and expiry. Retried or interrupted
+operations preserve completed effects, and a controlled alarm transition is never
+reissued to resolve an unknown response. A missing native workspace or unverified
+workload remains a prerequisite for this automatic routing setup.
+
+The card shows Discovering, Validating, Configuring, Testing and Ready, using the
+same Task's activity events and retained execution status. A completed Task with
+an unresolved setup error displays **Needs attention**. Its report includes
+`setup-execution.json`, with the current stage and run/result references, as well
+as the editable `setup-autofill.json`. A retry resumes the retained stage and
+verification does not start another analysis agent.
+
+Recovery retains the completed setup steps. Temporary alarm-history or collection delays are reconciled within the Task deadline. New instructions after the execution plan is fixed stop further steps and are acknowledged in the activity stream; they do not silently change an in-flight native operation.

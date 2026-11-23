@@ -20,8 +20,9 @@ owner consent, binding and configuration revision checks.
 
 ## Read code and live deployment
 
-With `discovery.version=1`, the model requests `{"inspect":[query,...]}` (up to
-three queries per response, eight reads per Task). Supported queries:
+The model requests `{"inspect":[query,...]}` with up to three queries per response.
+Version 1 permits eight reads. Version 2 uses the prepared `discovery.max_reads`
+limit, within the Task's existing time/model limits. Supported queries:
 
 ```json
 {"kind":"repository_tree","path":"","offset":0}
@@ -29,6 +30,18 @@ three queries per response, eight reads per Task). Supported queries:
 {"kind":"deployment","target_id":"saved_workload"}
 {"kind":"alarms","target_id":"saved_workload"}
 ```
+
+Version 2 also supports `repository_search` with `path`, literal path-search
+`query` terms and `offset`, plus `reader` with the selected `target_id`.
+Search for the deployment component before paging through a large tree. Narrow
+`path` to the relevant module or deployment directory; use returned continuations
+when coverage is incomplete. Read matching definitions and the referenced scripts
+or environment inputs that resolve their variables. A deployment journal or README
+alone does not establish the code-to-workload match.
+
+Return `working_notes` alongside inspection batches to retain resolved variable
+values, file/commit evidence IDs and remaining questions across evidence windows.
+Notes are your working interpretation; repository observations remain authoritative.
 
 Use an actual `investigation_target` ID. Repository reads are pinned to the
 selected branch's resolved commit. Follow `next_offset` for relevant content;
@@ -70,8 +83,16 @@ explicit automatic enablement. Maintenance windows and run limits are ADP policy
 Return `alarm_arns` from one complete `workload_alarms` evidence item for the
 selected workload, citing that item in `sources.alarm_arns`. An empty list means
 no suitable alarm was found. Optional `investigation_guidance` cites code or
-workload evidence. Keep all workload fields together from one target. Inspection
-only fills editable values; the owner enables routing through normal ADP APIs.
+workload evidence. Keep all workload fields together from one target. Ordinary inspection only fills editable values. An explicitly prepared
+`execution.mode=configure_and_test` permits the host to validate and apply those
+values through the scoped setup tool; see [Task-owned setup](task-setup.md).
+
+Read the selected `reader` before returning version 2 values. Its operations
+identify verified APIs and exact resource scopes. Use them when writing investigation
+guidance: for example, a reader exposing `lambda:GetFunction` and
+`logs:FilterLogEvents` does not imply permission for broad log-group discovery or
+`GetFunctionConfiguration`. A denied reader check is a prerequisite to resolve,
+not permission to invent a replacement role or broaden IAM.
 
 AWS supports tickets, webhooks and manual incidents. Its documented samples use
 alarm → Lambda → webhook or alarm → SNS → Lambda → webhook. CloudWatch also emits

@@ -48,6 +48,7 @@ export const OUTPUT_TOKEN_CEILING = 4096;
  */
 export interface HostBridge {
   /** Only the L5 setup specialization uses this prepared Product read tool. */
+  executeSetup?(query: Record<string, unknown>): Promise<{ evidence: Array<{ id: string; kind: string; value: unknown }>; artifact_id?: string }>;
   inspectSetup?(query: Record<string, unknown>): Promise<{ evidence: Array<{ id: string; kind: string; value: unknown }>; artifact_id?: string }>;
   /** Emit an authored progress update. Must reach the host before the run ends. */
   progress(message: string, stage: Stage): Promise<void>;

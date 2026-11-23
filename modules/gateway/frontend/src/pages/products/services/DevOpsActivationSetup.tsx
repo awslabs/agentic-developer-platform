@@ -415,7 +415,8 @@ function ActivationPanel({ productId, projectId, configuration, disabled = false
     {readBack && !accessDenied && !pending && <>
       {config.settings.enabled && <p>ADP Agent can inspect this setup without changing your active investigations.</p>}
       <SetupAgentForm productId={productId} projectId={projectId} tenantId={config.scope.tenant_id}
-        capability="investigation" incident={{ values: incidentValues, onAutofill: populateIncident }} />
+        capability="investigation" incident={{ values: incidentValues, canExecute: config.settings.enabled === true, onAutofill: populateIncident,
+          onSetupComplete: async () => { const current = await getDevOpsConfiguration(productId, projectId); onActivated(current as Versioned<SetupConfiguration>); } }} />
     </>}
     {readBack && !accessDenied && (!config.settings.enabled || pending) && <>
       <label className="block">Resource verification binding <select value={bindingId} disabled={blocked || pending} onChange={event => { setBindingId(event.target.value); changeSelection(); }}>

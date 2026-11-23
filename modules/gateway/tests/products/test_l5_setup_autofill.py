@@ -276,7 +276,8 @@ async def test_incident_refreshes_expired_sources_before_repository_read(test_cl
         reader.assert_awaited_once()
         context = response.json()["task"]["request"]["inputs"]["l5_setup"]
         assert context["evidence"][-1]["value"]["head_revision"] == "a" * 40
-        assert context["discovery"]["version"] == 1
+        assert context["discovery"]["version"] == 2
+        assert context["discovery"]["max_reads"] == 32
     assert await db_session.scalar(select(func.count()).select_from(Configuration)) == 0
 
 

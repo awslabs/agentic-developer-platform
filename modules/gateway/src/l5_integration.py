@@ -3323,7 +3323,7 @@ class GatewayConfigurationBackend:
                 available,
                 settings,
                 if_match,
-                **({"idempotency_key": idempotency_key} if service_id == "security" else {}),
+                **({"idempotency_key": idempotency_key} if service_id in {"security", "devops"} else {}),
             )
         return await self.handoff(configuration, version, product_id, project_id, idempotency_key)
 

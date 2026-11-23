@@ -1300,7 +1300,7 @@ class TaskHost:
                                 raise TaskProtocolError("Codex tool claim requires Responses profile")
                             if responses and (frame["type"] != "tool.request" or "model_call" not in frame):
                                 raise TaskProtocolError("Responses tools require a confirmed model-call binding")
-                            setup_read = self._setup_tools and frame["type"] == "tool.request" and frame.get("tool") == "l5_setup.inspect"
+                            setup_read = self._setup_tools and frame["type"] == "tool.request" and frame.get("tool") in {"l5_setup.inspect", "l5_setup.execute"}
                             if (not remote_tools and not responses and not setup_read) or cyber_job is not None or model_job is not None or deferred_model is not None or deferred_tool is not None:
                                 raise TaskProtocolError("cyber operation is not admitted")
                             if report_outage_started is not None:

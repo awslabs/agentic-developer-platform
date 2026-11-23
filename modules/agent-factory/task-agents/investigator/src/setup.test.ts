@@ -149,3 +149,66 @@ test('wrong context, unexpected fields, invented sources and unsafe URLs are rej
     assert.throws(() => validateSetupDocument({ ...document, capability: verification.capability, values: { target_url }, sources: { target_url: 'repository' } }, verification));
   assert.deepEqual(validateSetupDocument({ ...document, capability: verification.capability, values: {}, sources: {} }, verification).values, {});
 });
+
+test('version two discovery follows code past eight reads within the prepared limit', async () => {
+  const values = { binding_id: 'space', workload_kind: 'lambda', resource_arn: 'function-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
+  const selected = { ...context, capability: 'investigation', discovery: { version: 2, max_reads: 16 }, evidence: [
+    { id: 'repository', kind: 'repository', value: { head_revision: 'a'.repeat(40) } },
+    { id: 'saved', kind: 'investigation_target', value: values },
+  ] };
+  const output = { ...document, capability: 'investigation', values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'saved'])) };
+  let calls = 0, reads = 0;
+  const bridge = host();
+  bridge.model = async () => {
+    calls++;
+    if (calls < 4) return { status: 'confirmed', text: JSON.stringify({ inspect: [0, 1, 2].map(i => ({ kind: 'repository_file', path: `infra/module-${calls}-${i}.tf` })), working_notes: 'Follow the deployment variables.' }) };
+    if (calls === 4) return { status: 'confirmed', text: JSON.stringify({ inspect: ['deployment', 'alarms', 'reader'].map(kind => ({ kind, target_id: 'saved' })) }) };
+    return { status: 'confirmed', text: JSON.stringify(output) };
+  };
+  bridge.inspectSetup = async query => ({ evidence: [{ id: `read:${++reads}`, kind: String(query.kind), value: { exists: true } }] });
+  const result = await populateSetup({ ...start(), tool_grants: ['l5_setup.inspect'], inputs: { l5_setup: selected }, limits: { max_turns: 8 } }, bridge, new TaskControlAdapter());
+  assert.equal(reads, 12);
+  assert.equal(result.turnsRequested, 5);
+});
+
+test('a recovered setup resumes the saved stage without repeating discovery or model work', async () => {
+  const bridge = host();
+  bridge.model = async () => { throw new Error('Discovery must not restart'); };
+  bridge.inspectSetup = async () => { throw new Error('Reads must not restart'); };
+  const actions: unknown[] = [];
+  bridge.executeSetup = async payload => {
+    actions.push(payload.action);
+    return { evidence: [{ id: 'setup', kind: 'setup_execution', value: payload.action === 'status'
+      ? { phase: 'authorizing', plan: { document } }
+      : { phase: 'ready', plan: { document }, run_id: 'accepted-run', finding_count: 0 } }] };
+  };
+  const result = await populateSetup({ ...start(), tool_grants: ['l5_setup.inspect', 'l5_setup.execute'], inputs: { l5_setup: {
+    ...context, execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + 3600000).toISOString() },
+    discovery: { version: 2, max_reads: 32 },
+  } } }, bridge, new TaskControlAdapter());
+  assert.deepEqual(actions, ['status', 'advance']);
+  assert.equal(result.turnsRequested, 0);
+  assert.equal(JSON.parse(result.report.documents![1]!.content).phase, 'ready');
+});
+
+test('recovery rechecks a saved error, while new instructions stop and settle the current plan', async () => {
+  for (const update of [false, true]) {
+    const bridge = host(), control = new TaskControlAdapter(), actions: unknown[] = [];
+    bridge.model = async () => { throw new Error('Do not restart discovery'); };
+    bridge.executeSetup = async payload => {
+      actions.push(payload.action);
+      const journal = payload.action === 'status' ? { phase: 'authorizing', plan: { document }, error: { code: 'temporary_prerequisite' } }
+        : payload.action === 'stop' ? { phase: 'authorizing', stopped: true, error: { code: 'setup_instructions_changed_after_plan' } }
+          : { phase: 'ready', run_id: 'run' };
+      return { evidence: [{ id: 'setup', kind: 'setup_execution', value: journal }] };
+    };
+    if (update) control.admit({ kind: 'steering', text: 'Change the workload', command_id: 'update' });
+    const result = await populateSetup({ ...start(), tool_grants: ['l5_setup.inspect', 'l5_setup.execute'], inputs: { l5_setup: {
+      ...context, execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + 3600000).toISOString() }, discovery: { version: 2 },
+    } } }, bridge, control);
+    assert.deepEqual(actions, ['status', update ? 'stop' : 'advance']);
+    assert.equal(result.turnsRequested, 0);
+    assert.deepEqual(control.consumedCommandIds(), update ? ['update'] : []);
+    assert.match(result.report.summary, update ? /needs attention/ : /ready/);
+  }
+});

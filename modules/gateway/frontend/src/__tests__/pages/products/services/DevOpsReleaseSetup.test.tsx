@@ -134,3 +134,17 @@ it('shows separate capability cards without a capability dropdown', async () => 
   expect(screen.getByText('Release verification')).toBeVisible();
   expect(screen.queryByLabelText('Capability')).not.toBeInTheDocument();
 });
+
+it('prepares explicit scoped configuration and testing from the existing incident card', async () => {
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation', fields: [] });
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation"
+    incident={{ values: { binding_id: 'space' }, canExecute: true, onAutofill: vi.fn() }} />);
+  await userEvent.click(await screen.findByLabelText('Configure and test automatically'));
+  await userEvent.click(screen.getByRole('button', { name: 'Set up and test' }));
+  await waitFor(() => expect(api.prepareSetupTask).toHaveBeenCalled());
+  const body = vi.mocked(api.prepareSetupTask).mock.calls[0][3] as { values: object; execution: { mode: string; expires_at: string } };
+  expect(body.values).toEqual({ binding_id: 'space' });
+  expect(body.execution.mode).toBe('configure_and_test');
+  expect(Date.parse(body.execution.expires_at)).toBeGreaterThan(Date.now() + 7 * 3600000);
+  expect(api.saveSetupDraft).not.toHaveBeenCalled();
+});

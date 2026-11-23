@@ -130,7 +130,8 @@ def task_request(context: dict, instructions: str) -> dict:
         "acceptance_criteria": [
             "Return setup-autofill.json with typed values and evidence references for the selected capability.",
             "Keep unsupported or unknown values missing; field population does not establish native readiness.",
-            "Populate fields only. Do not save configuration or launch provider work.",
+            ("Validate and apply the authorized setup through the Task setup tools, then verify one controlled alarm investigation and its retained result."
+             if context.get("execution") else "Populate fields only. Do not save configuration or launch provider work."),
         ],
     }
 

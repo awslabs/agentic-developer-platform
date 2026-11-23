@@ -52,7 +52,7 @@ async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None)
         kind != "human"
         or submit.get("persona") != PERSONA
         or context.get("capability") != "investigation"
-        or context.get("discovery", {}).get("version") != 1
+        or context.get("discovery", {}).get("version") not in {1, 2}
         or context.get("product_id") != submit.get("product_id")
         or context.get("project_id") != submit.get("project_id")
     ):
@@ -102,7 +102,10 @@ async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None)
     backend = SimpleNamespace(db=db, actor=actor, admission_key=context["context_id"])
     profile, available, resolved = await options(backend, product.id, project.id, product, project)
     choose(Selection.model_validate(context["selection"]), available, resolved, "investigation")
-    if digest(jsonable_encoder(source_fence(resolved, profile))) != context["discovery"]["source_digest"]:
+    fence = source_fence(resolved, profile)
+    if context["discovery"]["version"] == 2:
+        fence = fence[1]
+    if digest(jsonable_encoder(fence)) != context["discovery"]["source_digest"]:
         raise refuse("setup_sources_changed")
     return SimpleNamespace(
         db=db,
@@ -148,7 +151,8 @@ class SetupDevopsReader(DevopsService):
             )
         ).first()
         saved = next(e["value"] for e in ctx["evidence"] if e["id"] == "incident_setup")
-        if row is None or row[1].hash != saved["configuration_hash"]:
+        expected_hash = (self.scope.draft.task.get("execution") or {}).get("configuration_hash", saved["configuration_hash"])
+        if row is None or row[1].hash != expected_hash:
             raise refuse("setup_configuration_changed")
         return row
 

@@ -141,7 +141,8 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
     <p>Investigate when a selected workload alarm enters ALARM. Progress and findings appear in Runs &amp; results.</p>
     {!manual || !settings.enabled ? <p>Complete workload setup above to connect alarms.</p> : <>
       <p className="product-muted">Workload and AWS account filled from your saved Product setup.</p>
-      <ReleaseForm productId={productId} projectId={projectId} tenantId={tenantId} capability="investigation" incident={{ values, onAutofill: document => {
+      <ReleaseForm productId={productId} projectId={projectId} tenantId={tenantId} capability="investigation" incident={{ values,
+        canExecute: !settings.devops.paused && !manual.paused, onSetupComplete: async () => { await onSaved(); }, onAutofill: document => {
         if (document.values.resource_arn !== manual.resource_refs[0]?.record_id || document.values.binding_id !== manual.binding_id) {
           setMessage('ADP Agent found a different workload. Review and change the common workload setup before connecting its alarms.'); return false;
         }

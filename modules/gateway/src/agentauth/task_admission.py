@@ -103,13 +103,15 @@ class TaskAdmission:
         if submit["persona"] == "agent-task-l5-setup" and isinstance(setup_context, dict) and setup_context.get("discovery"):
             from fastapi import HTTPException
 
-            from src.l5_setup_task_scope import SETUP_TOOLS, prepared_scope
+            from src.l5_setup_task_scope import prepared_scope
 
             try:
                 await prepared_scope(db, tenant=caller.tenant_id, principal=caller.principal_id, submit=submit, idempotency_key=idempotency_key)
             except HTTPException as error:
                 raise TaskAdmissionError("setup_task_scope_unavailable", error.status_code) from None
-            tool_grants = tuple(sorted(set(tool_grants) | SETUP_TOOLS))
+            from src.agentauth.task_setup_policy import prepared_tools
+
+            tool_grants = tuple(sorted(set(tool_grants) | prepared_tools(setup_context)))
         if submit["persona"] in CODING_PERSONAS:
             await require_coding_snapshot(caller=caller, submit=submit, policy=policy, db=db)
         now = self.clock()

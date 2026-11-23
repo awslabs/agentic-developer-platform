@@ -82,7 +82,12 @@ class ScopeRequest(BaseModel):
 
 async def _owner(backend, product_id, project_id, service_id, *, active=True):
     actor, db = backend.actor, backend.db
-    if service_id not in WORKER_IDS or actor.account_type != "human" or actor.auth_source != "jwt" or actor.token_use != "access":
+    human_login = actor.account_type == "human" and actor.auth_source == "jwt" and actor.token_use == "access"
+    if not human_login:
+        from src.l5_setup_task_execution import task_owner
+
+        human_login = await task_owner(backend, product_id, project_id, service_id)
+    if service_id not in WORKER_IDS or not human_login:
         raise _error(404, "not_found", "Product service not found.")
     # Deliberately exclude the platform-admin Product visibility override. A
     # service grant requires an actual, current member of this Product's team.

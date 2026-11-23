@@ -68,6 +68,8 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
   const [findings, setFindings] = useState<DevOpsFinding[]>([]);
   const [publication, setPublication] = useState<SecurityPublication | null>(null);
   const [selectedResult, setSelectedResult] = useState('');
+  const requestedRun = new URLSearchParams(window.location.search).get('run_id');
+  const linkedResult = useRef('');
   const [runCursor, setRunCursor] = useState<string>();
   const [resultCursor, setResultCursor] = useState<string>();
   const [findingCursor, setFindingCursor] = useState<string>();
@@ -562,6 +564,15 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     } catch (readError) { if (request === generation.current) fail(readError); }
   }
 
+  const inspectLinkedResult = useRef(inspectResult); inspectLinkedResult.current = inspectResult;
+  useEffect(() => {
+    if (loading || readbackFailed || !requestedRun) return;
+    const result = results.find(item => item.run_id === requestedRun);
+    if (!result || linkedResult.current === result.result_id) return;
+    linkedResult.current = result.result_id;
+    void inspectLinkedResult.current(result);
+  }, [requestedRun, results, loading, readbackFailed]);
+
   async function loadMore(kind: keyof typeof paging) {
     const cursor = kind === 'runs' ? runCursor : kind === 'results' ? resultCursor : findingCursor;
     if (!cursor || loading || pageRequests.current[kind] || (kind === 'findings' && !selectedResult)) return;
@@ -743,6 +754,7 @@ export default function DevOpsOperations({ productId, projectId, configuration, 
     </div>
   </>;
   const resultReadback = <>
+    {requestedRun && !results.some(item => item.run_id === requestedRun) && <p role="status">The linked investigation has no report in this page yet. Reports appear when collection finishes; older reports are available with Load more DevOps results.</p>}
     {!results.length && <p>No DevOps results are available in the current readback.</p>}
     <div className="devops-panel-heading"><h3>Investigation results</h3><span className="product-muted">{results.length} report{results.length === 1 ? '' : 's'}</span></div>
     <ul className="devops-history">{results.map(item => <li key={item.result_id} aria-label={`Result ${item.result_id}: ${item.coverage} coverage; origin ${item.origin ?? 'ADP submitted'}`}>

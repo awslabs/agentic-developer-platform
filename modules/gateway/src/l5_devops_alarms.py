@@ -58,6 +58,29 @@ async def read_alarms(service, binding, resource_arn, *, names=None):
                         "state": a.get("StateValue"),
                         "alarm_revision": alarm_revision(a),
                         "metric": a.get("MetricName", "Metric expression"),
+                        "definition": {
+                            key: a[key]
+                            for key in (
+                                "Namespace",
+                                "MetricName",
+                                "Dimensions",
+                                "Metrics",
+                                "Threshold",
+                                "ThresholdMetricId",
+                                "ComparisonOperator",
+                                "Statistic",
+                                "ExtendedStatistic",
+                                "Period",
+                                "EvaluationPeriods",
+                                "DatapointsToAlarm",
+                                "TreatMissingData",
+                                "ActionsEnabled",
+                                "AlarmActions",
+                                "OKActions",
+                                "InsufficientDataActions",
+                            )
+                            if key in a
+                        },
                     }
                     for a in rows
                 ]

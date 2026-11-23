@@ -1,5 +1,6 @@
 import './releaseSetup.css';
 import { useEffect, useRef, useState } from 'react';
+import { productServicePath } from './productServiceNavigation';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
 import {
   cancelSetupTask, downloadSetupDocument, mergeSetupAutofill, prepareSetupTask, readSetupDraft, readSetupTask,
@@ -27,7 +28,7 @@ export default function DevOpsReleaseSetup(props: Props) {
 }
 
 export function ReleaseForm({ productId, projectId, capability, incident }: Props & { capability: SetupCapability;
-  incident?: { values: SetupValues; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
+  incident?: { values: SetupValues; canExecute?: boolean; onSetupComplete?: () => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
   const isIncident = capability === 'investigation';
   const incidentRef = useRef(incident); incidentRef.current = incident;
   const [draft, setDraft] = useState<SetupDraft | null>(null);
@@ -38,6 +39,13 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const [sources, setSources] = useState<Record<string, string>>({});
   const edited = useRef(new Set<string>());
   const [instructions, setInstructions] = useState('');
+  const [execute, setExecute] = useState(false);
+  const [hours, setHours] = useState(8);
+  const [createAlarm, setCreateAlarm] = useState(false);
+  const [alarmMetric, setAlarmMetric] = useState('Errors');
+  const [alarmThreshold, setAlarmThreshold] = useState('');
+  const [alarmPeriod, setAlarmPeriod] = useState(60);
+  const [alarmPeriods, setAlarmPeriods] = useState(1);
   const [updateText, setUpdateText] = useState('');
   const [snapshot, setSnapshot] = useState<SetupTaskSnapshot | null>(null);
   const [events, setEvents] = useState<TaskEvent[]>([]);
@@ -70,8 +78,10 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const taskId = task?.task_id;
   const status = (snapshot?.task_id === taskId ? snapshot?.status : null) || task?.status || '';
   const running = Boolean(taskId && !terminalSetupTask(status));
+  const pollContext = useRef({ task, draft }); pollContext.current = { task, draft };
 
   useEffect(() => {
+    const { task, draft } = pollContext.current;
     if (!taskId || !task || !draft) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -81,12 +91,18 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
         if (controller.signal.aborted) return;
         if (current.task_id !== taskId) throw new Error('Setup Task identity changed.');
         setSnapshot(current);
+        if (task!.request.inputs.l5_setup.execution && current.status !== 'completed') {
+          const refreshed = await readSetupDraft(productId, projectId, capability, controller.signal);
+          if (controller.signal.aborted) return;
+          if (refreshed.task?.task_id === taskId) setDraft(previous => previous ? { ...previous, task: { ...previous.task!, execution: refreshed.task!.execution } } : previous);
+        }
         if (current.status === 'completed' && applied.current !== taskId) {
           let resultTask = task!;
-          if (task!.request.inputs.l5_setup.discovery?.version === 1) {
+          if ([1, 2].includes(task!.request.inputs.l5_setup.discovery?.version ?? 0)) {
             const refreshed = await readSetupDraft(productId, projectId, capability, controller.signal);
             if (refreshed.task?.task_id !== taskId) throw new Error('The current setup Task changed. Reload its latest result.');
             resultTask = refreshed.task;
+            setDraft(previous => previous ? { ...previous, task: { ...previous.task!, execution: refreshed.task!.execution } } : previous);
           }
           const document = await downloadSetupDocument(resultTask, current, draft!.fields, controller.signal);
           if (controller.signal.aborted) return;
@@ -104,6 +120,11 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
             setMessage(used === false ? 'ADP Agent finished. Your current workload settings were kept.' : Object.keys(document.values).length ? isIncident ? 'Workload fields populated below. Edit them if needed, then verify access.' : 'Fields populated. Edit any value, then save your release setup.'
               : 'ADP Agent finished without additional confirmed values. See the missing evidence below.');
           }
+          if (resultTask.execution) {
+            setMessage(resultTask.execution.phase === 'ready' ? 'Automatic investigation setup verified. Open the linked run to see its report and findings.'
+              : `Setup needs attention: ${resultTask.execution.error?.code || resultTask.execution.phase}. Completed steps are retained.`);
+            await incidentRef.current?.onSetupComplete?.();
+          }
           applied.current = taskId!;
         } else if (current.status === 'failed') setError(current.error?.message || current.error?.code || 'The setup Task failed.');
         if (!terminalSetupTask(current.status)) timer = setTimeout(() => void poll(), 5000);
@@ -113,7 +134,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [taskId, task, draft, isIncident]);
+  }, [taskId, isIncident, productId, projectId, capability]);
 
   useEffect(() => {
     if (!taskId) return;
@@ -142,7 +163,9 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
     try {
       let current = draft;
       if (!current.task || terminalSetupTask(status)) {
-        prepared.current ??= { key: crypto.randomUUID(), body: { expected_revision: draft.revision, selection, values: incidentRef.current?.values ?? values, instructions } };
+        prepared.current ??= { key: crypto.randomUUID(), body: { expected_revision: draft.revision, selection, values: incidentRef.current?.values ?? values, instructions,
+          ...(execute && incidentRef.current?.canExecute ? { execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + hours * 3600000).toISOString(),
+            ...(createAlarm ? { alarm_definition: { metric: alarmMetric, threshold: Number(alarmThreshold), period_seconds: alarmPeriod, evaluation_periods: alarmPeriods } } : {}) } } : {}) } };
         current = await prepareSetupTask(productId, projectId, capability, prepared.current.body, prepared.current.key);
         if (!mounted.current) return;
         setDraft(current); prepared.current = null;
@@ -152,7 +175,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
       if (!mounted.current) return;
       setSnapshot(null); applied.current = null; setNotes([]);
       setDraft({ ...current, task: { ...current.task, task_id: accepted.task_id, status: accepted.status } });
-      setOpen(true); setMessage('ADP Agent is populating your setup. You can continue editing.');
+      setOpen(true); setMessage(execute ? 'ADP Agent is discovering, configuring and testing the selected setup.' : 'ADP Agent is populating your setup. You can continue editing.');
     } catch (err) { if (mounted.current) setError(explain(err)); }
     finally { if (mounted.current) setBusy(false); }
   }
@@ -187,7 +210,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   }
 
   const stage = [...events].reverse().find(event => typeof event.data.message === 'string')?.data.message;
-  const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? applied.current === taskId ? 'Completed' : 'Reading result…'
+  const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? applied.current === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Ready' : 'Needs attention' : 'Completed' : 'Reading result…'
     : status === 'failed' ? 'Needs attention' : status === 'cancelled' ? 'Cancelled' : busy ? 'Reading setup evidence…' : 'Fill missing setup values';
   return <>
     {error && <p role="alert">{error}</p>}
@@ -209,8 +232,26 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
         <div className="l5-disclosure-content">
           <label>Instructions for ADP Agent (optional)<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={4000}
             placeholder={isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy} /></label>
-          <button type="button" onClick={() => void start()} disabled={busy || running || status === 'unavailable' || (!isIncident && !selection.repository_binding_id) || !selection.environment_binding_id}>
-            {task && !taskId && status === 'prepared' ? 'Retry Task submission' : 'Populate setup'}</button>
+          {isIncident && incident?.canExecute && <>
+            <label><input type="checkbox" checked={execute} disabled={running || busy} onChange={e => setExecute(e.target.checked)} /> Configure and test automatically</label>
+            {execute && <>
+              <p>Apply routing for this workload and verify one controlled alarm investigation. Existing pause and budget settings apply.</p>
+              <label>Authorize investigations for <select value={hours} disabled={running || busy} onChange={e => setHours(Number(e.target.value))}>
+                <option value={2}>2 hours</option><option value={8}>8 hours</option><option value={24}>24 hours</option>
+              </select></label>
+              <details><summary>New alarm settings, if needed</summary>
+                <label><input type="checkbox" checked={createAlarm} disabled={running || busy} onChange={e => setCreateAlarm(e.target.checked)} /> Create an alarm with these settings if none is selected</label>
+                {createAlarm && <fieldset disabled={running || busy}>
+                  <label>Metric <select value={alarmMetric} onChange={e => setAlarmMetric(e.target.value)}>{['Errors', 'Throttles', 'CPUUtilization', 'MemoryUtilization'].map(metric => <option key={metric}>{metric}</option>)}</select></label>
+                  <label>Threshold <input type="number" min={0} value={alarmThreshold} onChange={e => setAlarmThreshold(e.target.value)} /></label>
+                  <label>Period (seconds) <input type="number" min={60} max={3600} step={60} value={alarmPeriod} onChange={e => setAlarmPeriod(Number(e.target.value))} /></label>
+                  <label>Evaluation periods <input type="number" min={1} max={10} value={alarmPeriods} onChange={e => setAlarmPeriods(Number(e.target.value))} /></label>
+                </fieldset>}
+              </details>
+            </>}
+          </>}
+          <button type="button" onClick={() => void start()} disabled={busy || running || execute && createAlarm && !alarmThreshold.trim() || status === 'unavailable' || (!isIncident && !selection.repository_binding_id) || !selection.environment_binding_id}>
+            {task && !taskId && status === 'prepared' ? 'Retry Task submission' : execute ? 'Set up and test' : 'Populate setup'}</button>
           {running && <>
             {snapshot?.input_request && <p>{snapshot.input_request.prompt}</p>}
             <label>Send an update<textarea value={updateText} onChange={e => setUpdateText(e.target.value)} maxLength={4000} /></label>
@@ -223,6 +264,16 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
               <span>{String(e.data.message || e.type.replace(/\./g, ' '))}</span>
             </li>)}
           </ol>}
+          {task?.execution && <div aria-label="Setup stages" role="status">
+            <ol>{['discovering', 'validating', 'configuring', 'authorizing', 'testing', 'verifying', 'ready'].map((stage, index, stages) => {
+              const active = stages.indexOf(task.execution!.phase);
+              return <li key={stage} aria-current={active === index ? 'step' : undefined}>
+                {stage[0].toUpperCase() + stage.slice(1)} · {index < active || stage === 'ready' && active === index ? 'Completed' : index === active ? task.execution!.error ? 'Needs attention' : 'In progress' : 'Pending'}
+              </li>;
+            })}</ol>
+            {task.execution.error && <p>Needs attention: {task.execution.error.code}</p>}
+            {task.execution.run_id && <a href={`${productServicePath(productId, projectId, 'devops')}?run_id=${encodeURIComponent(task.execution.run_id)}#l5-devops-results`}>View investigation</a>}
+          </div>}
           {taskId && <small>Task {taskId}</small>}
           {status === 'unavailable' && <p>Task progress is temporarily unavailable. Your saved fields are still editable.</p>}
           {notes.length > 0 && <ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>}

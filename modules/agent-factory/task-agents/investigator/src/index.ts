@@ -144,11 +144,19 @@ class StdioHost implements HostBridge {
   }
 
   async inspectSetup(payload: Record<string, unknown>): Promise<{ evidence: Array<{ id: string; kind: string; value: unknown }>; artifact_id?: string }> {
-    if (!process.argv.includes('--l5-setup') || !this.start.tool_grants?.includes('l5_setup.inspect')) throw new ProtocolViolation('Setup inspection is not admitted');
+    return this.setupTool('l5_setup.inspect', payload);
+  }
+
+  async executeSetup(payload: Record<string, unknown>) {
+    return this.setupTool('l5_setup.execute', payload);
+  }
+
+  private async setupTool(tool: 'l5_setup.inspect' | 'l5_setup.execute', payload: Record<string, unknown>): Promise<{ evidence: Array<{ id: string; kind: string; value: unknown }>; artifact_id?: string }> {
+    if (!process.argv.includes('--l5-setup') || !this.start.tool_grants?.includes(tool)) throw new ProtocolViolation('Setup tool is not admitted');
     const id = newId();
     return await new Promise((resolve, reject) => {
       this.pendingSetup.set(id, { resolve, reject });
-      this.write({ protocol_version: 1, type: 'tool.request', request_id: id, task_id: this.start.task_id, tool: 'l5_setup.inspect', payload });
+      this.write({ protocol_version: 1, type: 'tool.request', request_id: id, task_id: this.start.task_id, tool, payload });
     });
   }
 

@@ -17,6 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from starlette.concurrency import run_in_threadpool
 
+from src.l5_setup_execution_contract import SetupExecutionInput
 from src.product_onboarding.discovery import binding_fence, connection_fence
 from src.products.models import ProductSourceBinding
 from src.products.routes import projected_profile, scoped_product
@@ -41,6 +42,8 @@ class DraftInput(BaseModel):
 
 class PrepareInput(DraftInput):
     instructions: str = Field(default="", max_length=4000)
+    inspection_limit: int = Field(default=32, ge=8, le=64)
+    execution: SetupExecutionInput | None = None
 
 
 def denied(code, status=409):
@@ -171,6 +174,7 @@ async def _task_status(request, backend, draft):
         "task_id": None,
         "discovery_evidence": [e for read in draft.task.get("inspections", []) for e in read["evidence"]],
         "discovery_reads": [read["query"] for read in draft.task.get("inspections", [])],
+        "execution": draft.task.get("execution"),
     }
     if receipt:
         if receipt["request_digest"] != payload_digest(draft.task["request"]):
@@ -408,8 +412,16 @@ def create_router(backend_dependency):
             "current_values": values,
             "evidence": evidence,
             "runtime_gaps": RUNTIME_GAPS[capability],
-            **({"discovery": {"version": 1, "source_digest": digest(jsonable_encoder(fence))}} if capability == "investigation" else {}),
+            **(
+                {"discovery": {"version": 2, "max_reads": body.inspection_limit, "source_digest": digest(jsonable_encoder(fence[1]))}}
+                if capability == "investigation"
+                else {}
+            ),
         }
+        if body.execution is not None:
+            from src.l5_setup_execution_contract import prepare_execution
+
+            context["execution"] = await prepare_execution(backend, product_id, project_id, capability, body.execution, evidence)
         submission = task_request(context, body.instructions)
         if len(json.dumps(submission).encode()) > 42000:
             raise denied("setup_evidence_too_large", 413)
@@ -421,6 +433,13 @@ def create_router(backend_dependency):
             "request": submission,
             "prepared_at": datetime.now(UTC).isoformat(),
         }
+        if "execution" in context:
+            task["execution"] = {
+                "phase": "discovering",
+                "effects": {},
+                "configuration_hash": context["execution"]["configuration_hash"],
+                "configuration_revision": context["execution"]["configuration_revision"],
+            }
         current = await backend.db.scalar(query(backend, product_id, project_id, member.id, capability).execution_options(populate_existing=True))
         current = await persist(backend, current, member, product_id, project_id, capability, body, task)
         response.headers["Cache-Control"] = "no-store"

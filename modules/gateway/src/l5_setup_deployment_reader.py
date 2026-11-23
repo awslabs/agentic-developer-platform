@@ -20,6 +20,61 @@ async def inspect_deployment(scope, query):
     binding = await service.selected_binding()
     arn = value["resource_arn"]
     kind = value["workload_kind"]
+    if query["kind"] == "reader":
+        from l5_services.devops.resource_scope import ResourceSelection
+        from l5_services.models.devops_space import DevopsSpaceIntent
+        from sqlalchemy import select
+
+        from src.l5_devops_resource_revalidation import revalidate
+
+        receipts = (
+            await scope.db.scalars(
+                select(DevopsSpaceIntent)
+                .where(
+                    DevopsSpaceIntent.tenant_id == binding.tenant_id,
+                    DevopsSpaceIntent.selection["binding_id"].as_string() == binding.binding_id,
+                    DevopsSpaceIntent.resource_observation.is_not(None),
+                )
+                .order_by(DevopsSpaceIntent.configuration_revision.desc())
+                .limit(20)
+            )
+        ).all()
+        receipt = next(
+            (
+                r
+                for r in receipts
+                if (r.resource_observation or {}).get("resource_selection", {}).get("resource_arn") == arn
+                and (r.resource_observation or {}).get("resource_selection", {}).get("telemetry_arn") == value["telemetry_arn"]
+            ),
+            None,
+        )
+        if receipt is None:
+            return [{"id": "reader", "kind": "access_gap", "value": {"code": "resource_verification_required", "resource_arn": arn}}]
+        try:
+            proof = await revalidate(scope.db, binding, receipt, scope.owner_id)
+        except HTTPException as error:
+            return [{"id": "reader", "kind": "access_gap", "value": {"resource_arn": arn, **error.detail}}]
+        resource = ResourceSelection(**receipt.resource_observation["resource_selection"])
+        await service.selected_binding()
+        return [
+            {
+                "id": "reader",
+                "kind": "reader_capabilities",
+                "value": {
+                    "resource_arn": arn,
+                    "telemetry_arn": resource.telemetry_arn,
+                    "role_arn": resource.role_arn,
+                    "verified": True,
+                    "observed_at": datetime.now(UTC).isoformat(),
+                    "valid_until": proof.valid_until.isoformat(),
+                    "operations": [{"action": action, "resources": sorted(resources)} for action, resources in resource.allowed_actions().items()],
+                    "note": (
+                        "Verified existing reader, native association and scoped resource reads. "
+                        "Use these exact APIs/resources in investigation guidance."
+                    ),
+                },
+            }
+        ]
     if query["kind"] == "alarms":
         from src.l5_devops_alarms import read_alarms
 

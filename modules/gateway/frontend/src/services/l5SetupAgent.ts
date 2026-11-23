@@ -11,11 +11,13 @@ export interface SetupOption {
   revision: number; status: string; account_id?: string; region?: string;
 }
 interface SetupEvidence { id: string; kind?: string; value?: Record<string, unknown> }
+export interface SetupExecution { phase: string; error?: { code?: string }; run_id?: string; result_id?: string; finding_count?: number; message?: string }
 export interface SetupTask {
+  execution?: SetupExecution;
   discovery_reads?: { kind: string; target_id?: string | null; path?: string }[];
   discovery_evidence?: SetupEvidence[];
   idempotency_key: string; request: { inputs: { l5_setup: {
-    context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; evidence: SetupEvidence[];
+    context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; execution?: { mode: string; expires_at: string }; evidence: SetupEvidence[];
   } }; [key: string]: unknown }; status: string; task_id: string | null;
 }
 export interface SetupDraft {
@@ -93,10 +95,10 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
       && value.resource_arn === doc.values.resource_arn && value.complete === true
       && (doc.values.alarm_arns as string[]).every(a => value.alarms?.some(row => row.alarm_arn === a));
   })) return fail();
-  if (context.discovery?.version === 1) {
+  if ([1, 2].includes(context.discovery?.version ?? 0)) {
     const reads = task.discovery_reads || [];
     if (context.evidence.some(e => e.kind === 'repository') && !reads.some(r => r.kind === 'repository_file')) return fail();
-    if (Object.keys(doc.values).length && !['deployment', 'alarms'].every(kind => reads.some(r => r.kind === kind && r.target_id === doc.sources.resource_arn))) return fail();
+    if (Object.keys(doc.values).length && !['deployment', 'alarms', ...(context.discovery?.version === 2 ? ['reader'] : [])].every(kind => reads.some(r => r.kind === kind && r.target_id === doc.sources.resource_arn))) return fail();
   }
   if (doc.values.base_revision && doc.values.base_revision === doc.values.head_revision) return fail();
   return doc;

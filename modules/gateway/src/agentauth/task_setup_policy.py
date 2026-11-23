@@ -7,5 +7,15 @@ def admitted_setup_tools(task):
     context = task.get("input_payload", {}).get("inputs", {}).get("l5_setup", {})
     discovery = context.get("discovery") if isinstance(context, dict) else None
     return (
-        SETUP_TOOLS if task.get("persona") == "agent-task-l5-setup" and isinstance(discovery, dict) and discovery.get("version") == 1 else frozenset()
+        prepared_tools(context)
+        if task.get("persona") == "agent-task-l5-setup" and isinstance(discovery, dict) and discovery.get("version") in {1, 2}
+        else frozenset()
+    )
+
+
+def prepared_tools(context):
+    return SETUP_TOOLS | (
+        {"l5_setup.execute"}
+        if context.get("discovery", {}).get("version") == 2 and context.get("execution", {}).get("mode") == "configure_and_test"
+        else set()
     )

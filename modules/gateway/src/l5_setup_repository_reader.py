@@ -14,6 +14,34 @@ MAX_FILE = 262144
 WINDOW = 4000
 
 
+def search_page(entries, query, revision, offset, *, complete=True, next_offset=None, match_offset=0):
+    """Search paths at an immutable commit; never treat a partial tree as absence."""
+    terms = query.casefold().split()
+    matches = []
+    for item in entries:
+        path = item.get("path", "")
+        if item.get("type") not in {"blob", "file"} or item.get("mode", "100644") not in {"100644", "100755"}:
+            continue
+        try:
+            safe_path(path)
+        except ValueError:
+            continue
+        if all(term in path.casefold() for term in terms):
+            matches.append({"path": path, "kind": "file"})
+    return evidence(
+        "repository_search",
+        {
+            "query": query,
+            "revision": revision,
+            "entries": matches[match_offset : match_offset + 40],
+            "complete": complete,
+            "next_offset": match_offset + 40 if match_offset + 40 < len(matches) else next_offset,
+            "offset": offset,
+            "note": "Path matches only. Read definitions and their referenced deployment inputs before linking code to a live workload.",
+        },
+    )
+
+
 def safe_path(path, *, directory=False):
     if not isinstance(path, str) or len(path) > 512 or path.startswith("/") or "\\" in path:
         raise ValueError("Use a repository-relative path")
@@ -72,9 +100,9 @@ async def inspect_repository(binding, connection, query, *, revision=None):
     try:
         async with asyncio.timeout(20):
             if binding.provider == "github":
-                return await _github(binding, connection, kind, path, offset, revision, query.get("branch"))
+                return await _github(binding, connection, kind, path, offset, revision, query.get("branch"), query.get("query"))
             if binding.provider == "gitlab":
-                return await _gitlab(binding, connection, kind, path, offset, revision, query.get("branch"))
+                return await _gitlab(binding, connection, kind, path, offset, revision, query.get("branch"), query.get("query"))
             raise ValueError("Unsupported repository provider")
     except (httpx.HTTPError, TimeoutError, ValueError, UnicodeError):
         raise HTTPException(409, detail={"code": "setup_repository_read_unavailable"}) from None
@@ -90,7 +118,7 @@ def evidence(kind, value):
     ]
 
 
-async def _github(binding, mapping, kind, path, offset, revision, branch=None):
+async def _github(binding, mapping, kind, path, offset, revision, branch=None, search=None):
     from src.admin.connections.github_client import GitHubAppClient
     from src.admin.connections.service import _get_github_app_credentials
     from src.products.l5_branch_sources import repository_owned_by_mapping
@@ -108,14 +136,14 @@ async def _github(binding, mapping, kind, path, offset, revision, branch=None):
         token = await client.get_installation_token(installation)
         headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
 
-        async def read(suffix, params=None):
+        async def read(suffix, params=None, *, maximum=1048576):
             async with client._http_client.stream("GET", base + suffix, headers=headers, params=params) as response:
                 if response.status_code == 404:
                     return None
                 response.raise_for_status()
                 data = bytearray()
                 async for chunk in response.aiter_bytes():
-                    if len(data) + len(chunk) > 1048576:
+                    if len(data) + len(chunk) > maximum:
                         raise ValueError("Repository response exceeds bound")
                     data.extend(chunk)
                 return json.loads(data)
@@ -127,6 +155,12 @@ async def _github(binding, mapping, kind, path, offset, revision, branch=None):
             if not re.fullmatch(r"[a-f0-9]{40}", sha):
                 raise ValueError("Repository branch unavailable")
             return evidence(kind, {"provider": "github", "repository": repo["full_name"], "branch": branch, "head_revision": sha})
+        if kind == "repository_search":
+            row = await read("/git/trees/" + revision, {"recursive": "1"}, maximum=8388608)
+            if not isinstance(row, dict) or not isinstance(row.get("tree"), list):
+                raise ValueError("Repository tree unavailable")
+            entries = [item for item in row["tree"] if not path or item.get("path", "").startswith(path + "/")]
+            return search_page(entries, search, revision, offset, complete=not row.get("truncated", False), match_offset=offset)
         row = await read("/contents/" + quote(path, safe="/"), {"ref": revision})
         if kind == "repository_tree":
             if not isinstance(row, list):
@@ -155,7 +189,7 @@ async def _github(binding, mapping, kind, path, offset, revision, branch=None):
         await client.aclose()
 
 
-async def _gitlab(binding, connection, kind, path, offset, revision, branch=None):
+async def _gitlab(binding, connection, kind, path, offset, revision, branch=None, search=None):
     from src.gitlab.managed_source import native_oauth, response_json, validate_repository
     from src.products.gitlab_snapshots import location
 
@@ -173,6 +207,19 @@ async def _gitlab(binding, connection, kind, path, offset, revision, branch=None
             if not re.fullmatch(r"[a-f0-9]{40}", sha):
                 raise ValueError("Repository branch unavailable")
             return evidence(kind, {"provider": "gitlab", "repository": repo.get("path_with_namespace"), "branch": branch, "head_revision": sha})
+        if kind == "repository_search":
+            if offset % 40:
+                raise ValueError("Use the supplied search continuation")
+            rows, paging = await response_json(
+                client,
+                "GET",
+                base + "/repository/tree",
+                headers=headers,
+                params={"ref": revision, "path": path, "recursive": True, "per_page": 40, "page": offset // 40 + 1},
+            )
+            if not isinstance(rows, list):
+                raise ValueError("Repository tree unavailable")
+            return search_page(rows, search, revision, offset, next_offset=offset + 40 if (paging.get("X-Next-Page") or [""])[0] else None)
         if kind == "repository_tree":
             if offset % 20:
                 raise ValueError("Use the supplied directory continuation")

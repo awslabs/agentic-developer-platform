@@ -24,22 +24,27 @@ router = APIRouter(prefix="/internal/v1/agent/task", dependencies=[Depends(requi
 
 class Inspection(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    kind: Literal["repository_tree", "repository_file", "deployment", "alarms"]
+    kind: Literal["repository_tree", "repository_file", "repository_search", "deployment", "alarms", "reader"]
     path: str = Field(default="", max_length=512)
+    query: str = Field(default="", max_length=100)
     offset: int = Field(default=0, ge=0, le=262144)
     target_id: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
     def selected_read(self):
-        if self.kind in {"deployment", "alarms"}:
-            if not self.target_id or self.path or self.offset:
+        if self.kind in {"deployment", "alarms", "reader"}:
+            if not self.target_id or self.path or self.offset or self.query:
                 raise ValueError("Select one evidenced workload")
         elif self.target_id is not None:
             raise ValueError("Repository reads use the selected repository")
         else:
             from src.l5_setup_repository_reader import safe_path
 
-            safe_path(self.path, directory=self.kind == "repository_tree")
+            safe_path(self.path, directory=self.kind in {"repository_tree", "repository_search"})
+            if self.kind == "repository_search" and not self.query.strip():
+                raise ValueError("Supply repository path search terms")
+            if self.kind != "repository_search" and self.query:
+                raise ValueError("Search terms require repository_search")
         return self
 
 
@@ -53,7 +58,7 @@ class ReadBody(BaseModel):
 
 
 async def execute_read(scope, query):
-    if query["kind"] in {"deployment", "alarms"}:
+    if query["kind"] in {"deployment", "alarms", "reader"}:
         from src.l5_setup_deployment_reader import inspect_deployment
 
         return await inspect_deployment(scope, query)
@@ -86,12 +91,20 @@ async def inspect_setup(body: ReadBody, request: Request, db=Depends(get_db)):
 
     scope = await current()
     query = body.payload.model_dump()
+    if not query["query"]:
+        query.pop("query")
+    discovery = scope.context["discovery"]
+    limit = 8 if discovery["version"] == 1 else discovery.get("max_reads", 32)
+    if type(limit) is not int or not 8 <= limit <= 64:
+        raise HTTPException(409, detail={"code": "setup_inspection_limit_invalid"})
+    if discovery["version"] == 1 and query["kind"] in {"repository_search", "reader"}:
+        raise HTTPException(403, detail={"code": "setup_inspection_not_prepared"})
     prior = next((read for read in scope.draft.task.get("inspections", []) if read["operation_id"] == body.operation_id), None)
     if prior:
         if prior["query"] != query:
             raise HTTPException(409, detail={"code": "idempotency_conflict"})
         return {"evidence": prior["evidence"]}
-    if len(scope.draft.task.get("inspections", [])) >= 8:
+    if len(scope.draft.task.get("inspections", [])) >= limit:
         raise HTTPException(409, detail={"code": "setup_inspection_limit"})
     try:
         observed = jsonable_encoder(await execute_read(scope, query))
@@ -114,7 +127,7 @@ async def inspect_setup(body: ReadBody, request: Request, db=Depends(get_db)):
         if prior["query"] != query:
             raise HTTPException(409, detail={"code": "idempotency_conflict"})
         return {"evidence": prior["evidence"]}
-    if len(reads) >= 8:
+    if len(reads) >= limit:
         raise HTTPException(409, detail={"code": "setup_inspection_limit"})
     changed = await db.execute(
         update(SetupDraft)

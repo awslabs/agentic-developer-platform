@@ -348,7 +348,8 @@ def test_generic_tool_registry_refuses_unapproved_gateway_tool(monkeypatch):
     posted.assert_not_called()
 
 
-def test_setup_inspection_uses_fixed_attempt_bound_route_and_publishes_evidence(monkeypatch):
+@pytest.mark.parametrize("tool,operation,route", [("l5_setup.inspect", "inspect", "l5-setup-read"), ("l5_setup.execute", "execute", "l5-setup-operation")])
+def test_setup_inspection_uses_fixed_attempt_bound_route_and_publishes_evidence(monkeypatch, tool, operation, route):
     from lib import task_tool_artifacts
 
     monkeypatch.setenv(client.CONTROL_ENDPOINT_ENV, 'https://gateway.example/internal/v1/agent')
@@ -359,10 +360,10 @@ def test_setup_inspection_uses_fixed_attempt_bound_route_and_publishes_evidence(
     monkeypatch.setattr(run, '_post', posted)
     monkeypatch.setattr(task_tool_artifacts, 'publish_tool_result', published)
     body = {'schema_version': '1.0', 'attempt': {'run': {'task_id': 'task-test'}},
-            'operation_id': '00000000-0000-4000-8000-000000000099', 'operation': 'inspect',
+            'operation_id': '00000000-0000-4000-8000-000000000099', 'operation': operation,
             'payload': {'kind': 'deployment', 'target_id': 'saved_workload'}}
-    result = run.tool('l5_setup.inspect', body)
-    posted.assert_called_once_with('l5-setup-read', body, run_bound=True)
+    result = run.tool(tool, body)
+    posted.assert_called_once_with(route, body, run_bound=True)
     published.assert_called_once_with(run, attempt=body['attempt'], result=observed)
     assert result['result'] == observed
     assert result['artifact'] == {'artifact_id': 'art_fixture'}
@@ -483,7 +484,7 @@ def test_code_interpreter_host_uses_exact_signed_route(transport, monkeypatch):
         run.tool('code_interpreter.execute', body)
 
 
-@pytest.mark.parametrize("action", ["repository-publication", "repository-completion"])
+@pytest.mark.parametrize("action", ["repository-publication", "repository-completion", "l5-setup-read", "l5-setup-operation"])
 def test_repository_delivery_uses_real_allowlisted_signed_transport(transport, action):
     calls, proof = transport
     run = client.TaskRunClient()
