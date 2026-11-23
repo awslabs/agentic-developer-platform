@@ -19,22 +19,26 @@ operation or invent another request ID. Retain the original provider request IDs
    exact operation/allocation setup-complete marker written only after all pinned
    prerequisites succeed. A missing, malformed or foreign marker cannot advance
    joining; do not replace it manually or treat launch status as setup proof.
-2. For each zero-based node index, in order, submit and observe
-   `wireguard-node-0`, `wireguard-gateway-0`, `join-node-0`, then
-   `finalize-node-0`. Repeat with index `1` for a two-node allocation. The API
-   returns promptly with existing SkyPilot or SSM request handles. Wait for each
-   original action before advancing: its response must have `observed: true`, not
-   just a SkyPilot `status: SUCCEEDED`. Activation credentials stay in memory and
-   the backend's encrypted native request envelope.
-3. Read the returned `nodes`. Each receipt binds a distinct provider instance to
-   its SSM managed-node name, Kubernetes UID, advertised gateway IP, Ready state
-   and allocatable GPU count. A two-node test requires two distinct instance IDs
-   and two distinct Kubernetes UIDs, each with the approved GPU count.
-4. Using the registered AWS credential broker, read each exact node and apply a
-   JSON Patch with a `test` of `/metadata/uid` against its receipt before adding
-   `/metadata/labels/superplane.ai~1capacity` with the returned `cluster_name`.
-   Do not label another node to make a pending workload run. Preserve existing
-   labels and taints. This label is the returned workload's allocation selector.
+2. For each zero-based node index, submit and observe `wireguard-node-0`,
+   `wireguard-gateway-0`, then `join-node-0`. Require `observed: true` for each
+   before submitting the next action; native `status: SUCCEEDED` alone is not
+   sufficient. Submit `finalize-node-0` and continue GET polling. Activation
+   credentials stay in memory and the backend's encrypted native request envelope.
+3. During finalization polling, read the returned `nodes` immediately. A receipt
+   can appear with zero allocatable GPUs while finalization is still
+   `observed: false`. Using the registered AWS credential broker, read that exact
+   node and apply a JSON Patch that tests `/metadata/uid` against its receipt,
+   then adds `/metadata/labels/superplane.ai~1capacity` with the returned
+   `cluster_name`. This enables the installed, allocation-scoped NVIDIA device
+   plugin to schedule. Do not wait for GPU readiness before adding this label:
+   readiness depends on the plugin. Preserve existing labels and taints, and
+   never label another node to make a pending workload run.
+4. Continue polling until that original finalization is `observed: true` and its
+   node is Ready with the approved allocatable GPU count. Repeat steps 2–4 with
+   index `1` for two-node capacity. Each receipt binds a provider instance to its
+   SSM managed-node name, Kubernetes UID and advertised gateway IP. A two-node
+   test requires two distinct instance IDs and Kubernetes UIDs; only after both
+   pass these checks may the workload run.
 5. Apply the returned approved workload in the registered namespace. Record its
    original Job/Pod UIDs and verify its placement on those exact node UIDs. Use
    actual `kubectl logs` and `kubectl exec` through the registered connection;
