@@ -667,9 +667,8 @@ jobs:
 
           template_file manifests/litellm-config.yaml | kubectl apply -f -
           template_file manifests/litellm-proxy.yaml | kubectl apply -f -
-          # The image is pinned to the mutable ":latest" tag, so `kubectl apply`
-          # sees no manifest diff on a rebuild and would leave the old pod
-          # running. Force a rollout so the new image is actually pulled.
+          # Also reload the just-applied model configuration when the selected
+          # immutable image tag itself has not changed.
           kubectl rollout restart deploy/litellm-proxy -n ${NAMESPACE} || true
           echo "LiteLLM proxy deployed"
 
