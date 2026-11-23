@@ -292,6 +292,18 @@ class Plan:
                 node_bootstrap is not None,
                 cleanup=request.parameters.get("registered_retention") == "cleanup",
             )
+            if "registered_execution_mode" in request.parameters:
+                if (
+                    request.parameters["registered_execution_mode"] != "issue-agent"
+                    or request.action != "provision"
+                    or request.parameters.get("registered_bootstrap")
+                    != "skypilot-native"
+                    or request.parameters.get("registered_retention") != "cleanup"
+                    or node_bootstrap is not None
+                    or data.get("network") is not None
+                ):
+                    raise ValueError("unsupported direct execution plan")
+                actions = ("launch", "delete_cluster")
             expected = tuple(
                 {
                     "step_id": str(index + 1),

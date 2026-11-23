@@ -1,6 +1,9 @@
 """Workspace observations and governed controller deployment operations."""
 
 import uuid
+import asyncio
+from typing import Literal
+from pydantic import BaseModel, ConfigDict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.routing import APIRoute
@@ -510,3 +513,48 @@ async def serving_accounting(
 
     response.headers["Cache-Control"] = "no-store"
     return await accounting(request, db, org_id, workspace_id, dep_id, kind="serving")
+
+
+class DirectCapacityAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["launch", "down"]
+
+
+async def direct_capacity_response(
+    request, db, org_id, workspace_id, dep_id, action=None
+):
+    from app.services.direct_execution import execute
+
+    try:
+        async with asyncio.timeout(25):
+            return await execute(request, db, org_id, workspace_id, dep_id, action)
+    except TimeoutError:
+        raise HTTPException(
+            503,
+            "capacity request timed out; observe its original operation before retrying",
+        ) from None
+
+
+@router.post("/{workspace_id}/deployments/{dep_id}/execution")
+async def direct_capacity_action(
+    workspace_id: uuid.UUID,
+    dep_id: uuid.UUID,
+    body: DirectCapacityAction,
+    request: Request,
+    org_id: uuid.UUID = Depends(get_current_org),
+    db: AsyncSession = Depends(get_session),
+):
+    return await direct_capacity_response(
+        request, db, org_id, workspace_id, dep_id, body.action
+    )
+
+
+@router.get("/{workspace_id}/deployments/{dep_id}/execution")
+async def direct_capacity_observation(
+    workspace_id: uuid.UUID,
+    dep_id: uuid.UUID,
+    request: Request,
+    org_id: uuid.UUID = Depends(get_current_org),
+    db: AsyncSession = Depends(get_session),
+):
+    return await direct_capacity_response(request, db, org_id, workspace_id, dep_id)

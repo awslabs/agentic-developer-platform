@@ -121,6 +121,10 @@ async def registration_values(
             )
         ):
             raise ValueError("paid intent changed")
+        if document.get("execution_mode") != parameters.get(
+            "registered_execution_mode"
+        ):
+            raise ValueError("execution owner changed")
         workload = target["controller_plan"]["workload"]
         if workload["kind"] != intent["workload_kind"]:
             raise ValueError("workload lifecycle changed")
@@ -142,6 +146,11 @@ async def registration_values(
             != BATCH_FIELDS
             | {"name", "profile_id", "kind"}
             | ({"planning", "product_run_id"} if registered else set())
+            | (
+                {"execution_mode"}
+                if "registered_execution_mode" in parameters
+                else set()
+            )
             or document["kind"] != "batch"
             or any(
                 document[key]

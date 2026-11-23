@@ -48,11 +48,15 @@ def composition(request):
 
 
 def request_document(body):
+    mode = getattr(body, "execution_mode", None)
+    if mode is not None and getattr(body, "planning", None) is None:
+        raise ProvisioningRefused("direct execution requires registered planning")
     if isinstance(body, CreateBatchRequest):
         return {
             "name": body.name,
             "profile_id": body.profile_id,
             "kind": "batch",
+            **({"execution_mode": mode} if mode is not None else {}),
             **body.batch_options.model_dump(),
             **(
                 {"planning": body.planning, "product_run_id": body.product_run_id}
@@ -61,6 +65,7 @@ def request_document(body):
             ),
         }
     return {
+        **({"execution_mode": mode} if mode is not None else {}),
         "name": body.name,
         "profile_id": body.profile_id,
         **(
@@ -168,7 +173,7 @@ def require_target(deployment, workspace, cluster):
 async def create(request, db, org_id, workspace_id, body):
     from app.operation_activation import require_admission_enabled
 
-    require_admission_enabled()
+    require_admission_enabled(execution_mode=getattr(body, "execution_mode", None))
     owner = composition(request)
     if not body.approval_id or not body.plan_revision:
         raise ProvisioningRefused(

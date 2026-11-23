@@ -644,3 +644,78 @@ def test_native_registration_uses_exact_installed_profile_without_lifecycle(
         require_registered_target_policy(
             "org-a", "adp-a", scope["operation_id"], binding
         )
+
+
+def test_direct_native_batch_seals_only_capacity_effects_and_real_helper_shape(
+    tmp_path,
+):
+    from dataclasses import replace
+    from harness_jobs.identity import OperationRefused
+    from superplane_executor.deployment_plan import validate_request
+
+    _, handoff, scope, target, _ = registered_scope(tmp_path)
+    plan = scope["profile"]["plan"]
+    plan.pop("node_bootstrap")
+    plan.pop("network")
+    plan.update(
+        bootstrap_mode="skypilot-native",
+        accelerators=["A10G:1"],
+        model_options={},
+        serving_auth_contract=None,
+    )
+    plan["regions"] = plan["regions"][:1]
+    plan["workload"].update(
+        kind="batch",
+        port=None,
+        auth_secret=None,
+        command=["/cuda-samples/sample"],
+        args=[],
+    )
+    handoff["operation"].update(
+        allowed_regions=["us-west-2"], join_path_by_region={"us-west-2": "native"}
+    )
+    handoff["task"]["resources"] = {
+        "cloud": "aws",
+        "region": "us-west-2",
+        "use_spot": True,
+        "accelerators": {"A10G": 1},
+    }
+    handoff["task"]["run"] = "sleep 600"
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"gpu": scope["profile"]})
+    )
+    preview = approved_preview(
+        handoff,
+        target=target,
+        name="gpu-check",
+        model_options={},
+        execution_mode="issue-agent",
+        **scope,
+    )
+    assert preview.deployment_request["execution_mode"] == "issue-agent"
+    assert preview.request.parameters["registered_execution_mode"] == "issue-agent"
+    assert [
+        step["operation_kind"]
+        for step in json.loads(preview.request.parameters["execution_steps"])
+    ] == ["launch", "delete_cluster"]
+    validated = validate_request(
+        preview.request,
+        target,
+        org_id=scope["principal"].org_id,
+        workspace_id=scope["principal"].workspace_id,
+    )
+    assert validated.data["workload"]["kind"] == "batch"
+    for key, value in (
+        ("registered_execution_mode", "other"),
+        ("registered_retention", "retain"),
+    ):
+        changed = replace(
+            preview.request, parameters={**preview.request.parameters, key: value}
+        )
+        with pytest.raises(OperationRefused):
+            validate_request(
+                changed,
+                target,
+                org_id=scope["principal"].org_id,
+                workspace_id=scope["principal"].workspace_id,
+            )
