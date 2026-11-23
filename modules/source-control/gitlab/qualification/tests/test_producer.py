@@ -1,0 +1,387 @@
+"""Offline ownership, plan and authenticated native-producer regression checks."""
+import base64
+import copy
+import hashlib
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from unittest.mock import Mock
+import zipfile
+
+import pytest
+
+HERE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(HERE))
+import producer  # noqa: E402
+import fixture_handler  # noqa: E402
+
+ROOT = HERE.parents[3]
+LAMBDA = ROOT / "modules/agent-factory/webhook-ingress/lambda"
+
+
+def binding():
+    return {"human_id": 12, "agent_user_id": 44, "project_id": 8, "issue_iid": 3, "group_id": 5,
+            "product_id": "product", "tenant_id": "tenant", "adp_project_id": "adp-project",
+            "home_path": "tenant/product", "repo": "tenant/product/repo", "instance": "https://gitlab.example.test",
+            "credential_secret_arn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:owned-bot-AbCdEf",
+            "producer_role_arn": "arn:aws:iam::123456789012:role/adp-dev-glq-0123456789abcdef",
+            "personas": ["agent-codex-developer"]}
+
+
+class Gitlab:
+    def __init__(self):
+        self.data = {
+            "/api/v4/user": {"id": 12, "is_admin": False, "state": "active", "bot": False},
+            "/api/v4/projects/8": {"id": 8, "path_with_namespace": "tenant/product/repo", "visibility": "private", "archived": False},
+            "/api/v4/projects/8/issues/3": {"project_id": 8, "iid": 3, "state": "opened"},
+            "/api/v4/users/44": {"id": 44, "state": "active", "bot": True},
+            "/api/v4/projects/8/members/all": [{"id": 12, "access_level": 40}, {"id": 44, "access_level": 30}],
+        }
+
+    def call(self, method, path):
+        assert method == "GET"
+        return self.data[path]
+
+    def pages(self, path):
+        return self.data[path]
+
+
+class Adp:
+    def __init__(self):
+        self.data = {"/v1/products/product/gitlab": {"status": "ready", "group_id": 5, "url": "https://gitlab.example.test/tenant/product"},
+                     "/v1/products/product/gitlab/automation": {"enabled": False, "credential_preparation_project_id": 8,
+                                                               "status": "credentials_ready", "repositories": [{"project_id": 8, "agent_user_id": 44, "status": "credentials_ready"}]}}
+
+    def call(self, method, path):
+        assert method == "GET"
+        return self.data[path]
+
+
+def test_native_readiness_uses_product_human_and_prepared_bot_without_reading_tokens():
+    producer.check_native(binding(), Gitlab(), Adp())
+
+
+@pytest.mark.parametrize("path,field,value", [
+    ("/api/v4/user", "is_admin", True), ("/api/v4/user", "id", 13), ("/api/v4/user", "bot", True),
+    ("/api/v4/projects/8", "path_with_namespace", "another/product/repo"), ("/api/v4/projects/8", "visibility", "public"),
+    ("/api/v4/projects/8/issues/3", "project_id", 9), ("/api/v4/users/44", "bot", False),
+    ("/api/v4/users/44", "state", "blocked"),
+])
+def test_native_identity_changes_refuse(path, field, value):
+    gitlab = Gitlab()
+    gitlab.data[path][field] = value
+    with pytest.raises(producer.Refused):
+        producer.check_native(binding(), gitlab, Adp())
+
+
+@pytest.mark.parametrize("field,value", [("enabled", True), ("status", "credentials_expired"), ("credential_preparation_project_id", 9)])
+def test_ordinary_enrollment_and_stale_preparation_cannot_be_used(field, value):
+    adp = Adp()
+    adp.data["/v1/products/product/gitlab/automation"][field] = value
+    with pytest.raises(producer.Refused):
+        producer.check_native(binding(), Gitlab(), adp)
+
+
+def test_hook_guard_refuses_unknown_ordinary_and_url_only_adoption():
+    owned = {"id": 42, "url": "https://fixture.example.test/dev/gitlab"}
+    hook = {**owned, "note_events": True, "enable_ssl_verification": True}
+    producer.check_hooks([hook, {"id": 99, "note_events": False}], owned)
+    for hooks, identity in [([hook], None), ([{"id": 1}], None), ([{**hook, "id": 43}], owned),
+                            ([{**hook, "url": "https://ordinary.example.test"}], owned),
+                            ([{**hook, "enable_ssl_verification": False}], owned),
+                            ([hook, {"id": 99, "note_events": True}], owned)]:
+        with pytest.raises(producer.Refused):
+            producer.check_hooks(hooks, identity)
+
+
+def test_clone_patch_clears_inherited_root_sources_preserves_secret_refs_and_fences_uid():
+    deployment = {"metadata": {"uid": "owned-uid", "resourceVersion": "18"},
+                  "spec": {"template": {"spec": {"containers": [{"name": "bedrockgateway", "env": [
+                      {"name": "SECRET", "valueFrom": {"secretKeyRef": {"name": "retained", "key": "key"}}},
+                      {"name": "ADP_MODEL_ROOT_BINDINGS_PARAMETER", "value": "/ordinary/roots"},
+                      {"name": "ADP_GITLAB_AUTOMATION_TABLE", "value": "ordinary-table"}]}]}}}}
+    before = copy.deepcopy(deployment)
+    patch = producer.clone_patch(deployment, binding())
+    assert deployment == before
+    assert patch[:2] == [{"op": "test", "path": "/metadata/uid", "value": "owned-uid"},
+                         {"op": "test", "path": "/metadata/resourceVersion", "value": "18"}]
+    env = patch[2]["value"]
+    assert env[0] == before["spec"]["template"]["spec"]["containers"][0]["env"][0]
+    values = {e["name"]: e.get("value") for e in env}
+    assert values["ADP_MODEL_ROOT_BINDINGS_PARAMETER"] == values["ADP_GITLAB_AUTOMATION_TABLE"] == ""
+    assert json.loads(values["ADP_MODEL_ROOT_BINDINGS"]) == [producer.root_binding(binding())]
+
+
+def plan(stage="full"):
+    addresses = {"aws_secretsmanager_secret.webhook"} if stage == "container" else producer.ADDRESSES
+    return {"resource_changes": [{"address": a, "change": {"actions": ["create"], "after": {"policy": "{}"}, "after_unknown": {}}} for a in sorted(addresses)]}
+
+
+def test_plan_requires_complete_exact_root_and_materialized_iam():
+    producer.review_plan(plan("container"), "container")
+    producer.review_plan(plan(), "full")
+    for change in ["foreign", "missing", "replace", "unknown"]:
+        document = plan()
+        if change == "foreign":
+            document["resource_changes"][0]["address"] = "aws_iam_role.ordinary"
+        elif change == "missing":
+            document["resource_changes"].pop()
+        elif change == "replace":
+            document["resource_changes"][0]["change"]["actions"] = ["delete", "create"]
+        else:
+            next(c for c in document["resource_changes"] if c["address"] in producer.IAM)["change"]["after_unknown"] = {"policy": True}
+        with pytest.raises(producer.Refused):
+            producer.review_plan(document, "full")
+
+
+def test_cleanup_requires_original_ids_and_complete_owned_set():
+    document = {"resource_changes": [{"address": "aws_lambda_function.producer[0]", "change": {"actions": ["delete"], "before": {"id": "owned"}}}]}
+    owned = {"aws_lambda_function.producer[0]": "owned"}
+    producer.review_plan(document, "cleanup", owned)
+    for changed in [{"aws_lambda_function.producer[0]": "replacement"}, {}, {**owned, "aws_iam_role.producer[0]": "orphan"}]:
+        with pytest.raises(producer.Refused):
+            producer.review_plan(document, "cleanup", changed)
+
+
+def test_package_parity_covers_handler_auth_common_and_filter(tmp_path):
+    archive = tmp_path / "producer.zip"
+    with zipfile.ZipFile(archive, "w") as zipped:
+        for directory, prefix in [(LAMBDA / "gitlab", ""), (LAMBDA / "common", "common/")]:
+            for path in directory.rglob("*.py"):
+                zipped.write(path, prefix + path.relative_to(directory).as_posix())
+        zipped.write(HERE / "fixture_handler.py", "fixture_handler.py")
+    producer.verify_package(archive)
+    with zipfile.ZipFile(archive, "a") as zipped:
+        zipped.writestr("handler.py", "# forged authentication substitute")
+    with pytest.raises(producer.Refused, match="duplicate"):
+        producer.verify_package(archive)
+
+
+@pytest.fixture
+def actual_handler(monkeypatch):
+    monkeypatch.syspath_prepend(str(LAMBDA))
+    monkeypatch.syspath_prepend(str(LAMBDA / "gitlab"))
+    for name in list(sys.modules):
+        if name == "handler" or name == "event_parser" or name == "common" or name.startswith("common."):
+            monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setenv("FIXTURE_PROJECT_ID", "8")
+    monkeypatch.setenv("FIXTURE_HUMAN_ID", "12")
+    monkeypatch.setenv("FIXTURE_ISSUE_IID", "3")
+    monkeypatch.setenv("FIXTURE_EXPIRES_AT", "4102444800")
+    monkeypatch.setenv("FIXTURE_NOTE_MARKER", "<!-- adp-qualification:0123456789abcdef -->")
+    monkeypatch.setenv("ADP_GITLAB_MODEL_POLICY_ENABLED", "true")
+    monkeypatch.delenv("ADP_GITLAB_PROJECT_REGISTRY_ENABLED", raising=False)
+    monkeypatch.delenv("ADP_GITLAB_AUTOMATION_TABLE", raising=False)
+    monkeypatch.setenv("SUBMIT_QUEUE_URL", "https://sqs.us-east-1.amazonaws.com/123456789012/adp-dev-w2-fixture-test.fifo")
+    monkeypatch.setenv("GITLAB_WEBHOOK_SECRET_ARN", "arn:aws:secretsmanager:us-east-1:123456789012:secret:fixture-AbCdEf")
+    monkeypatch.setenv("ADP_AGENT_CONTROL_ENDPOINT", "https://fixture.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent")
+    import handler
+    from common import sqs_publisher, model_root_client
+    token = "native-test-project-token-" + "x" * 32
+    secret = Mock()
+    secret.get_secret.return_value = json.dumps([{"instance": "https://gitlab.example.test", "project_id": 8, "token": token}])
+    monkeypatch.setattr(handler, "_secrets_mod", secret)
+    monkeypatch.setattr(handler, "_webhook_secret", None)
+    sqs = Mock()
+    sqs.send_message.return_value = {"MessageId": "actual-publisher-test-message"}
+    monkeypatch.setattr(sqs_publisher, "_sqs", sqs)
+    return SimpleNamespace(native=handler, sqs=sqs, roots=model_root_client, token=token)
+
+
+def event(token):
+    return {"headers": {"X-Gitlab-Token": token}, "body": json.dumps({
+        "object_kind": "note", "project": {"id": 8, "path_with_namespace": "tenant/product/repo"},
+        "user": {"id": 12, "username": "ordinary-human", "name": "Human", "bot": False},
+        "issue": {"iid": 3, "state": "opened"}, "object_attributes": {"id": 18, "noteable_type": "Issue", "created_at": "2026-11-23T01:00:00Z",
+        "note": "@agent-codex-developer exercise fixture\n<!-- adp-qualification:0123456789abcdef -->"}})}
+
+
+@pytest.mark.parametrize("kind", ["expired", "project", "human", "issue", "bot", "marker", "wrong-token", "malformed", "oversize", "bad-base64"])
+def test_real_auth_and_fixture_scope_refuse_before_admission_or_queue(actual_handler, monkeypatch, kind):
+    request = event(actual_handler.token)
+    payload = json.loads(request["body"])
+    if kind == "expired":
+        monkeypatch.setenv("FIXTURE_EXPIRES_AT", "1")
+    elif kind in ("project", "human", "issue"):
+        payload[{"project": "project", "human": "user", "issue": "issue"}[kind]]["iid" if kind == "issue" else "id"] = 99
+    elif kind == "bot":
+        payload["user"]["bot"] = True
+    elif kind == "marker":
+        payload["object_attributes"]["note"] = "@agent-codex-developer no fixture marker"
+    elif kind == "wrong-token":
+        request["headers"]["X-Gitlab-Token"] = "wrong"
+    request["body"] = json.dumps(payload)
+    if kind == "malformed":
+        request["body"] = "[[]]"
+    if kind == "oversize":
+        request["body"] = "x" * 100000
+    if kind == "bad-base64":
+        request.update(body="%%%", isBase64Encoded=True)
+    opener = Mock(side_effect=AssertionError("scope/auth failure must not admit"))
+    monkeypatch.setattr(actual_handler.roots.urllib.request, "build_opener", opener)
+    result = fixture_handler.handler(request, None)
+    assert result["statusCode"] in (401, 403)
+    opener.assert_not_called()
+    actual_handler.sqs.send_message.assert_not_called()
+
+
+@pytest.mark.parametrize("outcome", ["accepted", "denied", "unknown", "wrong-envelope", "long-lived-credentials"])
+def test_unchanged_handler_signs_actual_session_and_only_publishes_admitted_bytes(actual_handler, monkeypatch, outcome):
+    from botocore.credentials import Credentials
+    credentials = Credentials("test-lambda-access-key", "test-lambda-secret-key", None if outcome == "long-lived-credentials" else "test-lambda-session")
+    monkeypatch.setattr(actual_handler.roots.botocore.session, "get_session", lambda: SimpleNamespace(get_credentials=lambda: credentials))
+    observed = {}
+
+    class Response:
+        status = 200
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            pass
+        def read(self, limit):
+            return observed["response"]
+
+    def open_request(request, timeout):
+        headers = {k.lower(): v for k, v in request.header_items()}
+        assert "Credential=test-lambda-access-key/" in headers["authorization"]
+        assert headers["x-amz-security-token"] == "test-lambda-session"
+        proof = json.loads(base64.b64decode(headers["x-adp-producer-proof"]))
+        assert proof["x-adp-work-invocation"] == hashlib.sha256(request.data).hexdigest()
+        assert "Credential=test-lambda-access-key/" in proof["authorization"]
+        assert proof["x-amz-security-token"] == "test-lambda-session"
+        if outcome in ("denied", "unknown"):
+            raise OSError(outcome)
+        document = json.loads(request.data)
+        assert document["source"] == "gitlab" and document["subject"] == "12" and document["project_id"] == 8
+        final = document["envelope"]
+        final["tenant_id"] = "tenant"
+        final["payload"]["source"]["instance"] = "https://gitlab.example.test"
+        final["source_was_authenticated"] = True
+        if outcome == "wrong-envelope":
+            final["message_id"] = "substituted"
+        text = producer.canonical(final)
+        observed["canonical"] = text
+        observed["response"] = producer.canonical({"envelope_json": text, "envelope": final}).encode()
+        return Response()
+
+    monkeypatch.setattr(actual_handler.roots.urllib.request, "build_opener", lambda *args: SimpleNamespace(open=open_request))
+    result = fixture_handler.handler(event(actual_handler.token), None)
+    if outcome == "accepted":
+        assert result["statusCode"] == 200 and json.loads(result["body"])["status"] == "accepted"
+        assert actual_handler.sqs.send_message.call_args.kwargs["MessageBody"] == observed["canonical"]
+    else:
+        assert result["statusCode"] == 500
+        actual_handler.sqs.send_message.assert_not_called()
+
+
+def lifecycle(tmp_path):
+    config = {**binding(), "account_id": "123456789012", "aws_profile": "fixture-test", "operator_arn": "arn:aws:iam::123456789012:role/operator",
+              "aws_region": "us-east-1", "environment": "dev", "run_id": "w2-test", "run_nonce": "0123456789abcdef",
+              "source_sha": "a" * 40, "gateway_origin": "https://adp.example.test", "expires_at": 4102444800, "state_bucket": "fixture-state",
+              "ledger": str(tmp_path / "ledger.json")}
+    producer.ownership.init_ledger(Path(config["ledger"]), config["run_id"], config["account_id"], config["aws_region"], config["run_nonce"])
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(config))
+    return producer.Lifecycle(path, tmp_path / "private")
+
+
+def state(resources):
+    result = []
+    for address, identity in resources.items():
+        kind, name = address.split(".")
+        instance = {"attributes": {"id": identity}}
+        if name.endswith("[0]"):
+            name = name[:-3]
+            instance["index_key"] = 0
+        result.append({"type": kind, "name": name, "instances": [instance]})
+    return {"lineage": "original-lineage", "serial": 1, "version": 4, "resources": result}
+
+
+def test_state_requires_original_lineage_and_exact_recorded_resources(tmp_path):
+    life = lifecycle(tmp_path)
+    recorded = {"aws_secretsmanager_secret.webhook": "owned-secret"}
+    life.record(lineage="original-lineage", resources=recorded)
+    life.session = SimpleNamespace(client=lambda name: SimpleNamespace(head_object=lambda **kwargs: {}))
+    for actual in [state({**recorded, "aws_iam_role.producer[0]": "unreviewed-import"}), state({"aws_secretsmanager_secret.webhook": "replacement"}),
+                   {**state(recorded), "lineage": "foreign-lineage"}]:
+        life.tf = lambda *args: json.dumps(actual).encode()
+        with pytest.raises(producer.Refused):
+            life.state()
+
+
+def test_partial_apply_reconciliation_only_adds_reviewed_addresses_preserves_other_wave2_entries(tmp_path):
+    life = lifecycle(tmp_path)
+    life.session = SimpleNamespace(client=lambda name: SimpleNamespace(head_object=lambda **kwargs: {}))
+    life.record(resources={}, operation={"may_create": ["aws_secretsmanager_secret.webhook"], "may_delete": []})
+    original = producer.read_json(life.ledger_path)
+    original["k8s"].append({"uid": "retained-uid", "kind": "Secret", "name": "edge-proof"})
+    producer.private_json(life.ledger_path, original)
+    partial = state({"aws_secretsmanager_secret.webhook": "created-secret"})
+    life.tf = lambda *args: json.dumps(partial).encode()
+    life.capture_state()
+    ledger = producer.read_json(life.ledger_path)
+    assert ledger["k8s"] == original["k8s"]
+    assert ledger["gitlab_producer"]["resources"] == {"aws_secretsmanager_secret.webhook": "created-secret"}
+    assert ledger["gitlab_producer"]["operation"] is None
+    life.record(operation={"may_create": [], "may_delete": []})
+    unexpected = state({**life.owned["resources"], "aws_lambda_function.producer[0]": "unreviewed"})
+    life.tf = lambda *args: json.dumps(unexpected).encode()
+    with pytest.raises(producer.Refused, match="exceed reviewed"):
+        life.capture_state()
+
+
+def test_aws_denial_is_not_empty_backend_and_lost_original_state_is_not_fresh(tmp_path):
+    from botocore.exceptions import ClientError
+    life = lifecycle(tmp_path)
+    for code, existing in [("AccessDenied", False), ("404", True)]:
+        def deny(**kwargs):
+            raise ClientError({"Error": {"Code": code}}, "HeadObject")
+        life.session = SimpleNamespace(client=lambda name: SimpleNamespace(head_object=deny))
+        if existing:
+            life.record(lineage="original-lineage", resources={})
+        with pytest.raises(producer.Refused, match="backend unreadable"):
+            life.state()
+
+
+def test_stop_readiness_does_not_require_active_bot_or_automation_config():
+    gitlab = Gitlab()
+    gitlab.data["/api/v4/users/44"]["state"] = "blocked"
+    adp = Adp()
+    adp.data.clear()
+    producer.check_native(binding(), gitlab, adp, cleanup=True)
+    gitlab.data["/api/v4/projects/8"]["path_with_namespace"] = "other-product/repo"
+    with pytest.raises(producer.Refused):
+        producer.check_native(binding(), gitlab, adp, cleanup=True)
+
+
+def test_full_apply_refuses_old_create_plan_even_with_reviewed_hash(tmp_path, monkeypatch):
+    life = lifecycle(tmp_path)
+    monkeypatch.setattr(producer.time, "time", lambda: 1700000000)
+    life.cloud = Mock()
+    life.live_fixture = Mock()
+    life.initialize = Mock()
+    life.native = lambda: SimpleNamespace(pages=lambda path: [])
+    inputs = life.directory / "inputs.json"
+    inputs.write_text("{}")
+    life.inputs = lambda stage: inputs
+    plan_file = life.directory / "full.plan"
+    plan_file.write_text("saved plan")
+    original = state({})
+    life.state = lambda: original
+    life.tf = Mock(return_value=json.dumps(plan()).encode())
+    receipt = {"plan_sha256": producer.digest(plan_file), "config_sha256": life.config_sha, "inputs_sha256": producer.digest(inputs),
+               "state_sha256": hashlib.sha256(producer.canonical(original).encode()).hexdigest(), "iam_noop": False}
+    producer.private_json(plan_file.with_suffix(".receipt.json"), receipt)
+    with pytest.raises(producer.Refused, match="zero-IAM"):
+        life.apply("full", producer.digest(plan_file))
+    assert all(call.args[0] != "apply" for call in life.tf.call_args_list)
+
+
+def test_cleanup_refuses_foreign_role_consumer(tmp_path):
+    life = lifecycle(tmp_path)
+    life.record(resources={"aws_iam_role.producer[0]": "owned"})
+    client = SimpleNamespace(get_paginator=lambda name: SimpleNamespace(paginate=lambda: [{"Functions": [{"Role": life.role, "FunctionName": "retained-customer-function"}]}]))
+    life.session = SimpleNamespace(client=lambda name: client)
+    with pytest.raises(producer.Refused, match="retained Lambda consumer"):
+        life.no_retained_consumers()

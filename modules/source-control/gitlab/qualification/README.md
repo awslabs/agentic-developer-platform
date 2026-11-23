@@ -1,0 +1,214 @@
+# Authenticated GitLab qualification producer
+
+This optional operator fixture connects a **real native GitLab note** to an
+existing, nonce-owned Wave2 gateway, trusted edge, FIFO and protected worker.
+It packages the unchanged production GitLab handler and its authentication,
+STS root admission and publisher code. The added filter admits only one
+configured native human, project, issue, nonce marker and finite time window.
+A note receipt records submission, **not a passed qualification check**.
+
+Normal GitLab hosting remains on the [canonical optional installer](../../../../docs/adp-platform-deployment/deploy-quickstart.md#gitlab-optional).
+This fixture is for pre-admission worker qualification; it does not activate
+shared workers, mutate the ordinary gateway/queue/producer, or replace the
+reviewed worker rollout report. Use a release containing this producer **and**
+the credential-preparation API, with matching reviewed gateway/worker images.
+Do not relabel older artifacts as a new RC.
+
+## Prepare the Product through its owning API
+
+Use an existing, active Product, active base ADP Project, private native
+repository and ordinary human who already has Product write authority and
+native Maintainer access. Preserve the Product, repository, issues, credentials
+and prior evidence after testing. The fixture does not create users, grant
+administrator access or copy the instance administrator token.
+
+Before enabling automation runtime for a Product that has never enrolled,
+record the following authenticated Product intent. If runtime already exists,
+the Product must still be unenrolled; this route refuses any enabled or prior
+ordinary enrollment.
+
+```http
+POST /v1/products/{product_id}/gitlab/automation/prepare-credentials
+Content-Type: application/json
+Authorization: Bearer <existing normal ADP human session>
+
+{"native_project_id":8,"expected_revision":0}
+```
+
+The normal home reconciler discovers the exact owned private repository,
+verifies there is no existing registration or actionable note hook, and uses
+its existing credential store to prepare a project-only Developer bot. It
+publishes neither a root registration nor a lease or ordinary webhook.
+`GET /v1/products/{product_id}/gitlab/automation` reaches
+`credentials_ready`; the public response exposes only bot/project IDs and
+status. An operator binds the owning store's exact secret ARN **as metadata**
+in the private fixture configuration. Never extract or copy that bot token.
+
+Prepared bot retention checks current native identity/scope without reading or
+renewing its token once the fixture may own a hook. Expiry is reported as
+`credentials_expired`. After the fixture hook is stopped, the owner can repeat
+preparation with the current revision. The canonical credential store preserves
+bot identity and any durable replacement through retries. A revision-checked
+normal `PUT .../gitlab/automation` with `enabled:false` cancels preparation even
+before runtime configuration; later ordinary `enabled:true` enrollment reuses
+the same stored bot through the established reconciler. The fixture must be
+cleaned up before ordinary enrollment.
+
+## Private configuration and dependencies
+
+Prerequisites: Python 3 with boto3, Terraform 1.14+, AWS CLI/profile, kubectl,
+pip and zip; the canonical Lambda packaging script installs its pinned Python
+dependencies. The existing Wave2 ledger must be v2 and contain server-returned
+Deployment UID and exclusively created queue nonce. The fixture gateway must
+use the reviewed digest, and the original fixture edge lifecycle must already
+own the control endpoint. Use a private artifact directory (0700), and private
+plain-text files (0600) containing the existing normal ADP and GitLab human
+Bearer tokens. Provider errors and token values are never printed by the helper.
+Plans, state and tfvars may contain the **new fixture webhook token**; retain
+these only in protected local storage and the encrypted isolated S3 backend.
+
+The following is fictional example configuration. Obtain every identity,
+nonce, ARN, digest and endpoint from the selected account's current owning
+receipts; never reuse this example or another run's bindings.
+
+```json
+{
+  "aws_profile": "customer-demo",
+  "account_id": "123456789012",
+  "operator_arn": "arn:aws:iam::123456789012:role/DeploymentOperator",
+  "aws_region": "us-east-1",
+  "environment": "dev",
+  "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_id": "w2-example",
+  "run_nonce": "0123456789abcdef",
+  "ledger": "/private/wave2/ledger.json",
+  "state_bucket": "customer-example-terraform-state",
+  "kube_context": "reviewed-customer-cluster",
+  "namespace": "adp-gateway",
+  "deployment": "adp-w2-example",
+  "gateway_image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/gateway@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "control_endpoint": "https://exampleedge.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent",
+  "queue_url": "https://sqs.us-east-1.amazonaws.com/123456789012/adp-dev-w2-fixture-example.fifo",
+  "queue_arn": "arn:aws:sqs:us-east-1:123456789012:adp-dev-w2-fixture-example.fifo",
+  "producer_role_arn": "arn:aws:iam::123456789012:role/adp-dev-glq-0123456789abcdef",
+  "instance": "https://gitlab.example.test",
+  "gateway_origin": "https://adp.example.test",
+  "tenant_id": "example-tenant",
+  "product_id": "example-product",
+  "adp_project_id": "example-adp-project",
+  "group_id": 5,
+  "home_path": "example-tenant/example-product",
+  "project_id": 8,
+  "repo": "example-tenant/example-product/repository",
+  "human_id": 12,
+  "agent_user_id": 44,
+  "issue_iid": 3,
+  "credential_secret_arn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:owned-product-credential-AbCdEf",
+  "personas": ["agent-codex-developer"],
+  "expires_at": 1795392000,
+  "adp_token_file": "/private/adp-human-token",
+  "gitlab_token_file": "/private/gitlab-human-token"
+}
+```
+
+`expires_at` is a Unix timestamp 15 minutes to 24 hours ahead at preparation.
+The source SHA must be the current committed checkout. The helper packages in
+a temporary copy of webhook-ingress, preserving its ordinary `dist` output.
+The new role can read only its new webhook secret, send to the exact fixture
+FIFO, invoke the exact fixture root-admission route and write its own logs.
+The queue's existing same-account policy need not change. The role does not
+receive bot credentials, DynamoDB writes or ordinary gateway permissions.
+
+## Saved-plan installation
+
+Use `platform/scripts/operator/wave2/11-gitlab-producer.py` from the selected
+checkout. Every command takes `--config /private/gitlab-fixture.json` and
+`--artifacts /private/gitlab-producer`. The native/deployment review gates
+belong to the operator; a generated plan or IAM handoff does not approve apply.
+
+1. `prepare` packages the native producer and generates a new unpredictable
+   webhook token locally. It makes no cloud or native writes.
+2. `plan --stage container` initializes the isolated backend at
+   `gitlab-qualification/<environment>/<account>/<nonce>/terraform.tfstate`,
+   verifies same-profile identity and live fixture ownership, and saves a plan
+   for one **empty** webhook secret container. Review it, then
+   `apply --stage container --reviewed-sha256 <container.plan SHA256>`.
+   This gives the later IAM plan an actual provider-assigned secret ARN.
+3. `plan --stage full` materializes the final policy/trust/boundary JSON in
+   `iam-prerequisites.json`. Have the access coordinator provision exactly the
+   three reviewed IAM addresses, and exact operator `iam:PassRole` on the new
+   role to `lambda.amazonaws.com`. The boundary and inline policy are identical;
+   neither grants IAM edits. The helper does not grant operator permissions.
+4. `import-iam --reviewed-sha256 <iam-prerequisites.json SHA256>` verifies the
+   live role, trust, tags, boundary and policies; imports only missing original
+   addresses; then automatically makes a **fresh** full plan. Review that plan.
+   `apply --stage full --reviewed-sha256 <full.plan SHA256>` refuses unless all
+   three IAM resources are no-op. Never replay the pre-import create plan.
+5. `bind` generates `gateway-root.patch.json` with live UID/resourceVersion
+   preconditions and `edge-caller-fragment.json`. Add the single exact producer
+   role to **this nonce's** edge `allowed_caller_role_arns`, preserving existing
+   fixture worker callers. Use the existing
+   [fixture edge lifecycle](../../../gateway/infra/fixture-edge/RUNBOOK.md)
+   saved-plan/apply controls. Do not patch the ordinary edge. Then run
+   `bind --reviewed-sha256 <gateway-root.patch.json SHA256>`; it patches only
+   the owned clone and verifies rollout plus the current fixture edge policy.
+   The clone's inline root binding has one project and exact role/bot/credential
+   metadata; inherited ordinary parameter and dynamic registry are cleared.
+6. `install-hook` rechecks native human, Product/home/repository/issue/bot,
+   credential metadata, Lambda package/config, fixture root/edge and **all
+   project note hooks**. It creates one TLS-verified note hook to the newly
+   created fixture API, authenticated by the project's new secret. Duplicate,
+   foreign, ordinary or unknown actionable hooks are refused.
+7. Write a bounded native note with the selected persona mention, then run
+   `trigger --note-file /private/gitlab-note.txt`. The helper adds the nonce
+   marker and posts as the exact ordinary human through the GitLab API.
+   The real webhook Lambda obtains its own AWS session from the execution role,
+   signs STS proof and root admission, and publishes only the gateway's returned
+   canonical envelope. The helper never sends directly to SQS or seeds root rows.
+   Observe the selected worker and real result; submission alone is not success.
+
+No wildcard producer role or public Lambda invocation/Function URL is created.
+The separate API Gateway can invoke only this Lambda, on its exact POST route.
+API requests still require the real native project token inside the unchanged
+handler. Ordinary webhook tokens cannot authorize the fixture project.
+
+## Interrupted operations and owned cleanup
+
+An unknown webhook create response records intent before the native operation.
+Use `reconcile-hook`, not another create. It requires exactly one new hook at
+this run's exclusively created API URL, excludes all prior hook IDs and foreign
+note hooks, and resets only that candidate's token to the run's existing private
+token before recording its immutable hook ID. If the outcome is still ambiguous,
+it refuses and preserves the evidence. `trigger` similarly recovers only the
+same exact native note and never reposts an unknown outcome.
+
+An interrupted Terraform operation records allowed create/delete addresses
+before executing. A handled failure captures its actual partial original state;
+a process crash can be reconciled with `reconcile-state`. That read-only cloud
+step refuses lineage changes, replacements or changes outside the recorded
+operation. It does not invent ownership from a name. Make a fresh plan afterward.
+
+1. `stop-hook` removes only the recorded hook after native repository/hook
+   identity checks. It remains available when the prepared bot has expired or
+   the automation runtime is unavailable. It preserves foreign hooks and the
+   native note/issue/repository/credentials.
+2. Let owned work finish through the normal worker controls. `plan --stage
+   cleanup` requires zero queued/in-flight/delayed messages and no live pod
+   owned by the ledger's worker Jobs. It also checks that the producer role and
+   boundary have no retained Lambda/profile/policy consumers. Review the exact
+   delete-only plan and obtain scoped cleanup prerequisites if needed.
+3. `apply --stage cleanup --reviewed-sha256 <cleanup.plan SHA256>` rechecks
+   ownership/consumers and original state, deletes only recorded resources and
+   verifies the original isolated state is empty. The new webhook secret is
+   scheduled for deletion with seven-day recovery, not force-deleted. Retain
+   backend state, ledger, plans and native evidence; restore temporary operator
+   IAM through the coordinator. No temporary operator IAM enters Terraform.
+4. Use the existing edge lifecycle to destroy the fixture edge **before** its
+   ALB/Ingress. Then run Wave2's UID/nonce-verified ledger cleanup. Preserve
+   ordinary gateway/Lambda/queue/roles, shared KEDA, protected baseline resources
+   and prepared Product bot evidence. Publish actual health and original-state
+   reconciliation receipts through the owning qualification run.
+
+The optional file-materialization route currently refuses with 503; this fixture
+does not implement it or mark it passed. Other missing external qualification
+inputs remain explicit inputs to the owning release run.
