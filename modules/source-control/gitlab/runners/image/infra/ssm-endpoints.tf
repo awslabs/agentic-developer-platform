@@ -16,17 +16,20 @@ resource "aws_security_group" "builder_ssm" {
   name        = "${local.name}-ssm"
   description = "Private SSM endpoints for the isolated GitLab AMI builder"
   vpc_id      = var.builder_network.vpc_id
-  ingress     = []
-  egress      = []
-  tags        = local.tags
+  # Ingress belongs exclusively to the standalone rule below. An explicit
+  # empty inline list would delete that rule again on the next refresh/apply.
+  egress = []
+  tags   = local.tags
 }
 
 resource "aws_vpc_endpoint" "builder_ssm" {
-  for_each            = local.builder_managed_ssm_services
-  vpc_id              = var.builder_network.vpc_id
-  service_name        = "com.amazonaws.${var.aws_region}.${each.key}"
-  vpc_endpoint_type   = "Interface"
-  private_dns_enabled = true
+  for_each          = local.builder_managed_ssm_services
+  vpc_id            = var.builder_network.vpc_id
+  service_name      = "com.amazonaws.${var.aws_region}.${each.key}"
+  vpc_endpoint_type = "Interface"
+  # Never redirect retained VPC clients to this builder-only endpoint policy.
+  # The disposable builder receives these endpoints through its SSM config.
+  private_dns_enabled = false
   subnet_ids          = [data.aws_subnet.builder_ssm[0].id]
   security_group_ids  = [aws_security_group.builder_ssm[0].id]
   policy = jsonencode({

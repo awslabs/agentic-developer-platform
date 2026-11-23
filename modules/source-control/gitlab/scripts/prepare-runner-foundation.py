@@ -198,6 +198,9 @@ def check_plan(plan, stage, config, variables):
             'Foundation update or deletion requires a separate reviewed operation')
     creates = [r for r in managed if r['change']['actions'] == ['create']]
     for resource in managed:
+        if resource['type'] == 'aws_vpc_endpoint':
+            require(resource['change']['after'].get('private_dns_enabled') is False,
+                    'Builder-only SSM endpoints must not alter retained VPC DNS')
         if resource['type'] == 'aws_vpc_security_group_ingress_rule':
             attrs = resource['change']['after']
             require(attrs['ip_protocol'] == 'tcp' and attrs['from_port'] == attrs['to_port'] == 443

@@ -25,6 +25,10 @@ variable "buildkit_sha256" { type = string }
 variable "images_sha256" { type = string }
 variable "image_verifier_sha256" { type = string }
 variable "output_directory" { type = string }
+variable "ssm_bootstrap_file" {
+  type    = string
+  default = ""
+}
 
 locals {
   ownership = {
@@ -48,6 +52,7 @@ source "amazon-ebs" "job_host" {
   ssh_username                = "ec2-user"
   ssh_interface               = "session_manager"
   ssh_timeout                 = "15m"
+  user_data_file              = var.ssm_bootstrap_file
   temporary_key_pair_name     = "adp-gitlab-image-${var.operation_id}"
   ami_name                    = "adp-gitlab-job-${var.source_revision}-${var.operation_id}"
   ami_description             = "Reviewed ADP GitLab job host; live qualification is recorded separately"

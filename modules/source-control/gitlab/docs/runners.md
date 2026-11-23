@@ -326,7 +326,20 @@ endpoint security groups from only its own builder group. Existing endpoint
 groups and their other rules retain their original owners. Its optional
 `private_ssm_subnet_id` creates absent SSM/SSMMessages endpoints in one private,
 owned subnet, with an initially closed group and endpoint policies restricted
-to the image-builder role. The native execution guard refuses existing
+to the image-builder role. These endpoints have private DNS disabled so they
+cannot redirect retained GitLab, devbox or other VPC clients to a builder-only
+policy. Set the private AMI config's `ssm_endpoint_ids` to the foundation's
+`builder_ssm_endpoint_ids` output. The AMI driver resolves and verifies their
+actual regional endpoint DNS names, ownership and policies through AWS. EC2
+user data configures only the disposable builder's `Ssm.Endpoint` and
+`Mgs.Endpoint` before Packer connects. It requires the base image's SSM agent
+to be at least 3.3.40.0, which supports using SSMMessages without EC2Messages.
+The endpoint group omits inline ingress; its single standalone rule retains
+ownership across later plans. The retained platform endpoint group explicitly
+ignores inline ingress in `platform/infra/modules/networking/main.tf`, allowing
+the separate builder rule without competing with its owner.
+
+The native execution guard refuses existing
 endpoints outside the original state instead of adopting or replacing them.
 The builder still needs a route to regional S3. Review the full saved plan:
 network setup creates the exact groups, rules and selected endpoints without
@@ -352,7 +365,8 @@ job/helper digests with temporary authentication in `/run`, restarts Docker and
 checks its local image store, then bakes the host guard for enforcement before
 networking on subsequent boots. A builder-only shutdown service runs after the
 SSM agent stops and removes all SSM state, AWS/Docker credentials, provisioning
-and SSH host keys, and cloud-init state. Keep the active SSM unit unmasked during
+and SSH host keys, builder-only SSM endpoint configuration, and cloud-init state.
+Keep the active SSM unit unmasked during
 provisioning so its shutdown ordering remains intact. Cleanup masks it without
 reloading systemd only after verifying that the agent has stopped, then clears
 the machine ID explicitly for compatibility with AL2023's cloud-init 22.2.
@@ -368,6 +382,12 @@ encrypted private AMI candidate verified through EC2. It does not edit the
 release lock or mark cold-start qualification complete. A failed or ambiguous
 build requires inspection of its operation-tagged builder, AMI and snapshots
 before retry; an existing operation image is never deregistered automatically.
+
+The endpoint override fields are supported by the upstream
+[SSM client](https://github.com/aws/amazon-ssm-agent/blob/3.3.40.0/agent/ssm/service.go)
+and [session endpoint resolver](https://github.com/aws/amazon-ssm-agent/blob/3.3.40.0/agent/session/config/config.go).
+The builder uses these client settings with TLS verification intact; it does
+not rewrite VPC DNS or the host's `/etc/hosts`.
 
 The protected AMI workflow performs this same operation separately from image
 publication so an AMI retry does not rebuild immutable image tags. First review
