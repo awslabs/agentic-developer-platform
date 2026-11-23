@@ -390,6 +390,73 @@ release lock or mark cold-start qualification complete. A failed or ambiguous
 build requires inspection of its operation-tagged builder, AMI and snapshots
 before retry; an existing operation image is never deregistered automatically.
 
+After the candidate is produced, run its separate canonical boot check before
+populating the release lock. This closes the initial setup dependency: the
+check does not need registered groups, a manager, a populated `host_ami` lock
+entry or live-qualification evidence. It uses one private `t3.large` in the
+reviewed builder subnet/security group, with no instance profile, provisioning
+key or public IP. No PassRole or SSM session is needed. The installed firewall
+continues to block admission; the check never invokes `--allow`, writes a
+job-ready marker, starts SSM, changes routing or calls a GitLab API.
+
+Create a private mode-0600 JSON configuration containing `aws_profile`,
+`account_id`, `region`, `expected_role_arn`, `source_revision`, `cluster_name`,
+`vpc_id`, `subnet_id`, `security_group_id`, `ami_id`, `build_operation_id`, a
+**new** `operation_id`, `instance_profile: null`, and `backend` with the existing
+image-builder root's `bucket`, `key` and `region`. Use the candidate's actual
+build operation and final AMI, not the Packer intermediate image. The backend
+key is `dev/modules/gitlab-runner-image-builder/terraform.tfstate`. The checker
+currently supports the same dev build roots as the image procedure above.
+The source revision must match both the published build and checker checkout.
+Retain the candidate receipt and its exact runtime image receipt privately.
+
+```bash
+python3 modules/source-control/gitlab/runners/scripts/check_job_ami.py \
+  --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
+  --config "$AMI_CHECK_CONFIG" \
+  --build-receipt "$AMI_BUILD_WORK/build-receipt.json" \
+  --build-sha256 "$APPROVED_AMI_BUILD_RECEIPT_SHA256" \
+  --images "$IMAGE_RECEIPT" --images-sha256 "$IMAGE_RECEIPT_SHA256" \
+  --output "$AMI_CHECK_WORK"
+
+# Review plan.private.json, its source bindings, launch and exact cleanup scope.
+# Only after native approval of its printed SHA-256:
+python3 modules/source-control/gitlab/runners/scripts/check_job_ami.py \
+  --aws-profile "$OPERATOR_PROFILE" --region "$REGION" \
+  --plan "$AMI_CHECK_WORK/plan.private.json" --plan-sha256 "$APPROVED_AMI_CHECK_PLAN_SHA256" \
+  --execute
+```
+
+The AMI build receipt carries hashes of the builder's machine ID and public
+SSH host keys. On the new boot, cloud-init generates a new machine identity,
+host keys and its own current-instance cache. The checker distinguishes those
+from retained builder files: before any Docker action it checks the real
+shutdown scrub marker, no builder credentials/SSM state/endpoint override or
+provisioning keys, SSM still masked, changed identity fingerprints and only the
+current cloud-init instance. It then checks the installed digest verifier,
+exact local image addresses and real UID-10001 helper cache-init/job writes,
+both before and after Docker restart. It waits at most 90 seconds for ordinary
+Docker/firewall boot readiness without starting or repairing failed units.
+It sends only bounded non-secret evidence
+to the EC2 console. Missing, truncated, conflicting, stale or incorrectly
+bound console evidence fails the check; provider request IDs and timestamps
+must also match the current instance and operator poll time.
+
+The driver records the exact instance and root volume, terminates that instance
+after success or failure, and verifies automatic disk deletion plus retained
+AMI/foundation and unchanged original backend. It never deletes snapshots,
+rebuilds an image, removes residue to pass a check, or replays an ambiguous
+launch. If interrupted, inspect its private receipts and use the same plan and
+checksum with `--cleanup`; that reconciles only the operation's original client
+token and owned resources and never promotes an earlier host result. A missing
+response from `RunInstances` does not
+prove no instance exists. Do not create another operation to avoid resolving it.
+
+Only a fully verified receipt sets `post_snapshot_boot_verified: true`.
+`live_qualified` stays false. Retain that receipt for the operator's separate
+release-lock/compatibility review; actual GitLab transfers, manager admission,
+cold-start enforcement and Product CI qualification remain required.
+
 The endpoint override fields are supported by the upstream
 [SSM client](https://github.com/aws/amazon-ssm-agent/blob/3.3.40.0/agent/ssm/service.go)
 and [session endpoint resolver](https://github.com/aws/amazon-ssm-agent/blob/3.3.40.0/agent/session/config/config.go).

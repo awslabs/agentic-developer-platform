@@ -269,7 +269,13 @@ def main():
             candidate = verify_candidate(config, values,
                                          json.loads((args.output / "packer-manifest.json").read_text()),
                                          json.loads((args.output / "host-runtime.json").read_text()))
-            receipt.update(status="candidate_produced", ami_produced=True, host_ami_candidate=candidate)
+            runtime = json.loads((args.output / "host-runtime.json").read_text())
+            identity = runtime.get("builder_identity", {})
+            require(re.fullmatch(r"[0-9a-f]{64}", identity.get("machine_id_sha256", "")) is not None
+                    and bool(identity.get("ssh_host_public_key_sha256"))
+                    and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in identity["ssh_host_public_key_sha256"]))
+            receipt.update(status="candidate_produced", ami_produced=True, host_ami_candidate=candidate,
+                           builder_identity=identity)
         else:
             receipt["status"] = "preflight_passed_no_build"
         retain(receipt_path, receipt)
