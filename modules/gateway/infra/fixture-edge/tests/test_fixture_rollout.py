@@ -97,3 +97,67 @@ def test_rejects_unproven_current_pod(snapshot, case):
     elif case == "injected_init": pod["spec"]["initContainers"] = [{"name": "opentelemetry-auto-instrumentation-java"}]
     with pytest.raises(ValueError):
         rollout.verify_readiness(*snapshot)
+
+
+def normalized_snapshot(snapshot, mode="both_absent"):
+    """Real admission shape: workload false survives; template/Pod keys vanish."""
+    keys = list(rollout.INSTRUMENTATION_OPT_OUT)
+    templates = [snapshot[0]["spec"]["template"], snapshot[1]["spec"]["template"],
+                 snapshot[2]["items"][0]["spec"]["template"]]
+    if mode != "pod_absent":
+        for template in templates:
+            for key in keys[::2] if mode == "mixed" else keys:
+                template["metadata"]["annotations"].pop(key)
+    if mode != "template_absent":
+        for key in keys[1::2] if mode == "mixed" else keys:
+            snapshot[3]["items"][0]["metadata"]["annotations"].pop(key)
+    return snapshot
+
+
+@pytest.mark.parametrize("mode", ["both_absent", "mixed", "pod_absent", "template_absent"])
+def test_accepts_actual_admission_normalization_with_workload_opt_out(snapshot, mode):
+    normalized_snapshot(snapshot, mode)
+    # Standard EKS IRSA injection is independent of language instrumentation and
+    # does not change the gateway's reviewed env entries or its trust reference.
+    snapshot[3]["items"][0]["spec"]["containers"][0]["env"].extend([
+        {"name": "AWS_DEFAULT_REGION", "value": "us-east-1"},
+        {"name": "AWS_REGION", "value": "us-east-1"},
+        {"name": "AWS_ROLE_ARN", "value": "arn:aws:iam::123456789012:role/gateway"},
+        {"name": "AWS_STS_REGIONAL_ENDPOINTS", "value": "regional"},
+        {"name": "AWS_WEB_IDENTITY_TOKEN_FILE", "value": "/var/run/secrets/eks.amazonaws.com/serviceaccount/token"},
+    ])
+    assert rollout.verify_readiness(*snapshot)["status"] == "current_pod_trust_ready"
+
+
+@pytest.mark.parametrize("scope", ["workload", "template", "pod"])
+@pytest.mark.parametrize("value", ["true", "named-instrumentation", "False", "", True, False, None, 0, [], {}])
+def test_normalization_never_accepts_enabled_or_malformed_annotation(snapshot, scope, value):
+    normalized_snapshot(snapshot)
+    key = "instrumentation.opentelemetry.io/inject-java"
+    if scope == "workload":
+        snapshot[1]["metadata"]["annotations"][key] = value
+    elif scope == "pod":
+        snapshot[3]["items"][0]["metadata"]["annotations"][key] = value
+    else:
+        # Hold template equality/current RS constant to exercise the annotation
+        # predicate itself rather than a different proof refusing this snapshot.
+        for template in [snapshot[0]["spec"]["template"], snapshot[1]["spec"]["template"],
+                         snapshot[2]["items"][0]["spec"]["template"]]:
+            template["metadata"]["annotations"][key] = value
+    with pytest.raises(ValueError, match="instrumentation opt-out"):
+        rollout.verify_readiness(*snapshot)
+
+
+@pytest.mark.parametrize("key", list(rollout.INSTRUMENTATION_OPT_OUT))
+def test_normalization_still_requires_every_explicit_workload_opt_out(snapshot, key):
+    normalized_snapshot(snapshot)
+    snapshot[1]["metadata"]["annotations"].pop(key)
+    with pytest.raises(ValueError, match="workload instrumentation opt-out"):
+        rollout.verify_readiness(*snapshot)
+
+
+def test_normalized_annotations_never_hide_an_injected_initcontainer(snapshot):
+    normalized_snapshot(snapshot)
+    snapshot[3]["items"][0]["spec"]["initContainers"] = [{"name": "opentelemetry-auto-instrumentation-java"}]
+    with pytest.raises(ValueError, match="auto-injected instrumentation"):
+        rollout.verify_readiness(*snapshot)

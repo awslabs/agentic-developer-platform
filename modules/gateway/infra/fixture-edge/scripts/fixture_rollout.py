@@ -89,9 +89,21 @@ def verify_readiness(expected: dict, deployment: dict, replicasets: dict,
         require(p.get("status", {}).get("phase") == "Running"
                 and any(c.get("type") == "Ready" and c.get("status") == "True"
                         for c in p.get("status", {}).get("conditions", [])), "current Pod is not Running and Ready")
-        for annotations in (md.get("annotations", {}), template["metadata"].get("annotations", {}), pm.get("annotations", {})):
-            require(all(annotations.get(k) == v for k, v in INSTRUMENTATION_OPT_OUT.items()),
-                    "fixture instrumentation opt-out is missing or changed")
+        workload_annotations = md.get("annotations", {})
+        require(isinstance(workload_annotations, dict)
+                and all(workload_annotations.get(k) == v for k, v in INSTRUMENTATION_OPT_OUT.items()),
+                "fixture workload instrumentation opt-out is missing or changed")
+        # The CloudWatch workload admission webhook consumes explicit workload
+        # opt-outs and may remove the corresponding Pod-template annotations.
+        # A resulting Ready Pod can therefore have no language annotations.
+        # Workload intent remains mandatory; a present template/Pod value must
+        # still be exactly "false", and actual injected init-containers fail below.
+        for metadata in (template["metadata"], pm):
+            annotations = metadata.get("annotations", {})
+            require(isinstance(annotations, dict)
+                    and all(k not in annotations or annotations[k] == v
+                            for k, v in INSTRUMENTATION_OPT_OUT.items()),
+                    "fixture template/Pod instrumentation opt-out is enabled or malformed")
         require(not any(c.get("name", "").startswith("opentelemetry-auto-instrumentation-")
                         for c in p["spec"].get("initContainers", [])), "Pod contains auto-injected instrumentation")
         containers = [c for c in p["spec"]["containers"] if c.get("name") == "bedrockgateway"]

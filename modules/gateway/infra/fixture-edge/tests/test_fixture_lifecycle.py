@@ -445,6 +445,14 @@ if args[:2] == ["patch", "deployment"]:
     # the post-patch recheck compares uids.
     if os.environ.get("FAKE_DEPLOY_REPLACED_DURING_PATCH") == "1":
         doc["metadata"]["uid"] = "dddd-9999-replaced"
+    if os.environ.get("FAKE_ADMISSION_NORMALIZES_OPT_OUT") == "1":
+        # Actual CloudWatch workload admission consumes workload=false and drops
+        # Pod-template language annotations; the Pod inherits their absence.
+        annotations = doc["spec"]["template"]["metadata"].get("annotations", {})
+        for key in list(annotations):
+            if key.startswith(("cloudwatch.aws.amazon.com/auto-annotate-", "instrumentation.opentelemetry.io/inject-")):
+                if doc["metadata"].get("annotations", {}).get(key) == "false":
+                    annotations.pop(key)
     doc["metadata"]["generation"] += 1
     doc["metadata"].setdefault("annotations", {})["deployment.kubernetes.io/revision"] = "2"
     doc["status"] = {"observedGeneration": doc["metadata"]["generation"],
@@ -3648,3 +3656,17 @@ def test_handoff_opt_out_and_current_pod_proof(harness):
     assert d["spec"]["template"]["metadata"]["annotations"]["kept.example/pod"] == "unchanged"
     assert all(v == "false" for k, v in d["spec"]["template"]["metadata"]["annotations"].items()
                if k.startswith(("cloudwatch.", "instrumentation.")))
+
+
+def test_handoff_accepts_real_admission_normalized_template_and_pod(harness):
+    r = harness.run("handoff", {"FAKE_ADMISSION_NORMALIZES_OPT_OUT": "1"},
+                    args=["--fixture-deployment", DEPLOY])
+    assert r.returncode == 0, r.stderr
+    d = deployment(harness)
+    assert d["metadata"]["annotations"]["instrumentation.opentelemetry.io/inject-java"] == "false"
+    assert "instrumentation.opentelemetry.io/inject-java" not in d["spec"]["template"]["metadata"]["annotations"]
+    ready = json.loads((harness.artifacts / "handoff-readiness.json").read_text())
+    assert ready["status"] == "current_pod_trust_ready"
+    assert ready["deployment_uid"] == DEPLOY_UID
+    assert ready["provenance_secret_name"] == SECRET
+    assert ready["pod_uids"] == ["fixture-pod-uid"]
