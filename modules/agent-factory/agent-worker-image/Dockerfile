@@ -428,6 +428,8 @@ RUN cd /app && python3 -c 'from adp_platform_common.task_validation import check
 # Commit-scoped validation runner (implementation is included in lib/ above).
 RUN printf '#!/bin/sh\nexec python3 -m lib.flow_authoring "$@"\n' > /usr/local/bin/adp-flow-validate && \
     chmod +x /usr/local/bin/adp-flow-validate
+RUN printf '#!/bin/sh\nexec python3 -m lib.flow_context "$@"\n' > /usr/local/bin/adp-flow-context && \
+    chmod +x /usr/local/bin/adp-flow-context
 
 RUN printf '#!/bin/sh\nexec python3 -m lib.validation "$@"\n' > /usr/local/bin/adp-validate && \
     chmod +x /usr/local/bin/adp-validate
