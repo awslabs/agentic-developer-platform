@@ -25,6 +25,19 @@ from src.shared.database import get_db
 router = APIRouter(prefix="/internal/v1/l5", tags=["internal-l5"], dependencies=[Depends(verify_internal_or_irsa)])
 
 
+class AlarmEventBody(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    event: dict
+
+
+@router.post("/devops/alarm-admissions", operation_id="admitCloudWatchInvestigation")
+async def admit_cloudwatch_alarm(body: AlarmEventBody, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    from src.internal.l5_alarm_admissions import admit_alarm
+
+    response.headers["Cache-Control"] = "no-store"
+    return await admit_alarm(request, db, body.event)
+
+
 class ScheduleReceiptKey(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     tenant_id: str = Field(min_length=1, max_length=255)

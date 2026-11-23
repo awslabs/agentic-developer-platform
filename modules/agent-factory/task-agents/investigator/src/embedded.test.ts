@@ -140,6 +140,28 @@ function confirmModel(frame: Record<string, unknown>, send: (f: unknown) => void
 }
 
 describe('embedded run over the real process protocol', () => {
+  for (const capability of ['release_readiness', 'release_verification']) {
+    test(`${capability} packaged guidance works through the real Task protocol`, async () => {
+      const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'release-stdio', capability,
+        current_values: {}, evidence: [] };
+      let turns = 0;
+      const result = await runChild({ setup: true,
+        start: startFrame({ inputs: { l5_setup: context } }),
+        env: { NODE_OPTIONS: `--require=${NETWORK_DENY_HOOK}` },
+        respond(frame, send) {
+          if (frame.type === 'model.request') {
+            turns++;
+            confirmModel(frame, send, JSON.stringify({ schema_version: context.schema_version,
+              context_id: context.context_id, capability, values: {}, sources: {},
+              notes: ['No source or deployment evidence was supplied.'] }));
+          }
+        },
+      });
+      assert.equal(result.exitCode, 0, JSON.stringify(result.frames.at(-1)?.frame));
+      assert.equal(turns, 1);
+      assert.equal(result.frames.at(-1)?.frame.type, 'result');
+    });
+  }
   test('setup inspections cross real stdio and return before the next model decision', async () => {
     const values = { binding_id: 'space', workload_kind: 'lambda', resource_arn: 'function', telemetry_arn: 'logs', reader_mode: 'managed' };
     const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'setup-stdio', capability: 'investigation',

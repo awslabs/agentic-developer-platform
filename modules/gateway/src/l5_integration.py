@@ -48,7 +48,7 @@ from l5_services.run_access import RunStore
 from l5_services.security_registration import current_model, current_registration
 from l5_services.setup_authority import setup_authorization
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select, text, update
+from sqlalchemy import case, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.concurrency import run_in_threadpool
 
@@ -65,6 +65,7 @@ from src.auth.product_aws_authority import credential_owner_access, product_for_
 from src.budget.utils import get_period_start_end
 from src.internal.sts_assume_service import assume_role
 from src.internal.tools_l5 import available_l5_catalogue, dispatch_l5, l5_http_request
+from src.l5_devops_alarms import create_router as create_devops_alarm_router
 from src.l5_queue_registry import publisher as service_publisher
 from src.l5_readiness import profile_input_gaps, project_readiness
 from src.l5_security_branch import create_router as create_security_branch_router
@@ -80,6 +81,7 @@ from src.l5_wa_reuse_authorization import create_router as create_wa_reuse_route
 from src.product_onboarding.handoffs import link_l5_configuration
 from src.product_onboarding.source_discovery import authorized_connections
 from src.products import routes as product_routes
+from src.products.devops_budget_routes import router as devops_budget_router
 from src.products.l5_admission_capture import GatewayAdmissionSourceClient
 from src.products.models import ProductProjectBinding
 from src.products.security_evidence_routes import create_router as create_security_evidence_router
@@ -1880,7 +1882,8 @@ class GatewayConfigurationBackend:
             raise HTTPException(409, detail={"code": "binding_or_delegation_unavailable"})
         session_ref = {**connection, "record_type": "credential"}
         grant = await self.db.scalar(
-            select(CredentialServiceDelegation).where(
+            select(CredentialServiceDelegation)
+            .where(
                 CredentialServiceDelegation.tenant_id == self.store.tenant_id,
                 CredentialServiceDelegation.product_id == product_id,
                 CredentialServiceDelegation.project_id == project_id,
@@ -1895,6 +1898,17 @@ class GatewayConfigurationBackend:
                 ),
                 CredentialServiceDelegation.revoked_at.is_(None),
                 CredentialServiceDelegation.expires_at > datetime.now(UTC),
+            )
+            .order_by(
+                case(
+                    (
+                        (CredentialServiceDelegation.execution_scope["configuration_id"].as_string() == configuration.configuration_id)
+                        & (CredentialServiceDelegation.execution_scope["configuration_revision"].as_integer() == version.revision)
+                        & (CredentialServiceDelegation.execution_scope["configuration_hash"].as_string() == version.hash),
+                        0,
+                    ),
+                    else_=1,
+                )
             )
         )
         if (
@@ -3455,6 +3469,10 @@ router.include_router(create_provider_selection_router(backend))
 router.include_router(create_owner_delegation_router(backend))
 router.include_router(create_setup_continuation_router(backend))
 router.include_router(create_setup_autofill_router(backend))
+
+router.include_router(create_devops_alarm_router(backend))
+
+router.include_router(devops_budget_router)
 router.include_router(create_source_preflight_router(backend))
 
 router.include_router(create_wa_reuse_router(backend))

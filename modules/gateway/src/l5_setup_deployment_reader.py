@@ -21,7 +21,27 @@ async def inspect_deployment(scope, query):
     arn = value["resource_arn"]
     kind = value["workload_kind"]
     if query["kind"] == "alarms":
-        action, resource = "cloudwatch:DescribeAlarmsForMetric", "*"
+        from src.l5_devops_alarms import read_alarms
+
+        try:
+            alarms = await read_alarms(service, binding, arn)
+        except HTTPException as error:
+            return [{"id": "alarms", "kind": "access_gap", "value": {"resource_arn": arn, "complete": False, **error.detail}}]
+        await service.selected_binding()
+        return [
+            {
+                "id": "alarms",
+                "kind": "workload_alarms",
+                "value": {
+                    "resource_arn": arn,
+                    "target_id": targets[0]["id"],
+                    "observed_at": datetime.now(UTC).isoformat(),
+                    "alarms": alarms[:10],
+                    "complete": len(alarms) <= 10,
+                    "note": "Metric and metric-math alarms for this workload. Composite and AWS-managed scaling alarms are excluded.",
+                },
+            }
+        ]
     else:
         action, resource = ("lambda:GetFunction" if kind == "lambda" else "ecs:DescribeServices"), arn
     provider = await service.selected_provider(
@@ -54,34 +74,6 @@ async def inspect_deployment(scope, query):
             "target_id": targets[0]["id"],
             "deployed_commit": None,
         }
-        if query["kind"] == "alarms":
-            if kind == "lambda":
-                namespace, metrics = "AWS/Lambda", ["Errors", "Throttles", "Duration", "ConcurrentExecutions"]
-                dimensions = [{"Name": "FunctionName", "Value": arn.split(":")[-1]}]
-            else:
-                namespace, metrics = "AWS/ECS", ["CPUUtilization", "MemoryUtilization"]
-                dimensions = [{"Name": "ClusterName", "Value": arn.split("/")[1]}, {"Name": "ServiceName", "Value": arn.split("/")[2]}]
-            client = provider.client("cloudwatch", config=config)
-            alarms = []
-            for metric in metrics:
-                page = client.describe_alarms_for_metric(Namespace=namespace, MetricName=metric, Dimensions=dimensions)
-                for alarm in page.get("MetricAlarms", []):
-                    if sorted(alarm.get("Dimensions", []), key=lambda d: d["Name"]) != sorted(dimensions, key=lambda d: d["Name"]):
-                        raise ValueError("Alarm dimensions differ from the selected workload")
-                    alarms.append(
-                        {
-                            key: alarm[key]
-                            for key in ("AlarmArn", "AlarmName", "StateValue", "MetricName", "Namespace", "Threshold", "ComparisonOperator")
-                            if key in alarm
-                        }
-                    )
-            return {
-                **observed,
-                "alarms": alarms[:15],
-                "complete": len(alarms) <= 15,
-                "metrics_checked": metrics,
-                "note": "Only direct alarms on these workload metrics were checked; composite and metric-math alarms are not covered.",
-            }
         if kind == "lambda":
             data = provider.client("lambda", config=config).get_function(FunctionName=arn)["Configuration"]
             if data.get("FunctionArn") != arn:

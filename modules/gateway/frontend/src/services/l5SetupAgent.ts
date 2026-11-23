@@ -49,7 +49,7 @@ export const cancelSetupTask = (id: string, commandId: string) => apiClient.post
 });
 export const terminalSetupTask = (status: string) => ['completed', 'failed', 'cancelled'].includes(status);
 
-const setupValueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+const setupValueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 
 export function parseSetupDocument(value: unknown, task: SetupTask, allowedFields: string[]): SetupDocument {
@@ -64,7 +64,9 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
     || Object.keys(doc.values).sort().join() !== Object.keys(doc.sources).sort().join()) return fail();
   for (const [field, v] of Object.entries(doc.values)) {
     if (!allowedFields.includes(field) || !context.evidence.some(e => e.id === doc.sources[field])) return fail();
-    if (field === 'scenario_paths') {
+    if (field === 'alarm_arns') {
+      if (!Array.isArray(v) || v.length > 10 || new Set(v).size !== v.length || v.some(a => typeof a !== 'string' || !a || a.length > 2048)) return fail();
+    } else if (field === 'scenario_paths') {
       if (!Array.isArray(v) || v.length > 20 || v.some(p => typeof p !== 'string' || !p || p.length > 512 || p.startsWith('/') || p.split('/').includes('..'))) return fail();
     } else if (typeof v !== 'string' || !v || v.length > (setupValueLimits[field] || 0)) return fail();
     if (field === 'target_url') {
@@ -78,7 +80,13 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
     if (required.some(key => !doc.values[key])) return fail();
   }
   if (context.capability === 'investigation' && Object.keys(doc.values).length && !context.evidence.some(e =>
-    e.kind === 'investigation_target' && Object.entries(doc.values).every(([key, v]) => e.value?.[key] === v && doc.sources[key] === e.id))) return fail();
+    e.kind === 'investigation_target' && Object.entries(doc.values).filter(([key]) => !['alarm_arns', 'investigation_guidance'].includes(key)).every(([key, v]) => e.value?.[key] === v && doc.sources[key] === e.id))) return fail();
+  if (doc.values.alarm_arns !== undefined && !context.evidence.some(e => {
+    const value = e.value as { resource_arn?: string; complete?: boolean; alarms?: { alarm_arn: string }[] };
+    return e.kind === 'workload_alarms' && e.id === doc.sources.alarm_arns
+      && value.resource_arn === doc.values.resource_arn && value.complete === true
+      && (doc.values.alarm_arns as string[]).every(a => value.alarms?.some(row => row.alarm_arn === a));
+  })) return fail();
   if (context.discovery?.version === 1) {
     const reads = task.discovery_reads || [];
     if (context.evidence.some(e => e.kind === 'repository') && !reads.some(r => r.kind === 'repository_file')) return fail();

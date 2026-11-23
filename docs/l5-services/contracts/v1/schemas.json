@@ -285,50 +285,8 @@
       ]
     },
     "Limits": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "deadline_seconds": {
-          "type": "integer",
-          "minimum": 60,
-          "maximum": 86400
-        },
-        "max_provider_attempts": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10
-        },
-        "max_polls": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 2880
-        },
-        "concurrency": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10
-        },
-        "max_cost": {
-          "type": "string",
-          "pattern": "^[0-9]+(\\.[0-9]{1,6})?$"
-        },
-        "currency": {
-          "type": "string",
-          "enum": [
-            "USD"
-          ]
-        },
-        "policy_ref": {
-          "$ref": "#/$defs/RecordRef"
-        }
-      },
+      "$ref": "#/$defs/LimitValues",
       "required": [
-        "deadline_seconds",
-        "max_provider_attempts",
-        "max_polls",
-        "concurrency",
-        "max_cost",
-        "currency",
         "policy_ref"
       ]
     },
@@ -791,6 +749,16 @@
       ]
     },
     "DevopsIncidentSource": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/DevopsSignedIncidentSource"
+        },
+        {
+          "$ref": "#/$defs/DevopsCloudWatchSource"
+        }
+      ]
+    },
+    "DevopsSignedIncidentSource": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -818,6 +786,54 @@
         "source_ref",
         "environment_ref",
         "trigger_id"
+      ]
+    },
+    "DevopsCloudWatchSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "cloudwatch_alarm"
+        },
+        "source_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "trigger_id": {
+          "$ref": "#/$defs/Id"
+        },
+        "source_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "environment_ref": {
+          "$ref": "#/$defs/RecordRef"
+        },
+        "alarm_arn": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "alarm_revision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "enabled_at": {
+          "$ref": "#/$defs/Instant"
+        },
+        "investigation_guidance": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "kind",
+        "source_id",
+        "trigger_id",
+        "source_ref",
+        "environment_ref",
+        "alarm_arn",
+        "alarm_revision",
+        "enabled_at"
       ]
     },
     "DevopsTriggerPolicy": {
@@ -870,6 +886,9 @@
         },
         "test_profile_ref": {
           "$ref": "#/$defs/TestProfileRef"
+        },
+        "environment_ref": {
+          "$ref": "#/$defs/RecordRef"
         },
         "severities": {
           "type": "array",
@@ -8788,7 +8807,7 @@
         }
       ]
     },
-    "DevopsLimits": {
+    "LimitValues": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -8833,8 +8852,11 @@
         "concurrency",
         "max_cost",
         "currency"
-      ],
-      "description": "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+      ]
+    },
+    "DevopsLimits": {
+      "$ref": "#/$defs/LimitValues",
+      "description": "Manual costs are estimates; automatic work requires a budget policy at admission."
     },
     "Admission": {
       "oneOf": [

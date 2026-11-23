@@ -59,7 +59,7 @@ async def test_incident_evidence_keeps_selected_product_environment_and_configur
         assert result[0]["value"]["enabled"] is True
         assert result[0]["value"]["binding_generation"] == 1
         assert result[0]["value"]["native_space_id"] == "native-space"
-        assert result[0]["value"]["supported_entry"] == "manual_investigation"
+        assert result[0]["value"]["supported_entry"] == "investigation"
     backend.db.commit.assert_not_called()
 
 

@@ -105,6 +105,10 @@ EXPECTED_INTERNAL_ROUTES = {
     ("/internal/v1/l5/credential-session", "POST"),
     ("/internal/v1/l5/knowledge-publication-session", "POST"),
     ("/internal/v1/l5/contribution-authority", "POST"),
+    # CloudWatch admission verifies current Product, alarm, delegation and
+    # feature budget; it writes only L5 event/run records and queue work.
+    # It cannot read, approve or advance orchestration release-promotion state.
+    ("/internal/v1/l5/devops/alarm-admissions", "POST"),
     ("/internal/v1/l5/well-architected/schedule-admissions", "POST"),
     ("/internal/v1/l5/transform/schedule-admissions", "POST"),
     # Verify a leased operator candidate and capture its permitted source only;

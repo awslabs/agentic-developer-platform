@@ -96,6 +96,13 @@ def schemas():
     definitions["DevopsIncidentSource"] = obj({"source_id": ref("Id"), "secret_ref": text(2048),
                                                "source_ref": ref("RecordRef"), "environment_ref": ref("RecordRef"),
                                                "trigger_id": ref("Id")})
+    definitions["DevopsSignedIncidentSource"] = definitions["DevopsIncidentSource"]
+    definitions["DevopsCloudWatchSource"] = obj({
+        "kind": {"const": "cloudwatch_alarm"}, "source_id": ref("Id"), "trigger_id": ref("Id"),
+        "source_ref": ref("RecordRef"), "environment_ref": ref("RecordRef"),
+        "alarm_arn": text(2048), "alarm_revision": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "enabled_at": ref("Instant"), "investigation_guidance": text(2000)}, optional=("investigation_guidance",))
+    definitions["DevopsIncidentSource"] = {"oneOf": [ref("DevopsSignedIncidentSource"), ref("DevopsCloudWatchSource")]}
     definitions["DevopsTriggerPolicy"] = obj({"trigger_id": ref("Id"), "binding_id": ref("Id"),
                                                "capability": ref("DevopsCapability"),
                                                "kind": enum("manual", "native_event", "schedule"),
@@ -104,12 +111,13 @@ def schemas():
                                                "resource_refs": array(ref("RecordRef")),
                                                "telemetry_refs": array(ref("RecordRef")),
                                                "test_profile_ref": ref("TestProfileRef"),
+                                               "environment_ref": ref("RecordRef"),
                                                "severities": {**array(text(32), 20), "minItems": 1},
                                                "environment_refs": {**array(ref("RecordRef")), "minItems": 1},
                                                "maintenance_windows": array(ref("DevopsMaintenanceWindow"))},
                                               optional=("trigger_id", "binding_id", "paused", "source_refs",
                                                         "resource_refs", "telemetry_refs", "severities",
-                                                        "environment_refs", "maintenance_windows", "test_profile_ref"))
+                                                        "environment_refs", "maintenance_windows", "test_profile_ref", "environment_ref"))
     definitions["DevopsTriggerPolicy"]["allOf"] = [
         {"if": {"properties": {"kind": {"const": "native_event"}}},
          "then": {"required": ["trigger_id", "binding_id", "resource_refs", "telemetry_refs", "severities", "environment_refs"]}},
@@ -747,8 +755,12 @@ def schemas():
     definitions["LegacyAdmission"] = definitions.pop("Admission")
     definitions["LegacyAdmission"]["allOf"].append(
         {"not": {"required": ["service_id"], "properties": {"service_id": {"const": "finops"}}}})
-    definitions["DevopsLimits"] = obj(dict(definitions["Limits"]["properties"]), optional=("policy_ref",))
-    definitions["DevopsLimits"]["description"] = "DevOps execution limits. Manual investigation costs are planning estimates; automated work still requires a budget policy at admission."
+    # Both variants enforce the same values. Share those constraints instead of
+    # repeating the entire object in every self-contained MCP descriptor.
+    definitions["LimitValues"] = obj(dict(definitions["Limits"]["properties"]), optional=("policy_ref",))
+    definitions["Limits"] = {**ref("LimitValues"), "required": ["policy_ref"]}
+    definitions["DevopsLimits"] = {**ref("LimitValues"),
+                                  "description": "Manual costs are estimates; automatic work requires a budget policy at admission."}
     for name in ("LegacyConfigurationInput", "LegacyAdmission"):
         definitions[name]["properties"]["limits"] = ref("DevopsLimits")
         definitions[name]["allOf"].append({

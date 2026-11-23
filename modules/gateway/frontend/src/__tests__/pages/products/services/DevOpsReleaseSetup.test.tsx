@@ -35,7 +35,7 @@ beforeEach(() => {
     await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
   });
 });
-const view = () => render(<DevOpsReleaseSetup productId="product" projectId="project" tenantId="tenant" />);
+const view = () => render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="release_readiness" />);
 it('prefills unique profile choices and retains typed user edits when the Task completes', async () => {
   let finish!: (value: api.SetupTaskSnapshot) => void;
   vi.mocked(api.readSetupTask).mockImplementation(() => new Promise(resolve => { finish = resolve; }));
@@ -83,9 +83,9 @@ it('does not guess among multiple Product repositories and uses one capability p
   vi.mocked(api.readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ ...draft, capability,
     fields: capability === 'release_verification' ? ['target_url', 'test_profile_id'] : draft.fields,
     options: [...draft.options, { ...draft.options[0], binding_id: 'other', label: 'example/other' }] }));
-  view(); expect(await screen.findByLabelText(/Repository/)).toHaveValue('');
+  const form = view(); expect(await screen.findByLabelText(/Repository/)).toHaveValue('');
   expect(screen.getByRole('button', { name: 'Populate setup' })).toBeDisabled();
-  await userEvent.selectOptions(screen.getByLabelText('Capability'), 'release_verification');
+  form.rerender(<ReleaseForm key="verification" productId="product" projectId="project" tenantId="tenant" capability="release_verification" />);
   expect(await screen.findByLabelText(/Test endpoint/)).toBeVisible();
   expect(api.readSetupDraft).toHaveBeenLastCalledWith('product', 'project', 'release_verification', expect.any(AbortSignal));
 });
@@ -126,4 +126,11 @@ it('incident research prefills the Product repository and sends the selected bra
     selection: { repository_binding_id: 'repo', repository_branch: 'staging', environment_binding_id: 'env' },
     instructions: 'Inspect the API deployment',
   }), expect.any(String));
+});
+
+it('shows separate capability cards without a capability dropdown', async () => {
+  render(<DevOpsReleaseSetup productId="product" projectId="project" tenantId="tenant" />);
+  expect(screen.getByText('Release readiness')).toBeVisible();
+  expect(screen.getByText('Release verification')).toBeVisible();
+  expect(screen.queryByLabelText('Capability')).not.toBeInTheDocument();
 });
