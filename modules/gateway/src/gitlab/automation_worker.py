@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
@@ -26,13 +27,18 @@ class RepositoryAutomation:
     async def prepare(self, db, admin, product, home):
         self.pending = []
         config = await db.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
+        registrations = await asyncio.to_thread(registry.bindings, include_pending=True, refresh=True)
         old = [
             b
-            for b in await asyncio.to_thread(registry.bindings, include_pending=True, refresh=True)
+            for b in registrations
             if b.product_id == product.id and b.tenant_id == product.tenant_id
         ]
         self.managed_ids = {(binding.instance, binding.project_id) for binding in old}
         inactive = product.archived_at or product.lifecycle_status == "retired"
+        if config is not None and config.credential_preparation_project_id is not None and not inactive:
+            if config.enabled:
+                raise ProvisioningError("credential_preparation_conflict")
+            return await self.prepare_credentials(db, admin, product, home, config, registrations)
         if config is None and not inactive:
             base = await active_base_project(db, product)
             if not base:
@@ -146,6 +152,107 @@ class RepositoryAutomation:
         config.repositories, config.error_code = summary, None
         config.status, config.checked_at = "ready", utcnow()
         return result
+
+    async def prepare_credentials(self, db, admin, product, home, config, old):
+        """Prepare one owned bot; returning a binding only retains membership.
+
+        No registry publish/deactivate, hook create/update or lease appears in
+        this branch. The Product row lock is held by the existing home worker.
+        """
+        project_id = config.credential_preparation_project_id
+        if type(project_id) is not int or project_id < 1:
+            raise ProvisioningError("credential_preparation_conflict")
+        # Discovery proves this is a descendant of the exact owned home, not a
+        # caller-selected similarly named repository in another namespace.
+        projects = await admin.pages(f"groups/{home.group_id}/projects", include_subgroups="true", with_shared="false")
+        matches = [project for project in projects if project.get("id") == project_id]
+        if len(matches) != 1 or not matches[0].get("path_with_namespace", "").startswith(home.full_path + "/"):
+            raise ProvisioningError("repository_outside_product")
+        project = matches[0]
+        existing = [b for b in [*old, *self.static] if b.source == "gitlab" and b.instance == home.instance_url and b.project_id == project_id]
+        if existing:
+            # A preparation never adopts or deactivates an existing registration,
+            # including pending/expired ones. It owns only its prepared bot.
+            raise ProvisioningError("registered_product_conflict")
+        relation = await db.scalar(
+            select(ProductProjectBinding).join(
+                Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id)
+            ).where(
+                ProductProjectBinding.tenant_id == product.tenant_id, ProductProjectBinding.product_id == product.id,
+                ProductProjectBinding.project_id == config.default_project_id,
+                ProductProjectBinding.valid_to.is_(None), Project.archived_at.is_(None),
+            )
+        )
+        if relation is None:
+            raise ProvisioningError("active_project_mapping_required")
+
+        async def verify_native(*, require_no_hooks):
+            details = await admin.request("GET", f"projects/{project_id}")
+            if (
+                details.get("id") != project_id or details.get("path_with_namespace") != project["path_with_namespace"]
+                or details.get("archived") or details.get("visibility") != "private"
+            ):
+                raise ProvisioningError("repository_identity_changed")
+            if require_no_hooks:
+                hooks = await admin.pages(f"projects/{project_id}/hooks")
+                # An absent/unknown flag is not proof that a hook ignores notes.
+                if any(hook.get("note_events") is not False for hook in hooks):
+                    raise ProvisioningError("credential_preparation_hook_conflict")
+
+        def binding_for(summary):
+            if (
+                summary.get("project_id") != project_id or summary.get("repository") != project["path_with_namespace"]
+                or type(summary.get("agent_user_id")) is not int or summary["agent_user_id"] < 1
+                or not isinstance(summary.get("credential_secret_arn"), str)
+                or not summary["credential_secret_arn"].startswith("arn:aws:secretsmanager:")
+            ):
+                raise ProvisioningError("credential_ownership_conflict")
+            return RootBinding(
+                source="gitlab", managed=False, producer_role=os.environ["ADP_GITLAB_AUTOMATION_PRODUCER_ROLE"],
+                tenant_id=product.tenant_id, instance=home.instance_url, project_id=project_id,
+                repo=project["path_with_namespace"], product_id=product.id, adp_project_id=config.default_project_id,
+                credential_secret_arn=summary["credential_secret_arn"], agent_user_id=summary["agent_user_id"], personas=config.personas,
+            )
+
+        if config.repositories and config.status != "credentials_preparing":
+            if len(config.repositories) != 1:
+                raise ProvisioningError("credential_ownership_conflict")
+            summary = config.repositories[0]
+            binding = binding_for(summary)
+            await verify_native(require_no_hooks=False)
+            user = await admin.request("GET", f"users/{binding.agent_user_id}")
+            if (
+                user.get("id") != binding.agent_user_id or user.get("is_admin") is not False
+                or not (user.get("bot") is True or user.get("user_type") == "project_bot") or user.get("state") != "active"
+            ):
+                raise ProvisioningError("developer_bot_identity_not_verified")
+            await admin.project_bot_scope(binding.agent_user_id, project_id)
+            try:
+                expiry = datetime.fromisoformat(summary["credential_expires_at"].replace("Z", "+00:00"))
+                if expiry.tzinfo is None:
+                    raise ValueError()
+            except (KeyError, TypeError, ValueError):
+                raise ProvisioningError("credential_ownership_conflict") from None
+            # No secret read, token renewal or webhook operation here. A fixture
+            # may now own a hook; its existence must not break Product readiness.
+            config.status = "credentials_ready" if expiry > datetime.now(UTC) else "credentials_expired"
+            config.repositories = [{**summary, "status": config.status}]
+            config.checked_at, config.error_code = utcnow(), None
+            return [binding]
+
+        await verify_native(require_no_hooks=True)  # immediately before provider effects
+        arn, credential = await repository_credential(admin, self.store, product, project)
+        await verify_native(require_no_hooks=True)  # external edits must not be labelled ready
+        # Construct this whitelist; never persist the credential/token dictionary.
+        summary = {
+            "project_id": project_id, "repository": project["path_with_namespace"],
+            "agent_user_id": credential["user_id"], "credential_secret_arn": arn,
+            "credential_expires_at": credential["expires_at"], "status": "credentials_ready",
+        }
+        binding = binding_for(summary)
+        config.repositories = [summary]
+        config.status, config.checked_at, config.error_code = "credentials_ready", utcnow(), None
+        return [binding]
 
     async def activate(self):
         # Called only after native boundaries AND the Product membership check.

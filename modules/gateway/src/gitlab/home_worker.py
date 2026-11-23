@@ -147,7 +147,7 @@ async def reconcile_once(factory=None, admin=None, url=None, developer_bindings=
                     home.error_code = str(error) if isinstance(error, ProvisioningError) else "provisioning_unavailable"
                     home.checked_at = utcnow()
                 config = await db.get(ProductGitlabAutomation, tuple(product_key))
-                if config is not None and config.enabled:
+                if config is not None and (config.enabled or config.credential_preparation_project_id is not None):
                     config.status = "error"
                     config.error_code = home.error_code if home else "provisioning_unavailable"
                     config.checked_at = utcnow()
