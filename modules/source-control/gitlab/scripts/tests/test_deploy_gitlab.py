@@ -133,6 +133,9 @@ def test_any_data_delete_or_replacement_is_refused(actions):
     {"root_volume_size": True}, {"gitlab_domain": "bad;touch-file"},
     {"gitlab_package_version": "19.*"}, {"root_volume_size": 20},
     {"backup_schedule": "$(command)"}, {"certificate_arn": "not-an-arn"},
+    {"runner_ca_exporter_role_name": "arn:aws:iam::123456789012:role/exporter"},
+    {"runner_ca_exporter_role_name": "path/exporter"}, {"runner_ca_exporter_role_name": "a" * 65},
+    {"runner_ca_exporter_role_name": "exporter with spaces"}, {"runner_ca_exporter_role_name": None},
 ])
 def test_config_cannot_override_account_bindings_or_inject_commands(config):
     with pytest.raises(deploy.InstallError):
@@ -141,6 +144,176 @@ def test_config_cannot_override_account_bindings_or_inject_commands(config):
 
 def test_portable_config_is_valid():
     assert deploy.validate_config({"backup_enabled": True, "root_volume_size": 150, "gitlab_package_version": "19.5.1-ce.0"}, "dev", "us-east-1")
+
+
+CA_CERTIFICATE = "arn:aws:acm:us-east-1:123456789012:certificate/12345678-1234-1234-1234-123456789abc"
+CA_IDENTITY = {"role_name": "example-exporter", "role_arn": "arn:aws:iam::123456789012:role/isolated/example-exporter", "role_id": "AROAEXAMPLEEXPORTER", "terraform_owned": False}
+
+
+def retained_runner_configuration():
+    return {"gitlab_package_version": deploy.PACKAGE_VERSION, "certificate_arn": CA_CERTIFICATE,
+            "create_private_zone": False, "backup_enabled": True, "backup_retention_days": 120,
+            "runner_group_ids": [42], "runner_registrar_role_name": "example-registrar",
+            "runner_registrar_admin_role_arns": ["arn:aws:iam::123456789012:role/example-registrar"],
+            "runner_manager_role_arns": {"42": "arn:aws:iam::123456789012:role/manager-42"},
+            "portal_operator_role_arns": ["arn:aws:iam::123456789012:role/operator"]}
+
+
+def ca_variables():
+    value = deploy.module_configuration(retained_runner_configuration(), {"runner_ca_exporter_role_name": "example-exporter"}, "dev", "us-east-1", "123456789012")
+    return {**value, "environment": "dev", "gateway_role_name": "gateway"}
+
+
+def exporter_plan(*, known=True, actions=("create",)):
+    policy = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": ["acm:GetCertificate"], "Resource": CA_CERTIFICATE}]}
+    change = resource("aws_iam_role_policy.runner_ca_exporter[0]", None,
+                      {"role": "example-exporter", "name": "adp-dev-gitlab-runner-ca-exporter", "policy": json.dumps(policy) if known else None}, actions, "aws_iam_role_policy")
+    change["name"] = "runner_ca_exporter"
+    change["change"]["after_unknown"] = {"policy": not known}
+    return {"resource_changes": [change]}
+
+
+def test_exporter_overlay_preserves_retained_certificate_and_every_runner_binding():
+    previous = retained_runner_configuration()
+    snapshot = copy.deepcopy(previous)
+    merged = deploy.module_configuration(previous, {"runner_ca_exporter_role_name": "example-exporter"}, "dev", "us-east-1", "123456789012")
+    assert all(merged[key] == value for key, value in previous.items())
+    assert merged["runner_ca_exporter_role_name"] == "example-exporter"
+    merged["runner_group_ids"].append(999)
+    assert previous == snapshot
+
+
+def test_exporter_and_certificate_can_be_selected_together_on_first_install():
+    merged = deploy.module_configuration({}, {"runner_ca_exporter_role_name": "a" * 64, "certificate_arn": CA_CERTIFICATE}, "dev", "us-east-1", "123456789012")
+    assert merged["runner_ca_exporter_role_name"] == "a" * 64
+    assert deploy.module_configuration({}, {}, "dev", "us-east-1", "123456789012")["runner_ca_exporter_role_name"] == ""
+
+
+@pytest.mark.parametrize("certificate", ["", CA_CERTIFICATE.replace("us-east-1", "eu-west-1"), CA_CERTIFICATE.replace("123456789012", "999999999999")])
+def test_effective_exporter_requires_a_certificate_for_the_same_target(certificate):
+    previous = {**retained_runner_configuration(), "certificate_arn": certificate}
+    with pytest.raises(deploy.InstallError, match="[Cc]ertificate"):
+        deploy.module_configuration(previous, {"runner_ca_exporter_role_name": "example-exporter"}, "dev", "us-east-1", "123456789012")
+
+
+def test_exporter_selection_does_not_allow_a_package_upgrade():
+    with pytest.raises(deploy.InstallError, match="supported upgrade path"):
+        deploy.module_configuration(retained_runner_configuration(), {"runner_ca_exporter_role_name": "example-exporter", "gitlab_package_version": "19.6.0-ce.0"}, "dev", "us-east-1", "123456789012")
+
+
+def test_exporter_discovery_preserves_the_existing_path_and_only_reads_identity():
+    iam = mock.Mock()
+    iam.get_role.return_value = {"Role": {"RoleName": CA_IDENTITY["role_name"], "Arn": CA_IDENTITY["role_arn"], "RoleId": CA_IDENTITY["role_id"]}}
+    assert deploy.discover_ca_exporter(iam, ca_variables(), "123456789012") == CA_IDENTITY
+    assert iam.mock_calls == [mock.call.get_role(RoleName="example-exporter")]
+    iam.reset_mock()
+    assert deploy.discover_ca_exporter(iam, {"runner_ca_exporter_role_name": ""}, "123456789012") is None
+    assert not iam.mock_calls
+
+
+@pytest.mark.parametrize("code", ["NoSuchEntity", "AccessDenied"])
+def test_exporter_absence_or_denied_read_never_creates_a_role(code):
+    from botocore.exceptions import ClientError
+    iam = mock.Mock()
+    iam.get_role.side_effect = ClientError({"Error": {"Code": code, "Message": "unavailable"}}, "GetRole")
+    with pytest.raises(ClientError):
+        deploy.discover_ca_exporter(iam, ca_variables(), "123456789012")
+    assert iam.mock_calls == [mock.call.get_role(RoleName="example-exporter")]
+
+
+@pytest.mark.parametrize("role", [
+    {"RoleName": "example-exporter", "Arn": CA_IDENTITY["role_arn"].replace("123456789012", "999999999999"), "RoleId": "identity"},
+    {"RoleName": "other-role", "Arn": CA_IDENTITY["role_arn"], "RoleId": "identity"},
+    {"RoleName": "example-exporter", "Arn": CA_IDENTITY["role_arn"]},
+])
+def test_exporter_requires_exact_existing_account_name_and_role_id(role):
+    iam = mock.Mock()
+    iam.get_role.return_value = {"Role": role}
+    with pytest.raises(deploy.InstallError, match="identity differs"):
+        deploy.discover_ca_exporter(iam, ca_variables(), "123456789012")
+
+
+@pytest.mark.parametrize("alias", [
+    {"gateway_role_name": "example-exporter"}, {"runner_registrar_role_name": "example-exporter"},
+    {"portal_operator_role_arns": [CA_IDENTITY["role_arn"]]},
+    {"runner_registrar_admin_role_arns": [CA_IDENTITY["role_arn"]]},
+    {"runner_manager_role_arns": {"42": CA_IDENTITY["role_arn"]}},
+])
+def test_exporter_cannot_alias_a_retained_privileged_or_runner_identity(alias):
+    iam = mock.Mock()
+    iam.get_role.return_value = {"Role": {"RoleName": CA_IDENTITY["role_name"], "Arn": CA_IDENTITY["role_arn"], "RoleId": CA_IDENTITY["role_id"]}}
+    with pytest.raises(deploy.InstallError, match="must be separate"):
+        deploy.discover_ca_exporter(iam, {**ca_variables(), **alias}, "123456789012")
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_exporter_handoff_binds_exact_policy_import_and_preserves_unknowns(known):
+    plan = exporter_plan(known=known)
+    handoff = deploy.ca_exporter_prerequisite(plan, CA_IDENTITY, "dev")
+    assert handoff["existing_role"] == CA_IDENTITY
+    assert handoff["import_id"] == "example-exporter:adp-dev-gitlab-runner-ca-exporter"
+    assert handoff["policy_materialized"] is known
+    assert handoff["after_unknown"]["policy"] is not known
+    assert handoff["policy"] == (json.loads(plan["resource_changes"][0]["change"]["after"]["policy"]) if known else None)
+    assert handoff["checks"] == [{"action": "iam:PutRolePolicy", "resource": CA_IDENTITY["role_arn"], "context": {}}]
+    assert deploy.planned_iam_checks(plan, "123456789012", "dev", "gateway", role_arns={CA_IDENTITY["role_name"]: CA_IDENTITY["role_arn"]}) == handoff["checks"]
+
+
+def test_exporter_imported_policy_noop_does_not_request_a_write():
+    assert deploy.ca_exporter_prerequisite(exporter_plan(actions=("no-op",)), CA_IDENTITY, "dev")["checks"] == []
+
+
+def test_exporter_policy_cannot_be_handed_off_for_a_different_role():
+    plan = exporter_plan()
+    plan["resource_changes"][0]["change"]["after"]["role"] = "operator"
+    with pytest.raises(deploy.InstallError, match="policy identity differs"):
+        deploy.ca_exporter_prerequisite(plan, CA_IDENTITY, "dev")
+
+
+def test_plan_publishes_exporter_policy_with_saved_plan_inputs_and_original_backend(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work = tmp_path
+    installer.args = argparse.Namespace(env="dev", region="us-east-1")
+    installer.variables = ca_variables()
+    installer.ca_exporter_role = CA_IDENTITY
+    installer.role_arns = {CA_IDENTITY["role_name"]: CA_IDENTITY["role_arn"]}
+    installer.account, installer.principal, installer.source = "123456789012", "arn:aws:iam::123456789012:role/operator", "a" * 40
+    backend = {"bucket": "adp-terraform-state-123456789012", "key": "dev/modules/gitlab/terraform.tfstate", "region": "us-east-1"}
+    deploy.private_json(tmp_path / "backend.json", backend)
+    deploy.private_json(tmp_path / "gitlab.tfvars.json", installer.variables)
+    def terraform(root, args, label):
+        if args[0] == "plan":
+            (tmp_path / "gitlab.tfplan").write_text("saved plan")
+        return json.dumps(exporter_plan()) if args[0] == "show" else ""
+    installer.terraform = mock.Mock(side_effect=terraform)
+    installer.client = mock.Mock()
+    installer.record = mock.Mock()
+    plan = installer.plan_module()
+    handoff = json.loads((tmp_path / "ca-exporter-prerequisites.json").read_text())
+    assert handoff["backend"] == backend
+    assert handoff["source_sha"] == installer.source
+    assert handoff["plan_sha256"] == deploy.digest(plan)
+    assert handoff["inputs_sha256"] == deploy.digest(tmp_path / "gitlab.tfvars.json")
+    assert handoff["existing_role"] == CA_IDENTITY
+    assert installer.iam_checks == handoff["checks"]
+    assert not any(call.args[1][0] == "apply" for call in installer.terraform.call_args_list)
+
+
+def test_exporter_recreation_at_same_arn_stops_before_terraform_apply(tmp_path):
+    installer = object.__new__(deploy.Installer)
+    installer.work, installer.account, installer.variables = tmp_path, "123456789012", ca_variables()
+    installer.ca_exporter_role = CA_IDENTITY
+    plan = tmp_path / "plan"
+    plan.write_text("approved")
+    installer.receipt = {"stages": {"infrastructure-plan": {"plan_sha256": deploy.digest(plan)}}}
+    iam = mock.Mock()
+    iam.get_role.return_value = {"Role": {"RoleName": CA_IDENTITY["role_name"], "Arn": CA_IDENTITY["role_arn"], "RoleId": "AROAOTHERIDENTITY"}}
+    installer.client = mock.Mock(return_value=iam)
+    installer.terraform = mock.Mock()
+    with pytest.raises(deploy.InstallError, match="changed since planning"):
+        installer.apply_module(plan)
+    installer.terraform.assert_not_called()
+    iam.simulate_principal_policy.assert_not_called()
 
 
 def test_iam_manifest_keeps_unknown_values_explicit():

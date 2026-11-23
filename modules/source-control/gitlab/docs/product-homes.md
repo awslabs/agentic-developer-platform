@@ -40,13 +40,33 @@ serves `/gitlab/`; no public certificate or hostname input is required. A privat
 DNS zone is created in the original VPC only when none exists there.
 
 Optional `--gitlab-config /private/gitlab.json` accepts sizing, package pin,
-private hostname/zone, optional private-listener certificate and backup settings.
+private hostname/zone, optional private-listener certificate, an existing
+`runner_ca_exporter_role_name`, and backup settings.
 Account, gateway, database and operator bindings are discovered and cannot be
 overridden through that file. Subsequent same-version runs preserve saved
 configuration, keys, credentials and repositories. Changing the GitLab package
 on an existing host requires the [supported upgrade procedure](upgrades.md).
 An older installation without retained installer configuration must have its
 original configuration and ownership reconciled before this path updates it.
+
+For private runner TLS, select the existing certificate and isolated CA-exporter
+role in that same file:
+
+```json
+{
+  "certificate_arn": "arn:aws:acm:us-east-1:123456789012:certificate/12345678-1234-1234-1234-123456789abc",
+  "runner_ca_exporter_role_name": "adp-dev-gitlab-ca-exporter"
+}
+```
+
+Use the role's name, not its ARN or IAM path; the installer discovers its exact
+ARN and identity, including any path. The certificate must belong to the target
+account and region. An update can omit `certificate_arn` when one is already
+retained. Other saved runner groups, registrar and manager bindings, DNS
+ownership and backup settings remain intact. The exporter role must already
+exist and remain separate from operators, gateway, instance, reconciler,
+registrar and runner-manager roles. See [CA-exporter setup](runner-ca-exporter-infrastructure.md)
+for its separately owned identity and CA export procedure.
 
 `--gitlab-plan-only` (with `--update --gitlab-only`) creates the module's
 infrastructure saved plan and IAM handoff in the printed private work directory.
@@ -55,6 +75,13 @@ the required scoped IAM permissions before provisioning and refuses every
 resource deletion/replacement. If prerequisites are provisioned by the account
 owner, import only those reviewed resources into this module's original backend
 and obtain a fresh plan; temporary operator policies never belong in its state.
+
+When an exporter is selected, `ca-exporter-prerequisites.json` binds its observed
+role ARN/ID, canonical inline policy and import ID to the source, saved plan,
+inputs and original backend. Unknown policy values remain explicit until a
+fresh plan can materialize them. Only the inline policy is owned by the GitLab
+module; the exporter role and trust are never created, imported or changed by
+this installer. Its identity is checked again before apply.
 
 Backup task registration also depends on the account-shared
 `AWSServiceRoleForAmazonSSM`. Plan-only reads its exact IAM identity and lists

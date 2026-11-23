@@ -155,6 +155,14 @@ run "reject_ca_export_without_https_listener" {
   }
 }
 
+run "reject_ca_exporter_role_name_over_64_characters" {
+  command = plan
+  variables {
+    runner_ca_exporter_role_name = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+  expect_failures = [var.runner_ca_exporter_role_name]
+}
+
 run "exact_iam_authorities" {
   command = apply
 
@@ -185,6 +193,26 @@ run "exact_iam_authorities" {
   assert {
     condition     = length([for statement in jsondecode(aws_iam_role_policy.runner_ca_exporter[0].policy).Statement : statement if statement.Effect == "Deny" && contains(statement.Action, "secretsmanager:GetSecretValue") && contains(statement.Resource, aws_secretsmanager_secret.runner_group["42"].arn)]) == 1
     error_message = "Exporter must explicitly deny reads of group credentials."
+  }
+  assert {
+    condition = (
+      aws_iam_role_policy.runner_ca_exporter[0].role == data.aws_iam_role.runner_ca_exporter[0].name &&
+      jsondecode(aws_iam_role_policy.runner_ca_exporter[0].policy).Statement[0].Action == ["acm:GetCertificate"] &&
+      jsondecode(aws_iam_role_policy.runner_ca_exporter[0].policy).Statement[0].Resource == var.certificate_arn &&
+      jsondecode(aws_iam_role_policy.runner_ca_exporter[0].policy).Statement[1].Resource == aws_secretsmanager_secret.runner_ca.arn
+    )
+    error_message = "The existing exporter gets only its selected certificate and CA-container policy bindings."
+  }
+  assert {
+    condition = (
+      output.release_configuration.runner_ca_exporter_role_name == var.runner_ca_exporter_role_name &&
+      output.release_configuration.certificate_arn == var.certificate_arn &&
+      output.release_configuration.runner_group_ids == var.runner_group_ids &&
+      output.release_configuration.runner_registrar_role_name == var.runner_registrar_role_name &&
+      output.release_configuration.runner_manager_role_arns == var.runner_manager_role_arns &&
+      output.release_configuration.portal_operator_role_arns == var.portal_operator_role_arns
+    )
+    error_message = "Exporter selection must retain the certificate and other runner/operator bindings for the next installer invocation."
   }
 }
 

@@ -31,10 +31,25 @@ owner applies the same saved plan under the existing IAM approval procedure.
 Adding this source or preparing a plan does not authorize an apply.
 
 Pass the `runner_ca_exporter_role_name` output to the instance root's input of
-the same name. The instance root continues to own its `runner_ca_exporter`
+the same name, or select it through the canonical installer's
+`--gitlab-config` JSON together with `certificate_arn` (an update can reuse a
+retained certificate). The role name is 1–64 IAM name characters, without an ARN
+or path; an existing role under an IAM path is resolved by its name. The
+installer reads its exact ARN and role ID and rejects conflicting runtime or
+operator identities before planning. The instance root continues to own its `runner_ca_exporter`
 inline policy because it owns the certificate/secret bindings. The exporter
 role must stay separate from the registrar and runner-manager identities.
 Then follow [the CA export procedure](runner-registration-live.md#export-and-verify-the-ca).
+
+The installer's private `ca-exporter-prerequisites.json` includes the exact
+planned policy, explicit unknowns, scoped `iam:PutRolePolicy` check, and
+`<role-name>:<policy-name>` import ID bound to the saved plan and original
+backend. If the access owner provisions that inline policy, import only
+`aws_iam_role_policy.runner_ca_exporter[0]` there and obtain a fresh plan. A
+no-change imported policy requires no operator IAM write. Do not import the
+exporter role into the GitLab instance state; its separate ownership and trust
+remain intact. Same-name role replacement is detected by role-ID readback before
+apply.
 
 If a role or a local bootstrap state already exists, retain its state and
 review a state migration or import before changing ownership. Do not apply a

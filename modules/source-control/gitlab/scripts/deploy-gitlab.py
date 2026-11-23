@@ -33,7 +33,7 @@ ROOT = MODULE.parents[2]
 CONFIG_KEYS = {
     "instance_type", "root_volume_size", "root_volume_type", "gitlab_package_version",
     "gitlab_domain", "route53_zone_name", "certificate_arn", "backup_enabled",
-    "backup_retention_days", "backup_schedule", "key_name",
+    "backup_retention_days", "backup_schedule", "key_name", "runner_ca_exporter_role_name",
 }
 PACKAGE_VERSION = "19.5.1-ce.0"
 ROUTE = "module.cloudfront.aws_cloudfront_distribution.frontend"
@@ -87,6 +87,8 @@ def validate_config(value, environment, region):
         require(re.fullmatch(r"\d+\.\d+\.\d+-ce\.\d+", value["gitlab_package_version"]), "GitLab package must be an exact CE version")
     if value.get("certificate_arn"):
         require(re.fullmatch(r"arn:aws[a-z-]*:acm:[a-z0-9-]+:\d{12}:certificate/[a-f0-9-]+", value["certificate_arn"]), "Invalid certificate_arn")
+    if value.get("runner_ca_exporter_role_name"):
+        require(re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", value["runner_ca_exporter_role_name"]), "runner_ca_exporter_role_name must name an existing IAM role (1–64 characters, not an ARN or path)")
     if "backup_schedule" in value:
         require(re.fullmatch(r"cron\([a-zA-Z0-9?*/#, -]+\)", value["backup_schedule"]), "backup_schedule must be an AWS cron expression")
     return value
@@ -102,6 +104,42 @@ def static_preflight(config, environment, region):
 
 def state_output(state, name, default=None):
     return state.get("outputs", {}).get(name, {}).get("value", default)
+
+
+def module_configuration(previous, config, environment, region, account):
+    """Overlay public options without resetting retained runner or DNS bindings."""
+    require(isinstance(previous, dict), "Invalid retained GitLab release configuration")
+    validate_config(config, environment, region)
+    variables = {"instance_type": "m6i.xlarge", "root_volume_size": 100, "root_volume_type": "gp3", "gitlab_package_version": PACKAGE_VERSION,
+                 "route53_zone_name": f"{environment}.adp.internal", "gitlab_domain": f"gitlab.{environment}.adp.internal",
+                 "backup_enabled": True, "backup_retention_days": 90, "backup_schedule": "cron(0 2 * * ? *)",
+                 "certificate_arn": "", "key_name": "", "runner_ca_exporter_role_name": ""}
+    variables.update(copy.deepcopy(previous))
+    variables.update(config)
+    validate_config({key: value for key, value in variables.items() if key in CONFIG_KEYS}, environment, region)
+    if previous:
+        require(variables["gitlab_package_version"] == previous.get("gitlab_package_version"), "Package upgrades require the GitLab supported upgrade path; this installer handles fresh/same-version convergence")
+    if variables["certificate_arn"]:
+        require(variables["certificate_arn"].split(":")[3:5] == [region, account], "Certificate belongs to another target")
+    require(not variables["runner_ca_exporter_role_name"] or variables["certificate_arn"], "CA exporter requires an effective certificate_arn (selected or retained)")
+    require(variables["gitlab_domain"].endswith("." + variables["route53_zone_name"]), "GitLab hostname must belong to its private zone")
+    return variables
+
+
+def discover_ca_exporter(iam, variables, account):
+    """Select an existing isolated role; its identity and trust stay externally owned."""
+    name = variables.get("runner_ca_exporter_role_name", "")
+    if not name:
+        return None
+    role = iam.get_role(RoleName=name)["Role"]
+    arn = role.get("Arn", "")
+    require(role.get("RoleName") == name and arn.startswith(f"arn:aws:iam::{account}:role/")
+            and arn.rsplit("/", 1)[-1] == name and role.get("RoleId"), "CA exporter role identity differs from the selected target")
+    prefix = f"adp-{variables['environment']}-gitlab"
+    reserved_names = {variables.get("runner_registrar_role_name"), variables.get("gateway_role_name"), prefix + "-instance", prefix + "-home-reconciler"}
+    reserved_arns = set(variables.get("portal_operator_role_arns", [])) | set(variables.get("runner_registrar_admin_role_arns", [])) | set(variables.get("runner_manager_role_arns", {}).values())
+    require(name not in reserved_names and arn not in reserved_arns, "CA exporter must be separate from operator, gateway, instance, reconciler, registrar and runner-manager roles")
+    return {"role_name": name, "role_arn": arn, "role_id": role["RoleId"], "terraform_owned": False}
 
 
 def runtime_manifest(previous=None, *, enable=False):
@@ -187,7 +225,7 @@ def iam_manifest(plan, account, region, environment, principal):
             "note": "after_unknown is authoritative. Materialize/import account prerequisites, then re-plan; never adopt temporary operator policies."}
 
 
-def planned_iam_checks(plan, account, environment, gateway_role):
+def planned_iam_checks(plan, account, environment, gateway_role, *, role_arns=None):
     """Exact operator checks for this module; ordinary PowerUser services omitted."""
     checks = []
     prefix = f"adp-{environment}-gitlab"
@@ -196,7 +234,7 @@ def planned_iam_checks(plan, account, environment, gateway_role):
         if item not in checks:
             checks.append(item)
     def role_arn(name):
-        return f"arn:aws:iam::{account}:role/{name}"
+        return (role_arns or {}).get(name, f"arn:aws:iam::{account}:role/{name}")
     for item in changed_resources(plan):
         kind, name = item["type"], item.get("name", "")
         before, after = item["change"].get("before") or {}, item["change"].get("after") or {}
@@ -217,6 +255,8 @@ def planned_iam_checks(plan, account, environment, gateway_role):
             if after.get("tags_all") and (create or before.get("tags_all") != after.get("tags_all")):
                 add("iam:TagInstanceProfile", target)
         elif kind in {"aws_iam_role_policy", "aws_iam_role_policy_attachment"}:
+            if name in {"runner_ca_exporter", "runner_registrar"}:
+                require(after.get("role"), "Existing runner role is unknown; resolve prerequisites before apply")
             role = after.get("role") or (gateway_role if name == "gateway_signing_key" else prefix + "-home-reconciler" if name == "home_reconciler" else prefix + "-instance")
             if kind == "aws_iam_role_policy":
                 add("iam:PutRolePolicy", role_arn(role))
@@ -226,6 +266,25 @@ def planned_iam_checks(plan, account, environment, gateway_role):
         elif kind == "aws_instance" and (create or before.get("iam_instance_profile") != after.get("iam_instance_profile")):
             add("iam:PassRole", role_arn(prefix + "-instance"), {"iam:PassedToService": "ec2.amazonaws.com"})
     return checks
+
+
+def ca_exporter_prerequisite(plan, identity, environment):
+    """Keep the exact planned inline policy separate from external role ownership."""
+    address = "aws_iam_role_policy.runner_ca_exporter[0]"
+    matches = [item for item in plan.get("resource_changes", []) if item["address"] == address]
+    require(len(matches) == 1, "Selected CA exporter lacks one canonical inline-policy plan")
+    change = matches[0]["change"]
+    after, unknown = change.get("after") or {}, change.get("after_unknown", {})
+    policy_name = f"adp-{environment}-gitlab-runner-ca-exporter"
+    require(after.get("role") == identity["role_name"] and after.get("name") == policy_name
+            and not contains_unknown(unknown.get("role")) and not contains_unknown(unknown.get("name")), "CA exporter policy identity differs from the selected role")
+    known_policy = isinstance(after.get("policy"), str) and not contains_unknown(unknown.get("policy"))
+    return {"existing_role": identity, "address": address, "actions": change["actions"],
+            "policy_name": policy_name, "policy": json.loads(after["policy"]) if known_policy else None,
+            "policy_materialized": known_policy, "after_unknown": unknown,
+            "import_id": identity["role_name"] + ":" + policy_name,
+            "checks": [] if change["actions"] == ["no-op"] else [{"action": "iam:PutRolePolicy", "resource": identity["role_arn"], "context": {}}],
+            "note": "Only this inline policy belongs to the GitLab state. Preserve the existing role and trust. If access-owner provisioning is needed, materialize the exact policy, import this address into the original backend, and re-plan before apply. Never import the role or temporary operator IAM."}
 
 
 def service_linked_requirements(plan, account):
@@ -386,16 +445,7 @@ asyncio.run(main())
             instances = self.client("ec2").describe_instances(Filters=[{"Name": "tag:Module", "Values": ["gitlab"]}, {"Name": "tag:Environment", "Values": [self.args.env]}, {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped"]}])["Reservations"]
             volumes = self.client("ec2").describe_volumes(Filters=[{"Name": "tag:Module", "Values": ["gitlab"]}, {"Name": "tag:Environment", "Values": [self.args.env]}])["Volumes"]
             require(not any(r.get("Instances") for r in instances) and not volumes, "GitLab instances or retained data volumes exist outside the selected state; reconcile ownership/restore before a fresh install")
-        variables = {"instance_type": "m6i.xlarge", "root_volume_size": 100, "root_volume_type": "gp3", "gitlab_package_version": PACKAGE_VERSION,
-                     "route53_zone_name": f"{self.args.env}.adp.internal", "gitlab_domain": f"gitlab.{self.args.env}.adp.internal",
-                     "backup_enabled": True, "backup_retention_days": 90, "backup_schedule": "cron(0 2 * * ? *)", "certificate_arn": "", "key_name": ""}
-        variables.update(previous)
-        variables.update(self.config)
-        if previous:
-            require(variables["gitlab_package_version"] == previous["gitlab_package_version"], "Package upgrades require the GitLab supported upgrade path; this installer handles fresh/same-version convergence")
-        if variables.get("certificate_arn"):
-            require(variables["certificate_arn"].split(":")[3:5] == [self.args.region, self.account], "Certificate belongs to another target")
-        require(variables["gitlab_domain"].endswith("." + variables["route53_zone_name"]), "GitLab hostname must belong to its private zone")
+        variables = module_configuration(previous, self.config, self.args.env, self.args.region, self.account)
         if "create_private_zone" not in variables:
             zones = self.client("route53").list_hosted_zones_by_vpc(VPCId=self.vpc, VPCRegion=self.args.region)["HostedZoneSummaries"]
             matches = [z for z in zones if z["Name"].rstrip(".") == variables["route53_zone_name"]]
@@ -416,6 +466,11 @@ asyncio.run(main())
                          reconciler_database_resource_arn=f"arn:aws:rds-db:{self.args.region}:{self.account}:dbuser:{db['DbiResourceId']}/{data['BG_RDS_USERNAME']}",
                          enable_cloudfront_vpc_origin_ingress=True, secretsmanager_endpoint_security_group_ids=sorted(endpoint_groups), portal_sso_enabled=False)
         self.variables = variables
+        self.ca_exporter_role = discover_ca_exporter(self.client("iam"), variables, self.account)
+        self.role_arns = {variables["gateway_role_name"]: gateway_role}
+        if self.ca_exporter_role:
+            self.role_arns[self.ca_exporter_role["role_name"]] = self.ca_exporter_role["role_arn"]
+            private_json(self.work / "ca-exporter-role.json", self.ca_exporter_role)
         private_json(self.work / "gitlab.tfvars.json", variables)
         private_json(self.work / "backend.json", {"bucket": self.bucket, "key": f"{self.args.env}/modules/gitlab/terraform.tfstate", "region": self.args.region, "encrypt": True, "dynamodb_table": "adp-terraform-locks"})
         self.verify_bootstrap_source()
@@ -444,12 +499,19 @@ asyncio.run(main())
         document = json.loads(self.terraform(root, ["show", "-json", plan], "gitlab-plan-json"))
         private_json(self.work / "gitlab.plan.json", document)
         guard_plan(document)
-        self.base_iam_checks = planned_iam_checks(document, self.account, self.args.env, self.variables["gateway_role_name"])
+        self.base_iam_checks = planned_iam_checks(document, self.account, self.args.env, self.variables["gateway_role_name"], role_arns=getattr(self, "role_arns", {}))
         self.required_service_linked_roles = service_linked_requirements(document, self.account)
         shared = discover_service_linked_roles(self.client("iam"), self.required_service_linked_roles)
         private_json(self.work / "service-linked-prerequisites.json", shared)
         manifest = iam_manifest(document, self.account, self.args.region, self.args.env, self.principal)
         manifest["shared_service_linked_roles"] = shared["roles"]
+        if getattr(self, "ca_exporter_role", None):
+            exporter = ca_exporter_prerequisite(document, self.ca_exporter_role, self.args.env)
+            exporter.update(account_id=self.account, region=self.args.region, principal_arn=self.principal,
+                            source_sha=self.source, plan_sha256=digest(plan), inputs_sha256=digest(self.work / "gitlab.tfvars.json"),
+                            backend=json.loads((self.work / "backend.json").read_text()))
+            private_json(self.work / "ca-exporter-prerequisites.json", exporter)
+            manifest["ca_exporter_prerequisites_path"] = str(self.work / "ca-exporter-prerequisites.json")
         private_json(self.work / "iam-prerequisites.json", manifest)
         self.iam_checks = self.base_iam_checks + shared["checks"]
         private_json(self.work / "iam-access-request.json", {"principal_arn": self.principal, "checks": self.iam_checks})
@@ -459,6 +521,10 @@ asyncio.run(main())
     def apply_module(self, plan):
         require(digest(plan) == self.receipt["stages"]["infrastructure-plan"]["plan_sha256"], "Saved module plan changed")
         iam = self.client("iam")
+        if getattr(self, "ca_exporter_role", None):
+            observed = discover_ca_exporter(iam, self.variables, self.account)
+            private_json(self.work / "ca-exporter-role-before-apply.json", observed)
+            require(observed == self.ca_exporter_role, "CA exporter role changed since planning; re-plan before apply")
         # Refresh the shared-role inventory, but check the planned service API's
         # authorization regardless of presence. Supplying a shared role does not
         # establish permission to register a task through the implicit-role path.

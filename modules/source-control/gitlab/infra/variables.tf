@@ -216,7 +216,7 @@ variable "runner_ca_exporter_role_name" {
   description = "Existing isolated CA export role."
   default     = ""
   validation {
-    condition     = var.runner_ca_exporter_role_name == "" || can(regex("^[A-Za-z0-9_+=,.@-]+$", var.runner_ca_exporter_role_name))
+    condition     = var.runner_ca_exporter_role_name == "" || can(regex("^[A-Za-z0-9_+=,.@-]{1,64}$", var.runner_ca_exporter_role_name))
     error_message = "Use an exact IAM role name."
   }
 }
