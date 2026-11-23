@@ -33,7 +33,7 @@ and repeated restarts even before Kubernetes reports node memory pressure.
 
 ## Inputs and prerequisites
 
-Use Python 3.12 with the dependencies in [requirements.txt](requirements.txt) (`PyYAML`, `httpx` and `boto3`), Terraform matching the maintained module,
+Use Python 3.12 with the dependencies in [requirements.txt](requirements.txt) (`PyYAML`, `httpx`, `boto3`, `pydantic` and `cryptography`), Terraform matching the maintained module,
 AWS CLI v2 with conditional S3 PUT/DELETE support, and kubectl. Set
 `image_execution: cluster` for private RDS or machines without Docker. This path
 verifies ECR manifest/config digests and OCI source labels, tests actual

@@ -278,8 +278,8 @@ access or create the AWS role/access entry. Verify the selected cluster and
 namespace identities against the registration before applying.
 
 For the stock EKS NVIDIA AMI and the qualified `g4dn.xlarge` profile, the optional
-`registered-gpu-device-plugin.yaml` supplies GPU device discovery. This target-cluster
-prerequisite is separate from the default control-plane deployment manifests. Apply
+`k8s/registered-gpu-device-plugin.yaml` supplies GPU device discovery. This optional
+target prerequisite is separate from the management-cluster rollout manifests. Apply
 it to the target cluster with the existing owner. Its DaemonSet selects only
 Linux/amd64 `g4dn.xlarge` nodes carrying `superplane.ai/capacity`; it leaves
 HyperPod's existing device plugin unchanged. It needs no Kubernetes API token.

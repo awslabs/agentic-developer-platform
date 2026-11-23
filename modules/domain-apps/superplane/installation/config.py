@@ -266,6 +266,7 @@ def validate(
         "api_adapters",
         "require_distinct_approver",
         "direct_execution",
+        "nebius_connection",
         "paid_worker",
         "lifecycle_foundations",
         "api_producer_role",
@@ -277,6 +278,10 @@ def validate(
         set(env) <= allowed,
         "Unknown environment fields; secrets belong in Secrets Manager",
     )
+    if env.get("nebius_connection") is not None:
+        from .nebius_connection import connection
+
+        connection(env["nebius_connection"])
     from .skypilot_state import validate as validate_skypilot_state
 
     validate_skypilot_state(env)
