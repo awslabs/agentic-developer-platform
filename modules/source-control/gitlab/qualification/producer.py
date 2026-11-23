@@ -502,7 +502,7 @@ class Lifecycle:
         require(not (self.directory / "prepared.json").exists(), "already prepared; preserve existing token/package and use plan")
         package(self.b["source_sha"], self.directory / "producer.zip")
         token = self.directory / "webhook-token"
-        with token.open("x", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
+        with open(token, "x", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
             handle.write(secrets.token_urlsafe(48))
         private_json(self.directory / "prepared.json", {"config_sha256": self.config_sha, "package_sha256": digest(self.directory / "producer.zip")})
 

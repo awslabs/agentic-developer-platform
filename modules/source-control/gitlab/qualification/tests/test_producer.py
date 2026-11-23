@@ -3,6 +3,7 @@ import base64
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -347,6 +348,50 @@ def lifecycle(tmp_path, **overrides):
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config))
     return producer.Lifecycle(path, tmp_path / "private")
+
+
+def test_prepare_creates_private_token_and_bound_receipt_without_cloud_and_refuses_repeat(tmp_path, monkeypatch):
+    life = lifecycle(tmp_path)
+    monkeypatch.setattr(producer.time, "time", lambda: 4102443000)
+    package = Mock(side_effect=lambda source_sha, destination: destination.write_bytes(b"reviewed-package"))
+    monkeypatch.setattr(producer, "package", package)
+    life.cloud = Mock(side_effect=AssertionError("prepare must remain local"))
+    previous_umask = os.umask(0)
+    try:
+        life.prepare()
+    finally:
+        os.umask(previous_umask)
+
+    token = life.directory / "webhook-token"
+    receipt = life.directory / "prepared.json"
+    assert token.stat().st_mode & 0o777 == 0o600
+    assert len(producer.private_token(token)) >= 43
+    assert receipt.stat().st_mode & 0o777 == 0o600
+    assert producer.read_json(receipt) == {"config_sha256": producer.digest(life.config),
+                                         "package_sha256": producer.digest(life.directory / "producer.zip")}
+    before = {path.name: path.read_bytes() for path in life.directory.iterdir()}
+    with pytest.raises(producer.Refused, match="already prepared"):
+        life.prepare()
+    assert {path.name: path.read_bytes() for path in life.directory.iterdir()} == before
+    package.assert_called_once_with(life.b["source_sha"], life.directory / "producer.zip")
+    life.cloud.assert_not_called()
+
+
+@pytest.mark.parametrize("symlink", [False, True])
+def test_prepare_never_overwrites_an_existing_token_or_symlink(tmp_path, monkeypatch, symlink):
+    life = lifecycle(tmp_path)
+    monkeypatch.setattr(producer.time, "time", lambda: 4102443000)
+    monkeypatch.setattr(producer, "package", lambda source_sha, destination: destination.write_bytes(b"reviewed-package"))
+    token = life.directory / "webhook-token"
+    original = tmp_path / "retained-token" if symlink else token
+    original.write_text("retain-existing-token")
+    if symlink:
+        token.symlink_to(original)
+    with pytest.raises(FileExistsError):
+        life.prepare()
+    assert original.read_text() == "retain-existing-token"
+    assert token.is_symlink() is symlink
+    assert not (life.directory / "prepared.json").exists()
 
 
 @pytest.mark.parametrize("base,path", [
