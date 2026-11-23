@@ -127,6 +127,63 @@ The Job deadline is a separate backstop from the observer and from the producer
 setup/admission expiry below; a note receipt or abort acknowledgment alone does
 not prove termination.
 
+### Stop a native invocation before bootstrap
+
+If an admitted native note is still queued when qualification stops, disable
+the owned hook first with `stop-hook`. Do not start a worker to empty the queue.
+The ordinary human who owns the run can use the existing API command:
+
+```text
+POST /activity/invocations/{invocation_id}/agent/abort
+{"command_id":"<original UUID>","reason":"<original reason>"}
+GET /activity/invocations/{invocation_id}/agent/cancellation/{command_id}
+```
+
+Use the same command ID and body for every retry, including an abort already
+recorded by the campaign observer. A successful synchronous response is HTTP 200
+with `state=terminal`, `command_status=applied` and a durable `cancellation`
+receipt. The receipt states `cancelled_before_bootstrap`; the Activity row is
+`aborted` with `completed_at`. Each request rechecks the ordinary human's
+current workspace and Product/Project access against protected root admission
+and immutable Project attribution. A single transaction competes with bootstrap
+on the pending execution, so a concurrently bootstrapped worker is refused by
+this path and retains the existing live abort behavior. Conflicting command
+IDs, changed bodies, claimed work, child/delegating roots and unverifiable
+states refuse. Initial support covers unclaimed, monitor-only GitLab roots.
+An expired but unchanged admission can be stopped without granting new runtime
+authority. Repeated admission of a canceled run is refused; a publication that
+already raced past admission still cannot bootstrap.
+
+The receipt proves the bootstrap fence, not Pod absence, budget settlement or
+queue deletion. Preserve independent complete Kubernetes Job/Pod observations,
+the original observer failure/deadline and the cumulative budget evidence. After
+reviewing that proof, retire only the exact canceled native envelope:
+
+```bash
+python3 platform/scripts/operator/wave2/11-gitlab-producer.py \
+  retire-cancelled-message --config "$PRIVATE_CONFIG" --artifacts "$PRIVATE_ARTIFACTS" \
+  --invocation-id "$INVOCATION_ID" --command-id "$ORIGINAL_ABORT_COMMAND_ID"
+```
+
+This uses the original producer backend, ownership ledger, fixture digest,
+native note and queue nonce. It reads the authoritative cancellation receipt
+through the existing ordinary `gateway_origin`; that gateway may have been
+updated while the original fixture/artifact bindings remain unchanged. With
+the hook stopped and no configured worker/queue consumer, it receives at most
+one message and compares the invocation, protected envelope digest, Product,
+Project, human, note and nonce before acknowledging it. An unknown message is
+left unacknowledged to become visible after 30 seconds. It never purges a queue,
+starts a worker or changes IAM.
+
+A lost delete response retains its exact verified receive intent. After the
+recorded visibility timeout expires, a retry either verifies the same message
+or observes an empty bounded long poll and fresh queue counts. That latter
+receipt explicitly reports `deletion_outcome=unconfirmed` and
+`delete_acknowledged=false`; it does not invent a successful delete. A later
+unexpected delivery requires review. Continue original producer cleanup only
+after actual queue observations are 0/0/0 and independent worker/accounting
+closure is complete, then destroy the fixture edge before the ALB.
+
 The following is fictional example configuration. Obtain every identity,
 nonce, ARN, digest and endpoint from the selected account's current owning
 receipts; never reuse this example or another run's bindings.

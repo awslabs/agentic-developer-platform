@@ -23,6 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 import zipfile
 
 HERE = Path(__file__).resolve().parent
@@ -245,6 +246,49 @@ def check_hooks(hooks, owned=None):
         require(sum(h.get("id") == owned.get("id") for h in hooks) == 1, "owned hook missing or duplicated")
 
 
+def check_cancellation_receipt(binding, receipt, *, invocation, command_id, note_id):
+    expected_invocation = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{binding['instance']}#{binding['project_id']}:note:{note_id}"))
+    require(isinstance(receipt, dict) and invocation == expected_invocation
+            and all(receipt.get(k) == v for k, v in {
+                "schema_version": "1.0", "run_id": invocation, "command_id": command_id,
+                "status": "cancelled_before_bootstrap", "tenant_id": binding["tenant_id"],
+                "product_id": binding["product_id"], "project_id": binding["adp_project_id"],
+                "provider": "gitlab", "provider_instance": binding["instance"],
+                "provider_project_id": binding["project_id"], "provider_human_id": str(binding["human_id"]),
+                "repo": binding["repo"], "issue_number": binding["issue_iid"],
+            }.items()) and type(receipt.get("attempt")) is int and receipt["attempt"] == 1
+            and receipt.get("bootstrap_fenced") is True and receipt.get("runtime_authority_issued") is False
+            and receipt.get("queue_settled") is False and receipt.get("workload_absence_verified") is False
+            and all(isinstance(receipt.get(k), str) and receipt[k] for k in ("human_id", "arrived_at", "completed_at"))
+            and all(re.fullmatch(r"[a-f0-9]{64}", receipt.get(k, "")) for k in ("envelope_digest", "body_digest")),
+            "exact authoritative pre-bootstrap cancellation receipt required")
+
+
+def check_retirement_envelope(binding, receipt, message, *, note_id, note_body):
+    try:
+        body = strict_json(message["Body"])
+        require(isinstance(body, dict), "invalid queued envelope")
+        expected = hashlib.sha256(canonical(body).encode()).hexdigest()
+        source = body["payload"]["source"]
+        require(expected == receipt["envelope_digest"] and body["message_id"] == receipt["run_id"]
+                and body["tenant_id"] == binding["tenant_id"] and body["channel"] == "gitlab"
+                and body["product_id"] == binding["product_id"] and body["project_id"] == binding["adp_project_id"]
+                and body["arrived_at"] == receipt["arrived_at"]
+                and body["correlation"] == {"correlation_id": receipt["run_id"], "root_human_id": receipt["human_id"], "is_human_rooted": True}
+                and body["actor"]["user_id"] == receipt["human_id"] and body["actor"]["is_bot"] is False
+                and source["instance"] == binding["instance"] and source["project_id"] == binding["project_id"]
+                # Admission rebuilds source without note_id. Its exact UUID
+                # (derived from the retained note) and protected envelope digest
+                # bind this delivery. If present, an explicit note ID must agree.
+                and ("note_id" not in source or source["note_id"] == note_id) and source["issue_iid"] == binding["issue_iid"]
+                and body["source_ref"]["repo"] == binding["repo"] and body["source_ref"]["issue"] == binding["issue_iid"]
+                and body["payload"]["content"]["body"] == note_body
+                and f"<!-- adp-qualification:{binding['run_nonce']} -->" in note_body
+                and message["Attributes"]["MessageDeduplicationId"] == receipt["run_id"]
+                and bool(message.get("MessageId")) and bool(message.get("ReceiptHandle")),
+                "queue message does not match exact cancelled native invocation; left unacknowledged")
+    except (KeyError, TypeError, ValueError):
+        raise Refused("unverifiable queue message; left unacknowledged") from None
 def package(source_sha, destination):
     require(run(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip() == source_sha, "source commit mismatch")
     paths = ["modules/agent-factory/webhook-ingress", "modules/source-control/gitlab/qualification", "platform/scripts/operator/wave2/lib/ownership.py", "platform/scripts/operator/wave2/11-gitlab-producer.py"]
@@ -841,6 +885,94 @@ class Lifecycle:
         self.capture_state()
         return {"original_state_reconciled": True, "resources": len(self.owned["resources"])}
 
+    def retire_cancelled_message(self, invocation, command_id):
+        """Acknowledge one exact canceled envelope; never purge or run a worker."""
+        require(str(uuid.UUID(command_id)) == command_id and str(uuid.UUID(invocation)) == invocation, "canonical invocation/command UUIDs required")
+        self.cloud()
+        self.initialize()
+        self.state()
+        self.live_fixture()  # Retain the original fixture digest; API may be newer.
+        require(not any(self.owned.get(k) for k in ("hook", "hook_intent", "trigger_intent"))
+                and type(self.owned.get("note_id")) is int, "stop/reconcile the original owned hook and note first")
+        native = self.native(cleanup=True)
+        api = Native(self.b["gateway_origin"], private_token(self.b["adp_token_file"]))
+        receipt_path = f"/activity/invocations/{invocation}/agent/cancellation/{command_id}"
+        receipt = api.call("GET", receipt_path)
+        note_id = self.owned["note_id"]
+        check_cancellation_receipt(self.b, receipt, invocation=invocation, command_id=command_id, note_id=note_id)
+        marker = f"\n<!-- adp-qualification:{self.b['run_nonce']} -->"
+        note = native.call("GET", f"/api/v4/projects/{self.b['project_id']}/issues/{self.b['issue_iid']}/notes/{note_id}")
+        require(note.get("id") == note_id and note.get("author", {}).get("id") == self.b["human_id"]
+                and isinstance(note.get("body"), str) and note["body"].endswith(marker)
+                and hashlib.sha256(note["body"][:-len(marker)].encode()).hexdigest() == self.owned["note_body_sha256"], "owned native note changed")
+        sqs = self.session.client("sqs")
+
+        def quiescent():
+            self.live_fixture()
+            check_hooks(native.pages(f"/api/v4/projects/{self.b['project_id']}/hooks"))
+            resources = json.loads(run(["kubectl", "--context", self.b["kube_context"], "-n", "adp-agents", "get",
+                                       "jobs,pods,scaledjobs.keda.sh", "-o", "json"], env=self.env))
+            require(isinstance(resources.get("items"), list), "complete worker/consumer inventory required")
+            for resource in resources["items"]:
+                document = canonical({"metadata": resource.get("metadata", {}), "spec": resource.get("spec", {})})
+                require(not any(value in document for value in (self.b["run_id"], self.b["run_nonce"], self.b["queue_url"], invocation)),
+                        "owned worker or queue consumer remains; no message retirement")
+            mappings = self.session.client("lambda").list_event_source_mappings(EventSourceArn=self.b["queue_arn"])
+            require(not mappings.get("EventSourceMappings") and not mappings.get("NextMarker"), "queue has an event source consumer")
+            attrs = sqs.get_queue_attributes(QueueUrl=self.b["queue_url"], AttributeNames=["All"])["Attributes"]
+            require(attrs.get("FifoQueue") == "true" and int(attrs.get("ApproximateNumberOfMessagesNotVisible", "-1")) == 0
+                    and int(attrs.get("ApproximateNumberOfMessagesDelayed", "-1")) == 0
+                    and 0 <= int(attrs.get("ApproximateNumberOfMessages", "-1")) <= 1, "queue is not a single quiescent owned delivery")
+            require(api.call("GET", receipt_path) == receipt, "authoritative cancellation receipt changed")
+            return attrs
+
+        attrs = quiescent()
+        intent = self.owned.get("queue_retirement")
+        binding = {"invocation_id": invocation, "command_id": command_id, "run_nonce": self.b["run_nonce"],
+                   "cancellation_sha256": hashlib.sha256(canonical(receipt).encode()).hexdigest(), "envelope_digest": receipt["envelope_digest"]}
+        require(intent is None or all(intent.get(k) == v for k, v in binding.items()), "another queue retirement owns this ledger")
+        if int(attrs["ApproximateNumberOfMessages"]) == 0:
+            require(intent is not None and intent.get("message_id"), "no exact verified receive history; queue absence alone is insufficient")
+            if intent.get("delete_acknowledged") is True:
+                result = {**intent, "status": "settled", "queue_empty_observed": True}
+                self.record(queue_retirement=result)
+                return result
+            require(time.time() >= intent.get("received_at", float("inf")) + 32,
+                    "prior receive visibility window has not elapsed; retain unknown delete outcome")
+        require(int(attrs["ApproximateNumberOfMessages"]) == 0 or not intent or intent.get("status") not in {"settled", "empty_observed_after_verified_receive"},
+                "late delivery after completed retirement requires explicit review")
+        self.record(queue_retirement={**binding, **({"message_id": intent["message_id"], "received_at": intent["received_at"]}
+                                                   if intent and intent.get("message_id") else {}),
+                                      "delete_acknowledged": bool(intent and intent.get("delete_acknowledged") is True), "status": "receive_pending"})
+        messages = sqs.receive_message(QueueUrl=self.b["queue_url"], MaxNumberOfMessages=1,
+                                       WaitTimeSeconds=20 if int(attrs["ApproximateNumberOfMessages"]) == 0 else 0,
+                                       VisibilityTimeout=30, AttributeNames=["All"]).get("Messages", [])
+        if not messages and int(attrs["ApproximateNumberOfMessages"]) == 0 and intent is not None and intent.get("message_id"):
+            final = quiescent()
+            require(int(final["ApproximateNumberOfMessages"]) == 0, "queue observation is inconsistent; retain unknown delete outcome")
+            result = {**intent, "status": "empty_observed_after_verified_receive", "delete_acknowledged": False,
+                      "deletion_outcome": "unconfirmed", "queue_empty_observed": True, "bootstrap_fenced": True,
+                      "empty_long_poll_seconds": 20}
+            self.record(queue_retirement=result)
+            return result
+        require(len(messages) == 1, "receive outcome unavailable; retry only after visibility and ownership checks")
+        message = messages[0]
+        check_retirement_envelope(self.b, receipt, message, note_id=note_id, note_body=note["body"])
+        require(not intent or not intent.get("message_id") or intent["message_id"] == message["MessageId"], "unexpected replacement delivery; left unacknowledged")
+        verified = {**binding, "message_id": message["MessageId"], "status": "delete_pending", "received_at": time.time()}
+        self.record(queue_retirement=verified)
+        # Reauthorize after receive. A failed check leaves the message untouched
+        # until its short visibility timeout; no receipt handle is persisted.
+        require(api.call("GET", receipt_path) == receipt, "cancellation reauthorization failed; message left unacknowledged")
+        check_hooks(native.pages(f"/api/v4/projects/{self.b['project_id']}/hooks"))
+        sqs.delete_message(QueueUrl=self.b["queue_url"], ReceiptHandle=message["ReceiptHandle"])
+        self.record(queue_retirement={**verified, "status": "delete_acknowledged", "delete_acknowledged": True})
+        final = quiescent()
+        require(int(final["ApproximateNumberOfMessages"]) == 0, "exact delete acknowledged; queue drain observation pending")
+        result = {**verified, "status": "settled", "delete_acknowledged": True, "queue_empty_observed": True, "bootstrap_fenced": True}
+        self.record(queue_retirement=result)
+        return result
+
     def trigger(self, note_file):
         self.cloud()
         self.live_fixture(bound=True)
@@ -878,12 +1010,14 @@ class Lifecycle:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["prepare", "plan", "import-iam", "apply", "bind", "reconcile-bind", "install-hook", "reconcile-hook", "stop-hook", "trigger", "reconcile-state"])
+    parser.add_argument("action", choices=["prepare", "plan", "import-iam", "apply", "bind", "reconcile-bind", "install-hook", "reconcile-hook", "stop-hook", "trigger", "reconcile-state", "retire-cancelled-message"])
     parser.add_argument("--config", required=True)
     parser.add_argument("--artifacts", required=True)
     parser.add_argument("--stage", choices=["container", "full", "cleanup"], default="full")
     parser.add_argument("--reviewed-sha256")
     parser.add_argument("--note-file")
+    parser.add_argument("--invocation-id")
+    parser.add_argument("--command-id")
     args = parser.parse_args()
     try:
         lifecycle = Lifecycle(args.config, args.artifacts)
@@ -901,6 +1035,9 @@ def main():
             result = lifecycle.reconcile_bind(args.reviewed_sha256)
         elif args.action == "reconcile-state":
             result = lifecycle.reconcile_state()
+        elif args.action == "retire-cancelled-message":
+            require(args.invocation_id and args.command_id, "--invocation-id and --command-id required")
+            result = lifecycle.retire_cancelled_message(args.invocation_id, args.command_id)
         elif args.action == "trigger":
             require(args.note_file, "--note-file required")
             result = lifecycle.trigger(args.note_file)

@@ -1000,6 +1000,28 @@ async def command_invocation_agent(
 
     user_id, tenant_id = await _control_identity(current_user, db)
     try:
+        if action == "abort":
+            target = control.resolve_target(invocation_id, user_id=user_id, tenant_id=tenant_id)
+            if (
+                target.channel == "gitlab"
+                and not target.is_registered
+                and (target.status == "queued" or (target.status == "aborted" and target.pending_cancellation))
+            ):
+                from src.agentauth.gitlab_pending_cancellation import pending_cancellation_request
+
+                control.require_enabled()
+                receipt = await pending_cancellation_request(invocation_id, current_user, db, body=await request.json())
+                return JSONResponse(
+                    {
+                        "run_id": invocation_id,
+                        "action": "abort",
+                        "state": "terminal",
+                        "command_id": receipt["command_id"],
+                        "command_status": "applied",
+                        "cancellation": receipt,
+                    },
+                    headers={"Cache-Control": "no-store"},
+                )
         # Preserve the authorization/flag/terminal/verb status ordering before
         # doing the additional signing and live-session checks.
         control.authorize_command(invocation_id, action, user_id=user_id, tenant_id=tenant_id)
@@ -1008,5 +1030,25 @@ async def command_invocation_agent(
         return JSONResponse(result.model_dump(), status_code=status, headers={"Cache-Control": "no-store"})
     except BootstrapRefusedError:
         raise HTTPException(status_code=404, detail="run not found") from None
+    except ControlError as exc:
+        _raise_control_error(exc)
+
+
+@router.get("/activity/invocations/{invocation_id}/agent/cancellation/{command_id}")
+async def get_pending_gitlab_cancellation(
+    invocation_id: Annotated[str, Path(min_length=1, max_length=128)],
+    command_id: Annotated[str, Path(min_length=1, max_length=128)],
+    current_user: Annotated[TokenContext, Depends(get_current_user)],
+    control: Annotated[ControlService, Depends(get_control_service)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    from src.agentauth.gitlab_pending_cancellation import pending_cancellation_request
+
+    user_id, tenant_id = await _control_identity(current_user, db)
+    try:
+        control.resolve_target(invocation_id, user_id=user_id, tenant_id=tenant_id)
+        control.require_enabled()
+        receipt = await pending_cancellation_request(invocation_id, current_user, db, command_id=command_id)
+        return JSONResponse(receipt, headers={"Cache-Control": "no-store"})
     except ControlError as exc:
         _raise_control_error(exc)

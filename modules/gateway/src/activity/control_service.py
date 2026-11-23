@@ -202,6 +202,8 @@ class ControlTarget:
     token: str | None
     generation: int | None
     token_expires_at: str | None
+    channel: str | None = None
+    pending_cancellation: bool = False
 
     @property
     def is_terminal(self) -> bool:
@@ -498,6 +500,8 @@ class ControlService:
             token=_optional_str(row.get("control_token")),
             generation=_optional_int(row.get("control_generation")),
             token_expires_at=_optional_str(row.get("control_token_expires_at")),
+            channel=_optional_str(row.get("channel")),
+            pending_cancellation="gitlab_pending_cancellation" in row,
         )
 
     def require_enabled(self) -> None:

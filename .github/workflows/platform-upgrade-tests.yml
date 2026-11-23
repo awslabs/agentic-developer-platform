@@ -293,7 +293,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: pip install pytest pytest-socket boto3 cryptography PyYAML
+      - run: pip install pytest pytest-socket boto3 cryptography PyYAML 'moto[sqs]==5.0.27'
       - name: Verify optional selection and complete module orchestration
         run: >-
           python -m pytest -q --disable-socket
