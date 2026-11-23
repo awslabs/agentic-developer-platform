@@ -151,6 +151,17 @@ async def test_live_or_missing_worker_never_retires_authority(session, crashed):
     assert read_event(ctx.store.client)["status"] == {"S": "in_progress"}
 
 
+@pytest.mark.parametrize("status", ["revoked", "cancelled"])
+async def test_inactive_authority_preserves_existing_positive_exit_release(session, crashed, status):
+    ctx = crashed
+    row = await claim(session)
+    ctx.store.client.put_item(TableName=AUTHORITY, Item={**ctx.raw, "status": {"S": status}})
+    assert (await recover(session, ctx)).released == 1
+    assert row.state == "released"
+    ctx.retention.retain.assert_not_called()
+    assert ctx.store._read(f"TENANT#{TENANT}", f"EXEC#{INVOCATION}")["status"] == {"S": status}
+
+
 async def test_deletion_racing_retention_can_still_record_verified_exit(session, crashed):
     ctx = crashed
     await claim(session)

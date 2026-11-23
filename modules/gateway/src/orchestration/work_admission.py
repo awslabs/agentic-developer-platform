@@ -536,7 +536,7 @@ async def recover_exited_claims(session, *, store, workloads, limit: int = 50, a
             reason = ReleaseReason.FAILED
         elif name and uid and await run_in_threadpool(workloads.has_exited, name=name, uid=uid):
             evidence = f"kubernetes terminated pod:{uid} run:{row.active_run_id}"
-            if "abort_command_id" not in raw:
+            if raw.get("status") == {"S": "active"} and "abort_command_id" not in raw:
                 # Retire the protected execution before releasing its claim. Otherwise
                 # its queue redelivery keeps binding to the exited pod and delays the
                 # replacement until SQS dead-letters the obsolete assignment.
