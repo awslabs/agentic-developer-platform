@@ -1,11 +1,43 @@
 """Resolve a live issue worker to its original owner and Product, never a session."""
 
 import json
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, Request
+from sqlalchemy import select
 
 from src.budget.run_binding import RunBindingResolver
 from src.internal.domain_operation_store import domain_connect
+from src.shared.models.vault import UserCredential
+
+
+async def compute_connection_metadata(db, descriptor, *, owner_id, tenant_id):
+    """Check current owner consent without reading a secret or issuing a session.
+
+    The trusted domain producer selects the installed project, then seals that
+    descriptor in the approved deployment and rechecks it on execution. The vault
+    records provider tenant ownership, not project authorization; this response
+    must not be interpreted as independent provider project verification.
+    """
+    scopes = await db.scalar(
+        select(UserCredential.scopes).where(
+            UserCredential.id == descriptor.credential_id,
+            UserCredential.org_id == tenant_id,
+            UserCredential.user_id == owner_id,
+            UserCredential.team_id.is_(None),
+            UserCredential.product_id.is_(None),
+            UserCredential.domain_app_id.is_(None),
+            UserCredential.service == "nebius",
+            UserCredential.credential_type == "config_file",
+            UserCredential.agent_consent.is_(True),
+            UserCredential.deletion_requested_at.is_(None),
+            UserCredential.deletion_completed_at.is_(None),
+            (UserCredential.expires_at.is_(None)) | (UserCredential.expires_at > datetime.now(UTC)),
+        )
+    )
+    if not isinstance(scopes, dict) or scopes.get("nebius_tenant_id") != descriptor.tenant_id:
+        raise HTTPException(403, "original issue compute credential consent unavailable")
+    return {**descriptor.model_dump(), "owner_user_id": owner_id, "org_id": tenant_id}
 
 
 async def admit(binding, body, request, db):
@@ -137,6 +169,9 @@ async def admit(binding, body, request, db):
     installation, state = await resolve_installation_owner(destination["installation_id"], db=db)
     if state is not OwnerState.RESOLVED or installation is None or installation.tenant_id != identity.tenant_id:
         raise HTTPException(403, "original issue installation authority unavailable")
+    compute_connection = None
+    if body.compute_connection is not None:
+        compute_connection = await compute_connection_metadata(db, body.compute_connection, owner_id=user.id, tenant_id=identity.tenant_id)
     await db.commit()
     return {
         "version": 1,
@@ -148,4 +183,5 @@ async def admit(binding, body, request, db):
         "product_run_id": identity.invocation_id,
         "source": destination,
         "request_sha256": body.request_sha256,
+        **({"compute_connection": compute_connection} if compute_connection is not None else {}),
     }
