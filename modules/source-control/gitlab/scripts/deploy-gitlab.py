@@ -13,6 +13,7 @@ import base64
 import copy
 from datetime import datetime, timezone
 import fcntl
+import gzip
 import hashlib
 import importlib.util
 import json
@@ -508,31 +509,38 @@ asyncio.run(main())
             return bool(values and values[0]["PingStatus"] == "Online")
         self.wait_for("SSM management", online)
         self.command(["python3", MODULE / "scripts/provision-jwt-keys.py", "--environment", self.args.env, "--region", self.args.region], label="signing-key")
+        # The successful saved-plan apply supplies these exact selected-source
+        # outputs. EC2 keeps its original birth script so changing source does
+        # not restart the stateful host or rewrite its first-boot evidence.
+        selected_bootstrap = self.outputs["bootstrap_script"].encode()
+        require(hashlib.sha256(selected_bootstrap).hexdigest() == self.outputs.get("bootstrap_sha256"), "Selected bootstrap bytes differ from the Terraform source hash")
         files = {name: base64.b64encode((MODULE / path).read_bytes()).decode() for name, path in {
             "configure-portal-sso.py": "scripts/configure-portal-sso.py", "seed-reconciler-token.py": "scripts/seed-reconciler-token.py",
             "seed-root-credential.py": "scripts/seed-root-credential.py", "verify-host.py": "scripts/verify-host.py",
+            "complete-first-boot.py": "scripts/complete-first-boot.py",
             "adp_jwt_validation.rb": "infra/templates/adp_jwt_validation.rb", "adp_cli_oauth.rb": "infra/templates/adp_cli_oauth.rb"}.items()}
-        bundle = base64.b64encode(json.dumps(files).encode()).decode()
+        files["selected-first-boot.sh"] = base64.b64encode(selected_bootstrap).decode()
+        bundle = base64.b64encode(gzip.compress(json.dumps(files, sort_keys=True).encode(), mtime=0)).decode()
         environment, region = shlex.quote(self.args.env), shlex.quote(self.args.region)
         script = f"""#!/bin/bash
 set -euo pipefail
 umask 077
 exec > /var/log/adp-gitlab-bootstrap.log 2>&1
-cloud-init status --wait
+install -d -m 0700 /opt/adp-gitlab
+python3 - <<'ADP_FILES'
+import base64, gzip, json
+from pathlib import Path
+for name, content in json.loads(gzip.decompress(base64.b64decode('{bundle}'))).items():
+    path = Path('/opt/adp-gitlab') / name
+    path.write_bytes(base64.b64decode(content))
+    path.chmod(0o600)
+ADP_FILES
+python3 /opt/adp-gitlab/complete-first-boot.py --bootstrap /opt/adp-gitlab/selected-first-boot.sh --sha256 {shlex.quote(self.outputs['bootstrap_sha256'])} --version {shlex.quote(self.variables['gitlab_package_version'])} --portal-url {shlex.quote(self.portal_url)} --instance-id {shlex.quote(self.instance)}
 test -f /var/log/gitlab-install.log
 test "$(dpkg-query -W -f='${{Version}}' gitlab-ce)" = {shlex.quote(self.variables['gitlab_package_version'])}
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y python3-boto3
-install -d -m 0700 /opt/adp-gitlab
-python3 - <<'ADP_FILES'
-import base64, json
-from pathlib import Path
-for name, content in json.loads(base64.b64decode('{bundle}')).items():
-    path = Path('/opt/adp-gitlab') / name
-    path.write_bytes(base64.b64decode(content))
-    path.chmod(0o600)
-ADP_FILES
 python3 /opt/adp-gitlab/seed-root-credential.py --environment {environment} --region {region}
 python3 /opt/adp-gitlab/configure-portal-sso.py --environment {environment} --region {region} --portal-url {shlex.quote(self.portal_url)} --guard-file /opt/adp-gitlab/adp_jwt_validation.rb
 python3 /opt/adp-gitlab/seed-reconciler-token.py --environment {environment} --region {region}

@@ -1,11 +1,16 @@
 """Offline contracts for the optional GitLab install boundary."""
 
 import argparse
+import base64
 import copy
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import gzip
 import json
+import os
 from pathlib import Path
+import subprocess
+import re
 from unittest import mock
 
 import pytest
@@ -440,3 +445,239 @@ def test_activation_preserves_existing_optional_runtime_settings(tmp_path):
     assert applied[0]["data"] == {**previous["data"], "FEATURE_GITLAB_ENABLED": "true"}
     assert applied[0]["metadata"]["annotations"] == {"owner.example/setting": "keep"}
     assert previous["data"]["FEATURE_GITLAB_ENABLED"] == "false"
+
+
+def test_package_install_sees_complete_http_config_without_external_url_shortcut(tmp_path):
+    """Exercise the shell ordering that previously triggered package-hook ACME."""
+    source = (deploy.MODULE / "infra/user_data.sh").read_text().split("# OIDC Configuration", 1)[0]
+    source = source.replace("${gitlab_external_url}", "https://demo.cloudfront.net/gitlab")
+    source = source.replace("${gitlab_package_version}", "19.5.1-ce.0")
+    source = source.replace("${vpc_cidr_block}", "10.0.0.0/16")
+    # This prefix has only the CloudFront nonempty conditional. Render that
+    # selected branch while keeping the production shell commands unchanged.
+    source = source.replace('%{ if cloudfront_domain != "" ~}', "").replace("%{ endif ~}", "")
+    config_dir = tmp_path / "etc/gitlab"
+    source = source.replace("/etc/gitlab", str(config_dir))
+    source = source.replace("/tmp/gitlab-repo-setup", str(tmp_path / "gitlab-repo-setup"))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    package_observation = tmp_path / "package-observation.json"
+    apt = bin_dir / "apt-get"
+    apt.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+if any(arg.startswith('gitlab-ce=') for arg in sys.argv):
+    Path(os.environ['TEST_PACKAGE_OBSERVATION']).write_text(json.dumps({'external_url_env': os.environ.get('EXTERNAL_URL')}))
+# Any apt action may finish a half-configured GitLab package during recovery.
+config_path = Path(os.environ['TEST_GITLAB_CONFIG'])
+config = config_path.read_text() if config_path.exists() else ''
+required = [\"external_url 'https://demo.cloudfront.net/gitlab'\", \"nginx['listen_port'] = 80\", \"nginx['listen_https'] = false\", \"letsencrypt['enable'] = false\", \"gitlab_rails['relative_url_root'] = \\\"/gitlab\\\"\"]
+if os.environ.get('EXTERNAL_URL') or not all(value in config for value in required):
+    raise SystemExit('Package hook would reconfigure before safe CloudFront serving settings')
+if config_path.stat().st_mode & 0o777 != 0o600:
+    raise SystemExit('GitLab configuration must be private before credentials are appended')
+""")
+    apt.chmod(0o755)
+    curl = bin_dir / "curl"
+    curl.write_text("#!/usr/bin/env python3\nimport sys\nfrom pathlib import Path\nPath(sys.argv[sys.argv.index('-o')+1]).write_text('#!/bin/bash\\nexit 0\\n')\n")
+    curl.chmod(0o755)
+    checksum = bin_dir / "sha256sum"
+    checksum.write_text("#!/bin/bash\ncat >/dev/null\nexit 0\n")
+    checksum.chmod(0o755)
+    result = subprocess.run(["bash", "-s"], input=source, capture_output=True, text=True,
+                            env={**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
+                                 "EXTERNAL_URL": "https://inherited.example.com", "TEST_GITLAB_CONFIG": str(config_dir / "gitlab.rb"),
+                                 "TEST_PACKAGE_OBSERVATION": str(package_observation)})
+    assert result.returncode == 0, result.stderr
+    assert json.loads(package_observation.read_text())["external_url_env"] is None
+
+
+@pytest.fixture
+def first_boot(tmp_path):
+    script = deploy.MODULE / "scripts/complete-first-boot.py"
+    spec = importlib.util.spec_from_file_location("complete_first_boot", script)
+    helper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(helper)
+    version, portal = "19.5.1-ce.0", "https://demo.cloudfront.net"
+    selected = tmp_path / "selected.sh"
+    selected.write_text("#!/bin/bash\n# selected canonical bootstrap\n")
+    source = f'EXTERNAL_URL="{portal}/gitlab" apt-get install -y gitlab-ce=\'{version}\'\nletsencrypt[\'enable\'] = false\n'
+    files = {
+        "var/lib/cloud/instance/user-data.txt": source,
+        "var/log/cloud-init-output.log": "FATAL: letsencrypt_certificate[demo.cloudfront.net] RuntimeError: acme_certificate[production] Validation failed: unauthorized\n",
+        "etc/gitlab/gitlab.rb": "# pre-recovery configuration\n",
+        "etc/gitlab/gitlab-secrets.json": json.dumps({"gitlab_rails": {"secret_key_base": "synthetic-retained-value"}}),
+    }
+    for name, content in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    failure = "('scripts_user', RuntimeError('Runparts: 1 failures (part-001) in 1 attempted commands'))"
+    context = {"module": helper, "root": tmp_path, "selected": selected, "sha": helper.sha256(selected.read_bytes()),
+               "version": version, "portal": portal, "status": {"status": "error", "errors": [], "schemas": {"1": {"modules-final": {"errors": [failure]}}}},
+               "cloud_init_returncode": 1, "package_status": "iF", "package_version": version, "executions": 0, "bootstrap_returncode": 0, "alter_secret": False}
+    def run(args, **kwargs):
+        if args[0] == "cloud-init":
+            return subprocess.CompletedProcess(args, context["cloud_init_returncode"], json.dumps(context["status"]), "")
+        if args[0] == "dpkg-query":
+            return subprocess.CompletedProcess(args, 0, context["package_status"] + " \t" + context["package_version"], "")
+        assert args == ["bash", str(selected)]
+        context["executions"] += 1
+        context["package_status"] = "ii"
+        if context["bootstrap_returncode"] == 0:
+            (tmp_path / "var/log/gitlab-install.log").write_text("GitLab CE " + version + " installed with OIDC\n")
+        if context["alter_secret"]:
+            (tmp_path / "etc/gitlab/gitlab-secrets.json").write_text(json.dumps({"gitlab_rails": {"secret_key_base": "changed"}}))
+        return subprocess.CompletedProcess(args, context["bootstrap_returncode"])
+    context["run"] = run
+    def complete():
+        return helper.complete(selected, context["sha"], version, portal, "i-owned", root=tmp_path, run=run)
+    context["complete"] = complete
+    return context
+
+
+def test_known_package_hook_failure_completes_selected_source_and_preserves_history(first_boot):
+    original_status = copy.deepcopy(first_boot["status"])
+    root = first_boot["root"]
+    original_source = (root / "var/lib/cloud/instance/user-data.txt").read_bytes()
+    original_secrets = (root / "etc/gitlab/gitlab-secrets.json").read_bytes()
+    first_boot["complete"]()
+    receipt = json.loads((root / "var/lib/adp-gitlab/first-boot.json").read_text())
+    assert receipt["status"] == "complete"
+    assert receipt["bootstrap_sha256"] == first_boot["sha"]
+    assert receipt["original_bootstrap_sha256"] == first_boot["module"].sha256(original_source)
+    assert receipt["retained_secret_values_preserved"] is True
+    assert first_boot["status"] == original_status
+    assert (root / "var/lib/cloud/instance/user-data.txt").read_bytes() == original_source
+    assert (root / "etc/gitlab/gitlab-secrets.json").read_bytes() == original_secrets
+    first_boot["complete"]()
+    assert first_boot["executions"] == 1  # Historical cloud-init error never triggers replay after completion.
+
+
+@pytest.mark.parametrize("change", ["unknown_error", "different_package", "successful_marker", "unexpected_marker", "different_acme_host", "different_original_source", "wrong_selected_hash"])
+def test_first_boot_recovery_rejects_unproven_or_successful_installation(first_boot, change):
+    root = first_boot["root"]
+    if change == "unknown_error":
+        first_boot["status"]["errors"] = ["disk initialization failed"]
+    elif change == "different_package":
+        first_boot["package_version"] = "19.4.0-ce.0"
+    elif change == "successful_marker":
+        (root / "var/log/gitlab-install.log").write_text("GitLab CE 19.5.1-ce.0 installed")
+    elif change == "unexpected_marker":
+        (root / "var/log/gitlab-install.log").write_text("GitLab CE 19.4.0-ce.0 installed")
+    elif change == "different_acme_host":
+        p = root / "var/log/cloud-init-output.log"
+        p.write_text(p.read_text().replace("demo.cloudfront.net", "another.example.com"))
+    elif change == "different_original_source":
+        (root / "var/lib/cloud/instance/user-data.txt").write_text("#!/bin/bash\nexit 1\n")
+    elif change == "wrong_selected_hash":
+        first_boot["sha"] = "0" * 64
+    with pytest.raises(first_boot["module"].RecoveryError):
+        first_boot["complete"]()
+    assert first_boot["executions"] == 0
+
+
+def test_failed_canonical_recovery_stays_failed_then_resumes_same_owned_source(first_boot):
+    first_boot["bootstrap_returncode"] = 1
+    with pytest.raises(first_boot["module"].RecoveryError, match="did not complete"):
+        first_boot["complete"]()
+    receipt_path = first_boot["root"] / "var/lib/adp-gitlab/first-boot.json"
+    assert json.loads(receipt_path.read_text())["status"] == "failed"
+    first_boot["bootstrap_returncode"] = 0
+    first_boot["complete"]()
+    assert first_boot["executions"] == 2
+    assert json.loads(receipt_path.read_text())["status"] == "complete"
+    assert list(receipt_path.parent.glob("first-boot-*.json"))
+
+
+def test_recovery_never_continues_after_existing_secret_changes(first_boot):
+    first_boot["alter_secret"] = True
+    with pytest.raises(first_boot["module"].RecoveryError, match="changed an existing secret"):
+        first_boot["complete"]()
+    with pytest.raises(first_boot["module"].RecoveryError):
+        first_boot["complete"]()
+    assert first_boot["executions"] == 1
+
+
+def test_completed_recovery_is_bound_to_original_cached_script(first_boot):
+    first_boot["complete"]()
+    p = first_boot["root"] / "var/lib/cloud/instance/user-data.txt"
+    p.write_text(p.read_text() + "# changed birth evidence\n")
+    with pytest.raises(first_boot["module"].RecoveryError, match="original failure"):
+        first_boot["complete"]()
+    assert first_boot["executions"] == 1
+
+
+def test_completed_recovery_survives_done_after_reboot_without_replay(first_boot):
+    first_boot["complete"]()
+    receipt_path = first_boot["root"] / "var/lib/adp-gitlab/first-boot.json"
+    receipt = receipt_path.read_bytes()
+    first_boot["status"] = {"status": "done", "errors": []}
+    first_boot["cloud_init_returncode"] = 0
+    first_boot["complete"]()
+    assert first_boot["executions"] == 1
+    assert receipt_path.read_bytes() == receipt
+
+
+@pytest.mark.parametrize("change", ["new_error", "changed_source", "changed_birth_source", "unconfigured_package", "missing_marker"])
+def test_completed_recovery_after_reboot_still_requires_its_bindings_and_health(first_boot, change):
+    first_boot["complete"]()
+    root = first_boot["root"]
+    first_boot["status"] = {"status": "done", "errors": []}
+    first_boot["cloud_init_returncode"] = 0
+    if change == "new_error":
+        first_boot["status"]["errors"] = ["disk initialization failed"]
+    elif change == "changed_source":
+        first_boot["selected"].write_text("#!/bin/bash\n# different selected bootstrap\n")
+        first_boot["sha"] = first_boot["module"].sha256(first_boot["selected"].read_bytes())
+    elif change == "changed_birth_source":
+        (root / "var/lib/cloud/instance/user-data.txt").write_text("# changed birth source\n")
+    elif change == "unconfigured_package":
+        first_boot["package_status"] = "iF"
+    elif change == "missing_marker":
+        (root / "var/log/gitlab-install.log").unlink()
+    with pytest.raises(first_boot["module"].RecoveryError):
+        first_boot["complete"]()
+    assert first_boot["executions"] == 1
+
+
+def test_fresh_completed_cloud_init_verifies_without_recovery(first_boot):
+    root = first_boot["root"]
+    (root / "var/lib/cloud/instance/user-data.txt").write_bytes(first_boot["selected"].read_bytes())
+    (root / "var/log/gitlab-install.log").write_text("GitLab CE " + first_boot["version"] + " installed with OIDC")
+    first_boot["status"] = {"status": "done", "errors": []}
+    first_boot["cloud_init_returncode"] = 0
+    first_boot["package_status"] = "ii"
+    first_boot["complete"]()
+    assert first_boot["executions"] == 0
+    assert json.loads((root / "var/lib/adp-gitlab/first-boot.json").read_text())["method"] == "cloud-init"
+
+
+def test_host_bootstrap_bundle_is_deterministic_and_bound_to_selected_output():
+    installer = object.__new__(deploy.Installer)
+    installer.args = argparse.Namespace(env="dev", region="us-east-1")
+    installer.instance, installer.portal_url = "i-owned", "https://demo.cloudfront.net"
+    installer.variables = {"gitlab_package_version": "19.5.1-ce.0"}
+    script = "#!/bin/bash\n# selected source\n"
+    installer.outputs = {"bootstrap_script": script, "bootstrap_sha256": deploy.hashlib.sha256(script.encode()).hexdigest()}
+    ssm = mock.Mock()
+    ssm.describe_instance_information.return_value = {"InstanceInformationList": [{"PingStatus": "Online"}]}
+    installer.client = mock.Mock(return_value=ssm)
+    installer.wait_for = lambda label, predicate, **kwargs: predicate()
+    installer.command = mock.Mock()
+    installer.host_command = mock.Mock()
+    installer.record = mock.Mock()
+    installer.bootstrap_host()
+    installer.bootstrap_host()
+    first = installer.host_command.call_args_list[0].args[0]
+    assert first == installer.host_command.call_args_list[1].args[0]
+    encoded = re.search(r"gzip.decompress\(base64.b64decode\('([^']+)'\)\)", first).group(1)
+    compressed = base64.b64decode(encoded)
+    assert compressed[4:8] == b"\x00" * 4  # No wall-clock timestamp in the active-command script binding.
+    files = json.loads(gzip.decompress(compressed))
+    assert base64.b64decode(files["selected-first-boot.sh"]).decode() == script
+    assert len(first.encode()) < 65536
+    installer.outputs["bootstrap_sha256"] = "0" * 64
+    with pytest.raises(deploy.InstallError, match="Terraform source hash"):
+        installer.bootstrap_host()
+    assert installer.host_command.call_count == 2

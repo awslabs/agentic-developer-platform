@@ -31,6 +31,17 @@ output "target_group_arn" {
   value = aws_lb_target_group.gitlab.arn
 }
 
+output "bootstrap_sha256" {
+  description = "Hash of the exact selected first-boot script, used to verify retained-host recovery."
+  value       = sha256(local.gitlab_user_data)
+}
+
+output "bootstrap_script" {
+  description = "Selected canonical host bootstrap for explicit SSM convergence; EC2 retains its original birth script."
+  sensitive   = true
+  value       = local.gitlab_user_data
+}
+
 output "release_configuration" {
   description = "Non-secret target inputs preserved by the optional module installer."
   value = {

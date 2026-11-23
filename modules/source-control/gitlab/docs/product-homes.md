@@ -76,6 +76,24 @@ follows those checks; a failed activation restores its previous runtime setting.
 The private `gitlab-install.json` receipt records each stage, source, account,
 gateway image and completion status. Keep that directory when a run fails.
 
+The EC2 instance retains its original boot script. Updating that user data would
+restart the stateful instance without rerunning cloud-init, so selected host
+artifacts are applied explicitly over SSM instead. Terraform supplies the
+selected bootstrap bytes and their SHA256; the installer verifies them before
+execution. A normal same-release rerun verifies the installed package, handlers,
+provider API, Product reconciliation and routing before reporting completion.
+
+The installer can complete the specific initial package-hook failure where
+`EXTERNAL_URL` triggered ACME before HTTP/proxy configuration. Recovery requires
+the original cached vulnerable script for the same portal/version, only the
+matching cloud-init `scripts_user` failure, the half-configured package, the
+matching CloudFront ACME error, and no prior install marker. It runs the selected
+canonical bootstrap while retaining existing GitLab secret values, data and the
+original cloud-init history. Private host evidence is recorded under
+`/var/lib/adp-gitlab/first-boot.json`; matching completed recovery is verified
+without replaying it. Other failures, changed evidence, successful installations
+and package-version changes require their appropriate reviewed recovery path.
+
 Use the steps below for reviewed recovery or to understand the automated stages;
 they are not additional manual steps after a successful canonical installation.
 
