@@ -8,7 +8,13 @@ variable "oidc_issuer" { type = string }
 variable "oidc_provider_arn" { type = string }
 variable "rds_host" { type = string }
 variable "rds_resource_id" { type = string }
-variable "rds_master_secret_arn" { type = string }
+variable "rds_master_username" {
+  type = string
+  validation {
+    condition     = can(regex("^[A-Za-z][A-Za-z0-9_]{0,62}$", var.rds_master_username))
+    error_message = "Bootstrap must use the verified original RDS master username."
+  }
+}
 variable "verification_keys" { type = string }
 variable "image" {
   type = string

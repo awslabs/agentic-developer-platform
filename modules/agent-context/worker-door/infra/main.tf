@@ -83,7 +83,8 @@ resource "aws_iam_role_policy" "bootstrap" {
   name = "exact-database-bootstrap"
   role = aws_iam_role.door["bootstrap"].name
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
-    Effect = "Allow", Action = "secretsmanager:GetSecretValue", Resource = var.rds_master_secret_arn
+    Effect   = "Allow", Action = "rds-db:connect",
+    Resource = "arn:aws:rds-db:${var.aws_region}:${var.account_id}:dbuser:${var.rds_resource_id}/${var.rds_master_username}"
   }] })
 }
 resource "aws_iam_role_policy" "runtime" {
@@ -121,7 +122,7 @@ module "bootstrap" {
   command         = ["python", "-m", "door.bootstrap"]
   working_dir     = "/app"
   environment = merge(local.db_environment, {
-    RDS_MASTER_SECRET_ARN = var.rds_master_secret_arn, DOOR_DATABASE_OWNER = local.owner
+    RDS_MASTER_USERNAME = var.rds_master_username, DOOR_DATABASE_OWNER = local.owner
   })
   depends_on = [aws_iam_role_policy.bootstrap]
 }

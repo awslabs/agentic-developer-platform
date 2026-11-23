@@ -115,7 +115,11 @@ def plan_contract(document, variables):
                         "policy_name": None if address in ROLES else after["name"], "policy": policy,
                         "tags": after.get("tags", {}), "actions": actions, "api_mutation": mutation})
             if mutation:
-                require(actions == ["create"], "Existing Door IAM changed; review through its scoped coordinator before applying")
+                # Materialize the exact bootstrap-policy update for coordinator review.
+                # A subsequent --require-no-iam-changes run must see these already
+                # provisioned and refresh them to no-op before infrastructure apply.
+                require(actions == ["create"] or address == "aws_iam_role_policy.bootstrap" and actions == ["update"],
+                        "Existing Door IAM changed; review through its scoped coordinator before applying")
                 changes.append({"action": "iam:CreateRole" if address in ROLES else "iam:PutRolePolicy",
                                 "resource": iam[-1]["role_arn"]})
                 if address in ROLES and after.get("tags"):
@@ -205,12 +209,13 @@ class Installer(common.Installer):
                      for item in resource.get("instances", [])]
         require(len(databases) == 1, "Original gateway state must own exactly one RDS instance")
         database = databases[0]
-        self.database_binding = {key: database[key] for key in ("identifier", "arn", "resource_id", "address")}
+        self.database_binding = {key: database[key] for key in ("identifier", "arn", "resource_id", "address", "username")}
         self.database_binding["master_secret_arn"] = common.state_output(gateway, "rds_master_user_secret_arn")
         live_db = self.client("rds").describe_db_instances(DBInstanceIdentifier=database["identifier"])["DBInstances"]
         require(len(live_db) == 1 and live_db[0]["DBInstanceArn"] == database["arn"]
                 and live_db[0]["DbiResourceId"] == database["resource_id"]
                 and live_db[0]["Endpoint"]["Address"] == database["address"]
+                and live_db[0]["MasterUsername"] == database["username"]
                 and live_db[0].get("MasterUserSecret", {}).get("SecretArn") == self.database_binding["master_secret_arn"]
                 and live_db[0]["IAMDatabaseAuthenticationEnabled"] is True, "Live Door RDS identity differs from its original owner state")
         get = common.state_output
@@ -232,11 +237,11 @@ class Installer(common.Installer):
             "cluster_name": self.cluster, "cluster_endpoint": live["endpoint"], "cluster_ca": live["certificateAuthority"]["data"],
             "oidc_issuer": issuer, "oidc_provider_arn": get(platform, "eks_oidc_provider_arn"),
             "rds_host": database["address"], "rds_resource_id": database["resource_id"],
-            "rds_master_secret_arn": get(gateway, "rds_master_user_secret_arn"), "verification_keys": keys, "image": self.args.image}
+            "rds_master_username": database["username"], "verification_keys": keys, "image": self.args.image}
         require(all(isinstance(value, str) and value for value in self.variables.values()), "Original Door dependencies are incomplete")
         require(re.fullmatch(r"db-[A-Z0-9]+", self.variables["rds_resource_id"]), "Original RDS resource identity is unavailable")
-        require(self.variables["rds_master_secret_arn"].startswith(f"arn:aws:secretsmanager:{self.args.region}:{self.account}:secret:"),
-                "RDS bootstrap credential belongs to another target")
+        require(re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,62}", self.variables["rds_master_username"]),
+                "Original RDS master username is invalid")
         self.backend = {"bucket": self.bucket, "key": f"{self.args.env}/modules/worker-door/terraform.tfstate",
                         "region": self.args.region, "encrypt": True, "dynamodb_table": "adp-terraform-locks"}
         private_json(self.work / "worker-door.tfvars.json", self.variables)
@@ -292,6 +297,7 @@ class Installer(common.Installer):
         live = self.client("rds").describe_db_instances(DBInstanceIdentifier=database["identifier"])["DBInstances"]
         require(len(live) == 1 and live[0]["DBInstanceArn"] == database["arn"]
                 and live[0]["DbiResourceId"] == database["resource_id"] and live[0]["Endpoint"]["Address"] == database["address"]
+                and live[0]["MasterUsername"] == database["username"]
                 and live[0].get("MasterUserSecret", {}).get("SecretArn") == database["master_secret_arn"]
                 and live[0]["IAMDatabaseAuthenticationEnabled"] is True, "Door RDS instance changed after discovery")
         for name in self.states:

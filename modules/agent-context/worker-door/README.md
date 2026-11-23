@@ -75,10 +75,16 @@ environment overlays may coexist with the committed executable source.
 
 The four IAM prerequisites are two exact service-account roles and their inline
 policies. The runtime role accesses only the dedicated RDS database user and its
-own content bucket. The bootstrap role reads only the retained RDS master secret.
-Role creation also needs the exact planned tags. No PassRole is required. Secret
-values remain inside the bootstrap Job and never enter Terraform variables or
-state.
+own content bucket. The bootstrap role has `rds-db:connect` for the original RDS
+master user. The installer verifies that username, endpoint and database resource
+ID against the original gateway state and live RDS metadata before planning and
+again before applying. Role creation also needs the exact planned tags. No
+PassRole or master-secret access is required.
+
+Complete the gateway's RDS IAM bootstrap first. It grants the master user
+`rds_iam`, after which PostgreSQL requires IAM authentication for that user and
+rejects password login. Door generates an IAM token inside the bootstrap Job and
+uses certificate-verified TLS. No token or password enters Terraform or Job logs.
 
 ### Prepare network enforcement explicitly
 
@@ -134,6 +140,14 @@ entries copied unchanged from the handoff's `resources`. The installer verifies
 every live document before importing, preserves the original plan and generates
 a fresh plan. Imported IAM must require no API mutation. Import-only always
 stops before infrastructure apply.
+
+When upgrading an earlier Door bootstrap that used the master password, its
+preview materializes the exact `aws_iam_role_policy.bootstrap` update from
+secret-read access to the database-user connection permission. Have the scoped
+IAM owner provision that permanent policy, then generate a fresh plan with no
+IAM API changes. Keep the existing role and original state; do not grant operator
+IAM editing, change the gateway master credentials or remove `rds_iam`. The
+`--require-no-iam-changes` apply gate refuses an unprovisioned policy change.
 
 Re-run in another fresh private directory without planning or import flags to
 apply a freshly reviewed plan. Add `--require-no-iam-changes` after coordinator

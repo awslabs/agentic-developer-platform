@@ -1,11 +1,11 @@
 """Create only the selected Door database and role; refuse foreign ownership.
 
-The short-lived bootstrap Job alone reads the exact RDS master secret. Door and
-migration pods use the separate database role through IAM authentication.
+The short-lived bootstrap Job uses IAM for the exact RDS master user. Gateway
+bootstrap has already granted that user rds_iam, which disables password login.
+Door and migration pods use a separate database role through IAM authentication.
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys
@@ -70,10 +70,11 @@ def main():
     import boto3
     import psycopg2
 
-    material = json.loads(boto3.client("secretsmanager", region_name=os.environ["AWS_REGION"])
-                          .get_secret_value(SecretId=os.environ["RDS_MASTER_SECRET_ARN"])["SecretString"])
+    token = boto3.client("rds", region_name=os.environ["AWS_REGION"]).generate_db_auth_token(
+        DBHostname=os.environ["DB_HOST"], Port=5432,
+        DBUsername=os.environ["RDS_MASTER_USERNAME"], Region=os.environ["AWS_REGION"])
     connection = psycopg2.connect(host=os.environ["DB_HOST"], port=5432, dbname="postgres",
-                                  user=material["username"], password=material["password"],
+                                  user=os.environ["RDS_MASTER_USERNAME"], password=token,
                                   sslmode="verify-full", sslrootcert="/etc/ssl/certs/rds-global-bundle.pem",
                                   connect_timeout=15)
     try:
@@ -84,10 +85,15 @@ def main():
     print("Door database ownership and IAM authentication verified")
 
 
-if __name__ == "__main__":
+def run():
     try:
         main()
     except Exception as error:
         # Neither secret material nor connection arguments enter Job logs.
         print(f"Door database bootstrap failed: {type(error).__name__}", file=sys.stderr)
-        raise SystemExit(1) from None
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())

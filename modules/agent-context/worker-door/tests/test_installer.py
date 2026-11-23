@@ -86,6 +86,10 @@ def test_actual_plan_has_only_selected_resources_and_exact_access(rendered):
     assert {action for row in runtime for action in ([row["Action"]] if isinstance(row["Action"], str) else row["Action"])} == {
         "rds-db:connect", "s3:ListBucket", "s3:GetObject", "s3:PutObject"}
     assert all(row["Resource"] != "*" for row in runtime)
+    assert policies["aws_iam_role_policy.bootstrap"]["Statement"] == [{
+        "Effect": "Allow", "Action": "rds-db:connect",
+        "Resource": "arn:aws:rds-db:us-east-1:123456789012:dbuser:db-FIXTURE/fixture_master",
+    }]
     for row in result["resources"]:
         if row["address"] in module.ROLES:
             statement = row["policy"]["Statement"][0]
@@ -133,6 +137,39 @@ def test_imported_roles_allow_only_verified_tags_representation_delta():
     assert module.provider_only_role_change(change)
     change["after"]["assume_role_policy"] = "different"
     assert not module.provider_only_role_change(change)
+
+
+@pytest.mark.parametrize("address", ["aws_iam_role_policy.bootstrap", "aws_iam_role_policy.runtime"])
+def test_only_bootstrap_policy_update_is_materialized_for_coordinator(rendered, address):
+    plan = copy.deepcopy(rendered)
+    row = next(row for row in plan["resource_changes"] if row["address"] == address)
+    row["change"]["actions"] = ["update"]
+    row["change"]["before"] = {**row["change"]["after"], "policy": json.dumps({
+        "Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "old-master-secret"}],
+    })}
+    if address != "aws_iam_role_policy.bootstrap":
+        with pytest.raises(module.common.InstallError, match="Existing Door IAM changed"):
+            module.plan_contract(plan, VARIABLES)
+        return
+    contract = module.plan_contract(plan, VARIABLES)
+    policy = next(row for row in contract["resources"] if row["address"] == "aws_iam_role_policy.bootstrap")
+    assert policy["actions"] == ["update"] and policy["api_mutation"] is True
+    assert {"action": "iam:PutRolePolicy", "resource": policy["role_arn"]} in contract["checks"]
+
+
+def test_no_iam_changes_apply_gate_refuses_materialized_policy_update(tmp_path):
+    runtime = object.__new__(module.Installer)
+    runtime.args = SimpleNamespace(require_no_iam_changes=True)
+    runtime.contract = {"checks": [{"action": "iam:PutRolePolicy", "resource": "exact-bootstrap-role"}]}
+    for method in ("verify_dependencies", "verify_namespace", "verify_storage", "verify_image"):
+        setattr(runtime, method, lambda: None)
+    runtime.kubectl = lambda *a, **kw: json.dumps({"data": {"enable-network-policy-controller": "true"}})
+    runtime.terraform = lambda *a, **kw: pytest.fail("Unprovisioned IAM must not reach Terraform apply")
+    saved = tmp_path / "reviewed-plan"
+    saved.write_bytes(b"fixture-plan")
+    runtime.plan_sha = module.digest(saved)
+    with pytest.raises(module.common.InstallError, match="Door plan still mutates IAM"):
+        runtime.apply(saved)
 
 
 @pytest.mark.parametrize("before,live", [(None, {"metadata": {"uid": "foreign"}}),
@@ -224,22 +261,30 @@ def test_storage_collision_and_retained_ownership_drift_are_refused(defect):
         runtime.verify_storage()
 
 
-@pytest.mark.parametrize("substitute_secret", [False, True])
-def test_database_bootstrap_secret_is_bound_to_live_original_instance(substitute_secret):
+@pytest.mark.parametrize("defect", [None, "secret", "username", "resource_id", "iam_disabled"])
+def test_database_bootstrap_identity_is_bound_to_live_original_instance(defect):
     runtime = object.__new__(module.Installer)
     runtime.principal = "fixture-operator"
     runtime.identity = lambda: runtime.principal
     runtime.database_binding = {"identifier": "owned-db", "arn": "owned-db-arn", "resource_id": "db-OWNED",
-                                "address": "owned-db.example.test", "master_secret_arn": "owned-secret-arn"}
+                                "address": "owned-db.example.test", "master_secret_arn": "owned-secret-arn", "username": "owned_master"}
     live = {"DBInstanceArn": "owned-db-arn", "DbiResourceId": "db-OWNED", "Endpoint": {"Address": "owned-db.example.test"},
-            "IAMDatabaseAuthenticationEnabled": True,
-            "MasterUserSecret": {"SecretArn": "foreign-secret-arn" if substitute_secret else "owned-secret-arn"}}
+            "IAMDatabaseAuthenticationEnabled": True, "MasterUsername": "owned_master",
+            "MasterUserSecret": {"SecretArn": "owned-secret-arn"}}
+    if defect == "secret":
+        live["MasterUserSecret"]["SecretArn"] = "foreign-secret-arn"
+    elif defect == "username":
+        live["MasterUsername"] = "other_master"
+    elif defect == "resource_id":
+        live["DbiResourceId"] = "db-OTHER"
+    elif defect == "iam_disabled":
+        live["IAMDatabaseAuthenticationEnabled"] = False
     runtime.client = lambda _: SimpleNamespace(describe_db_instances=lambda **kw: {"DBInstances": [live]})
     runtime.states = {}
     runtime.key_uid = "fixture-key-uid"
     runtime.variables = {"verification_keys": "fixture-public-key"}
     runtime.kubectl = lambda *a, **kw: json.dumps({"metadata": {"uid": "fixture-key-uid"}, "data": {"keys.json": "fixture-public-key"}})
-    if substitute_secret:
+    if defect:
         with pytest.raises(module.common.InstallError, match="RDS instance changed"):
             runtime.verify_dependencies()
     else:
