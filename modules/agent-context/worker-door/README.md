@@ -1,0 +1,81 @@
+# Optional worker Door
+
+The worker Door provides authenticated stored-content access for protected agent
+runs. Select it when worker execution needs Door mediation and the full
+agent-context module is absent. It deploys the real Door, its PostgreSQL ACL
+schema and private content storage. Source search, semantic search, ingestion,
+vectors, LiteLLM and Neptune remain separate capabilities.
+
+The installer owns eighteen resources in
+`<environment>/modules/worker-door/terraform.tfstate`. It refuses an existing full
+agent-context state, an unowned namespace or bucket, foreign database ownership,
+unrelated IAM attachments, and deletion or replacement of retained resources.
+It never enables worker authority or admits a run.
+
+## Install
+
+Build the context-mcp image from the selected release source. That image packages
+the Door, the bounded database bootstrap and the canonical Alembic migrations.
+The target ECR repository must contain its immutable digest tagged with that
+exact source commit. Mutable tags, default Python images and placeholder
+artifacts are refused.
+
+Use the already-confirmed `AWS_PROFILE`, a fresh private evidence directory and
+the canonical deployment authorization:
+
+```bash
+python3 modules/agent-context/scripts/deploy-worker-door.py \
+  --account 123456789012 --env test --region us-east-1 \
+  --image 123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-test-agent-context-context-mcp@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+  --work-dir /private/worker-door-preview --plan-only
+```
+
+The digest above is a format example; replace it with the verified image digest.
+The installer discovers the original platform and gateway states, binds the live
+EKS and RDS identities, and reads only the prepared workers' public verification
+keys. It generates a saved plan and fully materialized IAM handoff. It preserves
+the current source and backend bindings and keeps raw evidence private. Portable
+environment overlays may coexist with the committed executable source.
+
+The four IAM prerequisites are two exact service-account roles and their inline
+policies. The runtime role accesses only the dedicated RDS database user and its
+own content bucket. The bootstrap role reads only the retained RDS master secret.
+Role creation also needs the exact planned tags. No PassRole is required. Secret
+values remain inside the bootstrap Job and never enter Terraform variables or
+state.
+
+If prerequisites are provisioned by an access coordinator, use
+`--iam-import-manifest /private/door-imports.json --import-only`. The manifest
+contains `schema_version: 1`, the handoff's exact `account_id`, `region`,
+`environment`, `principal_arn` and `backend`, plus an `imports` array of selected
+entries copied unchanged from the handoff's `resources`. The installer verifies
+every live document before importing, preserves the original plan and generates
+a fresh plan. Imported IAM must require no API mutation. Import-only always
+stops before infrastructure apply.
+
+Re-run in another fresh private directory without planning or import flags to
+apply a freshly reviewed plan. Add `--require-no-iam-changes` after coordinator
+imports. The supported platform `network-policy-controller` scope must be
+enabled before applying. The database bootstrap, migrations and Door rollout run
+in dependency order and fail on errors. The database role has no administrative
+privileges; PostgreSQL 16's explicit SET requirement is granted only from the
+RDS master to that owned application role, never in the reverse direction.
+
+The installer checks real ACL-schema readiness, immutable running pod images,
+private bucket protections, exact IAM documents and retained platform/gateway
+state. A **ready** receipt establishes service readiness. Complete the native
+[worker qualification](../../../docs/security/terraform-worker-rollout.md)
+with an authorized positive data fixture, identity substitution denials and
+observed network enforcement before admitting workers. An empty successful
+query or health endpoint alone does not qualify the runtime.
+
+## Retention and cleanup
+
+Retain the original backend and evidence. Stop admission and prove no worker or
+gateway consumers before reviewing cleanup from that same backend. Content
+storage has `force_destroy=false`; deleting populated storage requires the
+existing explicit data-deletion scope. Removing Kubernetes/IAM infrastructure
+does not drop the shared RDS database or its role. Any later schema removal or
+migration to the full agent-context module requires a concrete, reviewed data
+operation. The installer never modifies retained connections or source
+repositories and never silently adopts the full module's resources.

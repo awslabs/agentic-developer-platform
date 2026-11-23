@@ -1,0 +1,166 @@
+"""Exercise the real selected Terraform plan and installer containment gates."""
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+SPEC = importlib.util.spec_from_file_location("worker_door_installer", ROOT / "modules/agent-context/scripts/deploy-worker-door.py")
+module = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(module)
+VARIABLES = {"account_id": "123456789012", "environment": "test",
+             "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-test-agent-context-context-mcp@sha256:" + "a" * 64}
+
+
+@pytest.fixture(scope="module")
+def rendered(tmp_path_factory):
+    root = tmp_path_factory.mktemp("worker-door-plan") / "infra"
+    shutil.copytree(module.INFRA, root, ignore=shutil.ignore_patterns(".terraform"))
+    subprocess.run(["terraform", "init", "-backend=false", "-input=false", "-no-color"], cwd=root,
+                   check=True, capture_output=True, timeout=120)
+    result = subprocess.run(["terraform", "test", "-filter=tests/selected.tftest.hcl", "-json", "-verbose", "-no-color"],
+                            cwd=root, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    plan = next(event["test_plan"] for line in result.stdout.splitlines()
+                if (event := json.loads(line)).get("type") == "test_plan")
+    # Terraform test emits the actual resource changes but omits saved-plan
+    # completion metadata. Those flags have separate refusal cases below.
+    return {**plan, "complete": True, "errored": False}
+
+
+def test_actual_plan_has_only_selected_resources_and_exact_access(rendered):
+    result = module.plan_contract(rendered, VARIABLES)
+    assert len(result["resources"]) == 4
+    assert len(result["checks"]) == 6
+    assert result["pass_role"] == []
+    assert len({row["address"] for row in rendered["resource_changes"]}) == 18
+    policies = {row["address"]: row["policy"] for row in result["resources"]}
+    runtime = policies["aws_iam_role_policy.runtime"]["Statement"]
+    assert runtime[0]["Resource"].endswith("dbuser:db-FIXTURE/agent_context_door")
+    assert {action for row in runtime for action in ([row["Action"]] if isinstance(row["Action"], str) else row["Action"])} == {
+        "rds-db:connect", "s3:ListBucket", "s3:GetObject", "s3:PutObject"}
+    assert all(row["Resource"] != "*" for row in runtime)
+    for row in result["resources"]:
+        if row["address"] in module.ROLES:
+            statement = row["policy"]["Statement"][0]
+            assert statement["Action"] == "sts:AssumeRoleWithWebIdentity"
+            assert len(statement["Condition"]["StringEquals"]) == 2
+
+
+@pytest.mark.parametrize("defect", ["incomplete", "deferred", "errored", "missing", "duplicate", "foreign",
+                                   "delete", "replace", "role", "unknown_policy", "image", "force_destroy"])
+def test_actual_plan_rejects_unsafe_changes(rendered, defect):
+    plan = copy.deepcopy(rendered)
+    rows = {row["address"]: row for row in plan["resource_changes"]}
+    role = rows['aws_iam_role.door["runtime"]']["change"]
+    if defect == "incomplete": plan["complete"] = False
+    elif defect == "deferred": plan["deferred_changes"] = [{}]
+    elif defect == "errored": plan["errored"] = True
+    elif defect == "missing": plan["resource_changes"].pop()
+    elif defect == "duplicate": plan["resource_changes"].append(copy.deepcopy(plan["resource_changes"][0]))
+    elif defect == "foreign": plan["resource_changes"][0]["address"] = "aws_iam_role.operator"
+    elif defect == "delete": role["actions"] = ["delete"]
+    elif defect == "replace": role["actions"] = ["delete", "create"]
+    elif defect == "role": role["after"]["name"] = "foreign-role"
+    elif defect == "unknown_policy": role["after_unknown"]["assume_role_policy"] = True
+    elif defect == "image":
+        rows["kubernetes_deployment_v1.door"]["change"]["after"]["spec"][0]["template"][0]["spec"][0]["container"][0]["image"] = "unreviewed:latest"
+    else: rows["aws_s3_bucket.content"]["change"]["after"]["force_destroy"] = True
+    with pytest.raises(module.common.InstallError):
+        module.plan_contract(plan, VARIABLES)
+
+
+def test_imported_roles_allow_only_verified_tags_representation_delta():
+    after = {"name": "fixture", "tags": {}, "tags_all": {"Module": "worker-door"}, "assume_role_policy": "exact"}
+    change = {"before": {**after, "tags": {"Module": "worker-door"}}, "after": after, "after_unknown": {}}
+    assert module.provider_only_role_change(change)
+    change["after"]["assume_role_policy"] = "different"
+    assert not module.provider_only_role_change(change)
+
+
+@pytest.mark.parametrize("before,live", [(None, {"metadata": {"uid": "foreign"}}),
+    ({"metadata": [{"uid": "owned"}]}, None),
+    ({"metadata": [{"uid": "owned"}]}, {"metadata": {"uid": "replaced", "labels": {"adp.dev/owner": "adp-test-worker-door"}}})])
+def test_namespace_collision_or_replacement_refused(before, live):
+    runtime = object.__new__(module.Installer)
+    runtime.owned = {"kubernetes_namespace_v1.door": before} if before else {}
+    runtime.args = SimpleNamespace(env="test")
+    runtime.kubectl = lambda *a, **kw: json.dumps(live) if live else ""
+    with pytest.raises(module.common.InstallError): runtime.verify_namespace()
+
+
+def test_import_only_never_applies_and_requires_fresh_imported_iam_plan(tmp_path, rendered):
+    runtime = object.__new__(module.Installer)
+    runtime.work = tmp_path
+    runtime.args = SimpleNamespace(iam_import_manifest="selected", import_only=True, plan_only=False)
+    runtime.receipt = {}
+    runtime.discover = lambda: None
+    selected = 'aws_iam_role.door["runtime"]'
+    calls = []
+    def plan():
+        calls.append("plan")
+        runtime.contract = module.plan_contract(rendered, VARIABLES)
+        if len(calls) > 1:
+            for row in runtime.contract["resources"]:
+                if row["address"] == selected: row["api_mutation"] = False
+        return tmp_path / "plan"
+    runtime.plan = plan
+    runtime.import_selected = lambda: [selected]
+    runtime.verify_dependencies = lambda: calls.append("verify")
+    runtime.apply = lambda _: pytest.fail("Import-only may not apply")
+    runtime.run()
+    assert calls == ["plan", "plan", "verify"]
+    assert runtime.receipt["status"] == "imported"
+
+
+def test_existing_evidence_directory_is_refused_before_installer_construction(tmp_path, monkeypatch):
+    evidence = tmp_path / "operation.log"
+    evidence.write_text("must retain")
+    monkeypatch.setattr(module, "Installer", lambda *a: pytest.fail("Do not reset an existing receipt"))
+    assert module.main(["--account", VARIABLES["account_id"], "--work-dir", str(tmp_path), "--image", VARIABLES["image"], "--plan-only"]) == 1
+    assert evidence.read_text() == "must retain"
+
+
+def test_sdk_and_terraform_use_same_profile_without_inherited_credential_or_variable_overrides(tmp_path, monkeypatch):
+    import boto3
+    sessions = []
+    monkeypatch.setattr(boto3, "Session", lambda **kwargs: sessions.append(kwargs))
+    monkeypatch.setenv("AWS_PROFILE", "confirmed-fixture")
+    injected = {"AWS_ACCESS_KEY_ID": "fixture", "AWS_SESSION_TOKEN": "fixture", "AWS_ROLE_ARN": "fixture",
+                "AWS_WEB_IDENTITY_TOKEN_FILE": "/fixture", "AWS_ENDPOINT_URL_STS": "https://other.example.test",
+                "TF_CLI_ARGS_plan": "-var-file=other", "TF_VAR_account_id": "000000000999", "TF_WORKSPACE": "foreign"}
+    for key, value in injected.items(): monkeypatch.setenv(key, value)
+    runtime = module.Installer(SimpleNamespace(region="us-east-1", work_dir=str(tmp_path), env="test"), {})
+    assert sessions[-1] == {"profile_name": "confirmed-fixture", "region_name": "us-east-1"}
+    assert runtime.process_env["AWS_PROFILE"] == runtime.process_env["AWS_DEFAULT_PROFILE"] == "confirmed-fixture"
+    assert runtime.process_env["TF_WORKSPACE"] == "default"
+    assert all(key not in runtime.process_env for key in injected if key != "TF_WORKSPACE")
+
+
+@pytest.mark.parametrize("defect", ["foreign_bucket", "missing_bucket", "tags", "foreign_policy", "changed_policy"])
+def test_storage_collision_and_retained_ownership_drift_are_refused(defect):
+    from botocore.exceptions import ClientError
+    runtime = object.__new__(module.Installer)
+    runtime.account = VARIABLES["account_id"]
+    runtime.args = SimpleNamespace(env="test")
+    bucket = "adp-test-worker-door-" + runtime.account
+    policy = {"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Action": "s3:*", "Resource": "exact"}]}
+    runtime.owned = {"aws_s3_bucket.content": {"bucket": bucket, "tags_all": {"Module": "worker-door"}},
+                     "aws_s3_bucket_policy.content": {"policy": json.dumps(policy)}}
+    def head(**kwargs):
+        assert kwargs["ExpectedBucketOwner"] == runtime.account
+        if defect == "missing_bucket":
+            raise ClientError({"Error": {"Code": "404"}}, "HeadBucket")
+    if defect == "foreign_bucket": runtime.owned.pop("aws_s3_bucket.content")
+    if defect == "foreign_policy": runtime.owned.pop("aws_s3_bucket_policy.content")
+    live_policy = {"Version": "2012-10-17", "Statement": []} if defect == "changed_policy" else policy
+    client = SimpleNamespace(head_bucket=head,
+        get_bucket_tagging=lambda **kwargs: {"TagSet": [{"Key": "Module", "Value": "foreign" if defect == "tags" else "worker-door"}]},
+        get_bucket_policy=lambda **kwargs: {"Policy": json.dumps(live_policy)})
+    runtime.client = lambda _: client
+    with pytest.raises(module.common.InstallError): runtime.verify_storage()
