@@ -201,3 +201,87 @@ async def test_expiry_does_not_renew_and_disable_retires_only_prepared_bot(home_
         await reconcile_product(db_session, admin, product, URL, automation=worker)
         assert row.status == "disabled" and fixture.users[bot_id]["state"] == "blocked"
         assert store.values == values and automation_env.items == {}
+
+
+async def test_inert_pre_runtime_intent_can_be_cancelled_without_enabling_ordinary_enrollment(
+    home_setup, automation_env, test_client, db_session, monkeypatch
+):
+    product, _, _ = home_setup
+    monkeypatch.delenv("ADP_GITLAB_AUTOMATION_TABLE")
+    path = f"/v1/products/{product.id}/gitlab/automation"
+    assert (await test_client.post(path + "/prepare-credentials", json={"native_project_id": 900})).status_code == 202
+    assert (await test_client.put(path, json={"enabled": False})).status_code == 412
+    assert (await test_client.put(path, json={"enabled": True, "expected_revision": 1})).status_code == 503
+    response = await test_client.put(path, json={"enabled": False, "expected_revision": 1})
+    assert response.status_code == 202
+    assert response.json()["status"] == "disabled" and response.json()["revision"] == 2
+    row = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
+    assert row.credential_preparation_project_id is None and row.repositories == [] and not row.enabled
+    assert automation_env.items == {}
+
+
+@pytest.mark.parametrize("failure_after_storage", [False, True])
+async def test_explicit_expired_repreparation_retries_through_worker_errors(
+    home_setup, automation_env, test_client, db_session, db_session_factory, monkeypatch, failure_after_storage
+):
+    from src.gitlab import automation_worker
+    from src.gitlab.home_worker import reconcile_once
+
+    product, _, _ = home_setup
+    fixture, store = RetainedBotGitlab(), MemoryCredentials()
+    monkeypatch.setattr("src.gitlab.automation_credentials.verify_token", AsyncMock())
+    worker = RepositoryAutomation([], store)
+    async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        _, path = await prepare_fixture(product, admin, fixture, db_session, test_client)
+        await reconcile_product(db_session, admin, product, URL, automation=worker)
+        row = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id))
+        summary = row.repositories[0]
+        arn, bot_id = summary["credential_secret_arn"], summary["agent_user_id"]
+        expiry = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+        row.repositories = [{**summary, "credential_expires_at": expiry}]
+        row.status = "credentials_expired"
+        record = json.loads(store.values[arn])
+        store.values[arn] = json.dumps({**record, "expires_at": expiry}, sort_keys=True)
+        await db_session.commit()
+        response = await test_client.post(path + "/prepare-credentials", json={"native_project_id": 900, "expected_revision": 1})
+        assert response.status_code == 202 and response.json()["repositories"] == []
+        original = automation_worker.repository_credential
+
+        async def temporary_failure(*args):
+            if failure_after_storage:
+                await original(*args)
+            raise ProvisioningError("temporary_fixture_failure")
+
+        monkeypatch.setattr(automation_worker, "repository_credential", temporary_failure)
+        await reconcile_once(db_session_factory, admin, URL, automation=worker)
+        row = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
+        assert row.status == "error" and row.repositories == []
+        await db_session.commit()
+        monkeypatch.setattr(automation_worker, "repository_credential", original)
+        await reconcile_once(db_session_factory, admin, URL, automation=worker)
+        row = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
+        assert row.status == "credentials_ready" and row.repositories[0]["agent_user_id"] == bot_id
+        assert len(fixture.tokens) == 2 and not automation_env.items and worker.pending == []
+
+
+async def test_initial_preparation_refuses_reused_active_bot_with_foreign_project_access(
+    home_setup, automation_env, test_client, db_session, monkeypatch
+):
+    from src.gitlab.automation_credentials import repository_credential
+
+    product, _, _ = home_setup
+    fixture, store = RetainedBotGitlab(), MemoryCredentials()
+    monkeypatch.setattr("src.gitlab.automation_credentials.verify_token", AsyncMock())
+    worker = RepositoryAutomation([], store)
+    async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
+        await prepare_fixture(product, admin, fixture, db_session, test_client)
+        _, credential = await repository_credential(admin, store, product, fixture.projects[900])
+        fixture.groups[999] = {"id": 999, "parent_id": None, "full_path": "another-product"}
+        fixture.projects[901] = {"id": 901, "namespace": {"id": 999}, "path_with_namespace": "another-product/repo"}
+        fixture.acl[901] = {credential["user_id"]: 30}
+        with pytest.raises(ProvisioningError, match="developer_bot_scope_not_verified"):
+            await reconcile_product(db_session, admin, product, URL, automation=worker)
+        row = await db_session.get(ProductGitlabAutomation, (product.tenant_id, product.id))
+        assert row.repositories == [] and row.status == "credentials_preparing"
+        assert len(fixture.tokens) == 1 and worker.pending == [] and not automation_env.items
+        assert fixture.acl[901] == {credential["user_id"]: 30}

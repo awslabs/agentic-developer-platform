@@ -214,12 +214,7 @@ class RepositoryAutomation:
                 credential_secret_arn=summary["credential_secret_arn"], agent_user_id=summary["agent_user_id"], personas=config.personas,
             )
 
-        if config.repositories and config.status != "credentials_preparing":
-            if len(config.repositories) != 1:
-                raise ProvisioningError("credential_ownership_conflict")
-            summary = config.repositories[0]
-            binding = binding_for(summary)
-            await verify_native(require_no_hooks=False)
+        async def verify_bot(binding):
             user = await admin.request("GET", f"users/{binding.agent_user_id}")
             if (
                 user.get("id") != binding.agent_user_id or user.get("is_admin") is not False
@@ -227,6 +222,14 @@ class RepositoryAutomation:
             ):
                 raise ProvisioningError("developer_bot_identity_not_verified")
             await admin.project_bot_scope(binding.agent_user_id, project_id)
+
+        if config.repositories:
+            if len(config.repositories) != 1:
+                raise ProvisioningError("credential_ownership_conflict")
+            summary = config.repositories[0]
+            binding = binding_for(summary)
+            await verify_native(require_no_hooks=False)
+            await verify_bot(binding)
             try:
                 expiry = datetime.fromisoformat(summary["credential_expires_at"].replace("Z", "+00:00"))
                 if expiry.tzinfo is None:
@@ -242,7 +245,6 @@ class RepositoryAutomation:
 
         await verify_native(require_no_hooks=True)  # immediately before provider effects
         arn, credential = await repository_credential(admin, self.store, product, project)
-        await verify_native(require_no_hooks=True)  # external edits must not be labelled ready
         # Construct this whitelist; never persist the credential/token dictionary.
         summary = {
             "project_id": project_id, "repository": project["path_with_namespace"],
@@ -250,6 +252,8 @@ class RepositoryAutomation:
             "credential_expires_at": credential["expires_at"], "status": "credentials_ready",
         }
         binding = binding_for(summary)
+        await verify_bot(binding)
+        await verify_native(require_no_hooks=True)  # external edits must not be labelled ready
         config.repositories = [summary]
         config.status, config.checked_at, config.error_code = "credentials_ready", utcnow(), None
         return [binding]

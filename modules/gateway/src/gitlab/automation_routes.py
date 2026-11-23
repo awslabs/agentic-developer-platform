@@ -107,6 +107,10 @@ async def prepare_credentials(product_id: str, request: CredentialPreparationReq
         )
         db.add(row)
     row.credential_preparation_project_id = request.native_project_id
+    # A renewed intent must remain pending even if a provider error changes its
+    # display status. The canonical credential store retains the bot identity
+    # and any successfully persisted replacement across those retries.
+    row.repositories = []
     row.revision += 1
     row.updated_by, row.updated_at = access.member_id, utcnow()
     row.status, row.error_code = "credentials_preparing", None
@@ -124,9 +128,12 @@ async def configure_automation(product_id: str, request: AutomationRequest, acto
     access = await require_product_access(db, actor, product_id, write=True, lock=True)
     if product.lifecycle_status == "retired":
         raise HTTPException(409, detail={"code": "product_retired"})
-    if not configured():
-        raise HTTPException(503, detail={"code": "gitlab_automation_not_configured"})
     row = await db.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
+    # Owners can cancel the inert intent accepted before automation runtime
+    # wiring. Enabling or editing ordinary enrollment still needs that runtime.
+    cancelling_preparation = row is not None and row.credential_preparation_project_id is not None and not request.enabled
+    if not configured() and not cancelling_preparation:
+        raise HTTPException(503, detail={"code": "gitlab_automation_not_configured"})
     if row is not None and row.credential_preparation_project_id is None and row.enabled == request.enabled and row.personas == request.personas:
         return JSONResponse(view(row), headers={"Cache-Control": "no-store"})
     if request.expected_revision != (row.revision if row else 0):
