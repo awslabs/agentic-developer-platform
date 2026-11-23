@@ -50,6 +50,11 @@ MANAGEMENT_ROUTES = frozenset(
         ("GET", "/workspaces/{workspace_id}/batch-jobs/{job_id}"),
         ("POST", "/workspaces/{workspace_id}/batch-jobs/{job_id}/cancellation"),
         ("GET", "/workspaces/{workspace_id}/deployments"),
+        # Catalog discovery reads installed policy without admitting paid work.
+        # Each handler retains current workspace authorization and reports the
+        # selected execution mode separately from profile availability.
+        ("GET", "/workspaces/{workspace_id}/deployment-profiles"),
+        ("GET", "/workspaces/{workspace_id}/batch-profiles"),
         ("POST", "/workspaces/{workspace_id}/deployments/preview"),
         ("POST", "/workspaces/{workspace_id}/deployments"),
         ("POST", "/workspaces/{workspace_id}/deployments/{dep_id}/teardown-preview"),
