@@ -73,7 +73,7 @@ export interface HostBridge {
  * as zero cost or resent. So the engine cannot treat it as "try again".
  */
 export type ModelOutcome =
-  | { status: 'confirmed'; text: string }
+  | { status: 'confirmed'; text: string; content?: unknown[] }
   | { status: 'unknown' }
   | { status: 'rejected'; code: string; message: string };
 

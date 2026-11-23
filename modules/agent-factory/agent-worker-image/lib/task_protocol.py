@@ -45,6 +45,36 @@ def _exact(value: object, required: set[str], optional: set[str] = frozenset()) 
     return value
 
 
+def normalize_model_messages(messages: object) -> list[dict]:
+    """Retain signed assistant blocks verbatim; normalize legacy text only."""
+    if not isinstance(messages, list) or not 1 <= len(messages) <= 32:
+        raise TaskProtocolError("child model messages exceed gateway bounds")
+    normalized = []
+    for message in messages:
+        item = _exact(message, {"role", "content"})
+        if item["role"] not in {"user", "assistant"}:
+            raise TaskProtocolError("child model message role is invalid")
+        content = item["content"]
+        if isinstance(content, str) and content:
+            content = [{"type": "text", "text": content[offset:offset + 32000]}
+                       for offset in range(0, len(content), 32000)]
+        if not isinstance(content, list) or not 1 <= len(content) <= 16:
+            raise TaskProtocolError("child model content exceeds bounds")
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "thinking":
+                part = _exact(block, {"type", "thinking", "signature"})
+                if (item["role"] != "assistant" or not isinstance(part["thinking"], str)
+                        or len(part["thinking"]) > 32000 or not isinstance(part["signature"], str)
+                        or not 1 <= len(part["signature"]) <= 16000):
+                    raise TaskProtocolError("invalid signed assistant state")
+            else:
+                part = _exact(block, {"type", "text"})
+                if part["type"] != "text" or not isinstance(part["text"], str) or not 1 <= len(part["text"]) <= 32000:
+                    raise TaskProtocolError("child model text is invalid")
+        normalized.append({"role": item["role"], "content": content})
+    return normalized
+
+
 def validate_bootstrap(value: object, assignment) -> dict:
     body = _exact(
         value,
@@ -319,13 +349,7 @@ def validate_child_frame(value: object, task_id: str, *, model_input_transport=F
                     raise TaskProtocolError("SDK message is invalid")
         else:
             body = _exact(value, common | {"turn_id", "messages"}, {"max_tokens", "system"})
-            messages = body["messages"]
-            if not isinstance(messages, list) or not messages:
-                raise TaskProtocolError("task model request is invalid")
-            for message in messages:
-                item = _exact(message, {"role", "content"})
-                if item["role"] not in {"user", "assistant"} or not isinstance(item["content"], str) or not item["content"]:
-                    raise TaskProtocolError("task model request is invalid")
+            normalize_model_messages(body["messages"])
         if not _uuid4(body["turn_id"]):
             raise TaskProtocolError("task model turn is invalid")
         max_tokens = body.get("max_tokens")

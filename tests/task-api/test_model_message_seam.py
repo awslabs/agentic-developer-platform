@@ -66,7 +66,7 @@ def test_developer_progress_survives_process_host_gateway_and_sse_contracts(stag
         validate_event_data("progress.updated", {**payload["data"], "stage": "unreviewed_status"})
 
 
-def child_request(count, alphabet):
+def child_request(count, alphabet, signed_followup=False):
     package = ROOT / "modules/agent-factory/task-agents/investigator"
     assert (package / "dist/index.js").is_file(), (
         "Build the actual investigator before this seam"
@@ -78,8 +78,11 @@ def child_request(count, alphabet):
     )
     start.pop("$fixture")
     start["artifacts"] = []
+    if signed_followup:
+        start["inputs"] = {"l5_setup": {"schema_version": "l5.setup-autofill.v1", "context_id": "signed-seam",
+                                     "capability": "release_readiness", "current_values": {}, "evidence": []}}
     child = subprocess.Popen(
-        ["node", str(package / "dist/index.js"), "--embedded"],
+        ["node", str(package / "dist/index.js"), "--embedded", *(["--l5-setup"] if signed_followup else [])],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -132,6 +135,7 @@ def child_request(count, alphabet):
         deadline = time.monotonic() + 10
         selector = selectors.DefaultSelector()
         selector.register(child.stdout, selectors.EVENT_READ)
+        answered = False
         while time.monotonic() < deadline:
             assert selector.select(timeout=max(0, deadline - time.monotonic())), (
                 "Child failed to emit a model request"
@@ -142,6 +146,18 @@ def child_request(count, alphabet):
             frame = json.loads(line)
             validate_child_frame(frame, start["task_id"])
             if frame["type"] == "model.request":
+                if signed_followup and not answered:
+                    # A malformed application response must remain in the
+                    # conversation intact when the child asks for correction.
+                    content = task_model.messages_response_content({"content": [
+                        {"type": "thinking", "thinking": "", "signature": "opaque-seam-state"},
+                        {"type": "text", "text": ' incomplete JSON {\n'},
+                    ], "stop_reason": "end_turn"}, {})
+                    send({"protocol_version": 1, "type": "model.result", "request_id": str(uuid.uuid4()),
+                          "task_id": start["task_id"], "turn_id": frame["turn_id"], "operation_status": "confirmed",
+                          "stop_reason": "end_turn", "content": content})
+                    answered = True
+                    continue
                 return frame
             if frame["type"] == "progress":
                 send(
@@ -183,12 +199,12 @@ class Turns:
 
 
 @pytest.mark.parametrize(
-    ("count", "alphabet"), [(0, "a"), (1, "a"), (4, '"'), (4, "€")]
+    ("count", "alphabet", "signed_followup"), [(0, "a", False), (1, "a", False), (4, '"', False), (4, "€", False), (0, "a", True)]
 )
 def test_actual_child_request_passes_actual_gateway_model_route(
-    monkeypatch, count, alphabet
+    monkeypatch, count, alphabet, signed_followup
 ):
-    frame = child_request(count, alphabet)
+    frame = child_request(count, alphabet, signed_followup)
     identity = SimpleNamespace(
         task_id=frame["task_id"],
         invocation_id=str(uuid.uuid4()),
@@ -213,6 +229,13 @@ def test_actual_child_request_passes_actual_gateway_model_route(
         == hashlib.sha256(rfc8785.dumps(invocation)).hexdigest()
     )
     for original, wrapped in zip(frame["messages"], prepared["messages"], strict=True):
+        if isinstance(original["content"], list):
+            assert wrapped["content"] == original["content"]
+            assert wrapped["content"] == [
+                {"type": "thinking", "thinking": "", "signature": "opaque-seam-state"},
+                {"type": "text", "text": ' incomplete JSON {\n'},
+            ]
+            continue
         assert (
             "".join(block["text"] for block in wrapped["content"])
             == original["content"]
@@ -222,6 +245,9 @@ def test_actual_child_request_passes_actual_gateway_model_route(
             for block in wrapped["content"]
         )
         assert len(wrapped["content"]) <= 16
+    if signed_followup:
+        assert frame["messages"][1]["role"] == "assistant"
+        assert isinstance(frame["messages"][1]["content"], list)
     if count:
         assert "bytes were omitted" in frame["messages"][0]["content"]
     if count == 1:

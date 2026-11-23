@@ -31,6 +31,7 @@ from lib.task_protocol import (
     PROTOCOL_VERSION,
     SCHEMA_VERSION,
     TaskProtocolError,
+    normalize_model_messages,
     validate_bootstrap,
     validate_child_frame,
 )
@@ -328,19 +329,7 @@ class TaskHost:
         elif "sdk_request" in frame:
             request = {**frame["sdk_request"], "max_tokens": frame.get("max_tokens", max_tokens)}
         else:
-            messages = frame["messages"]
-            if not isinstance(messages, list) or not 1 <= len(messages) <= 32:
-                raise TaskProtocolError("child model messages exceed gateway bounds")
-            normalized = []
-            for message in messages:
-                content = message.get("content") if isinstance(message, dict) else None
-                if not isinstance(content, str) or not content or message.get("role") not in {"user", "assistant"}:
-                    raise TaskProtocolError("child model message must contain text")
-                blocks = [{"type": "text", "text": content[offset:offset + 32000]}
-                          for offset in range(0, len(content), 32000)]
-                if len(blocks) > 16:
-                    raise TaskProtocolError("child model message exceeds text block limit")
-                normalized.append({"role": message["role"], "content": blocks})
+            normalized = normalize_model_messages(frame["messages"])
             request = {"messages": normalized, "max_tokens": frame.get("max_tokens", max_tokens)}
             if "system" in frame:
                 request["system"] = frame["system"]

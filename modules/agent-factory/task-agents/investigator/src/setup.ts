@@ -144,6 +144,10 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
     control.throwIfCancelled();
     if (result.status === 'unknown') throw new ModelOutcomeUnknownError();
     if (result.status === 'rejected') throw new ModelRejectedError(result.code, result.message);
+    // Replay the original provider blocks, not reserialized application JSON.
+    // Signed state is opaque transport data and never a progress/report field.
+    // Retain malformed application output too, so corrections have context.
+    messages.push({ role: 'assistant', content: result.content ?? result.text });
     let raw: Record<string, unknown>;
     try { raw = extractJsonObject(result.text) as Record<string, unknown>; }
     catch (error) {
@@ -160,7 +164,6 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
         messages.push({ role: 'user', content: 'The read limit or final model turn has been reached. Return the evidenced values and explain any unresolved gaps.' });
         continue;
       }
-      messages.push({ role: 'assistant', content: JSON.stringify(raw) });
       for (const query of raw.inspect) {
         if (!query || typeof query !== 'object' || Array.isArray(query)
           || !['repository_tree', 'repository_file', 'repository_search', 'deployment', 'alarms', 'reader'].includes(String(query.kind))) {
@@ -201,7 +204,6 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
       messages.push({ role: 'user', content: research ? 'Complete the repository-file, deployment and alarm reads first. Then return typed values citing one complete workload candidate, with discoveries and gaps in notes.' : 'The result did not match the typed setup contract. Correct it using the supplied field types and evidence identifiers.' });
       continue;
     }
-    messages.push({ role: 'assistant', content: JSON.stringify(document) });
     if (control.hasUnconsumedInput()) continue;
     await host.progress(`${Object.keys(document.values).length} setup fields found. Returning editable values with their sources.`, 'synthesis');
     control.throwIfCancelled();
