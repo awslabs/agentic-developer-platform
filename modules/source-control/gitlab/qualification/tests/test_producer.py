@@ -337,15 +337,72 @@ def test_unchanged_handler_signs_actual_session_and_only_publishes_admitted_byte
         actual_handler.sqs.send_message.assert_not_called()
 
 
-def lifecycle(tmp_path):
+def lifecycle(tmp_path, **overrides):
     config = {**binding(), "account_id": "123456789012", "aws_profile": "fixture-test", "operator_arn": "arn:aws:iam::123456789012:role/operator",
               "aws_region": "us-east-1", "environment": "dev", "run_id": "w2-test", "run_nonce": "0123456789abcdef",
               "source_sha": "a" * 40, "gateway_origin": "https://adp.example.test", "expires_at": 4102444800, "state_bucket": "fixture-state",
               "ledger": str(tmp_path / "ledger.json")}
+    config.update(overrides)
     producer.ownership.init_ledger(Path(config["ledger"]), config["run_id"], config["account_id"], config["aws_region"], config["run_nonce"])
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config))
     return producer.Lifecycle(path, tmp_path / "private")
+
+
+@pytest.mark.parametrize("base,path", [
+    ("https://adp.example.test", "/v1/products/product/gitlab"),
+    ("https://adp.example.test/", "/v1/products/product/gitlab"),
+    ("https://adp.example.test/api", "/api/v1/products/product/gitlab"),
+    ("https://adp.example.test/api/", "/api/v1/products/product/gitlab"),
+    ("https://adp.example.test/dev/api", "/dev/api/v1/products/product/gitlab"),
+])
+def test_gateway_api_base_preserves_exact_request_path(tmp_path, monkeypatch, base, path):
+    life = lifecycle(tmp_path, gateway_origin=base)
+    seen = []
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def read(self, limit):
+            return b'{"status":"ready"}'
+
+    def request(value, **kwargs):
+        seen.append(value)
+        return Response()
+
+    monkeypatch.setattr(producer.urllib.request, "build_opener", lambda *args: SimpleNamespace(open=request))
+    client = producer.Native(life.b["gateway_origin"], "ordinary-adp-test-token")
+    assert client.call("GET", "/v1/products/product/gitlab") == {"status": "ready"}
+    assert seen[0].full_url == "https://adp.example.test" + path
+    assert seen[0].get_header("Authorization") == "Bearer ordinary-adp-test-token"
+    assert life.b["gateway_origin"] == base.rstrip("/")
+
+
+def test_normalized_gitlab_and_gateway_bases_keep_home_identity(tmp_path):
+    life = lifecycle(tmp_path, instance="https://adp.example.test/gitlab/", gateway_origin="https://adp.example.test/api/")
+    assert life.b["instance"] == "https://adp.example.test/gitlab"
+    assert life.b["gateway_origin"] == "https://adp.example.test/api"
+    adp = Adp()
+    adp.data["/v1/products/product/gitlab"]["url"] = "https://adp.example.test/gitlab/tenant/product"
+    producer.check_native(life.b, Gitlab(), adp)
+
+
+@pytest.mark.parametrize("field", ["instance", "gateway_origin"])
+@pytest.mark.parametrize("value", [
+    "http://adp.example.test/api", "https://user:password@adp.example.test/api", "https://@adp.example.test/api",
+    "https://adp.example.test/api?other=host", "https://adp.example.test/api?",
+    "https://adp.example.test/api#other", "https://adp.example.test/api#",
+    "https://adp.example.test/api/../other", "https://adp.example.test//api",
+    "https://adp.example.test/api%2fother", "https://adp.example.test/api/%2e%2e/other",
+    "https://adp.example.test/api\\other", "https://adp.example.test/api\n", " https://adp.example.test/api",
+])
+def test_native_bases_reject_unsafe_urls_before_any_request(tmp_path, field, value):
+    with pytest.raises(producer.Refused, match="HTTPS base URL required"):
+        lifecycle(tmp_path, **{field: value})
 
 
 def state(resources):

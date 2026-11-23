@@ -88,10 +88,11 @@ def run(args, *, cwd=None, env=None):
 
 
 def https_origin(value, *, allow_path=False):
+    require(isinstance(value, str) and not any(ord(char) <= 32 or ord(char) == 127 for char in value), "HTTPS base URL required")
     url = urllib.parse.urlsplit(value)
-    require(url.scheme == "https" and url.hostname and not url.username and not url.password
-            and not url.query and not url.fragment
-            and (not url.path.rstrip("/") or (allow_path and re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+/?", url.path))), "HTTPS base URL required")
+    require(url.scheme == "https" and url.hostname and url.username is None and url.password is None
+            and "?" not in value and "#" not in value
+            and (url.path in ("", "/") or (allow_path and re.fullmatch(r"(?:/[A-Za-z0-9_-]+)+/?", url.path))), "HTTPS base URL required")
     return value.rstrip("/")
 
 
@@ -299,7 +300,7 @@ class Lifecycle:
         require(self.b["human_id"] != self.b["agent_user_id"] and 1 <= len(self.b["personas"]) <= 2
                 and set(self.b["personas"]) <= {"agent-codex-developer", "developer"}, "bound human/bot/personas required")
         for key in ("instance", "gateway_origin"):
-            https_origin(self.b[key], allow_path=key == "instance")
+            self.b[key] = https_origin(self.b[key], allow_path=True)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("AWS_") and not k.startswith("TF_")}
         for key in ("AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CA_BUNDLE"):
             if key in os.environ:

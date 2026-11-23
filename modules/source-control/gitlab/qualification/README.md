@@ -100,6 +100,19 @@ Bearer tokens. Provider errors and token values are never printed by the helper.
 Plans, state and tfvars may contain the **new fixture webhook token**; retain
 these only in protected local storage and the encrypted isolated S3 backend.
 
+Before the fixture ALB stage, verify that its controller can create listener
+rules carrying the canonical custom ownership tags. If this operation is
+denied, stop and record the actual denial, controller role and owned fixture
+bindings for a reviewed, scoped access prerequisite. Preserve the nonce tags;
+do not remove ownership tags to bypass a controller-policy restriction.
+
+`gateway_origin` is the actual ADP API base supplied by the deployment or CLI,
+including `/api` when present. `instance` is the GitLab base and may include
+its own `/gitlab` prefix. The helper preserves those paths and normalizes a
+trailing slash; it does not add `/api` to a naked base or remove an API prefix.
+Both bases require HTTPS and reject userinfo, query strings, fragments and
+unsafe path segments. Redirects remain refused.
+
 The canonical Wave2 worker Job defaults to a 1,800-second deadline. A bounded
 15-minute smoke may select `--worker-deadline-seconds 900` on
 `10-create-fixture.sh`; use the same value for its `--prepare-worker-only` and
@@ -134,7 +147,7 @@ receipts; never reuse this example or another run's bindings.
   "queue_arn": "arn:aws:sqs:us-east-1:123456789012:adp-dev-w2-fixture-example.fifo",
   "producer_role_arn": "arn:aws:iam::123456789012:role/adp-dev-glq-0123456789abcdef",
   "instance": "https://gitlab.example.test",
-  "gateway_origin": "https://adp.example.test",
+  "gateway_origin": "https://adp.example.test/api",
   "tenant_id": "example-tenant",
   "product_id": "example-product",
   "adp_project_id": "example-adp-project",
