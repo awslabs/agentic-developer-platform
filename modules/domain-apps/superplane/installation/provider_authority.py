@@ -915,7 +915,11 @@ def enroll(
     )["Parameter"]["Value"]
     require(registry == document["registry_table"])
     for kind, suffix, scopes in (
-        ("producer", "api-producer", ["domain:operation-producer", "credential:assume-role"]),
+        (
+            "producer",
+            "api-producer",
+            ["domain:operation-producer", "credential:assume-role"],
+        ),
         (
             "worker",
             "domain-worker",
