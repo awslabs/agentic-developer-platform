@@ -46,6 +46,8 @@ jobs:
     runs-on: arc-runner-org
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.14.6'
@@ -94,6 +96,7 @@ jobs:
           python3 modules/source-control/gitlab/runners/scripts/prepare_test_runner.py --output "$GITLAB_RUNNER_BINARY"
           python3 -m pytest modules/source-control/gitlab/runners/tests/test_rendered_runner.py modules/source-control/gitlab/runners/tests/test_bootstrap.py modules/source-control/gitlab/runners/tests/test_job_host.py -q
           python3 -m unittest discover -s modules/source-control/gitlab/runners/tests -p 'test_deployment_guard.py'
+          python3 -m pytest modules/source-control/gitlab/runners/tests/test_state_boundary.py -q
           python3 -m pytest modules/source-control/gitlab/runners/tests/test_runtime_images.py modules/source-control/gitlab/runners/tests/test_qualification_scope.py modules/source-control/gitlab/runners/tests/test_namespace_probe.py -q
           python3 -m pytest modules/source-control/gitlab/runners/tests/test_job_ami_build.py modules/source-control/gitlab/runners/tests/test_job_ami_check.py modules/source-control/gitlab/runners/tests/test_buildkit.py -q
           python3 -m pytest modules/source-control/gitlab/runners/tests/test_activate_manager.py modules/source-control/gitlab/scripts/tests/test_manager_integration.py modules/source-control/gitlab/scripts/tests/test_deployment_scope.py modules/source-control/gitlab/scripts/tests/test_manager_identity.py modules/source-control/gitlab/scripts/tests/test_register_runner.py -q
