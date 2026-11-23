@@ -6,6 +6,9 @@ on:
     paths:
       - 'modules/source-control/gitlab/infra/**'
       - 'modules/source-control/gitlab/scripts/**'
+      - 'modules/source-control/gitlab/qualification/**'
+      - 'platform/scripts/operator/wave2/11-gitlab-producer.py'
+      - 'platform/scripts/operator/wave2/lib/ownership.py'
       - 'platform/scripts/gitlab_inputs.py'
       - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
@@ -119,6 +122,9 @@ on:
     paths:
       - 'modules/source-control/gitlab/infra/**'
       - 'modules/source-control/gitlab/scripts/**'
+      - 'modules/source-control/gitlab/qualification/**'
+      - 'platform/scripts/operator/wave2/11-gitlab-producer.py'
+      - 'platform/scripts/operator/wave2/lib/ownership.py'
       - 'platform/scripts/gitlab_inputs.py'
       - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
@@ -293,6 +299,7 @@ jobs:
           python -m pytest -q --disable-socket
           platform/scripts/tests/test_gitlab_install.py
           modules/source-control/gitlab/scripts/tests/test_deploy_gitlab.py
+          modules/source-control/gitlab/qualification/tests
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: '1.14.6'
