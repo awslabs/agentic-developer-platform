@@ -338,7 +338,7 @@ def create_router(backend_dependency):
         repository, environment, (binding, connection) = choose(body.selection, available, resolved, capability)
         current = await backend.db.scalar(query(backend, product_id, project_id, member.id, capability))
         prior = await task_status(request, backend, current)
-        request_digest = digest(body.model_dump())
+        request_digest = digest(body.model_dump(mode="json"))
         if current and current.task and current.task.get("client_key") == idempotency_key:
             if current.task.get("input_digest") != request_digest:
                 raise denied("idempotency_conflict")

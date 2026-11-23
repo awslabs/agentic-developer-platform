@@ -215,16 +215,27 @@ def test_output_context_and_evidence_ids_are_required():
             validate_document(invalid, ctx)
 
 
-async def test_incident_task_uses_environment_without_repository_and_reconnects(test_client, setup_form, monkeypatch):
+@pytest.mark.parametrize("execute", [False, True])
+async def test_incident_task_uses_environment_without_repository_and_reconnects(test_client, setup_form, monkeypatch, execute):
     form = setup_form
     incident = AsyncMock(return_value=[{"id": "saved_workload", "kind": "investigation_target", "value": {"binding_id": "space"}}])
     monkeypatch.setattr("src.l5_setup_incident_evidence.incident_evidence", incident)
     body = {**form.body, "selection": {"environment_binding_id": "env"}}
+    if execute:
+        body["execution"] = {"mode": "configure_and_test", "expires_at": "2030-01-01T02:00:00Z"}
+
+        async def authorize(backend, product, project, capability, request, evidence):
+            return {**request.model_dump(mode="json"), "configuration_hash": "a" * 64, "configuration_revision": 1}
+
+        monkeypatch.setattr("src.l5_setup_execution_contract.prepare_execution", authorize)
     path = form.path + "/investigation"
     response = await test_client.post(path + "/prepare", json=body, headers={"Idempotency-Key": "incident_setup_prepare_01"})
     assert response.status_code == 200, response.text
     task = response.json()["task"]
     assert task["request"]["inputs"]["l5_setup"]["capability"] == "investigation"
+    if execute:
+        assert task["request"]["inputs"]["l5_setup"]["execution"]["expires_at"] == body["execution"]["expires_at"]
+        assert task["execution"]["phase"] == "discovering"
     assert task["request"]["inputs"]["l5_setup"]["selection"] == {
         "environment_binding_id": "env",
         "repository_binding_id": None,
@@ -233,8 +244,17 @@ async def test_incident_task_uses_environment_without_repository_and_reconnects(
     form.evidence.assert_not_awaited()
     incident.assert_awaited_once()
     replay = await test_client.post(path + "/prepare", json=body, headers={"Idempotency-Key": "incident_setup_prepare_01"})
+    assert replay.status_code == 200, replay.text
     assert replay.json()["task"] == task
     assert incident.await_count == 1
+    if execute:
+        conflict = await test_client.post(
+            path + "/prepare",
+            json={**body, "execution": {**body["execution"], "expires_at": "2030-01-01T03:00:00Z"}},
+            headers={"Idempotency-Key": "incident_setup_prepare_01"},
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"]["code"] == "idempotency_conflict"
     wrong = await test_client.put(
         path, json={**form.body, "expected_revision": 1, "selection": {"environment_binding_id": "env", "repository_binding_id": "foreign"}}
     )
