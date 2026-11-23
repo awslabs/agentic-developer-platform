@@ -209,8 +209,16 @@ class ConfigTests(unittest.TestCase):
             self.assertFalse(set(contract[module]) - variables)
             output = (ROOT / folder / 'release-configuration.tf').read_text()
             # A transient hold is a recovery marker, not a retained operator input.
-            declared = set(re.findall(r'= var\.([a-z0-9_]+)', output)) - {'orchestration_tick_upgrade_hold'}
-            self.assertEqual(declared, set(contract[module]))
+            output = output.split('output "release_configuration" {', 1)[1]
+            declared = re.findall(r'^\s+([a-z0-9_]+)\s*=\s*((?:var|module)\.[a-z0-9_.]+)\s*$', output, re.MULTILINE)
+            self.assertEqual(len(declared), len(dict(declared)), 'Duplicate retained setting')
+            expected = {name: 'var.' + name for name in contract[module]}
+            if module == 'platform':
+                # This exact resource-derived output keeps a scoped controller
+                # apply/rollback and the retained selection in the same plan.
+                # The input remains declared and required in the JSON contract.
+                expected['enable_network_policy_controller'] = 'module.eks.network_policy_controller_enabled'
+            self.assertEqual(dict(declared), expected)
 
     @patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG='true')
     def test_portable_upgrade_retains_chat_inputs_omitted_by_older_outputs(self):
