@@ -106,7 +106,8 @@ def test_registration_run_is_discoverable_and_publishes_context_before_apply():
     assert checkout["with"]["fetch-depth"] == "0"
     assert checkout["with"]["persist-credentials"] == "false"
     source = next(step for step in steps if step.get("id") == "source")
-    assert 'git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main' in source["run"]
+    assert 'git merge-base --is-ancestor "$WORKFLOW_REVISION" refs/remotes/origin/main' in source["run"]
+    assert '${WORKFLOW_REVISION}:.github/scripts/gitlab-reviewed-source.py' in source["run"]
     context = next(step for step in steps if step.get("name") == "Publish authenticated deployment context")
     assert "delivery_evidence.py --context" in context["run"]
     assert "publish-deployment-evidence.py context gitlab-infra-apply.yml" in context["run"]
@@ -388,6 +389,11 @@ def test_infra_provenance_gate_prevents_authentication_and_mutation(tmp_path, in
         "PROTECTED_DIGEST": "${{ vars.GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST }}",
         "REQUESTED_REGION": "${{ inputs.region }}",
         "PROTECTED_REGION": "${{ vars.ADP_DEPLOY_REGION }}",
+        "REVIEWED_WORKFLOW": "gitlab-infra-apply.yml",
+        "REQUESTED_ACCOUNT": "${{ inputs.account_id }}",
+        "REQUESTED_ENVIRONMENT": "${{ inputs.environment || 'dev' }}",
+        "PROTECTED_ROLE_ARN": "${{ vars.ADP_DEPLOY_ROLE_ARN }}",
+        "GITLAB_APPROVED_RC_JSON": "${{ vars.GITLAB_APPROVED_RC_JSON }}",
     }
     assert "if" not in gate and "continue-on-error" not in gate
     assert steps.index(gate) < next(index for index, step in enumerate(steps)
@@ -402,7 +408,10 @@ def test_infra_provenance_gate_prevents_authentication_and_mutation(tmp_path, in
         field = {"source": "ACCEPTED_REVISION", "definition": "ACCEPTED_DEFINITION",
                  "digest": "ACCEPTED_DIGEST", "missing_digest": "PROTECTED_DIGEST"}[invalid]
         environment[field] = "" if invalid == "missing_digest" else "d" * len(environment[field])
-    script = 'git() { if [[ \"$1\" == rev-parse ]]; then echo \"$GITHUB_SHA\"; fi; }\n' + gate["run"] + '\ntouch "$MUTATION"'
+    # The exact helper execution is exercised against real Git histories in
+    # test_gitlab_reviewed_source; check the trusted inline bindings separately.
+    script = ('git() { if [[ \"$1\" == rev-parse ]]; then echo \"$GITHUB_SHA\"; fi; }\n'
+              + gate["run"].split("source_guard=")[0] + '\ntouch "$MUTATION"')
     result = subprocess.run(["bash", "-c", script], env=environment, capture_output=True, text=True, timeout=5)
     assert (result.returncode == 0) is (invalid is None)
     assert (tmp_path / "mutation").exists() is (invalid is None)
@@ -428,7 +437,8 @@ def test_qualification_workflow_binds_private_final_receipts_to_generic_delivery
     assert auth > 2 and all(steps[index]["id"] in {"source", "inputs"} for index in (1, 2))
     checkout = next(step for step in steps if step.get("uses", "").startswith("actions/checkout@"))
     assert checkout["with"]["persist-credentials"] == "false"
-    assert "github.workflow_sha" in by_id["source"]["run"] and "git merge-base" in by_id["source"]["run"]
+    assert by_id["source"]["env"]["WORKFLOW_REVISION"] == "${{ github.workflow_sha }}"
+    assert 'git merge-base --is-ancestor "$WORKFLOW_REVISION"' in by_id["source"]["run"]
     assert document["run-name"] == "ADP deployment ${{ inputs.adp_correlation }}"
     assert document["env"]["ADP_DEPLOYMENT_EVIDENCE_STORE"] == "s3-oidc-v1"
     assert "publish-deployment-evidence.py context gitlab-runners-qualify.yml" in source
@@ -460,6 +470,7 @@ def test_qualification_refuses_bad_reviewed_input_before_provider_access(invalid
     run_id = "00000000-0000-4000-8000-000000000001"
     environment = {**os.environ, "GITHUB_SHA": source, "APPROVED_REVISION": source,
                    "ACCEPTED_REVISION": source, "ACCEPTED_DEFINITION": definition,
+                   "WORKFLOW_REVISION": definition,
                    "ACCEPTED_DIGEST": digest, "PROTECTED_DIGEST": digest,
                    "EXPECTED_ACCOUNT": "123456789012", "AWS_REGION": "us-east-1",
                    "QUALIFICATION_RUN": run_id, "BUNDLE_SHA256": digest,
@@ -476,7 +487,8 @@ def test_qualification_refuses_bad_reviewed_input_before_provider_access(invalid
         environment["BUNDLE_SHA256"] = "unreviewed"
     else:
         environment["APPROVED_LOCK_SHA256"] = "unreviewed"
-    source_step = 'git() { if [[ "$1" == rev-parse ]]; then echo "$GITHUB_SHA"; fi; }\n' + first["run"].replace("${{ github.workflow_sha }}", definition)
+    source_step = ('git() { if [[ "$1" == rev-parse ]]; then echo "$GITHUB_SHA"; fi; }\n'
+                   + first["run"].split("source_guard=")[0])
     result = subprocess.run(["bash", "-c", source_step + "\n" + second["run"]],
                             env=environment, capture_output=True, text=True, timeout=5)
     assert result.returncode != 0

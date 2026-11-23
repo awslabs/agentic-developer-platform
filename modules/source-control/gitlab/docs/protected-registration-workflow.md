@@ -7,6 +7,43 @@ The flow's accepted source, definition and contract digest must match that run.
 Successful registration stages paused runners; manager activation, CI jobs and
 final qualification remain separate deliveries.
 
+## Test an unmerged release candidate
+
+The registration, manager activation and final qualification workflows always
+execute from maintained `main`. Their accepted workflow definition must already
+contain the reviewed source gate. Publishing an RC or adding the gate only on
+the candidate branch does not enable a native deployment.
+
+Ordinary deployments accept source from `main` history. To test a published RC
+whose commit is not yet in that history, an authorized environment owner can set
+one exact `GITLAB_APPROVED_RC_JSON` binding in the existing protected
+`adp-gitlab-deploy-<environment>` environment. Review the release publication,
+workflow change and private deployment inputs before setting it. No workflow
+dispatch input, source file or local receipt can create this allowance.
+
+| Field | Required binding |
+| --- | --- |
+| `schema_version` | Integer `1` |
+| `repository`, `repository_id` | Exact GitHub repository name and numeric ID |
+| `environment`, `account_id`, `region` | Exact destination; the account must match the protected GitLab deployment role |
+| `source_revision` | Exact published candidate commit, 40 lowercase hex characters |
+| `definition_revision` | Exact accepted maintained `main` workflow commit |
+| `release_tag` | Exact published ADP tag in `vYYYY.MM.DD-rc.N` format |
+| `expires_at` | Future UTC timestamp in `YYYY-MM-DDTHH:MM:SSZ` format |
+| `workflow_contracts` | Selected workflow filenames mapped to their exact accepted contract digests |
+
+Only `gitlab-infra-apply.yml`, `gitlab-runners-apply.yml` and
+`gitlab-runners-qualify.yml` can appear in `workflow_contracts`. The guard reads
+the selected tag from the repository origin again and requires it to resolve to
+the candidate SHA. Missing, expired or mismatched bindings stop before AWS
+authentication. The verifier itself is extracted from the accepted maintained
+workflow commit, so the candidate cannot supply its own authorization check.
+
+Keep the existing native preview, exact saved-plan, credential, IAM, live
+qualification and cleanup gates. This binding grants no additional AWS
+permissions. Remove it after the reviewed RC test window; immutable receipts
+retain the actual source and workflow definition separately.
+
 ## Prepare the reviewed inputs
 
 Apply and reconcile prerequisite infrastructure in the original module backends

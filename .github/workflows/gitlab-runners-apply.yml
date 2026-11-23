@@ -96,16 +96,27 @@ jobs:
           ACCEPTED_DIGEST: ${{ inputs.adp_contract_digest }}
           PROTECTED_DIGEST: ${{ vars.GITLAB_RUNNERS_DELIVERY_CONTRACT_DIGEST }}
           PROTECTED_REGION: ${{ vars.ADP_DEPLOY_REGION }}
+          REVIEWED_WORKFLOW: gitlab-runners-apply.yml
+          REQUESTED_ACCOUNT: ${{ inputs.account_id }}
+          REQUESTED_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          PROTECTED_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          GITLAB_APPROVED_RC_JSON: ${{ vars.GITLAB_APPROVED_RC_JSON }}
+          REQUESTED_REGION: ${{ inputs.region }}
         run: |
           set -euo pipefail
           [[ "$ACCEPTED_REVISION" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$ACCEPTED_REVISION"
-          git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main
           [[ "$ACCEPTED_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
           test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"
           [[ "$ACCEPTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"
           test "$AWS_REGION" = "$PROTECTED_REGION"
+          git merge-base --is-ancestor "$WORKFLOW_REVISION" refs/remotes/origin/main
+          source_guard="$(mktemp "${RUNNER_TEMP:?}/gitlab-source-guard.XXXXXX")"
+          trap 'rm -f -- "$source_guard"' EXIT
+          git show "${WORKFLOW_REVISION}:.github/scripts/gitlab-reviewed-source.py" > "$source_guard"
+          python3 -I "$source_guard"
+
       - name: Validate protected runtime inputs
         id: inputs
         run: |

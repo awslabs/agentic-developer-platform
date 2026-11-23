@@ -73,7 +73,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify source belongs to reviewed main history
+      - name: Verify main history or the exact protected RC source
         id: source
         shell: bash
         env:
@@ -84,6 +84,11 @@ jobs:
           REQUESTED_REGION: ${{ inputs.region }}
           PROTECTED_REGION: ${{ vars.ADP_DEPLOY_REGION }}
           PROTECTED_DIGEST: ${{ vars.GITLAB_INFRA_DELIVERY_CONTRACT_DIGEST }}
+          REVIEWED_WORKFLOW: gitlab-infra-apply.yml
+          REQUESTED_ACCOUNT: ${{ inputs.account_id }}
+          REQUESTED_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          PROTECTED_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          GITLAB_APPROVED_RC_JSON: ${{ vars.GITLAB_APPROVED_RC_JSON }}
         run: |
           set -euo pipefail
           [[ "$REQUESTED_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]
@@ -94,7 +99,11 @@ jobs:
           test "$WORKFLOW_REVISION" = "$ACCEPTED_DEFINITION"
           [[ "$ACCEPTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"
-          git merge-base --is-ancestor "$ACCEPTED_REVISION" refs/remotes/origin/main
+          git merge-base --is-ancestor "$WORKFLOW_REVISION" refs/remotes/origin/main
+          source_guard="$(mktemp "${RUNNER_TEMP:?}/gitlab-source-guard.XXXXXX")"
+          trap 'rm -f -- "$source_guard"' EXIT
+          git show "${WORKFLOW_REVISION}:.github/scripts/gitlab-reviewed-source.py" > "$source_guard"
+          python3 -I "$source_guard"
 
       - name: Establish trusted deployment identity
         id: identity

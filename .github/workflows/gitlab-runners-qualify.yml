@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       source_revision:
-        description: 'Exact reviewed main commit (40 hex characters)'
+        description: 'Exact reviewed source commit (40 hex characters)'
         required: false
         type: string
       account_id:
@@ -89,18 +89,31 @@ jobs:
           APPROVED_REVISION: ${{ inputs.source_revision || inputs.adp_source_revision }}
           ACCEPTED_REVISION: ${{ inputs.adp_source_revision }}
           ACCEPTED_DEFINITION: ${{ inputs.adp_definition_revision }}
+          WORKFLOW_REVISION: ${{ github.workflow_sha }}
           ACCEPTED_DIGEST: ${{ inputs.adp_contract_digest }}
           PROTECTED_DIGEST: ${{ vars.GITLAB_RUNNERS_QUALIFICATION_DELIVERY_CONTRACT_DIGEST }}
+          REVIEWED_WORKFLOW: gitlab-runners-qualify.yml
+          REQUESTED_ACCOUNT: ${{ inputs.account_id }}
+          REQUESTED_ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+          PROTECTED_ROLE_ARN: ${{ vars.ADP_DEPLOY_ROLE_ARN }}
+          GITLAB_APPROVED_RC_JSON: ${{ vars.GITLAB_APPROVED_RC_JSON }}
+          REQUESTED_REGION: ${{ inputs.region }}
+          PROTECTED_REGION: ${{ vars.ADP_DEPLOY_REGION }}
         run: |
           set -euo pipefail
           [[ "$APPROVED_REVISION" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$APPROVED_REVISION"
-          git merge-base --is-ancestor "$APPROVED_REVISION" refs/remotes/origin/main
           test "$APPROVED_REVISION" = "$ACCEPTED_REVISION"
           [[ "$ACCEPTED_DEFINITION" =~ ^[0-9a-f]{40}$ ]]
-          test "$ACCEPTED_DEFINITION" = "${{ github.workflow_sha }}"
+          test "$ACCEPTED_DEFINITION" = "$WORKFLOW_REVISION"
           [[ "$ACCEPTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           test "$ACCEPTED_DIGEST" = "$PROTECTED_DIGEST"
+          git merge-base --is-ancestor "$WORKFLOW_REVISION" refs/remotes/origin/main
+          source_guard="$(mktemp "${RUNNER_TEMP:?}/gitlab-source-guard.XXXXXX")"
+          trap 'rm -f -- "$source_guard"' EXIT
+          git show "${WORKFLOW_REVISION}:.github/scripts/gitlab-reviewed-source.py" > "$source_guard"
+          python3 -I "$source_guard"
+
       - name: Bind private qualification inputs
         id: inputs
         run: |
