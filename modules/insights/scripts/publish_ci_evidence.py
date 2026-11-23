@@ -14,11 +14,16 @@ from urllib.parse import urlsplit
 
 import httpx
 
-
 INSIGHTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(INSIGHTS.parent))
-from insights.adapters import ci_evidence, deployment_evidence, report_evidence, requirements
-
+from insights.adapters import (
+    ci_evidence,
+    deployment_evidence,
+    native_lineage,
+    report_evidence,
+    requirements,
+    usage_lineage,
+)
 
 REQUIRED_SOURCE_SCENARIOS = {
     "SCN-01": "test_source_refresh.SourceRefreshTest.test_slots_and_off",
@@ -59,18 +64,23 @@ def publish(document, *, base_url, token, product_id, client=None, report_object
     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", document["project_id"]) is None or ".." in document["project_id"]:
         raise ValueError("invalid Project path")
     kind = document["kind"]
-    if kind not in ("requirements", "ci", "deployment"):
+    if kind not in ("requirements", "ci", "deployment", "native", "usage"):
         raise ValueError("unsupported evidence producer")
     normalize = {"requirements": requirements.normalize, "ci": ci_evidence.normalize,
-                 "deployment": deployment_evidence.normalize}[kind]
+                 "deployment": deployment_evidence.normalize, "native": native_lineage.normalize,
+                 "usage": usage_lineage.normalize}[kind]
     records = normalize(document, **{field: document[field] for field in (
         "tenant_id", "project_id", "source_connection_id")})
+    if kind == "native" and not records:
+        return {"state": "no_story_facts"}
     content = encoded(records)
     if len(content) > 64 * 1024 * 1024 or len(records) > 10_000:
         raise ValueError("admission object too large")
     source_identity = [kind, document["source_connection_id"], document["source_revision"]]
     if kind == "ci":
         source_identity.extend([document["subject_sha"], document["run_id"], document["run_attempt"]])
+        if "source_scope" in document:
+            source_identity.extend([document["source_system"], document["source_scope"]])
         if document.get("report_details"):
             source_identity.extend([document["report_details"]["job_id"],
                                     document["report"]["artifact_id"], document["report"]["version_id"]])
@@ -141,6 +151,25 @@ def publish_native_action(item, *, source_connection_id, policy_revision, base_u
         item, source_connection_id=source_connection_id, policy_revision=policy_revision)
     return [publish(document, base_url=base_url, token=token, product_id=product_id, client=client)
             for document in documents]
+
+
+def publish_native_page(page, *, product_id, policy_revision, base_url, token, client=None):
+    """Admit an unchanged native export page through the existing scoped upload boundary."""
+    revision = hashlib.sha256(encoded([page])).hexdigest()
+    document = {**page, "kind": "native", "product_id": product_id,
+                "source_connection_id": "adp.delivery", "source_revision": revision,
+                "policy_revision": policy_revision}
+    return publish(document, base_url=base_url, token=token, product_id=product_id, client=client)
+
+
+def publish_usage_page(page, *, product_id, observed_at, base_url, token, client=None):
+    """Admit source-owned project usage lines only through the scoped upload boundary."""
+    revision = hashlib.sha256(encoded([page])).hexdigest()
+    document = {"kind": "usage", "tenant_id": page["tenant_id"], "project_id": page["project_id"],
+                "product_id": product_id, "source_connection_id": "adp.usage",
+                "source_revision": revision, "policy_revision": page["policy_revision"],
+                "page": page, "observed_at": observed_at}
+    return publish(document, base_url=base_url, token=token, product_id=product_id, client=client)
 
 
 def publish_retained_argocd(record, *, tenant_id, project_id, product_id, source_connection_id,
@@ -276,6 +305,8 @@ def publish_ci(report_path, *, environment=os.environ):
                            "sha256": hashlib.sha256(report_bytes).hexdigest()},
                 "selection": report["selection"], "results": report["results"],
                 "fixture_results": report.get("fixture_results", [])}
+    if "GITHUB_REPOSITORY_ID" in environment:
+        document.update(source_system="github", source_scope=environment["GITHUB_REPOSITORY_ID"])
     return publish(document, base_url=environment["INSIGHTS_CI_ADMISSION_URL"],
                    token=environment["INSIGHTS_CI_TOKEN"], product_id=environment["INSIGHTS_CI_PRODUCT_ID"])
 
@@ -291,6 +322,11 @@ def publish_report(report_path, metadata_path, *, environment=os.environ, client
                 "source_connection_id": environment["INSIGHTS_CI_SOURCE_CONNECTION_ID"],
                 "subject_sha": environment["GITHUB_SHA"], "run_id": environment["GITHUB_RUN_ID"],
                 "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"]), "job_id": environment["GITHUB_JOB"]}
+    if "GITHUB_REPOSITORY_ID" in environment:
+        expected.update(source_system="github", source_scope=environment["GITHUB_REPOSITORY_ID"])
+        if any(key in context and context[key] != expected[key] for key in ("source_system", "source_scope")):
+            raise ValueError("report repository identity mismatch")
+        context.update(source_system="github", source_scope=environment["GITHUB_REPOSITORY_ID"])
     try:
         with report_path.open("rb") as handle:
             content = handle.read(report_evidence.MAX_BYTES + 1)

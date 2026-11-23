@@ -68,6 +68,9 @@ async def test_retained_source_pages_keep_decisions_and_project_boundary():
                     node_ref="n",
                     kind="story",
                     title="A story",
+                    issue_ref="3",
+                    provider_repository_id=42,
+                    repository_connection={"provider": "github", "installation_id": 1},
                     created_at=when,
                 ),
             ]
@@ -119,10 +122,59 @@ async def test_retained_source_pages_keep_decisions_and_project_boundary():
             "node-a",
         ]
         assert {item["project_id"] for item in page} == {"project-a"}
+        story = next(item for item in page if item["record_type"] == "node")
+        assert (story["payload"]["issue_ref"], story["payload"]["provider_repository_id"], story["payload"]["repository_connection"]["provider"]) == (
+            "3",
+            42,
+            "github",
+        )
         assert len((await db.scalars(select(OrchestrationDecision))).all()) == 4
         unbound = await source_items(db, tenant_id="tenant-a", project_id=None, watermark=when)
         assert [(item["record_type"], item["project_id"]) for item in unbound] == [("flow", None)]
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_native_binding_export_keeps_qualified_repository_identity(db_session):
+    db_session.add(OrchestrationFlow(id="flow-trace", org_id="tenant-a", project_id="project-a", product_id="product-a", slug="trace", title="Trace"))
+    db_session.add(
+        OrchestrationNode(
+            id="node-trace",
+            org_id="tenant-a",
+            flow_id="flow-trace",
+            epic_ref="epic",
+            wave_ref="wave",
+            node_ref="story",
+            kind="story",
+            title="Trace",
+            issue_ref="3",
+            repository_identity="example/repo",
+            provider_repository_id=42,
+            repository_connection={"provider": "github", "installation_id": 1},
+        )
+    )
+    db_session.add(
+        OrchestrationPullRequestBinding(
+            id="binding-trace",
+            org_id="tenant-a",
+            flow_id="flow-trace",
+            node_id="node-trace",
+            attempt=2,
+            provider_repository_id=42,
+            provider_pr_node_id="PR-1",
+            repo="example/repo",
+            pr_number=7,
+            head_sha="a" * 40,
+            registered_by="owner",
+            registered_by_kind="human",
+        )
+    )
+    await db_session.commit()
+    items = await source_items(db_session, tenant_id="tenant-a", project_id="project-a")
+    node = next(item for item in items if item["record_type"] == "node")
+    binding = next(item for item in items if item["record_type"] == "pr_binding")
+    assert (node["payload"]["issue_ref"], node["payload"]["provider_repository_id"]) == ("3", 42)
+    assert (binding["payload"]["provider"], binding["payload"]["provider_repository_id"], binding["payload"]["head_sha"]) == ("github", 42, "a" * 40)
 
 
 @pytest.mark.asyncio

@@ -26,6 +26,8 @@ def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission
                                                "mapping_version", "source_policy_version", "attempt_id",
                                                "source_snapshot")}
         for source in admission["objects"]:
+            if source["schema_version"] == "report-evidence-v1":
+                continue
             body = storage.get_object(Bucket=bucket, Key=source["key"])["Body"].read(source["size"] + 1)
             if len(body) != source["size"] or catalog.digest(body) != source["sha256"]:
                 raise ValueError("sealed history input digest mismatch")

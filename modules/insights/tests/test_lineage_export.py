@@ -159,6 +159,21 @@ class RecordingSink:
             self.records[key] = record
 
 
+def test_native_trace_admission_failure_keeps_export_cursor():
+    from lineage_export import emit_page
+
+    class CursorSink(RecordingSink):
+        def advance(self, tenant_id, project_id, next_cursor, previous_etag):
+            pytest.fail("native admission failed before cursor advancement")
+
+    def denied(page):
+        raise ValueError("native admission rejected")
+
+    with pytest.raises(ValueError, match="native admission rejected"):
+        emit_page(FixtureSource(), CursorSink(), tenant_id="tenant-a", project_id="project-a",
+                  product_id="product-a", enabled=True, publish_trace=denied)
+
+
 def test_closed_story_all_five_lineage_types_and_replay(monkeypatch):
     import lineage_mappers
     from lineage_export import emit_page

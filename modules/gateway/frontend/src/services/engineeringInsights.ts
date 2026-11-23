@@ -1,6 +1,49 @@
 import { apiClient, buildQueryString } from './api';
 import { productPath, productReceipt } from './products';
 
+export interface StoryTrace {
+  schema_version: 'story-trace/1.0'; dataset_version: string; product_id: string; project_id: string;
+  subject_ref: { source_connection_id: string; source_system: 'github' | 'gitlab'; source_scope: string; native_number: string };
+  dependencies: string[];
+  nodes: Array<{ tenant_id: string; project_id: string; source_connection_id: string; record_type: string;
+    record_id: string; record_revision: string; event_time: string; historical_membership?: string;
+    title?: string; state?: string; reviewed_sha?: string; merge_sha?: string; head_sha?: string; gaps?: string[];
+    payload?: { attempt?: number; terminal_receipt?: { outcome?: string }; action_kind?: string; detail?: { deployment_receipt?: { operation_key?: string } } };
+    attempt?: number; outcome?: string; report?: { artifact_id: string; version_id: string; sha256: string }; evidence_token?: string;
+    coverage?: { covered: number; total: number } | null; deployment_id?: string; receipt_sha256?: string }>;
+  edges: Array<{ from: Pick<StoryTrace['nodes'][number], 'tenant_id' | 'project_id' | 'source_connection_id' | 'record_type' | 'record_id' | 'record_revision'>;
+    to: Pick<StoryTrace['nodes'][number], 'tenant_id' | 'project_id' | 'source_connection_id' | 'record_type' | 'record_id' | 'record_revision'>; kind: string }>;
+  freshness: { published_at: string | null; source_observed_at: string | null; aggregated_at?: string | null };
+  gaps: string[]; accounting_by_currency_and_basis: Record<string, Record<string, { known_subtotal: string; complete: boolean }>>; next_cursor: string | null;
+}
+
+export async function getStoryEvidence(productId: string, projectId: string, source: StoryTrace['subject_ref'],
+  start: string, end: string, cursor: string | undefined, node: StoryTrace['nodes'][number]): Promise<Blob> {
+  if (!node.report || !node.evidence_token || !/^[A-Za-z0-9_-]{1,4096}$/.test(node.evidence_token))
+    throw new Error('No admitted report is available for this story page.');
+  const token = btoa(JSON.stringify(source)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return apiClient.requestVerifiedBlob(`/engineering-insights/v2/projects/${encodeURIComponent(projectId)}/stories/${token}` +
+    `/evidence/${encodeURIComponent(node.evidence_token)}${buildQueryString({ product_id: productId, start, end, limit: 25, cursor })}`,
+  node.report.sha256);
+}
+
+export async function getStoryTrace(productId: string, projectId: string, source: StoryTrace['subject_ref'], start: string, end: string, cursor?: string, signal?: AbortSignal): Promise<StoryTrace> {
+  if (!['github', 'gitlab'].includes(source.source_system) || !/^[1-9][0-9]*$/.test(source.source_scope) ||
+    !/^[1-9][0-9]*$/.test(source.native_number) || !source.source_connection_id) throw new Error('Select a qualified story source.');
+  const token = btoa(JSON.stringify(source)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const value = await apiClient.get<StoryTrace>(`/engineering-insights/v2/projects/${encodeURIComponent(projectId)}/stories/${token}/trace${buildQueryString({ product_id: productId, start, end, limit: 25, cursor })}`, signal);
+  if (value?.schema_version !== 'story-trace/1.0' || value.product_id !== productId || value.project_id !== projectId ||
+    !(['source_connection_id', 'source_system', 'source_scope', 'native_number'] as const).every(key => value.subject_ref?.[key] === source[key]) || typeof value.dataset_version !== 'string' ||
+    !Array.isArray(value.dependencies) || !value.dependencies.includes(source.source_connection_id) ||
+    !Array.isArray(value.nodes) || value.nodes.length > 100 || value.nodes.some(node =>
+      node.project_id !== projectId || !value.dependencies.includes(node.source_connection_id) ||
+      typeof node.record_id !== 'string' || typeof node.event_time !== 'string') ||
+    !Array.isArray(value.edges) || !Array.isArray(value.gaps) ||
+    !(value.next_cursor === null || typeof value.next_cursor === 'string'))
+    throw new Error('Story trace does not match the selected Product and story.');
+  return value;
+}
+
 export interface BusinessContextEvidence {
   schema_version: 'results/1.0'; view: 'business_context'; product_id: string; project_id: string;
   as_of: string; dataset_version: string; mapping_versions: string[]; coverage: 'complete';

@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
 import { Modal } from '@/components/ui';
-import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, isPipelinePublished, pipelineGrantRequest, pipelineJobRequest, preparePipelineSources } from '@/services/engineeringInsights';
-import type { PipelineGrantRequest, PipelineHistory as PipelineHistoryResponse, PipelineJob, PipelineJobRequest } from '@/services/engineeringInsights';
+import { deploymentSetting } from '@/config/runtime';
+import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, getStoryEvidence, getStoryTrace, isPipelinePublished, pipelineGrantRequest, pipelineJobRequest, preparePipelineSources } from '@/services/engineeringInsights';
+import type { PipelineGrantRequest, PipelineHistory as PipelineHistoryResponse, PipelineJob, PipelineJobRequest, StoryTrace as StoryTraceResponse } from '@/services/engineeringInsights';
 import { listSourceBindings } from '@/services/products';
 import { workspacePath } from './productWorkspaceNavigation';
 
@@ -31,6 +32,86 @@ const reports = {
 };
 type Report = keyof typeof reports;
 type Props = { productId: string; projectId: string };
+
+function StoryTrace({ productId, projectId }: Props) {
+  const { user } = useAuth();
+  const [bindingId, setBindingId] = useState('');
+  const [nativeId, setNativeId] = useState('');
+  const [end, setEnd] = useState(() => new Date().toISOString());
+  const [cursor, setCursor] = useState<string | undefined>();
+  const [requested, setRequested] = useState(false);
+  const [evidenceError, setEvidenceError] = useState('');
+  const start = new Date(new Date(end).getTime() - 29 * 86400000).toISOString();
+  const bindings = useQuery({ queryKey: ['story-bindings', user?.orgId, user?.id, productId, projectId],
+    queryFn: () => listSourceBindings(productId, projectId), enabled: !!user, retry: false, gcTime: 0 });
+  const eligible = bindings.data?.items.filter(item => item.status === 'healthy' && item.selection?.kind === 'repository' &&
+    ['github', 'gitlab'].includes(item.selection.provider) && /^[1-9][0-9]*$/.test(item.selection.native_id) &&
+    item.selection.connection_ref?.id) ?? [];
+  const selected = eligible.find(item => item.id === bindingId);
+  const source: StoryTraceResponse['subject_ref'] | null = selected?.selection?.connection_ref?.id && selected.selection
+    ? { source_connection_id: selected.selection.connection_ref.id,
+        source_system: selected.selection.provider as 'github' | 'gitlab', source_scope: selected.selection.native_id, native_number: nativeId } : null;
+  const query = useQuery({ queryKey: ['story-trace', user?.orgId, user?.id, productId, projectId, source, start, end, cursor],
+    queryFn: ({ signal }) => getStoryTrace(productId, projectId, source!, start, end, cursor, signal),
+    enabled: requested && !!user && !!source && /^[1-9][0-9]*$/.test(nativeId), retry: false, gcTime: 0 });
+  const status = (query.error as { status?: number } | null)?.status;
+  const errorCode = (query.error as { error?: { code?: string } } | null)?.error?.code;
+  async function downloadEvidence(node: StoryTraceResponse['nodes'][number]) {
+    if (!source) return;
+    setEvidenceError('');
+    try {
+      const blob = await getStoryEvidence(productId, projectId, source, start, end, cursor, node);
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = node.report?.artifact_id ?? 'report';
+        link.click();
+      } finally { URL.revokeObjectURL(url); }
+    } catch (error) {
+      if ((error as { status?: number }).status === 403) setRequested(false);
+      setEvidenceError((error as { status?: number }).status === 403 ? 'Report access denied.' : 'Report unavailable or verification failed.');
+    }
+  }
+  return <section className="product-lifecycle" aria-label="Story trace"><h3>Story trace</h3>
+    <label>Repository <select value={bindingId} onChange={event => { setBindingId(event.target.value); setRequested(false); setCursor(undefined); }}><option value="">Select a repository</option>
+      {eligible.map(item => <option key={item.id} value={item.id}>{item.selection?.provider} · {item.selection?.namespace}/{item.selection?.native_id}</option>)}</select></label>
+    <label>Story number <input value={nativeId} onChange={event => { setNativeId(event.target.value); setRequested(false); setCursor(undefined); }} /></label>
+    <label>Window end <input aria-label="Story window end" type="datetime-local" value={end.slice(0, 16)} onChange={event => { setEnd(new Date(event.target.value).toISOString()); setRequested(false); setCursor(undefined); }} /></label>
+    <button disabled={!source || !/^[1-9][0-9]*$/.test(nativeId)} onClick={() => {
+      if (requested && cursor === undefined) void query.refetch();
+      setCursor(undefined); setRequested(true);
+    }}>Read story trace</button>
+    {bindings.isError && <p role="alert">Story sources are unavailable for this scope.</p>}
+    {requested && query.isPending && <p role="status">Loading story evidence…</p>}
+    {requested && query.isError && <p role="alert">{status === 403 ? 'Story access denied.'
+      : status === 409 ? errorCode === 'stale_cursor' ? 'Story cursor stale. Read the story again.' : 'Story snapshot pending.'
+        : status === 429 ? 'Story trace exceeds the read limit.' : 'Story trace unavailable.'}</p>}
+    {evidenceError && <p role="alert">{evidenceError}</p>}
+    {query.data && requested && !query.isError && !query.isFetching && <><p>Dataset {query.data.dataset_version} · {query.data.gaps.length ? 'Partial evidence' : 'Published evidence'}</p>
+      <p>Source observed: {query.data.freshness.source_observed_at ?? 'Unknown'} · Aggregated: {query.data.freshness.aggregated_at ?? 'Unknown'} · Published: {query.data.freshness.published_at ?? 'Unknown'}</p>
+      {Object.entries(query.data.accounting_by_currency_and_basis).map(([currency, bases]) =>
+        Object.entries(bases).map(([basis, value]) => <p key={`${currency}:${basis}`}>
+          {currency} · {basis}: {value.known_subtotal} known{value.complete ? '' : ' · Total unknown (partial evidence)'}
+        </p>))}
+      {query.data.nodes.length ? <ul>{query.data.nodes.map((node, index) => <li key={`${node.record_id}:${node.record_revision}:${index}`}>
+        <details><summary>{node.record_type} · {node.record_id} · {node.event_time}</summary>
+          <p>State: {node.state ?? 'Unknown'} · Current-scope backfill: {node.historical_membership ?? 'Historical Product membership unknown'}</p>
+          <p>Revision: {node.record_revision} · Head SHA: {node.head_sha || 'Unknown'} · Reviewed SHA: {node.reviewed_sha || 'Unknown'} · Merge SHA: {node.merge_sha || 'Unknown'}</p>
+          {node.record_type === 'native_run_report' && <p>Developer/reviewer attempt {node.payload?.attempt ?? 'Unknown'} · Outcome: {node.payload?.terminal_receipt?.outcome ?? 'Unknown'}</p>}
+          {node.record_type === 'native_action' && node.payload?.action_kind === 'deployment_verification' && <p>Deployment observation: {node.payload.detail?.deployment_receipt?.operation_key ?? 'Unknown'}</p>}
+          {node.record_type === 'test_result' && <p>Test attempt {node.attempt ?? 'Unknown'} · Outcome: {node.outcome ?? 'Unknown'}</p>}
+          {node.report && <p>Admitted report: {node.report.artifact_id} · SHA-256 {node.report.sha256}</p>}
+          {node.report && node.evidence_token && <button onClick={() => void downloadEvidence(node)}>Download admitted report</button>}
+          {node.coverage && <p>Code coverage: {node.coverage.covered}/{node.coverage.total}</p>}
+          {node.record_type === 'deployment_attempt' && <p>Deployment attempt: {node.deployment_id} · Outcome: {node.outcome ?? 'Unknown'} · Receipt SHA-256: {node.receipt_sha256 ?? 'Unknown'}</p>}
+          {node.gaps?.length ? <p>Missing: {node.gaps.join(', ')}</p> : null}</details></li>)}</ul> : <p>{query.data.gaps.length
+        ? 'No admitted story records in this window; evidence is incomplete.' : 'No admitted story records in this window.'}</p>}
+      {query.data.gaps.length > 0 && <p>Missing: {query.data.gaps.join(', ')}</p>}
+      <button disabled={!query.data.next_cursor} onClick={() => setCursor(query.data?.next_cursor ?? undefined)}>Next story events</button>
+    </>}
+  </section>;
+}
 
 function BusinessEvidence({ productId, projectId }: Props) {
   const { user } = useAuth();
@@ -365,12 +446,15 @@ export default function ProductInsights(props: Props) {
   const [sources, setSources] = useState(false);
   const [evidence, setEvidence] = useState(false);
   const [history, setHistory] = useState(false);
+  const [story, setStory] = useState(false);
   const selected = report ? reports[report] : null;
   return <section className="blueprint-card product-card product-lifecycle" aria-label="Product insights">
     <header className="product-section-heading"><div><h2>Insights</h2><p className="product-muted">Understand delivery performance, quality and engineering outcomes.</p></div><button className="product-action-link" onClick={() => setSources(true)}>Data sources &amp; coverage</button></header>
     <p className="product-muted">Team-level reporting · Current product and project</p>
     <button className="product-action-link" onClick={() => setHistory(value => !value)} aria-expanded={history}>Pipeline history</button>
     {history && <PipelineHistory key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} />}
+    {deploymentSetting('VITE_INSIGHTS_STORY_TRACE_ENABLED') === 'true' && <><button className="product-action-link" onClick={() => setStory(value => !value)} aria-expanded={story}>Story trace</button>
+      {story && <StoryTrace key={`${user?.orgId}:${user?.id}:${props.productId}:${props.projectId}`} {...props} />}</>}
     <ul>{Object.entries(reports).map(([id, entry]) => <li className="product-activity-row" key={id}><div><h3>{entry.title}</h3><p className="product-muted">{entry.description}</p><p className="product-muted">{entry.source} · Metrics not available in this UI yet</p></div><button className="product-action-link" onClick={() => { setReport(id as Report); setMetric(null); setEvidence(false); }}>View report</button></li>)}</ul>
     <details><summary>Where these insights come from</summary><p>DevLake collects engineering-tool data. Engineering Insights links requirements, tests, runs and delivery evidence. Metrics need qualified source events, definitions and coverage before values can be shown.</p></details>
     <Modal isOpen={sources} onClose={() => setSources(false)} title="Data sources & coverage" size="xl">{sources && <div className="product-workspace"><Sources {...props} /></div>}</Modal>

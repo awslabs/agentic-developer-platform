@@ -2,8 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiClient } from '@/services/api';
 import preparationAsgi from '@/__tests__/fixtures/pipeline-preparation-asgi.json';
 import historyAsgi from '@/__tests__/fixtures/pipeline-history-asgi.json';
-import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, isPipelinePublished, pipelineGrantRequest, pipelineJobRequest, preparePipelineSources } from '@/services/engineeringInsights';
-vi.mock('@/services/api', async original => ({ ...await original<typeof import('@/services/api')>(), apiClient: { get: vi.fn(), request: vi.fn() } }));
+import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, getStoryEvidence, isPipelinePublished, pipelineGrantRequest, pipelineJobRequest, preparePipelineSources } from '@/services/engineeringInsights';
+vi.mock('@/services/api', async original => ({ ...await original<typeof import('@/services/api')>(), apiClient: { get: vi.fn(), request: vi.fn(), requestVerifiedBlob: vi.fn() } }));
 const asOf = '2026-11-02T12:00:00.000Z';
 const snapshot = { schema_version: 'results/1.0', view: 'business_context', product_id: 'p', project_id: 'j', as_of: asOf, dataset_version: 'one', mapping_versions: ['mapping'], coverage: 'complete', work_count: 4, cost_by_currency: { USD: '5.00' }, contexts: [], next_cursor: null };
 const history = { schema_version: 'pipeline-history/1.0', product_id: 'p', project_id: 'j', dataset_version: 'version-one', as_of: asOf,
@@ -18,6 +18,22 @@ const preparation = { schema_version: 'pipeline-preparation-v1', product_id: 'p'
   ], refresh: { state: 'consent_required', reason: 'collection_consent_required' } } as const;
 beforeEach(() => vi.resetAllMocks());
 describe('Engineering Insights reader', () => {
+  it('passes the selected window, page and digest to the authenticated report transport', async () => {
+    const source = { source_connection_id: 'source-a', source_system: 'github' as const, source_scope: '42', native_number: '3' };
+    const node = { tenant_id: 'tenant-a', project_id: 'project-a', source_connection_id: 'source-a',
+      record_type: 'source_evidence', record_id: 'report', record_revision: 'v1', event_time: asOf,
+      evidence_token: 'admitted-token', report: { artifact_id: 'report', version_id: 'v1', sha256: 'a'.repeat(64) } };
+    const blob = new Blob(['report']);
+    vi.mocked(apiClient.requestVerifiedBlob).mockResolvedValue(blob);
+    expect(await getStoryEvidence('product-a', 'project-a', source, asOf, asOf, 'page-one', node)).toBe(blob);
+    const [path, digest] = vi.mocked(apiClient.requestVerifiedBlob).mock.calls[0];
+    const url = new URL(path, 'http://localhost');
+    expect(url.pathname).toMatch(/^\/engineering-insights\/v2\/projects\/project-a\/stories\/[A-Za-z0-9_-]+\/evidence\/admitted-token$/);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ product_id: 'product-a', start: asOf, end: asOf, limit: '25', cursor: 'page-one' });
+    expect(digest).toBe(node.report.sha256);
+    await expect(getStoryEvidence('product-a', 'project-a', source, asOf, asOf, undefined,
+      { ...node, evidence_token: undefined })).rejects.toThrow('No admitted report');
+  });
   it.each(Object.entries(historyAsgi))('reads actual ASGI %s history and confirms only pinned receipts', async (selection, response) => {
     vi.mocked(apiClient.get).mockResolvedValue(response);
     const bindingIds = response.coverage.sources.map(source => source.binding_id);

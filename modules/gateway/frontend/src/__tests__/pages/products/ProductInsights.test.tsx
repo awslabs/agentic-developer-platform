@@ -4,13 +4,14 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import ProductInsights from '@/pages/products/ProductInsights';
-import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, preparePipelineSources } from '@/services/engineeringInsights';
+import { createPipelineGrant, createPipelineJob, getBusinessContextEvidence, getPipelineHistory, getPipelineJob, getStoryEvidence, getStoryTrace, preparePipelineSources } from '@/services/engineeringInsights';
 import { listSourceBindings } from '@/services/products';
+import traceOracle from '../../fixtures/story-trace-oracle.json';
 
 const auth = vi.hoisted(() => ({ user: { id: 'owner', orgId: 'tenant' } }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('@/services/engineeringInsights', async original => ({ ...await original<typeof import('@/services/engineeringInsights')>(),
-  getBusinessContextEvidence: vi.fn(), getPipelineHistory: vi.fn(), preparePipelineSources: vi.fn(), createPipelineGrant: vi.fn(), createPipelineJob: vi.fn(), getPipelineJob: vi.fn() }));
+  getBusinessContextEvidence: vi.fn(), getPipelineHistory: vi.fn(), getStoryTrace: vi.fn(), getStoryEvidence: vi.fn(), preparePipelineSources: vi.fn(), createPipelineGrant: vi.fn(), createPipelineJob: vi.fn(), getPipelineJob: vi.fn() }));
 vi.mock('@/services/products', async original => ({ ...await original<typeof import('@/services/products')>(), listSourceBindings: vi.fn() }));
 const evidence = { schema_version: 'results/1.0', view: 'business_context', product_id: 'product', project_id: 'project', as_of: new Date().toISOString(), dataset_version: 'dataset-one', mapping_versions: ['mapping-one'], coverage: 'complete', work_count: 7, cost_by_currency: { USD: '18.50' }, contexts: [{ subject_ref: { record_id: 'story-one', record_type: 'story', record_revision: '4' } }], next_cursor: null } as const;
 const history = { schema_version: 'pipeline-history/1.0', product_id: 'product', project_id: 'project', dataset_version: 'dataset-one', as_of: '2026-11-02T12:00:00Z', window: { start: '', end: '' },
@@ -50,9 +51,133 @@ function mount() {
     changeProduct: (productId: string) => view.rerender(<QueryClientProvider client={client}><MemoryRouter><ProductInsights productId={productId} projectId="project" /></MemoryRouter></QueryClientProvider>) };
 }
 beforeEach(() => { auth.user = { id: 'owner', orgId: 'tenant' }; vi.resetAllMocks(); vi.mocked(listSourceBindings).mockResolvedValue(bindings); vi.mocked(preparePipelineSources).mockResolvedValue(ready as never); vi.mocked(getBusinessContextEvidence).mockResolvedValue(evidence as never); vi.mocked(getPipelineHistory).mockResolvedValue(history as never); });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe('Product Insights', () => {
+  it('keeps the optional story reader off without changing the existing pipeline control', () => {
+    mount();
+    expect(screen.queryByRole('button', { name: 'Story trace' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pipeline history' })).toBeVisible();
+    expect(listSourceBindings).not.toHaveBeenCalled();
+    expect(getStoryTrace).not.toHaveBeenCalled();
+  });
+  it.each([
+    [409, 'snapshot_pending', 'Story snapshot pending.'],
+    [409, 'stale_cursor', 'Story cursor stale. Read the story again.'],
+    [429, 'capacity_exceeded', 'Story trace exceeds the read limit.'],
+  ])('explains story status %s (%s) without presenting empty success', async (status, code, message) => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ ...bindings.items[0], status: 'healthy',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42',
+        connection_ref: { kind: 'installation', id: 'source-a' } } }] } as never);
+    vi.mocked(getStoryTrace).mockRejectedValueOnce({ status, error: { code } });
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByText(/No admitted story records in this window/)).not.toBeInTheDocument();
+  });
+  it('retries pending stories and refreshes loaded evidence from the first page', async () => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ ...bindings.items[0], status: 'healthy',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42',
+        connection_ref: { kind: 'installation', id: 'source-a' } } }] } as never);
+    const trace = { dataset_version: 'revision-one', nodes: [], gaps: [], freshness: {}, accounting_by_currency_and_basis: {}, next_cursor: 'next-page' };
+    vi.mocked(getStoryTrace).mockRejectedValueOnce({ status: 409, error: { code: 'snapshot_pending' } })
+      .mockResolvedValueOnce(trace as never)
+      .mockResolvedValueOnce({ ...trace, dataset_version: 'revision-two' } as never)
+      .mockResolvedValueOnce({ ...trace, dataset_version: 'page-two', next_cursor: null } as never)
+      .mockResolvedValueOnce({ ...trace, dataset_version: 'revision-three' } as never);
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    const read = screen.getByRole('button', { name: 'Read story trace' });
+    await userEvent.click(read);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Story snapshot pending.');
+    await userEvent.click(read);
+    expect(await screen.findByText(/revision-one/)).toBeVisible();
+    await userEvent.click(read);
+    expect(await screen.findByText(/revision-two/)).toBeVisible();
+    expect(getStoryTrace).toHaveBeenCalledTimes(3);
+    await userEvent.click(screen.getByRole('button', { name: 'Next story events' }));
+    expect(await screen.findByText(/page-two/)).toBeVisible();
+    expect(vi.mocked(getStoryTrace).mock.calls[3][5]).toBe('next-page');
+    await userEvent.click(read);
+    expect(await screen.findByText(/revision-three/)).toBeVisible();
+    expect(getStoryTrace).toHaveBeenCalledTimes(5);
+    expect(vi.mocked(getStoryTrace).mock.calls[4][5]).toBeUndefined();
+    await userEvent.type(screen.getByLabelText('Story number'), '4');
+    expect(getStoryTrace).toHaveBeenCalledTimes(5);
+    expect(screen.queryByText(/revision-three/)).not.toBeInTheDocument();
+  });
+  it('reads a qualified story only after selection and displays native evidence dates and revisions', async () => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ ...bindings.items[0], status: 'healthy',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42',
+        connection_ref: { kind: 'installation', id: 'source-a' } } }] } as never);
+    vi.mocked(getStoryTrace).mockResolvedValue({ schema_version: 'story-trace/1.0', product_id: 'product', project_id: 'project',
+      dataset_version: 'dataset-one', dependencies: ['source-a', 'adp.delivery'],
+      subject_ref: { source_connection_id: 'source-a', source_system: 'github', source_scope: '42', native_number: '3' },
+      nodes: [{ tenant_id: 'tenant', project_id: 'project', source_connection_id: 'source-a', record_type: 'story_issue',
+        record_id: traceOracle.story_issue, record_revision: '2026-11-21T14:03:00Z',
+        event_time: '2025-09-01T01:00:00Z', historical_membership: 'unknown', reviewed_sha: 'reviewed-sha' },
+      { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'adp.delivery', record_type: 'native_run_report',
+        record_id: traceOracle.native_run, record_revision: 'native-revision', event_time: '2026-11-21T14:03:00Z',
+        payload: { attempt: 1, terminal_receipt: { outcome: 'failed' } } },
+      { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'source-a', record_type: 'source_evidence',
+        record_id: traceOracle.coverage_report, record_revision: 'ci-revision', event_time: '2026-11-01T10:00:00Z',
+        report: { artifact_id: 'coverage-report', version_id: 'v1', sha256: traceOracle.coverage_sha256 }, evidence_token: 'admitted-token',
+        coverage: traceOracle.coverage },
+      { tenant_id: 'tenant', project_id: 'project', source_connection_id: 'adp.delivery', record_type: 'deployment_attempt',
+        record_id: traceOracle.deployment_attempt, record_revision: 'deploy-revision', event_time: '2026-11-21T14:03:00Z',
+        deployment_id: 'deploy-1', outcome: 'unknown', receipt_sha256: 'b'.repeat(64) }],
+      edges: [], freshness: { published_at: '2026-11-22T01:00:00Z', source_observed_at: '2026-11-21T00:00:00Z' },
+      gaps: ['earlier_body_unavailable', 'report_missing'], accounting_by_currency_and_basis: { USD: {
+        metered: { known_subtotal: '1.35', complete: false }, settled: { known_subtotal: '0.00', complete: true },
+      } }, next_cursor: null } as never);
+    mount();
+    expect(getStoryTrace).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    expect(getStoryTrace).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole('button', { name: 'Read story trace' }));
+    expect(await screen.findByText(/story_issue · github:42:story_issue:100/)).toBeVisible();
+    await userEvent.click(screen.getByText(/story_issue · github:42:story_issue:100/));
+    expect(screen.getByText(/Reviewed SHA: reviewed-sha/)).toBeVisible();
+    expect(screen.getByText(/Missing: earlier_body_unavailable/)).toBeVisible();
+    expect(screen.getByText(/USD · metered: 1.35 known · Total unknown/)).toBeVisible();
+    expect(screen.getByText(/USD · settled: 0.00 known/)).toBeVisible();
+    expect(screen.getByText(/Source observed: 2026-11-21T00:00:00Z · Aggregated: Unknown · Published: 2026-11-22T01:00:00Z/)).toBeVisible();
+    await userEvent.click(screen.getByText(/native_run_report · run_report:run-1/));
+    expect(screen.getByText(/Developer\/reviewer attempt 1 · Outcome: failed/)).toBeVisible();
+    await userEvent.click(screen.getByText(/source_evidence · coverage-run\/2\/job-tests\/coverage-report/));
+    expect(screen.getByText(/Admitted report: coverage-report · SHA-256/)).toBeVisible();
+    expect(screen.getByText('Code coverage: 8/10')).toBeVisible();
+    await userEvent.click(screen.getByText(/deployment_attempt · deploy-1\/deploy-action/));
+    expect(screen.getByText(/Deployment attempt: deploy-1 · Outcome: unknown · Receipt SHA-256:/)).toBeVisible();
+    const createUrl = vi.fn(() => 'blob:admitted-report');
+    const revokeUrl = vi.fn();
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL: createUrl, revokeObjectURL: revokeUrl }));
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    vi.mocked(getStoryEvidence).mockResolvedValueOnce(new Blob(['admitted report']));
+    await userEvent.click(screen.getByRole('button', { name: 'Download admitted report' }));
+    await waitFor(() => expect(revokeUrl).toHaveBeenCalledWith('blob:admitted-report'));
+    expect(createUrl).toHaveBeenCalledOnce();
+    vi.mocked(getStoryEvidence).mockRejectedValueOnce({ status: 403 });
+    await userEvent.click(screen.getByRole('button', { name: 'Download admitted report' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Report access denied.');
+    expect(screen.queryByText(/Admitted report: coverage-report · SHA-256/)).not.toBeInTheDocument();
+    expect(getStoryEvidence).toHaveBeenCalledWith('product', 'project',
+      { source_connection_id: 'source-a', source_system: 'github', source_scope: '42', native_number: '3' },
+      expect.any(String), expect.any(String), undefined, expect.objectContaining({ evidence_token: 'admitted-token' }));
+    expect(getStoryTrace).toHaveBeenCalledWith('product', 'project',
+      { source_connection_id: 'source-a', source_system: 'github', source_scope: '42', native_number: '3' },
+      expect.any(String), expect.any(String), undefined, expect.any(AbortSignal));
+  });
   it('prepares a GitHub-only source and shows run, attempt, result and original state', async () => {
     const githubBinding = { ...bindings.items[0], id: 'github-binding',
       selection: { provider: 'github', namespace: 'example-org', kind: 'repository', native_id: '42' } };

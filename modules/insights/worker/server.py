@@ -16,6 +16,7 @@ from schedule_runtime import schedule_router
 from source_refresh import source_router
 from pipeline_runtime import pipeline_router
 from story_runtime import story_router
+from story_trace import trace_router
 from s3_admission import S3Admission
 
 
@@ -50,6 +51,8 @@ app.include_router(story_router(os.environ["INSIGHTS_GATEWAY_URL"], store(),
                                 enabled=lambda: os.environ.get("INSIGHTS_ADMISSION_ENABLED") == "true"))
 app.include_router(dataset_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_DATASET_PUBLICATION_ENABLED") == "true"))
+app.include_router(trace_router(authority(), store(),
+    enabled=lambda: os.environ.get("INSIGHTS_STORY_TRACE_ENABLED") == "true"))
 app.include_router(schedule_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_DATASET_SCHEDULE_ENABLED") == "true",
     selection=lambda: json.loads(os.environ["INSIGHTS_DATASET_SCHEDULE_SELECTION"]),

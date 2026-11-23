@@ -16,6 +16,10 @@ MANIFEST_SCHEMA = Draft202012Validator(json.loads(
 MAX_MANIFEST_BYTES = 1 << 20
 
 
+class CapacityError(ValueError):
+    pass
+
+
 def prefix(sink, tenant_id, project_id, product_id):
     return ("datasets/v2/tenant={}/project={}/product={}/".format(
         sink._part(tenant_id), sink._part(project_id), sink._part(product_id)))
@@ -67,7 +71,7 @@ def store_dataset(storage, bucket, sink, *, content, manifest):
     return version
 
 
-def verified_manifest(storage, bucket, sink, tenant_id, project_id, product_id, version):
+def verified_manifest(storage, bucket, sink, tenant_id, project_id, product_id, version, *, max_input_bytes=None):
     base = prefix(sink, tenant_id, project_id, product_id) + f"versions/{version}/"
     content = storage.get_object(Bucket=bucket, Key=base + "manifest.json")["Body"].read(MAX_MANIFEST_BYTES + 1)
     if len(content) > MAX_MANIFEST_BYTES or digest(content) != version:
@@ -77,6 +81,9 @@ def verified_manifest(storage, bucket, sink, tenant_id, project_id, product_id, 
             (manifest["tenant_id"], manifest["project_id"], manifest["product_id"]) !=
             (tenant_id, project_id, product_id)):
         raise ValueError("pinned dataset scope or schema mismatch")
+    if max_input_bytes is not None and (len(manifest["inputs"]) > 100 or
+            sum(source["size"] for admitted in manifest["inputs"] for source in admitted["objects"]) > max_input_bytes):
+        raise CapacityError("pinned input exceeds trace limit")
     expected = [("evidence.parquet", manifest["row_count"])]
     if "history" in manifest:
         expected.append(("history.parquet", manifest["history"]["row_count"]))

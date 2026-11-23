@@ -104,6 +104,8 @@ async def source_items(db, *, tenant_id, project_id, after=None, watermark=None,
             node_kind=node.kind,
             issue_ref=node.issue_ref,
             repository_identity=node.repository_identity,
+            provider_repository_id=node.provider_repository_id,
+            repository_connection=node.repository_connection,
             lineage=node.lineage,
             epic_ref=node.epic_ref,
             wave_ref=node.wave_ref,
@@ -193,6 +195,8 @@ async def source_items(db, *, tenant_id, project_id, after=None, watermark=None,
             pr_number=binding.pr_number,
             head_sha=binding.head_sha,
             provider_pr_node_id=binding.provider_pr_node_id,
+            provider_repository_id=binding.provider_repository_id,
+            provider=binding.provider,
         )
 
     actions = (

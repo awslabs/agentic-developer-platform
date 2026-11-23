@@ -14,11 +14,19 @@ REQUIRED = {
     "test_history_recovers_on_both_sides_of_pointer_commit",
     "test_late_generation_and_damaged_history_cannot_replace_visible_pointer",
 }
+REQUIRED_TRACE = {
+    "SCN-01": "test_historical_trace",
+    "SCN-02": "test_updates_and_gaps",
+    "SCN-03": "test_revocation",
+    "SCN-04": "test_limits_and_recovery",
+}
 
 
 def check(report):
     prefix = "test_story_trace_dataset.StoryTraceDatasetTest."
     expected = {prefix + name for name in REQUIRED}
+    expected.update("test_story_trace_integration.StoryTraceIntegrationTest." + name
+                    for name in REQUIRED_TRACE.values())
     selection = set(report["selection"])
     passed = {item["test_id"] for item in report["results"] if item["outcome"] == "passed"}
     if not expected <= selection & passed:

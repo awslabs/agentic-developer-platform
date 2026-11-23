@@ -180,9 +180,18 @@ def capture(context, content, *, expected, now=None):
     A bad scope is rejected. Missing or unusable reports produce named gaps without
     test results, inferred coverage, or acceptance. Original files are never changed.
     """
-    if set(expected) != set(IDENTITY) or any(
+    if not set(IDENTITY) <= set(expected) or set(expected) - set(IDENTITY) - {
+            "source_system", "source_scope"} or any(
             key not in context or context[key] != expected[key] for key in IDENTITY):
         raise ValueError("report source/run identity mismatch")
+    qualifier = ("source_system", "source_scope")
+    if any(key in context for key in qualifier):
+        if (not all(key in context and key in expected and context[key] == expected[key] for key in qualifier)
+                or context["source_system"] not in ("github", "gitlab")
+                or not isinstance(context["source_scope"], str)
+                or not context["source_scope"].isdecimal()
+                or context["source_scope"].startswith("0")):
+            raise ValueError("report repository identity mismatch")
     descriptor = context["report"]
     if not isinstance(descriptor, dict):
         raise ValueError("report descriptor is required")
@@ -203,6 +212,7 @@ def capture(context, content, *, expected, now=None):
     document = {key: copy.deepcopy(context[key]) for key in (
         "tenant_id", "project_id", "source_connection_id", "source_revision", "policy_revision",
         "produced_at", "subject_sha", "test_source_time", "run_id", "run_attempt")}
+    document.update({key: context[key] for key in qualifier if key in context})
     document.update(schema_version="source-evidence-v1", kind="ci", selection=selection, results=[],
                     report={key: descriptor[key] for key in ("artifact_id", "version_id", "sha256")})
     details = {"descriptor": copy.deepcopy(descriptor), "job_id": context["job_id"],

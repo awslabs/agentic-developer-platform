@@ -206,6 +206,54 @@ class ReportEvidenceTests(unittest.TestCase):
                     publish_report(path, metadata, environment=environment, client=client)
             self.assertEqual(path.read_bytes(), JUNIT)
 
+    def test_ci_cli_qualifies_repository_from_runner_not_artifact(self):
+        from unittest.mock import patch
+        from insights.scripts.publish_ci_evidence import publish_ci
+
+        environment = {"INSIGHTS_CI_TENANT_ID": EXPECTED["tenant_id"],
+                       "INSIGHTS_CI_PROJECT_ID": EXPECTED["project_id"],
+                       "INSIGHTS_CI_SOURCE_CONNECTION_ID": EXPECTED["source_connection_id"],
+                       "INSIGHTS_CI_POLICY_REVISION": "policy-1", "INSIGHTS_CI_PRODUCT_ID": "product-a",
+                       "INSIGHTS_CI_ADMISSION_URL": "https://admission.example", "INSIGHTS_CI_TOKEN": "fixture",
+                       "GITHUB_SHA": SHA, "GITHUB_RUN_ID": EXPECTED["run_id"],
+                       "GITHUB_RUN_ATTEMPT": "2", "GITHUB_REPOSITORY_ID": "42"}
+        report = {"subject_sha": SHA, "produced_at": TIME, "test_source_time": TIME,
+                  "selection": ["first"], "results": [{"test_id": "first", "attempt": 1, "outcome": "passed"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ci.json"
+            path.write_text(json.dumps(report))
+            with patch("insights.scripts.publish_ci_evidence.publish") as publish_mock:
+                publish_ci(path, environment=environment)
+                document = publish_mock.call_args.args[0]
+                records = ci_evidence.normalize(document, **SCOPE)
+                self.assertEqual({(row["source_system"], row["source_scope"]) for row in records},
+                                 {("github", "42")})
+                publish_ci(path, environment={key: value for key, value in environment.items()
+                                               if key != "GITHUB_REPOSITORY_ID"})
+                self.assertNotIn("source_scope", publish_mock.call_args.args[0])
+
+    def test_report_cli_uses_runner_repository_and_rejects_conflicting_metadata(self):
+        from unittest.mock import patch
+
+        environment = {"INSIGHTS_CI_TENANT_ID": EXPECTED["tenant_id"],
+                       "INSIGHTS_CI_PROJECT_ID": EXPECTED["project_id"],
+                       "INSIGHTS_CI_SOURCE_CONNECTION_ID": EXPECTED["source_connection_id"],
+                       "INSIGHTS_CI_ADMISSION_URL": "https://admission.example",
+                       "INSIGHTS_CI_PRODUCT_ID": "product-a", "INSIGHTS_CI_TOKEN": "fixture",
+                       "GITHUB_SHA": SHA, "GITHUB_RUN_ID": EXPECTED["run_id"],
+                       "GITHUB_RUN_ATTEMPT": "2", "GITHUB_JOB": EXPECTED["job_id"],
+                       "GITHUB_REPOSITORY_ID": "42"}
+        with tempfile.TemporaryDirectory() as directory:
+            path, metadata = Path(directory) / "report.xml", Path(directory) / "metadata.json"
+            path.write_bytes(JUNIT)
+            metadata.write_text(json.dumps(context("junit", JUNIT)))
+            with patch("insights.scripts.publish_ci_evidence.publish") as publish_mock:
+                publish_report(path, metadata, environment=environment)
+                self.assertEqual(publish_mock.call_args.args[0]["source_scope"], "42")
+                metadata.write_text(json.dumps(context("junit", JUNIT, source_scope="43")))
+                with self.assertRaisesRegex(ValueError, "repository identity mismatch"):
+                    publish_report(path, metadata, environment=environment)
+
 
 if __name__ == "__main__":
     unittest.main()

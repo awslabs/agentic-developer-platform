@@ -45,6 +45,83 @@ class StoryTraceDatasetTest(unittest.TestCase):
         app.include_router(dataset_router(self.authority, self.sink, enabled=lambda: enabled))
         self.client = TestClient(app)
 
+    def test_mixed_report_admission_preserves_history_and_sealed_attachment(self):
+        from modules.insights.tests.test_admission_contract import (
+            AdmissionContractTests, BASE, PROJECT, PRODUCT, SOURCE, TENANT,
+            report_declaration, trace_with_report,
+        )
+        from modules.insights.worker.dataset_runtime import dataset_router
+
+        admission = AdmissionContractTests()
+        admission.setUp()
+        try:
+            report = b'<testsuite tests="2" failures="1"><testcase name="failed"><failure/></testcase></testsuite>'
+            trace = trace_with_report(report)
+            session = admission.start(trace, report, payload=report_declaration(trace, report))
+            self.assertEqual(session.status_code, 201, session.text)
+            admission.uploaded(session, trace, report)
+            session_id = session.json()["session_id"]
+            path = BASE + f"/upload-sessions/{session_id}/finalize"
+            self.assertEqual(admission.request("POST", path).status_code, 201)
+            self.assertEqual(admission.request("POST", path).status_code, 200)
+            sealed = admission.manifest(session_id)[0]
+            self.assertEqual(sealed["record_count"], 1)
+
+            class Authority:
+                def authenticate(self, authorization):
+                    if authorization != "Bearer fixture-token":
+                        raise PermissionError("unauthenticated")
+                    return "fixture-token", {"org_id": TENANT}
+
+                def grant(self, token, actor, tenant_id, project_id, product_id, source):
+                    return (tenant_id, project_id, product_id, source) == (TENANT, PROJECT, PRODUCT, SOURCE)
+
+            worker = FastAPI()
+            worker.include_router(dataset_router(Authority(), admission.sink, enabled=lambda: True))
+            client = TestClient(worker)
+
+            def publish(generation):
+                return client.post("/internal/v2/datasets/publish", json={
+                    "tenant_id": TENANT, "project_id": PROJECT, "product_id": PRODUCT,
+                    "admission_ids": [session_id], "generation": generation, "include_history": True,
+                }, headers={"Authorization": "Bearer fixture-token"})
+
+            published = publish(1)
+            self.assertEqual(published.status_code, 200, published.text)
+            self.assertEqual(publish(1).json(), published.json())
+            version = published.json()["dataset_version"]
+            manifest = publisher.verified_manifest(admission.storage, admission.sink.bucket, admission.sink,
+                                                   TENANT, PROJECT, PRODUCT, version)
+            self.assertEqual((manifest["row_count"], manifest["history"]["row_count"]), (1, 1))
+            source, attachment = manifest["inputs"][0]["objects"]
+            self.assertEqual(source["row_count"], 1)
+            self.assertEqual(attachment["row_count"], 0)
+            self.assertEqual(attachment["report"], sealed["objects"][1]["report"])
+            self.assertEqual(attachment["sha256"], sealed["objects"][1]["sha256"])
+            base = publisher.prefix(admission.sink, TENANT, PROJECT, PRODUCT)
+            body = admission.storage.get_object(Bucket=admission.sink.bucket,
+                Key=base + f"versions/{version}/history.parquet")["Body"].read()
+            row, = parquet.read_table(io.BytesIO(body)).to_pylist()
+            self.assertEqual(json.loads(row["record_json"])["report"], {
+                key: attachment["report"][key] for key in ("artifact_id", "version_id", "sha256")})
+            self.assertEqual(admission.storage.get_object(Bucket=admission.sink.bucket,
+                             Key=attachment["key"])["Body"].read(), report)
+
+            original = admission.storage.get_object
+
+            def tampered(*, Key, **kwargs):
+                if Key == attachment["key"]:
+                    return {"Body": io.BytesIO(b"altered report")}
+                return original(Key=Key, **kwargs)
+
+            with patch.object(admission.storage, "get_object", tampered):
+                self.assertEqual(publish(2).status_code, 422)
+            pointer, _ = publisher.document(admission.storage, admission.sink.bucket,
+                                             base + "published.json")
+            self.assertEqual(pointer, published.json())
+        finally:
+            admission.doCleanups()
+
     def test_history_preserves_non_string_optional_metadata(self):
         fields = {
             "record_revision": "record_revision", "record_type": "record_type",

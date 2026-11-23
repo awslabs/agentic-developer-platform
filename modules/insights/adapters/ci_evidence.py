@@ -77,6 +77,8 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
                     "deployment": document.get("deployment"), "incident": document.get("incident")})
     if details:
         records[-1]["report_details"] = details
+    for record in records:
+        record.update({key: document[key] for key in ("source_system", "source_scope") if key in document})
     return records
 
 

@@ -211,6 +211,7 @@ def emit_page(
     limit=50,
     enabled=False,
     cursor=None,
+    publish_trace=None,
 ):
     """Transform one source page; the durable commit boundary is owned by sink."""
     if not enabled:
@@ -260,10 +261,14 @@ def emit_page(
     for record_type, record in records:
         sink.admit_record(record_type, record)
     sink.commit_page(tenant_id, project_id, page, records, saved_cursor)
+    trace_receipt = publish_trace(page) if publish_trace is not None and project_id is not None else None
     sink.advance(tenant_id, project_id, page.get("next_cursor"), previous_etag)
-    return {
+    result = {
         "records": len(records),
         "quarantined": len(unbound),
         "next_cursor": page.get("next_cursor"),
         "complete": page["complete"],
     }
+    if trace_receipt is not None and "admission_id" in trace_receipt:
+        result["trace_admission_id"] = trace_receipt["admission_id"]
+    return result

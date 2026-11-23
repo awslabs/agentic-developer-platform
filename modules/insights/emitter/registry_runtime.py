@@ -110,6 +110,10 @@ class GatewayAuthority:
                 return True
             if source == "adp.catalog":
                 return True
+            if source in ("adp.delivery", "adp.usage"):
+                approved = self.get("/engineering-insights/v2/projects/{}/native-lineage-authority?{}".format(
+                    quote(project_id, safe=""), urlencode({"product_id": product_id, "source": source})), token)
+                return approved == {"authorized": True}
             cursor = None
             seen = set()
             while True:
@@ -128,6 +132,17 @@ class GatewayAuthority:
                 cursor = next_cursor
         except (HTTPError, ValueError, KeyError, TypeError):
             return False
+
+    def source_instance(self, token, actor, tenant_id, project_id, product_id, source, scope):
+        if actor.get("org_id") != tenant_id:
+            return None
+        try:
+            result = self.get("/engineering-insights/v2/projects/{}/repository-instance-authority?{}".format(
+                quote(project_id, safe=""), urlencode({"product_id": product_id,
+                    "source_connection_id": source, "source_scope": scope})), token)
+            return result.get("instance") if isinstance(result, dict) else None
+        except (HTTPError, ValueError, KeyError, TypeError):
+            return None
 
 
 def registry_router(authority, sink, *, profile_url, catalog_url, mapping_version="profile-registry-1"):

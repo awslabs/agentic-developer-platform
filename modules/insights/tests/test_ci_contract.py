@@ -76,6 +76,8 @@ class InsightsCiContractTest(unittest.TestCase):
         spec.loader.exec_module(history_check)
         selection = ["test_story_trace_dataset.StoryTraceDatasetTest." + name
                      for name in history_check.REQUIRED]
+        selection += ["test_story_trace_integration.StoryTraceIntegrationTest." + name
+                      for name in history_check.REQUIRED_TRACE.values()]
         report = {"selection": selection,
                   "results": [{"test_id": test_id, "outcome": "passed"} for test_id in selection]}
         history_check.check(report)
@@ -84,6 +86,14 @@ class InsightsCiContractTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "required history scenarios"):
             history_check.check({**report, "results": [*report["results"][1:],
                                              {"test_id": selection[0], "outcome": "skipped"}]})
+        for scenario in history_check.REQUIRED_TRACE.values():
+            test_id = "test_story_trace_integration.StoryTraceIntegrationTest." + scenario
+            with self.subTest(scenario=scenario):
+                with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                    history_check.check({**report, "selection": [item for item in selection if item != test_id]})
+                with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                    history_check.check({**report, "results": [item for item in report["results"]
+                                         if item["test_id"] != test_id] + [{"test_id": test_id, "outcome": "skipped"}]})
 
     def test_image_build_uses_cloud_free_transport_on_arc(self):
         source = (ROOT / ".github/workflows/insights-ci.yml").read_text()

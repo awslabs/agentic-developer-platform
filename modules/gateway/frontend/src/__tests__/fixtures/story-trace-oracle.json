@@ -1,0 +1,11 @@
+{
+  "story_issue": "github:42:story_issue:100",
+  "story_merge": "github:42:story_merge:200",
+  "story_review": "github:42:story_review:300",
+  "native_run": "run_report:run-1",
+  "coverage_report": "coverage-run/2/job-tests/coverage-report",
+  "deployment_attempt": "deploy-1/deploy-action",
+  "junit_sha256": "9453c70ee843c2b6766bb9c66785ce8a96a6944b3a80f86a71be92570a07fab1",
+  "coverage_sha256": "b7ae4225c4e1f754838273c7808830d7edda3bfb09aa9fb47aa6a8b9544f59da",
+  "coverage": { "covered": 8, "total": 10 }
+}
