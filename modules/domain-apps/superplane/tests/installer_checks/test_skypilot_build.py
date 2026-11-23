@@ -14,8 +14,13 @@ ROOT = Path(__file__).resolve().parents[5]
 MODULE = ROOT / "modules/domain-apps/superplane"
 
 
-@pytest.mark.parametrize("failure", [None, "verification", "context", "repository"])
-def test_selected_skypilot_build_verifies_before_publication(tmp_path, failure):
+@pytest.mark.parametrize(
+    "failure", [None, "verification", "context", "repository", "base"]
+)
+@pytest.mark.parametrize("existing", [False, True])
+def test_selected_skypilot_build_verifies_before_publication(
+    tmp_path, failure, existing
+):
     context = tmp_path / "modules/domain-apps/superplane/images/skypilot"
     context.mkdir(parents=True)
     shutil.copyfile(MODULE / "images/skypilot/Dockerfile", context / "Dockerfile")
@@ -58,6 +63,14 @@ if name == "verify_container.py" and os.environ["VERIFY_FAILURE"] == "true":
         environment["SOURCE_PATH"] = "executor"
     if failure == "repository":
         environment["ECR_REPO"] = "other-repository"
+    if existing or failure == "base":
+        environment["SKYPILOT_EXISTING_BASE"] = (
+            environment["REGISTRY"] + "/adp-superplane-skypilot@sha256:" + "b" * 64
+        )
+    if failure == "base":
+        environment["SKYPILOT_EXISTING_BASE"] = environment[
+            "SKYPILOT_EXISTING_BASE"
+        ].replace("111111111111", "222222222222")
     result = subprocess.run(
         ["bash", str(MODULE / "releases/build-image.sh"), "skypilot-api"],
         cwd=tmp_path,
@@ -71,13 +84,30 @@ if name == "verify_container.py" and os.environ["VERIFY_FAILURE"] == "true":
         else []
     )
     assert (result.returncode == 0) is (failure is None), result.stderr
-    if failure in {"context", "repository"}:
+    if failure in {"context", "repository", "base"}:
         assert calls == []
         return
     build = next(call for call in calls if call[:2] == ["docker", "build"])
     assert build[-1] == "modules/domain-apps/superplane/images/skypilot"
     assert f"org.opencontainers.image.revision={source}" in build
-    assert "com.adp.superplane.skypilot-contract=skypilot-0.14.3-retained-v1" in build
+    contract = (
+        "skypilot-0.12.3-nebius-existing-v1"
+        if existing
+        else "skypilot-0.14.3-retained-v1"
+    )
+    assert "com.adp.superplane.skypilot-contract=" + contract in build
+    if existing:
+        assert (
+            "modules/domain-apps/superplane/images/skypilot/Dockerfile.nebius-existing"
+            in build
+        )
+        assert (
+            "org.opencontainers.image.base.name="
+            + environment["SKYPILOT_EXISTING_BASE"]
+            in build
+        )
+        verification = next(call for call in calls if call[0] == "verify_container.py")
+        assert verification[-2:] == ["--expected-version", "0.12.3"]
     verified = next(
         index for index, call in enumerate(calls) if call[0] == "verify_container.py"
     )
