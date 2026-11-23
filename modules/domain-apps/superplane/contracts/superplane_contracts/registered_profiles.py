@@ -182,7 +182,7 @@ def valid_profile(profile):
         <= (16 if plan.get("provider") == "nebius" else 8)
         and (
             plan.get("provider") != "nebius"
-            or plan["physical_gpus"] == plan["node_count"] * plan["max_gpus_per_node"]
+            or plan["physical_gpus"] == plan["max_gpus_per_node"]
         )
         and type(plan.get("max_cost_micros")) is int
         and plan["max_cost_micros"] > 0

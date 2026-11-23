@@ -266,3 +266,23 @@ def test_resource_reference_refuses_wrong_region_and_path_injection():
     ]:
         with pytest.raises(OperationRefused):
             plan.resource_reference(kind, resource, region)
+
+
+def test_installed_nebius_gpu_count_is_per_node_before_request_total():
+    from superplane_contracts.registered_profiles import valid_profile
+
+    plan = nebius_profile(count=2)
+    plan.update(provider="nebius", physical_gpus=1)
+    installed = {
+        "selector": {
+            "aws_account_id": "000000000002",
+            "product_id": "product",
+            "project_id": "project",
+            "credential_reference_id": "cred-fixture",
+            "role_arn": "arn:aws:iam::000000000002:role/fixture",
+        },
+        "plan": plan,
+    }
+    assert valid_profile(installed)
+    plan["physical_gpus"] = 2
+    assert not valid_profile(installed)

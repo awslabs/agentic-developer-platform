@@ -1,0 +1,696 @@
+"""Real original issue approval, leases, intent replay and hybrid cleanup journals."""
+
+import asyncio
+import base64
+import hashlib
+import json
+import time
+import uuid
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from harness_jobs.identity import OperationRefused
+from starlette.requests import Request
+from superplane_executor.node_inventory import hybrid_provider_id
+from superplane_executor.skypilot import SkyPilot
+from superplane_executor.workspace import Workspace
+
+from app.adapters.harness_connection import HarnessConnections
+from app.config import settings
+from app.services import direct_execution as direct
+from app.services import nebius_execution as neo
+from tests.controller_provider_support import Cloud, Kubernetes
+from tests.test_nebius_deployment_plan import nebius_profile
+from tests.test_registered_admission_postgres import registered as registered
+from tests.test_lifecycle_api_postgres import lifecycle as lifecycle
+from tests.test_operation_budget_ledger_postgres import (
+    installation_postgres_url as installation_postgres_url,
+    ledger as ledger,
+)
+
+pytest_plugins = ("tests.test_controller_deployment_postgres",)
+
+
+@pytest.fixture
+async def nebius_run(registered, monkeypatch):  # noqa: F811
+    c = registered
+    policy = json.loads(c.policy_path.read_text())
+    installed = policy["tenants"][str(c.org_id)]["registered_profiles"][
+        "approved-model"
+    ]
+    previous = installed["plan"]
+    plan = nebius_profile(count=2)
+    for key in (
+        "cluster_id",
+        "cluster_arn",
+        "endpoint",
+        "namespace",
+        "provider_account_id",
+        "certificate_authority",
+        "credential_reference",
+    ):
+        plan[key] = previous[key]
+    plan.update(provider="nebius", bootstrap_mode="skypilot-hybrid", physical_gpus=1)
+    account = plan["provider_account_id"]
+    plan["hybrid"]["role_arn"] = f"arn:aws:iam::{account}:role/hybrid-node"
+    trust = {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Effect": "Allow",
+                "Principal": {"Service": "ssm.amazonaws.com"},
+                "Action": "sts:AssumeRole",
+            }
+        ],
+    }
+    plan["hybrid"]["trust_sha256"] = hashlib.sha256(
+        json.dumps(trust, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    installed["plan"] = plan
+    c.policy_path.write_text(json.dumps(policy))
+    from app.schemas.proxy import CreateBatchRequest, BatchOptions
+    from superplane_executor.deployment_plan import BATCH_FIELDS
+    from app.routers.proxy import preview_batch, create_batch
+
+    old = c.registered_body
+    body = CreateBatchRequest(
+        operation_id=old.operation_id,
+        profile_id=old.profile_id,
+        planning=old.planning,
+        product_run_id=old.product_run_id,
+        execution_mode="issue-agent",
+        name="neo-gpu-check",
+        batch_options=BatchOptions(
+            **{key: plan["workload"][key] for key in BATCH_FIELDS}
+        ),
+    )
+    body.planning["operation"].update(
+        provider="nebius",
+        spot=False,
+        allowed_regions=["eu-north1"],
+        join_path_by_region={"eu-north1": "hybrid"},
+    )
+    body.planning["task"].update(
+        num_nodes=2,
+        resources={
+            "cloud": "nebius",
+            "region": "eu-north1",
+            "use_spot": False,
+            "accelerators": {"H100": 1},
+        },
+        run="sleep 600",
+    )
+    for key, value in {
+        "superplane_direct_execution_enabled": True,
+        "superplane_operation_dispatch_enabled": False,
+        "superplane_direct_skypilot_url": "https://sky.example.invalid",
+        "superplane_management_api_server": "https://management.example.invalid",
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+    token = c.policy_path.parent / "sky-token"
+    token.write_text("test-only-" + "a" * 40)
+    monkeypatch.setattr(settings, "superplane_direct_skypilot_token_file", str(token))
+    monkeypatch.setattr(direct, "async_session_factory", c.sessions)
+    domain = HarnessConnections(c.connections._dsn, c.connections._connect_args)
+    await domain.open()
+    c.composition.domain_connect = domain.connect
+    async with c.connections.connect() as connection:
+        await connection.execute("""
+          CREATE TABLE controller_provider_requests(idempotency_key text PRIMARY KEY,operation_id text,org_id text,workspace_id text,cluster_name text,operation_kind text,request_id text,region text);
+          CREATE TABLE controller_capacity(org_id text,workspace_id text,cluster_name text,state text,PRIMARY KEY(org_id,workspace_id,cluster_name));
+          CREATE TABLE controller_execution_accounting(operation_id text PRIMARY KEY,org_id uuid,workspace_id uuid,observation json);
+        """)
+    with c.actor(workspace_id=c.workload_id):
+        async with c.sessions() as db:
+            preview = await preview_batch(c.workload_id, body, c.org_id, db)
+    body.approval_id = await c.approve(preview)
+    body.plan_revision = preview["revision"]
+
+    async def creation_admission(route, payload, **kwargs):
+        assert route == "/issue-admission"
+        assert payload["compute_connection"] == plan["compute_connection"]
+        return {
+            "version": 1,
+            "subject": "requester",
+            "user_id": "original-owner",
+            "adp_org_id": "adp-test",
+            "org_id": str(c.org_id),
+            "workspace_id": str(c.workload_id),
+            "product_run_id": "fixture-product-run",
+            "request_sha256": payload["request_sha256"],
+            "compute_connection": {
+                **plan["compute_connection"],
+                "owner_user_id": "original-owner",
+                "org_id": "adp-test",
+            },
+        }
+
+    creation = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": f"/workspaces/{c.workload_id}/batch-jobs",
+            "query_string": b"",
+            "headers": [
+                (b"x-adp-run-credential", b"original-run"),
+                (b"x-adp-workload-token", b"original-pod"),
+            ],
+            "app": SimpleNamespace(
+                state=SimpleNamespace(
+                    trust_composition=c.composition,
+                    current_identity_reader=SimpleNamespace(
+                        transport=SimpleNamespace(post=creation_admission)
+                    ),
+                )
+            ),
+        }
+    )
+    creation._body = body.model_dump_json().encode()
+    with c.actor(workspace_id=c.workload_id):
+        async with c.sessions() as db:
+            created = await create_batch(c.workload_id, body, creation, c.org_id, db)
+    c.deployment_id = uuid.UUID(str(created["job_id"]))
+    c.operation_id = created["operation_id"]
+    data = json.loads(preview["approval_request"]["parameters"]["controller_plan"])
+    data["certificate_authority"] = plan["certificate_authority"]
+    cloud = Cloud(data)
+    cloud.sky_tasks = []
+    cloud.actions = []
+    cloud.activations = {}
+    cloud.managed = {}
+    cloud.commands = {}
+    cloud.lose_action = False
+    cloud._superplane_role_arn = f"arn:aws:iam::{account}:role/fixture"
+    original_cluster = cloud.describe_cluster
+    cloud.describe_cluster = lambda **kw: {
+        "cluster": {
+            **original_cluster(**kw)["cluster"],
+            "version": plan["hybrid"]["kubernetes_version"],
+            "remoteNetworkConfig": {
+                "remoteNodeNetworks": [
+                    {"cidrs": plan["hybrid"]["eks_remote_node_cidrs"]}
+                ]
+            },
+        }
+    }
+    cloud.get_role = lambda **kw: {
+        "Role": {
+            "Arn": plan["hybrid"]["role_arn"],
+            "RoleId": plan["hybrid"]["role_id"],
+            "AssumeRolePolicyDocument": trust,
+        }
+    }
+    cloud.describe_access_entry = lambda **kw: {
+        "accessEntry": {
+            "principalArn": plan["hybrid"]["role_arn"],
+            "type": "HYBRID_LINUX",
+        }
+    }
+    gateway = plan["hybrid"]["gateway"]
+    cloud.describe_instances = lambda **kw: {
+        "Reservations": [
+            {
+                "Instances": [
+                    {
+                        "InstanceId": gateway["instance_id"],
+                        "State": {"Name": "running"},
+                        "PublicIpAddress": gateway["endpoint"],
+                        "SourceDestCheck": False,
+                    }
+                ]
+            }
+        ]
+    }
+    cloud.describe_network_interfaces = lambda **kw: {
+        "NetworkInterfaces": [
+            {
+                "Attachment": {"InstanceId": gateway["instance_id"]},
+                "MacAddress": gateway["eni_mac"],
+                "PrivateIpAddresses": [
+                    {"PrivateIpAddress": n["gateway_vpc_ip"]}
+                    for n in plan["hybrid"]["nodes"]
+                ],
+            }
+        ]
+    }
+
+    def create_activation(**kw):
+        aid = str(uuid.uuid4())
+        cloud.actions.append("create_activation")
+        cloud.activations[aid] = {"ActivationId": aid, **kw}
+        return {"ActivationId": aid, "ActivationCode": "private-test-only-activation"}
+
+    cloud.create_activation = create_activation
+    cloud.describe_activations = lambda Filters, **kw: {
+        "ActivationList": [
+            cloud.activations[a]
+            for a in Filters[0]["FilterValues"]
+            if a in cloud.activations
+        ]
+    }
+    cloud.describe_instance_information = lambda Filters, **kw: {
+        "InstanceInformationList": [
+            r
+            for r in cloud.managed.values()
+            if r["ActivationId"] in Filters[0]["Values"]
+        ]
+    }
+
+    def remove_activation(ActivationId):
+        cloud.actions.append("delete_activation")
+        cloud.activations.pop(ActivationId, None)
+        return {}
+
+    def deregister(InstanceId):
+        cloud.actions.append("deregister_managed_instance")
+        cloud.managed.pop(InstanceId, None)
+        return {}
+
+    cloud.delete_activation = remove_activation
+    cloud.deregister_managed_instance = deregister
+
+    def send_command(**kw):
+        cloud.actions.append("send_command")
+        rid = str(uuid.uuid4())
+        # Decode the public stdin payload, not the installed script body.
+        import shlex
+
+        encoded = shlex.split(kw["Parameters"]["commands"][0])[2]
+        payload = json.loads(base64.b64decode(encoded))
+        assert "activation_code" not in payload
+        cloud.commands[rid] = {
+            "CommandId": rid,
+            "InstanceId": gateway["instance_id"],
+            "Status": "Success",
+            "ResponseCode": 0,
+            "StandardOutputContent": json.dumps(
+                {
+                    "status": "gateway-peer-removed"
+                    if payload["action"] == "remove"
+                    else "gateway-peer-configured",
+                    **(
+                        {"shared_gateway_preserved": True}
+                        if payload["action"] == "remove"
+                        else {}
+                    ),
+                }
+            ),
+        }
+        return {"Command": {"CommandId": rid}}
+
+    cloud.send_command = send_command
+    cloud.get_command_invocation = lambda CommandId, **kw: cloud.commands[CommandId]
+
+    class HybridKube(Kubernetes):
+        objects = direct.IssueWorkspace.objects
+        approved_workload = Workspace.objects
+
+        async def request(self, operation, target, method, path, **kwargs):
+            if path.startswith("/api/v1/nodes/"):
+                node = self.nodes.get(path.rsplit("/", 1)[1])
+                return httpx.Response(200, json=node) if node else httpx.Response(404)
+            return await super().request(operation, target, method, path, **kwargs)
+
+    kube = HybridKube(cloud)
+    kube.nodes = {}
+    monkeypatch.setattr(direct, "IssueWorkspace", lambda _: kube)
+
+    async def session(_):
+        return cloud
+
+    monkeypatch.setattr(direct.Context, "session", session)
+    states = {}
+    handles = {}
+    c.provider_calls = []
+    c.hybrid_requests = {}
+    c.protected_delay = 0
+    c.timings = []
+    selected = {**plan["compute_connection"], "region": "eu-north1"}
+
+    def make_nodes(body):
+        names = body["cloud_cluster_name"]
+        instances = []
+        disks = []
+        sgs = []
+        if cloud.exists:
+            sgs = [
+                {
+                    "id": "vpcsecuritygroup-fixture0001",
+                    "name": "sky-sg-" + names,
+                    "parent_id": selected["project_id"],
+                    "state": "READY",
+                }
+            ]
+            for i in range(2):
+                iid = f"computeinstance-fixture000{i}"
+                did = f"computedisk-fixture000{i}"
+                name = names + f"-{i:04x}-" + ("head" if i == 0 else "worker")
+                instances.append(
+                    {
+                        "id": iid,
+                        "name": name,
+                        "parent_id": selected["project_id"],
+                        "state": "RUNNING",
+                        "addresses": [f"192.168.0.{i + 2}"],
+                        "disk_ids": [did],
+                        "gpu_cluster_id": "",
+                        "security_group_ids": [sgs[0]["id"]],
+                    }
+                )
+                disks.append(
+                    {
+                        "id": did,
+                        "name": "disk-" + name,
+                        "parent_id": selected["project_id"],
+                        "state": "READY",
+                        "read_write_attachment": iid,
+                        "read_only_attachments": [],
+                    }
+                )
+        current = {
+            "instances": instances,
+            "disks": disks,
+            "gpu_clusters": [],
+            "security_groups": sgs,
+        }
+        absent = {
+            "absent_" + ids: sorted(set(body[ids]) - {v["id"] for v in current[k]})
+            for k, (ids, _) in neo.KINDS.items()
+        }
+        return {
+            **selected,
+            "operation_id": body["operation_id"],
+            "cluster_name": body["cluster_name"],
+            "cloud_cluster_name": names,
+            "complete": True,
+            "ownership_basis": "exact-allocation-cloud-name",
+            **current,
+            **absent,
+        }
+
+    async def transport(request):
+        path = request.url.path
+        c.provider_calls.append(path)
+        if path == "/internal/nebius/identity":
+            return httpx.Response(200, json={**selected, "configured": True})
+        if path == "/api/status":
+            rid = request.url.params["request_ids"]
+            return httpx.Response(
+                200, json=[{"request_id": rid, "status": states[rid]}]
+            )
+        body = json.loads(request.content)
+        if path == "/internal/nebius/inventory":
+            return httpx.Response(200, json=make_nodes(body))
+        if path in {"/launch", "/down"}:
+            rid = str(uuid.uuid4())
+            handles[path] = rid
+            states[rid] = "SUCCEEDED"
+            cloud.exists = path == "/launch"
+            if cloud.exists:
+                cloud.launches += 1
+                cloud.sky_tasks.append(json.loads(body["task"]))
+            return httpx.Response(
+                200, json=None, headers={"X-Skypilot-Request-ID": rid}
+            )
+        if path == "/internal/nebius/hybrid-action":
+            handle = {k: v for k, v in body.items() if k != "input"}
+            handle["action"] = body["input"]["action"]
+            payload = body["input"]
+            rid = body["request_id"]
+            assert rid not in c.hybrid_requests
+            index = int(body["instance_id"][-1])
+            mid = f"mi-{index:017x}"
+            if body["script"] == "hybrid_wireguard":
+                result = {
+                    "status": "node-configured",
+                    "node_public_key": base64.b64encode(
+                        bytes([index + 1]) * 32
+                    ).decode(),
+                    "verified": False,
+                }
+            else:
+                result = {
+                    "status": "joined"
+                    if payload["action"] == "join"
+                    else "kubelet-configured",
+                    "managed_node_id": mid,
+                    "workload_verified": False,
+                }
+                if payload["action"] == "join":
+                    cloud.managed[mid] = {
+                        "InstanceId": mid,
+                        "ActivationId": payload["activation_id"],
+                        "ResourceType": "ManagedInstance",
+                    }
+                else:
+                    kube.nodes[mid] = {
+                        "metadata": {
+                            "name": mid,
+                            "uid": "uid-" + mid,
+                            "labels": {"eks.amazonaws.com/compute-type": "hybrid"},
+                        },
+                        "spec": {
+                            "providerID": hybrid_provider_id(data["cluster_arn"], mid)
+                        },
+                        "status": {
+                            "addresses": [
+                                {
+                                    "type": "InternalIP",
+                                    "address": plan["hybrid"]["nodes"][index][
+                                        "gateway_vpc_ip"
+                                    ],
+                                }
+                            ],
+                            "conditions": [{"type": "Ready", "status": "True"}],
+                            "allocatable": {"nvidia.com/gpu": "1"},
+                        },
+                    }
+            envelope = {
+                k: body[k]
+                for k in ("operation_id", "instance_id", "script", "script_sha256")
+            }
+            envelope["result"] = result
+            c.hybrid_requests[rid] = {
+                "handle": handle,
+                "status": "SUCCEEDED",
+                "result": envelope,
+            }
+            if cloud.lose_action:
+                raise httpx.ReadError("lost response after accepted request")
+            return httpx.Response(200, json=handle)
+        if path == "/internal/nebius/hybrid-action-status":
+            return httpx.Response(200, json=c.hybrid_requests[body["request_id"]])
+        raise AssertionError(path)
+
+    def sky(origin, token_file, client):
+        return SkyPilot(
+            origin,
+            token_file,
+            httpx.AsyncClient(transport=httpx.MockTransport(transport)),
+        )
+
+    monkeypatch.setattr(neo, "SkyPilot", sky)
+
+    async def invoke(action=None, *, consent=True, run_id="fixture-product-run"):
+        started = time.monotonic()
+        raw = json.dumps({"action": action}).encode() if action else b""
+        calls = 0
+        proof = {
+            "version": 1,
+            "subject": "requester",
+            "user_id": "original-owner",
+            "adp_org_id": "adp-test",
+            "org_id": str(c.org_id),
+            "workspace_id": str(c.workload_id),
+            "product_run_id": run_id,
+            "compute_connection": {
+                **plan["compute_connection"],
+                "owner_user_id": "original-owner",
+                "org_id": "adp-test",
+            },
+        }
+
+        async def protected(route, payload, **kwargs):
+            nonlocal calls
+            calls += 1
+            await asyncio.sleep(c.protected_delay)
+            assert route == "/issue-admission"
+            assert payload["compute_connection"] == plan["compute_connection"]
+            answer = {**proof, "request_sha256": payload["request_sha256"]}
+            if not consent:
+                answer["compute_connection"] = {
+                    **proof["compute_connection"],
+                    "owner_user_id": "foreign",
+                }
+            return answer
+
+        scope = {
+            "type": "http",
+            "method": "POST" if action else "GET",
+            "path": f"/workspaces/{c.workload_id}/deployments/{c.deployment_id}/execution",
+            "query_string": b"",
+            "headers": [
+                (b"x-adp-run-credential", b"original-run"),
+                (b"x-adp-workload-token", b"original-pod"),
+            ],
+            "app": SimpleNamespace(
+                state=SimpleNamespace(
+                    trust_composition=c.composition,
+                    current_identity_reader=SimpleNamespace(
+                        transport=SimpleNamespace(post=protected)
+                    ),
+                )
+            ),
+        }
+        request = Request(scope)
+        request._body = raw
+        request.state.issue_admission = proof
+        with c.actor(workspace_id=c.workload_id):
+            async with c.sessions() as db:
+                from app.routers.proxy import direct_capacity_response
+
+                result = await direct_capacity_response(
+                    request, db, c.org_id, c.workload_id, c.deployment_id, action
+                )
+        c.timings.append(
+            {
+                "action": action,
+                "seconds": time.monotonic() - started,
+                "protected_calls": calls,
+            }
+        )
+        return result
+
+    c.invoke = invoke
+    c.cloud = cloud
+    c.kube = kube
+    try:
+        yield c
+    finally:
+        await domain.aclose()
+
+
+async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(nebius_run):
+    c = nebius_run
+    c.protected_delay = 0.25
+    launched = await c.invoke("launch")
+    assert launched["requests"][0]["status"] == "SUCCEEDED"
+    await c.invoke("launch")
+    assert c.cloud.launches == 1
+    for index in range(2):
+        for prefix in (
+            "wireguard-node",
+            "wireguard-gateway",
+            "join-node",
+            "finalize-node",
+        ):
+            action = f"{prefix}-{index}"
+            await c.invoke(action)
+            await c.invoke(action)
+    ready = await c.invoke()
+    assert len(ready["nodes"]) == 2
+    # Original issue agent adds allocation labels using these exact observedUIDs.
+    for node in ready["nodes"]:
+        actual = c.kube.nodes[node["name"]]
+        assert actual["metadata"]["uid"] == node["uid"]
+        actual["metadata"]["labels"].update(
+            ready["workload"][0]["spec"]["template"]["spec"]["nodeSelector"]
+        )
+    assert len(c.hybrid_requests) == 6
+    await c.invoke("down")
+    await c.invoke()  # Observe provider absence before the next guarded action.
+    c.kube.nodes.clear()
+    for index in range(2):
+        await c.invoke(f"cleanup-node-{index}")
+    # A cached successful cleanup flag cannot override a fresh incomplete receipt.
+    removal = next(
+        value
+        for value in c.cloud.commands.values()
+        if "shared_gateway_preserved" in value["StandardOutputContent"]
+    )
+    removal["Status"] = "InProgress"
+    pending = await c.invoke()
+    assert pending["operation_state"] == "running"
+    removal["Status"] = "Success"
+    final = await c.invoke()
+    assert final["operation_state"] == "succeeded"
+    await c.invoke("down")
+    assert c.provider_calls.count("/launch") == c.provider_calls.count("/down") == 1
+    assert c.cloud.actions.count("create_activation") == 2
+    assert c.cloud.actions.count("send_command") == 4
+    assert not c.cloud.activations and not c.cloud.managed
+    assert all(t["seconds"] < 25 for t in c.timings)
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent"
+            )
+            == 12
+        )
+        accounting = await connection.fetchval(
+            "SELECT observation::text FROM controller_execution_accounting"
+        )
+        assert "private-test-only-activation" not in accounting
+        assert (
+            await connection.fetchval("SELECT state FROM controller_capacity")
+            == "retired"
+        )
+
+
+async def test_changed_compute_consent_cannot_create_or_observe(nebius_run):
+    from fastapi import HTTPException
+
+    c = nebius_run
+    with pytest.raises(HTTPException):
+        await c.invoke("launch", consent=False)
+    assert not c.provider_calls
+
+
+async def test_lost_hybrid_response_is_observed_not_submitted_twice(nebius_run):
+    c = nebius_run
+    await c.invoke("launch")
+    await c.invoke()
+    c.cloud.lose_action = True
+    with pytest.raises(OperationRefused, match="SkyPilot"):
+        await c.invoke("wireguard-node-0")
+    c.cloud.lose_action = False
+    repeated = await c.invoke("wireguard-node-0")
+    assert repeated["requests"][-1]["status"] == "SUCCEEDED"
+    assert len(c.hybrid_requests) == 1
+    assert c.provider_calls.count("/internal/nebius/hybrid-action") == 1
+
+
+async def test_lost_join_reply_retains_one_activation_and_native_request(nebius_run):
+    c = nebius_run
+    for action in ("launch", "wireguard-node-0", "wireguard-gateway-0"):
+        await c.invoke(action)
+        await c.invoke()
+    c.cloud.lose_action = True
+    with pytest.raises(OperationRefused, match="SkyPilot"):
+        await c.invoke("join-node-0")
+    assert c.cloud.actions.count("create_activation") == 1
+    c.cloud.lose_action = False
+    replay = await c.invoke("join-node-0")
+    joined = next(r for r in replay["requests"] if r["action"] == "join-node-0")
+    assert joined["status"] == "SUCCEEDED" and joined["observed"] is True
+    assert c.cloud.actions.count("create_activation") == 1
+    assert len(c.hybrid_requests) == 2  # WireGuard and the original join only.
+    async with c.connections.connect() as connection:
+        raw = await connection.fetchval(
+            "SELECT observation::text FROM controller_execution_accounting"
+        )
+        assert "private-test-only-activation" not in raw
+
+
+async def test_revoked_consent_and_foreign_issue_cannot_observe_allocation(nebius_run):
+    from fastapi import HTTPException
+
+    c = nebius_run
+    await c.invoke("launch")
+    count = len(c.provider_calls)
+    for options in ({"consent": False}, {"run_id": "foreign-issue"}):
+        with pytest.raises(HTTPException):
+            await c.invoke(**options)
+    assert len(c.provider_calls) == count
+    assert c.cloud.exists
