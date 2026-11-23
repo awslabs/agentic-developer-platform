@@ -51,7 +51,13 @@ async def admit(binding, body, request, db):
     if not current.get("active") or not current.get("enabled") or not current.get("membership_id"):
         raise HTTPException(403, "registered issue owner inactive")
     membership = await db.get(TenantMembership, current["membership_id"], populate_existing=True)
-    if membership is None or membership.user_id != user.id or membership.tenant_id != identity.tenant_id or membership.revoked_at is not None or membership.is_active is not True:
+    if (
+        membership is None
+        or membership.user_id != user.id
+        or membership.tenant_id != identity.tenant_id
+        or membership.revoked_at is not None
+        or membership.is_active is not True
+    ):
         raise HTTPException(403, "registered issue owner membership differs")
     settings = get_settings()
     run_binding = await resolve_run_binding(

@@ -706,8 +706,10 @@ def test_producer_transport_still_requires_original_issue_proof_and_broker_capab
         assert client.post(path, json=changed, headers=headers).status_code == 404
     assert client.post(path, json=body, headers={key: value for key, value in headers.items() if key != WORKLOAD_HEADER}).status_code == 404
     store.client.update_item(
-        TableName=store.table, Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": "AUTHORITY#approval"}},
-        UpdateExpression="SET #s = :s", ExpressionAttributeNames={"#s": "status"},
+        TableName=store.table,
+        Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": "AUTHORITY#approval"}},
+        UpdateExpression="SET #s = :s",
+        ExpressionAttributeNames={"#s": "status"},
         ExpressionAttributeValues={":s": {"S": "cancelled"}},
     )
     assert client.post(path, json=body, headers=headers).status_code == 404

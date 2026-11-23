@@ -124,7 +124,14 @@ def test_direct_action_and_observation_use_original_worker(monkeypatch, tmp_path
 
 def test_direct_transport_never_allows_approval_or_arbitrary_provider_routes():
     api = object.__new__(cli.IssueRunApi)
-    for method, path in (("POST", "/superplane/v1/operation-approvals"), ("POST", "/launch"), ("GET", "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/deployments/00000000-0000-4000-8000-000000000002/execution?other=target")):
+    for method, path in (
+        ("POST", "/superplane/v1/operation-approvals"),
+        ("POST", "/launch"),
+        (
+            "GET",
+            "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/deployments/00000000-0000-4000-8000-000000000002/execution?other=target",
+        ),
+    ):
         with pytest.raises(cli.CliError):
             api.request(method, path)
 
@@ -144,13 +151,33 @@ def test_cuda_batch_uses_existing_batch_route_without_serving_fields(monkeypatch
     options_file.write_text(json.dumps(options))
     handoff = tmp_path / "handoff.json"
     handoff.write_text(json.dumps({"status": "planned-not-submitted", "task": {}, "operation": {}}))
-    args = cli.parser().parse_args([
-        "deploy", "create", "--workload-kind", "batch", "--batch-options-file", str(options_file),
-        "--execution-mode", "issue-agent", "--handoff-file", str(handoff),
-        "--workspace", "00000000-0000-4000-8000-000000000001", "--name", "cuda-test",
-        "--operation-id", "00000000-0000-4000-8000-000000000002", "--profile-id", "cuda-profile",
-        "--approval-id", "00000000-0000-4000-8000-000000000003", "--plan-revision", "a" * 64, "--yes",
-    ])
+    args = cli.parser().parse_args(
+        [
+            "deploy",
+            "create",
+            "--workload-kind",
+            "batch",
+            "--batch-options-file",
+            str(options_file),
+            "--execution-mode",
+            "issue-agent",
+            "--handoff-file",
+            str(handoff),
+            "--workspace",
+            "00000000-0000-4000-8000-000000000001",
+            "--name",
+            "cuda-test",
+            "--operation-id",
+            "00000000-0000-4000-8000-000000000002",
+            "--profile-id",
+            "cuda-profile",
+            "--approval-id",
+            "00000000-0000-4000-8000-000000000003",
+            "--plan-revision",
+            "a" * 64,
+            "--yes",
+        ]
+    )
     cli.run(args, None)
     assert len(captured) == 1
     method, path, body = captured[0]

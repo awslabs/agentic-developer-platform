@@ -23,7 +23,23 @@ store = paid_fixtures.store
 kubernetes = paid_fixtures.kubernetes
 
 
-@pytest.mark.parametrize("fault", [None, "credential", "pod", "source", "workspace", "consent", "conflict", "installation", "owner", "placed_owner", "unverified_owner", "ambiguous_owner"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "credential",
+        "pod",
+        "source",
+        "workspace",
+        "consent",
+        "conflict",
+        "installation",
+        "owner",
+        "placed_owner",
+        "unverified_owner",
+        "ambiguous_owner",
+    ],
+)
 async def test_first_registered_issue_uses_protected_invocation_and_current_authority(paid, source_context, monkeypatch, fault):
     context = source_context
     if fault in {"placed_owner", "unverified_owner", "ambiguous_owner"}:
@@ -38,12 +54,27 @@ async def test_first_registered_issue_uses_protected_invocation_and_current_auth
         context.db.add(Team(id="home-team", org_id="other-tenant", department_id="home-department", name="Home"))
         await context.db.flush()
         context.db.add(User(id="home-login", org_id="other-tenant", team_id="home-team", email="home@example.invalid", cognito_sub="human"))
-        context.db.add(UserIdentity(
-            user_id="owner", org_id="tenant", team_id="team", provider="cognito", provider_user_id="human",
-            verification_method="self_attested" if fault == "unverified_owner" else PLACEMENT_VERIFICATION,
-        ))
+        context.db.add(
+            UserIdentity(
+                user_id="owner",
+                org_id="tenant",
+                team_id="team",
+                provider="cognito",
+                provider_user_id="human",
+                verification_method="self_attested" if fault == "unverified_owner" else PLACEMENT_VERIFICATION,
+            )
+        )
         if fault == "ambiguous_owner":
-            context.db.add(UserIdentity(user_id="owner", org_id="tenant", team_id="team", provider="cognito", provider_user_id="another-login", verification_method=PLACEMENT_VERIFICATION))
+            context.db.add(
+                UserIdentity(
+                    user_id="owner",
+                    org_id="tenant",
+                    team_id="team",
+                    provider="cognito",
+                    provider_user_id="another-login",
+                    verification_method=PLACEMENT_VERIFICATION,
+                )
+            )
         await context.db.commit()
     await context.db.execute(delete(ProjectRun))
     await context.db.commit()
