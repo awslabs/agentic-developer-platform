@@ -17,7 +17,7 @@ import httpx
 
 INSIGHTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(INSIGHTS.parent))
-from insights.adapters import ci_evidence, report_evidence, requirements
+from insights.adapters import ci_evidence, deployment_evidence, report_evidence, requirements
 
 
 REQUIRED_SOURCE_SCENARIOS = {
@@ -27,10 +27,22 @@ REQUIRED_SOURCE_SCENARIOS = {
     "SCN-04": "test_source_refresh.SourceRefreshTest.test_retry_and_freshness",
 }
 
+REQUIRED_DEPLOYMENT_SCENARIOS = {
+    "SCN-01": "test_deployment_evidence.DeploymentEvidenceTests.test_observed_attempts",
+    "SCN-02": "test_deployment_evidence.DeploymentEvidenceTests.test_incomplete_evidence",
+    "SCN-03": "test_deployment_evidence.DeploymentEvidenceTests.test_denied_evidence",
+    "SCN-04": "test_deployment_evidence.DeploymentEvidenceTests.test_replay_correction",
+}
+
 
 def source_scenarios_pass(selection, observations):
     return all(test_id in selection and observations.get(test_id) == "passed"
                for test_id in REQUIRED_SOURCE_SCENARIOS.values())
+
+
+def deployment_scenarios_pass(selection, observations):
+    return all(test_id in selection and observations.get(test_id) == "passed"
+               for test_id in REQUIRED_DEPLOYMENT_SCENARIOS.values())
 
 
 def encoded(records):
@@ -47,9 +59,10 @@ def publish(document, *, base_url, token, product_id, client=None, report_object
     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", document["project_id"]) is None or ".." in document["project_id"]:
         raise ValueError("invalid Project path")
     kind = document["kind"]
-    if kind not in ("requirements", "ci"):
+    if kind not in ("requirements", "ci", "deployment"):
         raise ValueError("unsupported evidence producer")
-    normalize = requirements.normalize if kind == "requirements" else ci_evidence.normalize
+    normalize = {"requirements": requirements.normalize, "ci": ci_evidence.normalize,
+                 "deployment": deployment_evidence.normalize}[kind]
     records = normalize(document, **{field: document[field] for field in (
         "tenant_id", "project_id", "source_connection_id")})
     content = encoded(records)
@@ -61,7 +74,8 @@ def publish(document, *, base_url, token, product_id, client=None, report_object
         if document.get("report_details"):
             source_identity.extend([document["report_details"]["job_id"],
                                     document["report"]["artifact_id"], document["report"]["version_id"]])
-    key = hashlib.sha256(json.dumps(source_identity, separators=(",", ":")).encode()).hexdigest()
+    key = (deployment_evidence.identity_key(document) if kind == "deployment" else
+           hashlib.sha256(json.dumps(source_identity, separators=(",", ":")).encode()).hexdigest())
     sha256 = hashlib.sha256(content).hexdigest()
     declaration = {
         "product_id": product_id, "source_connection_id": document["source_connection_id"],
@@ -118,6 +132,28 @@ def publish(document, *, base_url, token, product_id, client=None, report_object
             client.close()
 
 
+def publish_native_action(item, *, source_connection_id, policy_revision, base_url, token, product_id,
+                          client=None):
+    """Publish a selected retained Gateway export action through the same bounded admission path."""
+    if item.get("product_id") != product_id:
+        raise ValueError("native deployment product differs from selected Product")
+    documents = deployment_evidence.native_documents(
+        item, source_connection_id=source_connection_id, policy_revision=policy_revision)
+    return [publish(document, base_url=base_url, token=token, product_id=product_id, client=client)
+            for document in documents]
+
+
+def publish_retained_argocd(record, *, tenant_id, project_id, product_id, source_connection_id,
+                            policy_revision, observed_at, base_url, token, client=None):
+    """Publish an authorized retained Argo record without fetching or guessing a deployment target."""
+    documents = deployment_evidence.argocd_documents(
+        record, tenant_id=tenant_id, project_id=project_id, product_id=product_id,
+        source_connection_id=source_connection_id, policy_revision=policy_revision,
+        observed_at=observed_at)
+    return [publish(document, base_url=base_url, token=token, product_id=product_id, client=client)
+            for document in documents]
+
+
 class RecordedResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -168,7 +204,8 @@ class RecordedResult(unittest.TextTestResult):
         self.record(test, outcome)
 
 
-def run_tests(destination, *, require_report_scenario=False, require_report_contracts=False):
+def run_tests(destination, *, require_report_scenario=False, require_deployment_scenarios=False,
+              require_report_contracts=False):
     subject, source_timestamp = subprocess.check_output(
         ["git", "show", "-s", "--format=%H%n%ct", "HEAD"], cwd=INSIGHTS, text=True).splitlines()
     test_source_time = datetime.fromtimestamp(int(source_timestamp), UTC).isoformat().replace("+00:00", "Z")
@@ -190,6 +227,10 @@ def run_tests(destination, *, require_report_scenario=False, require_report_cont
     missing = set(REQUIRED_SOURCE_SCENARIOS.values()) - set(selection)
     if missing:
         raise ValueError("required source refresh scenarios not discovered: " + ", ".join(sorted(missing)))
+    if require_deployment_scenarios:
+        missing = set(REQUIRED_DEPLOYMENT_SCENARIOS.values()) - set(selection)
+        if missing:
+            raise ValueError("required deployment scenarios not discovered: " + ", ".join(sorted(missing)))
 
     result = unittest.TextTestRunner(verbosity=1, resultclass=RecordedResult).run(suite)
     report = {"produced_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
@@ -209,6 +250,7 @@ def run_tests(destination, *, require_report_scenario=False, require_report_cont
     actual_reports = {key.rsplit(".", 1)[-1]: value for key, value in result.observations.items()
                       if ".ReportEvidenceTests." in key}
     return (result.wasSuccessful() and source_scenarios_pass(selection, result.observations)
+            and (not require_deployment_scenarios or deployment_scenarios_pass(selection, result.observations))
             and (not require_report_scenario or result.observations.get(required) == "passed")
             and (not require_report_contracts or
                  all(actual_reports.get(name) == "passed" for name in required_reports)))
@@ -267,7 +309,8 @@ def main():
     parser.add_argument("--metadata", type=Path, help="Source-owned report/run metadata for publish-report")
     args = parser.parse_args()
     if args.command == "run-tests":
-        return 0 if run_tests(args.report, require_report_scenario=True, require_report_contracts=True) else 1
+        return 0 if run_tests(args.report, require_report_scenario=True,
+                              require_deployment_scenarios=True, require_report_contracts=True) else 1
     if args.command == "publish-report":
         if args.metadata is None:
             parser.error("publish-report requires --metadata")

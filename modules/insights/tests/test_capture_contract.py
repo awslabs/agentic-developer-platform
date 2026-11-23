@@ -299,6 +299,73 @@ class CaptureContractTests(unittest.TestCase):
             self.assertEqual(report["results"][0]["outcome"], "failed")
             self.assertEqual(report["selection"], [report["results"][0]["test_id"]])
 
+    def test_ci_requires_discovered_and_passing_deployment_scenarios(self):
+        expected = {
+            "SCN-01": "test_deployment_evidence.DeploymentEvidenceTests.test_observed_attempts",
+            "SCN-02": "test_deployment_evidence.DeploymentEvidenceTests.test_incomplete_evidence",
+            "SCN-03": "test_deployment_evidence.DeploymentEvidenceTests.test_denied_evidence",
+            "SCN-04": "test_deployment_evidence.DeploymentEvidenceTests.test_replay_correction",
+        }
+        self.assertEqual(publisher.REQUIRED_DEPLOYMENT_SCENARIOS, expected)
+
+        class SelectedDeploymentCases(unittest.TestCase):
+            def test_observed_attempts(self):
+                pass
+
+            def test_incomplete_evidence(self):
+                pass
+
+            def test_denied_evidence(self):
+                pass
+
+            def test_replay_correction(self):
+                pass
+
+        selected = unittest.defaultTestLoader.getTestCaseNames(SelectedDeploymentCases)
+        scenarios = {key: SelectedDeploymentCases(name).id()
+                     for key, name in zip(expected, ("test_observed_attempts", "test_incomplete_evidence",
+                                                     "test_denied_evidence", "test_replay_correction"))}
+        selection = list(scenarios.values())
+        outcomes = dict.fromkeys(selection, "passed")
+        with patch.object(publisher, "REQUIRED_DEPLOYMENT_SCENARIOS", scenarios):
+            self.assertTrue(publisher.deployment_scenarios_pass(selection, outcomes))
+            for test_id in selection:
+                self.assertFalse(publisher.deployment_scenarios_pass(
+                    [case for case in selection if case != test_id], outcomes))
+                self.assertFalse(publisher.deployment_scenarios_pass(
+                    selection, {**outcomes, test_id: "skipped"}))
+
+            with tempfile.TemporaryDirectory() as directory:
+                destination = Path(directory) / "report.json"
+                with patch.object(publisher, "REQUIRED_SOURCE_SCENARIOS", {}):
+                    for test_id in selection:
+                        suite = unittest.TestSuite(SelectedDeploymentCases(name) for name in selected
+                                                   if SelectedDeploymentCases(name).id() != test_id)
+                        with patch.object(unittest.defaultTestLoader, "discover", return_value=suite):
+                            with self.assertRaisesRegex(ValueError, "required deployment scenarios not discovered"):
+                                run_tests(destination, require_deployment_scenarios=True)
+
+                    with patch.object(SelectedDeploymentCases, "test_denied_evidence",
+                                      unittest.skip("unavailable")(SelectedDeploymentCases.test_denied_evidence)):
+                        suite = unittest.defaultTestLoader.loadTestsFromTestCase(SelectedDeploymentCases)
+                        with patch.object(unittest.defaultTestLoader, "discover", return_value=suite), redirect_stderr(io.StringIO()):
+                            self.assertFalse(run_tests(destination, require_deployment_scenarios=True))
+                    report = json.loads(destination.read_text())
+                    self.assertEqual(next(row["outcome"] for row in report["results"]
+                                          if row["test_id"] == scenarios["SCN-03"]), "skipped")
+
+    def test_cli_requires_report_and_deployment_contracts_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "report.json"
+            for successful, expected_exit in ((True, 0), (False, 1)):
+                with self.subTest(successful=successful), patch.object(
+                        publisher, "run_tests", return_value=successful) as runner, patch.object(
+                        sys, "argv", ["publish_ci_evidence.py", "run-tests", str(destination)]):
+                    self.assertEqual(publisher.main(), expected_exit)
+                    runner.assert_called_once_with(destination, require_report_scenario=True,
+                                                   require_report_contracts=True,
+                                                   require_deployment_scenarios=True)
+
     def test_source_collision_does_not_complete_another_sources_selection(self):
         completed = {**ci(), "selection": ["t1"],
                      "results": [{"test_id": "t1", "attempt": 1, "outcome": "passed"}]}

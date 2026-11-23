@@ -202,6 +202,40 @@ class UploadSessions:
             return committed[0]["receipt"], False
         return None
 
+    def correction_predecessor(self, session, line):
+        from insights.adapters.deployment_evidence import identity_key
+
+        document = line["source_document"]
+        revision = document.get("predecessor_revision")
+        if revision is None:
+            return
+        previous_key = identity_key(document, revision)
+        previous_id = hashlib.sha256(json.dumps(
+            [session["tenant_id"], session["project_id"], session["publisher_id"], previous_key],
+            separators=(",", ":")).encode()).hexdigest()
+        prior = self.sink.upload_session(session["tenant_id"], session["project_id"], previous_id)
+        manifest = self.sink.upload_manifest(session["tenant_id"], session["project_id"], previous_id)
+        if (prior is None or manifest is None or prior[0]["product_id"] != session["product_id"]
+                or prior[0]["sources"] != session["sources"]):
+            self.reject(session, "missing_deployment_predecessor")
+        for index, item in enumerate(manifest[0]["objects"]):
+            if item["media_type"] != "application/x-ndjson":
+                continue
+            data = self.sink.read_sealed_upload_object(prior[0], index, item["size"])
+            if data is None or hashlib.sha256(data).hexdigest() != item["sha256"]:
+                self.reject(session, "invalid_deployment_predecessor")
+            for raw in data.splitlines():
+                try:
+                    previous = json.loads(raw)
+                except ValueError:
+                    self.reject(session, "invalid_deployment_predecessor")
+                if (previous.get("record_type") == "deployment_attempt"
+                        and previous.get("record_id") == line["record_id"]
+                        and previous.get("record_revision") == revision
+                        and previous.get("source_revision") == line["source_revision"]):
+                    return
+        self.reject(session, "missing_deployment_predecessor")
+
     def finalize(self, token, actor, project_id, session_id):
         session = self.session(token, actor, project_id, session_id)
         committed = self.replay(token, actor, project_id, session)
@@ -218,6 +252,7 @@ class UploadSessions:
                    for item in session["objects"] if "report" in item}
         report_ids = {report[0] for report in reports}
         referenced_reports = set()
+        deployment_records = []
         for index, item in enumerate(session["objects"]):
             data = self.sink.read_upload_object(session, index, item["size"])
             if data is None:
@@ -248,6 +283,8 @@ class UploadSessions:
                 if not RECORD_VALIDATOR.is_valid(line):
                     self.reject(session, "invalid_record_schema")
                 sources.update(self._sources(line, session))
+                if line.get("record_type") == "deployment_attempt" or "source_document" in line:
+                    deployment_records.append(line)
                 references = [line.get("report")]
                 if isinstance(line.get("artifact_refs"), list):
                     references.extend(line["artifact_refs"])
@@ -269,6 +306,23 @@ class UploadSessions:
         except HTTPException:
             self.sink.set_upload_state(session, "revoked")
             raise
+        if deployment_records:
+            from insights.adapters.deployment_evidence import normalize as normalize_deployment
+
+            for line in deployment_records:
+                try:
+                    expected = normalize_deployment(
+                        line["source_document"], tenant_id=session["tenant_id"],
+                        project_id=session["project_id"],
+                        source_connection_id=session["sources"][0])[0]
+                except (KeyError, TypeError, ValueError):
+                    self.reject(session, "invalid_deployment_evidence")
+                if line != expected:
+                    self.reject(session, "invalid_deployment_evidence")
+                if ("native_sha256" in line["source_document"] and
+                        line["source_document"].get("product_id") != session["product_id"]):
+                    self.reject(session, "invalid_deployment_product")
+                self.correction_predecessor(session, line)
         objects = []
         for index, data in enumerate(verified):
             key = self.sink.seal_upload_object(session, index, data)

@@ -12,8 +12,8 @@ COPY modules/insights/worker/source_refresh.py /app/source_refresh.py
 COPY modules/insights/emitter/registry_adapter.py modules/insights/emitter/registry_runtime.py modules/insights/emitter/s3_admission.py /app/
 COPY modules/insights/emitter/upload_sessions.py /app/upload_sessions.py
 COPY modules/insights/schemas/admission-v2.json /app/admission-v2.json
-COPY modules/insights/adapters/source.py modules/insights/adapters/story_history.py /app/insights/adapters/
-COPY modules/insights/schemas/source-evidence-v1.json /app/insights/schemas/source-evidence-v1.json
+COPY modules/insights/adapters/source.py modules/insights/adapters/story_history.py modules/insights/adapters/deployment_evidence.py /app/insights/adapters/
+COPY modules/insights/schemas/source-evidence-v1.json modules/insights/schemas/deployment-evidence-v1.json /app/insights/schemas/
 COPY modules/insights/projection.py modules/insights/results.py /app/insights/
 COPY modules/insights/pipelines /app/insights/pipelines/
 COPY modules/insights/datasets /app/insights/datasets/
