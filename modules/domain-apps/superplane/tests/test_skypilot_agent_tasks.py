@@ -33,6 +33,91 @@ def task(**overrides):
     )
 
 
+@pytest.mark.parametrize("nodes", [1, 2])
+@pytest.mark.parametrize("spot", [False, True])
+def test_nebius_handoff_keeps_per_node_gpu_count_and_hybrid_target(nodes, spot):
+    capacity = task(
+        clouds=["nebius"], region="eu-north1", gpus=["H100:1"], nodes=nodes, spot=spot
+    )
+    handoff = builder.operation_handoff(
+        capacity,
+        None,
+        workspace="registered-workspace",
+        target="existing-eks",
+        eks_region="us-east-1",
+        budget_usd="20.00",
+        deadline_utc="2030-01-01T00:00:00Z",
+        retention="cleanup",
+        workload_kind="batch",
+    )
+    assert capacity["num_nodes"] == nodes
+    assert capacity["resources"]["accelerators"] == {"H100": 1}
+    assert capacity["resources"]["use_spot"] is spot
+    assert handoff["operation"]["provider"] == "nebius"
+    assert handoff["operation"]["spot"] is spot
+    assert handoff["operation"]["allowed_regions"] == ["eu-north1"]
+    assert handoff["operation"]["join_path_by_region"] == {"eu-north1": "hybrid"}
+    assert handoff["operation"]["budget_usd"] == "20.00"
+    assert handoff["status"] == "planned-not-submitted"
+
+
+def test_nebius_model_planning_preserves_explicit_memory_assumptions():
+    assumptions = {
+        "parameters_b": 30,
+        "weight_bits": 8,
+        "kv_cache_gb_per_1024_tokens": 1,
+        "context_tokens": 32768,
+        "concurrency": 1,
+        "runtime_overhead_gb": 10,
+        "gpu_memory_gb": {"H100": 80},
+    }
+    capacity = task(
+        clouds=["nebius"],
+        region="eu-north1",
+        gpus=["H100:1"],
+        nodes=1,
+        model_requirements=assumptions,
+    )
+    handoff = builder.operation_handoff(
+        capacity,
+        assumptions,
+        workspace="registered-workspace",
+        target="existing-eks",
+        eks_region="us-east-1",
+        budget_usd="20",
+        deadline_utc="2030-01-01T00:00:00Z",
+        retention="cleanup",
+    )
+    assert handoff["sizing"]["required_gpu_memory_gb"] == 72
+    assert handoff["model_requirements"] == assumptions
+    assert capacity["resources"]["accelerators"] == {"H100": 1}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"clouds": ["aws", "nebius"], "region": None},
+        {"region": "us-east-1"},
+        {"region": None},
+        {"clouds": ["lambda"], "region": "eu-north1"},
+    ],
+)
+def test_nebius_handoff_refuses_implicit_provider_or_region(changes):
+    capacity = task(**{"clouds": ["nebius"], "region": "eu-north1", **changes})
+    with pytest.raises(builder.InvalidRequest, match="operation handoff requires"):
+        builder.operation_handoff(
+            capacity,
+            None,
+            workspace="registered-workspace",
+            target="existing-eks",
+            eks_region="us-east-1",
+            budget_usd="20",
+            deadline_utc="2030-01-01T00:00:00Z",
+            retention="cleanup",
+            workload_kind="batch",
+        )
+
+
 def staged_skill(tmp_path):
     source = tmp_path / "source"
     shutil.copytree(

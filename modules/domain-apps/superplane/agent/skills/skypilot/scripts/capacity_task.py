@@ -128,10 +128,31 @@ def operation_handoff(
         raise InvalidRequest("retention must be retain or cleanup")
     resources = task["resources"]
     choices = resources.get("any_of", [resources])
-    if not resources["use_spot"] or any(
-        choice.get("cloud") != "aws" or not choice.get("region") for choice in choices
-    ):
-        raise InvalidRequest("operation handoff requires AWS Spot and allowed regions")
+    provider = choices[0].get("cloud") if choices else None
+    aws = (
+        provider == "aws"
+        and resources["use_spot"] is True
+        and all(
+            choice.get("cloud") == "aws"
+            and re.fullmatch(r"[a-z]{2}-[a-z]+-\d", choice.get("region", ""))
+            for choice in choices
+        )
+    )
+    nebius = (
+        provider == "nebius"
+        and type(resources["use_spot"]) is bool
+        and all(
+            choice.get("cloud") == "nebius"
+            and re.fullmatch(r"[a-z]{2}-[a-z]+\d", choice.get("region", ""))
+            for choice in choices
+        )
+        and len({choice["region"] for choice in choices}) == 1
+    )
+    if not (aws or nebius):
+        raise InvalidRequest(
+            "operation handoff requires AWS Spot and allowed regions, "
+            "or one explicitly selected Nebius region"
+        )
     regions = list(dict.fromkeys(choice["region"] for choice in choices))
     handoff = {
         "status": "planned-not-submitted",
@@ -140,14 +161,16 @@ def operation_handoff(
             "workspace": workspace,
             "target": target,
             "eks_region": eks_region,
-            "provider": "aws",
-            "spot": True,
+            "provider": provider,
+            "spot": resources["use_spot"],
             "allowed_regions": regions,
             "budget_usd": str(budget),
             "deadline_utc": deadline_utc,
             "retention": retention,
             "join_path_by_region": {
-                region: "native" if region == eks_region else "hybrid"
+                region: "native"
+                if provider == "aws" and region == eks_region
+                else "hybrid"
                 for region in regions
             },
         },
@@ -234,9 +257,17 @@ def capacity_task(
             raise InvalidRequest("regions must be distinct AWS regions")
     if model_requirements is not None:
         validate_model_requirements(model_requirements)
-        if clouds not in (["aws"], ("aws",)) or not spot or not (region or regions):
+        aws_model = tuple(clouds) == ("aws",) and spot and (region or regions)
+        nebius_model = (
+            tuple(clouds) == ("nebius",)
+            and isinstance(region, str)
+            and re.fullmatch(r"[a-z]{2}-[a-z]+\d", region)
+            and not regions
+        )
+        if not (aws_model or nebius_model):
             raise InvalidRequest(
-                "model planning requires AWS, allowed regions and Spot"
+                "model planning requires AWS, allowed regions and Spot, "
+                "or one explicitly selected Nebius region"
             )
         sizing = model_sizing(**model_requirements)
         if set(sizing["minimum_gpu_count"]) != {
