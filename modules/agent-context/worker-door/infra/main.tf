@@ -291,10 +291,13 @@ resource "kubernetes_service_v1" "door" {
   }
 }
 output "configuration" {
+  # CLI import evaluates outputs after each selected address. The runtime
+  # instance can be absent while importing bootstrap first; never invent its
+  # ARN before it exists in state.
   value = {
     service_url      = "http://context-mcp.agent-context.svc.cluster.local:5100",
     image            = var.image, content_bucket = local.bucket, database = local.database,
-    runtime_role_arn = aws_iam_role.door["runtime"].arn,
+    runtime_role_arn = try(aws_iam_role.door["runtime"].arn, null),
     knowledge_mode   = "stored-content", authority_activation = false
   }
 }
