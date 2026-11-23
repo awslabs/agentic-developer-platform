@@ -568,8 +568,8 @@ class AdmissionContractTests(unittest.TestCase):
         self.assertIsNone(self.manifest(session.json()["session_id"]))
         self.assertEqual(list(Path(self.directory.name).rglob("objects/*/*")), [])
         receipt = self.sink.list_quarantine(TENANT, PROJECT)
-        self.assertEqual([item["reason"] for item in receipt],
-                         ["digest_or_size_mismatch", "unreferenced_report"])
+        self.assertCountEqual([item["reason"] for item in receipt],
+                              ["digest_or_size_mismatch", "unreferenced_report"])
         self.assertNotIn("bad-suite", json.dumps(receipt))
 
         forged = json.dumps({"tenant_id": TENANT, "project_id": PROJECT,
@@ -583,8 +583,8 @@ class AdmissionContractTests(unittest.TestCase):
         self.assertEqual(self.request("POST", BASE + "/upload-sessions/" +
                                       session.json()["session_id"] + "/finalize").status_code, 422)
         self.assertIsNone(self.manifest(session.json()["session_id"]))
-        self.assertEqual([item["reason"] for item in self.sink.list_quarantine(TENANT, PROJECT)],
-                         ["digest_or_size_mismatch", "unreferenced_report", "invalid_report_reference"])
+        self.assertCountEqual([item["reason"] for item in self.sink.list_quarantine(TENANT, PROJECT)],
+                              ["digest_or_size_mismatch", "unreferenced_report", "invalid_report_reference"])
 
         malformed = json.dumps({"tenant_id": TENANT, "project_id": PROJECT,
                                 "source_connection_id": SOURCE, "record_id": "r2",

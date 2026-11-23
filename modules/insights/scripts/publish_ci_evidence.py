@@ -17,7 +17,7 @@ import httpx
 
 INSIGHTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(INSIGHTS.parent))
-from insights.adapters import ci_evidence, requirements
+from insights.adapters import ci_evidence, report_evidence, requirements
 
 
 REQUIRED_SOURCE_SCENARIOS = {
@@ -38,7 +38,7 @@ def encoded(records):
                     for record in records)
 
 
-def publish(document, *, base_url, token, product_id, client=None):
+def publish(document, *, base_url, token, product_id, client=None, report_object=None):
     endpoint = urlsplit(base_url)
     if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password
             or endpoint.path not in ("", "/") or endpoint.query or endpoint.fragment
@@ -58,6 +58,9 @@ def publish(document, *, base_url, token, product_id, client=None):
     source_identity = [kind, document["source_connection_id"], document["source_revision"]]
     if kind == "ci":
         source_identity.extend([document["subject_sha"], document["run_id"], document["run_attempt"]])
+        if document.get("report_details"):
+            source_identity.extend([document["report_details"]["job_id"],
+                                    document["report"]["artifact_id"], document["report"]["version_id"]])
     key = hashlib.sha256(json.dumps(source_identity, separators=(",", ":")).encode()).hexdigest()
     sha256 = hashlib.sha256(content).hexdigest()
     declaration = {
@@ -68,6 +71,21 @@ def publish(document, *, base_url, token, product_id, client=None):
                      "record_count": len(records), "media_type": "application/x-ndjson",
                      "schema_version": "admission-v2"}],
     }
+    contents = [content]
+    if report_object is not None:
+        descriptor, raw = report_object
+        report_evidence.DESCRIPTOR.validate(descriptor)
+        if (not isinstance(raw, bytes) or len(raw) > report_evidence.MAX_BYTES
+                or {key: descriptor[key] for key in ("artifact_id", "version_id", "sha256")} != document["report"]
+                or hashlib.sha256(raw).hexdigest() != descriptor["sha256"]
+                or len(content) + len(raw) > 64 * 1024 * 1024):
+            raise ValueError("report bytes do not match the scoped source evidence")
+        declaration["objects"].append({
+            "name": "report.bin", "sha256": descriptor["sha256"], "size": len(raw),
+            "record_count": 0, "media_type": report_evidence.MEDIA_TYPES[descriptor["format"]],
+            "schema_version": "report-evidence-v1", "report": descriptor,
+        })
+        contents.append(raw)
     path = f'/engineering-insights/v2/projects/{document["project_id"]}'
     owner = client is None
     if owner:
@@ -77,9 +95,16 @@ def publish(document, *, base_url, token, product_id, client=None):
         response = client.post(path + "/upload-sessions", json=declaration)
         response.raise_for_status()
         session = response.json()
-        response = client.put(session["destinations"][0], content=content)
-        if response.status_code != 409:
-            response.raise_for_status()
+        session_id = session["session_id"]
+        if not isinstance(session_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id) is None:
+            raise ValueError("invalid upload session identity")
+        destinations = [f"{path}/upload-sessions/{session_id}/objects/{index}" for index in range(len(contents))]
+        if session["destinations"] != destinations:
+            raise ValueError("admission returned unscoped report destinations")
+        for destination, payload in zip(destinations, contents):
+            response = client.put(destination, content=payload)
+            if response.status_code != 409:
+                response.raise_for_status()
         response = client.post(path + f'/upload-sessions/{session["session_id"]}/finalize')
         response.raise_for_status()
         receipt = response.json()
@@ -143,7 +168,7 @@ class RecordedResult(unittest.TextTestResult):
         self.record(test, outcome)
 
 
-def run_tests(destination, *, require_report_scenario=False):
+def run_tests(destination, *, require_report_scenario=False, require_report_contracts=False):
     subject, source_timestamp = subprocess.check_output(
         ["git", "show", "-s", "--format=%H%n%ct", "HEAD"], cwd=INSIGHTS, text=True).splitlines()
     test_source_time = datetime.fromtimestamp(int(source_timestamp), UTC).isoformat().replace("+00:00", "Z")
@@ -174,8 +199,19 @@ def run_tests(destination, *, require_report_scenario=False):
               "results": [{"test_id": test_id, "attempt": 1, "outcome": outcome}
                           for test_id, outcome in sorted(result.observations.items())]}
     destination.write_text(json.dumps(report, sort_keys=True))
+    required_reports = {
+        "test_junit_retains_failed_then_passed_attempt_and_unrun_selection",
+        "test_code_coverage_formats_preserve_counts_without_test_or_acceptance_claims",
+        "test_sarif_and_gate_preserve_observations_without_creating_acceptance",
+        "test_foreign_scope_and_wrong_native_run_are_rejected_before_parsing",
+        "test_publisher_copies_exact_bytes_and_preserves_replay_identity",
+    }
+    actual_reports = {key.rsplit(".", 1)[-1]: value for key, value in result.observations.items()
+                      if ".ReportEvidenceTests." in key}
     return (result.wasSuccessful() and source_scenarios_pass(selection, result.observations)
-            and (not require_report_scenario or result.observations.get(required) == "passed"))
+            and (not require_report_scenario or result.observations.get(required) == "passed")
+            and (not require_report_contracts or
+                 all(actual_reports.get(name) == "passed" for name in required_reports)))
 
 
 def publish_ci(report_path, *, environment=os.environ):
@@ -202,14 +238,42 @@ def publish_ci(report_path, *, environment=os.environ):
                    token=environment["INSIGHTS_CI_TOKEN"], product_id=environment["INSIGHTS_CI_PRODUCT_ID"])
 
 
+def publish_report(report_path, metadata_path, *, environment=os.environ, client=None):
+    with metadata_path.open("rb") as handle:
+        metadata = handle.read(report_evidence.MAX_BYTES + 1)
+    if len(metadata) > report_evidence.MAX_BYTES:
+        raise ValueError("report metadata is too large")
+    context = json.loads(metadata)
+    expected = {"tenant_id": environment["INSIGHTS_CI_TENANT_ID"],
+                "project_id": environment["INSIGHTS_CI_PROJECT_ID"],
+                "source_connection_id": environment["INSIGHTS_CI_SOURCE_CONNECTION_ID"],
+                "subject_sha": environment["GITHUB_SHA"], "run_id": environment["GITHUB_RUN_ID"],
+                "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"]), "job_id": environment["GITHUB_JOB"]}
+    try:
+        with report_path.open("rb") as handle:
+            content = handle.read(report_evidence.MAX_BYTES + 1)
+    except FileNotFoundError:
+        content = None
+    document, raw = report_evidence.capture(context, content, expected=expected)
+    return publish(document, base_url=environment["INSIGHTS_CI_ADMISSION_URL"],
+                   token=environment["INSIGHTS_CI_TOKEN"], product_id=environment["INSIGHTS_CI_PRODUCT_ID"],
+                   client=client, report_object=raw)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("run-tests", "publish"))
+    parser.add_argument("command", choices=("run-tests", "publish", "publish-report"))
     parser.add_argument("report", type=Path)
+    parser.add_argument("--metadata", type=Path, help="Source-owned report/run metadata for publish-report")
     args = parser.parse_args()
     if args.command == "run-tests":
-        return 0 if run_tests(args.report, require_report_scenario=True) else 1
-    receipt = publish_ci(args.report)
+        return 0 if run_tests(args.report, require_report_scenario=True, require_report_contracts=True) else 1
+    if args.command == "publish-report":
+        if args.metadata is None:
+            parser.error("publish-report requires --metadata")
+        receipt = publish_report(args.report, args.metadata)
+    else:
+        receipt = publish_ci(args.report)
     print(json.dumps({"admission_id": receipt["admission_id"], "state": receipt["state"]}))
     return 0
 
