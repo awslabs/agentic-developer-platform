@@ -588,6 +588,34 @@ class Finalizer:
                         operation.request.parameters["allocation_id"],
                     )
 
+    async def failed_launch_pending_cleanup(self, operation, plan, calls):
+        """An empty report is pending only for an actual journalled failed launch."""
+        kinds = [row["operation_kind"] for row in calls]
+        if sorted(kinds) not in (["launch"], ["delete_cluster", "launch"]):
+            return False
+        lease = operation.grant.lease
+        async with self.provider.domain_pool.acquire() as connection:
+            requests = await connection.fetch(
+                "SELECT idempotency_key,operation_kind,request_id,cluster_name "
+                "FROM controller_provider_requests WHERE operation_id=$1 "
+                "AND org_id=$2 AND workspace_id=$3",
+                lease.operation_id,
+                lease.org_id,
+                lease.workspace_id,
+            )
+        if (
+            len(requests) != len(calls)
+            or {(row["idempotency_key"], row["operation_kind"]) for row in requests}
+            != {(row["idempotency_key"], row["operation_kind"]) for row in calls}
+            or any(row["cluster_name"] != plan.cluster_name for row in requests)
+        ):
+            return False
+        launch = next(row for row in requests if row["operation_kind"] == "launch")
+        return (
+            bool(launch["request_id"])
+            and await self.provider.sky.status(launch["request_id"]) == "FAILED"
+        )
+
     async def __call__(self, grant, result):
         operation, target, plan = await self.context(grant.lease.operation_id)
         lease = operation.grant.lease
@@ -624,7 +652,9 @@ class Finalizer:
             # A failed launch may not have created anything. Report its actual
             # terminal provider status while original cleanup is still pending;
             # empty discovery alone neither settles the call nor releases budget.
-            return None
+            if await self.failed_launch_pending_cleanup(operation, plan, rows):
+                return None
+            raise OperationRefused("provider resource inventory is not established")
         async with self.provider.execution_pool.acquire() as connection:
             # Membership is additive. Preserve a seal during retirement; inserting
             # a newly discovered member into a sealed allocation must fail closed.
