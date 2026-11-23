@@ -2,7 +2,7 @@
 
 Each check pins a fact the operator asked for: a fresh or updated environment must be
 reproducible from deploy-all.sh alone, with no GitHub protected environment involved
-(#3408). The checks are static so they run without AWS or a cluster.
+(#3408). The checks run offline, without AWS or a cluster.
 """
 import os
 from pathlib import Path
@@ -298,16 +298,47 @@ warn() {{ echo "WARN: $*"; }}
         for script in ("deploy-dev-box.sh", "build-dev-box-image.sh", "verify-dev-box.py", "self_managed_release.py"):
             self.assertTrue((ROOT / "modules/user-services/dev-box/scripts" / script).exists(), script)
         self.assertTrue((ROOT / "modules/user-services/dev-box/k8s/controller.yaml").exists())
-        # Launcher passthrough and checkpoint phase order.
-        launcher = (ROOT / "deploy.sh").read_text()
-        self.assertIn("--dev-box)", launcher)
-        self.assertIn("--dev-box-only)  EXTRA_ARGS+=", launcher)
+        # Checkpoint phase order; launcher passthrough is exercised below.
         phases = runpy.run_path(str(ROOT / "platform/scripts/deploy-checkpoints.py"))["PHASES"]
         # Other optional modules may run between these phases; Dev Box must
         # still follow the factory and precede context/finalization exactly once.
         required_order = ["webhook", "factory", "dev-box", "context", "finalize"]
         self.assertEqual([phase for phase in phases if phase in required_order], required_order)
         self.assertIn("${DEV_BOX_MODE:-off}:${DEV_BOX_ONLY:-false}", (ROOT / "platform/scripts/deploy-checkpoints.sh").read_text())
+
+    def test_launcher_forwards_dev_box_scope_and_rejects_conflicting_gitlab_scope(self):
+        # Exercise the real public parser and child dispatch. Only the deploy
+        # child and AWS are doubled; this does not depend on parser formatting.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            scripts = root / "platform/scripts"
+            scripts.mkdir(parents=True)
+            (root / "deploy.sh").write_text((ROOT / "deploy.sh").read_text())
+            (scripts / "deploy-prerequisites.sh").write_text((ROOT / "platform/scripts/deploy-prerequisites.sh").read_text())
+            (scripts / "deploy-all.sh").write_text('printf "%s\\0" "$@" > "$FORWARDED"\n')
+            binaries = root / "bin"
+            binaries.mkdir()
+            aws = binaries / "aws"
+            aws.write_text('#!/bin/sh\nprintf unexpected > "$AWS_UNEXPECTED"\nexit 91\n')
+            aws.chmod(0o755)
+            forwarded = root / "forwarded"
+            unexpected = root / "aws-unexpected"
+            env = dict(os.environ, PATH=str(binaries) + os.pathsep + os.environ["PATH"],
+                       FORWARDED=str(forwarded), AWS_UNEXPECTED=str(unexpected),
+                       ADP_GITLAB="", ADP_WORKER_MIGRATION_EVIDENCE="")
+            command = ["bash", str(root / "deploy.sh"), "--update", "--env", "test", "--region", "eu-west-1"]
+            result = subprocess.run([*command, "--dev-box-only"], env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(forwarded.read_text().rstrip("\0").split("\0"),
+                             ["--env", "test", "--region", "eu-west-1", "--dev-box-only", "--update"])
+            forwarded.unlink()
+            for flags in (("--dev-box-only", "--gitlab-only"), ("--gitlab-only", "--dev-box-only")):
+                with self.subTest(flags=flags):
+                    result = subprocess.run([*command, *flags], env=env, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                    self.assertIn("cannot combine with another scope", result.stderr)
+                    self.assertFalse(forwarded.exists())
+            self.assertFalse(unexpected.exists())
 
     def _dev_box_gate(self):
         # Defaults + option parser (shared with the chat gate), then the Dev Box gate
