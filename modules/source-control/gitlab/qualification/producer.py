@@ -712,18 +712,27 @@ class Lifecycle:
         require(0 < len(note.encode()) <= 16000 and any(mention in note for mention in ("@agent-codex-developer", "@agent-developer", "@agent ")), "bounded native agent note required")
         marker = f"<!-- adp-qualification:{self.b['run_nonce']} -->"
         path = f"/api/v4/projects/{self.b['project_id']}/issues/{self.b['issue_iid']}/notes"
+        body_sha = hashlib.sha256(note.encode()).hexdigest()
+        intent = self.owned.get("trigger_intent")
+        if intent:
+            require(intent.get("body_sha256") == body_sha, "note input changed after the original trigger intent; preserve the pending event")
+        if self.owned.get("note_id") is not None:
+            require(self.owned.get("note_body_sha256") == body_sha, "note input differs from the recorded native event")
         # Lost-response retries only recover the same exact note, never repost.
         existing = [n for n in gitlab.pages(path) if marker in n.get("body", "")]
         if existing:
+            require(intent or self.owned.get("note_id") is not None, "pre-existing marker note is not owned by this trigger operation")
             require(len(existing) == 1 and existing[0].get("body") == note + "\n" + marker
                     and existing[0].get("author", {}).get("id") == self.b["human_id"], "existing marker note differs; do not duplicate work")
+            require(self.owned.get("note_id") is None or existing[0].get("id") == self.owned["note_id"], "recorded native note was replaced")
             result = existing[0]
         else:
-            require(not self.owned.get("trigger_intent"), "unknown note outcome; wait for native reconciliation instead of reposting")
-            self.record(trigger_intent={"body_sha256": hashlib.sha256(note.encode()).hexdigest()})
+            require(not intent and self.owned.get("note_id") is None, "unknown or missing recorded note; reconcile instead of reposting")
+            self.record(trigger_intent={"body_sha256": body_sha})
             result = gitlab.call("POST", path, {"body": note + "\n" + marker})
-        require(type(result.get("id")) is int and result.get("author", {}).get("id") == self.b["human_id"], "native note identity not verified")
-        self.record(note_id=result["id"], trigger_intent=None)
+        require(type(result.get("id")) is int and result["id"] > 0 and result.get("author", {}).get("id") == self.b["human_id"]
+                and result.get("body") == note + "\n" + marker, "native note identity/body not verified")
+        self.record(note_id=result["id"], note_body_sha256=body_sha, trigger_intent=None)
         return {"native_note_id": result["id"], "canary_passes": 0, "status": "submitted_observation_required"}
 
 

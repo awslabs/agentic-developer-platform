@@ -184,8 +184,10 @@ same uniquely identified hook without a ready bot, available runtime or unexpire
 fixture. If there is no matching hook, abort waits for the 90-second native-write
 settle window and then requires two fresh absence reads before closing the intent.
 It preserves foreign hooks. An ambiguous outcome refuses and preserves the
-evidence. `trigger` similarly recovers only the
-same exact native note and never reposts an unknown outcome.
+evidence. `trigger` recovers only the exact body hash in its persisted intent or
+the already-recorded immutable native note ID. It refuses unowned pre-existing
+marker notes, changed input, replacement IDs and missing recorded notes, and
+never reposts an unknown outcome.
 
 An interrupted Terraform operation records allowed create/delete addresses
 before executing. A handled failure captures its actual partial original state;

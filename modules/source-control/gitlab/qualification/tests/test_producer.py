@@ -555,3 +555,76 @@ def test_live_generation_refuses_same_named_log_group_replacement(tmp_path):
     life.session = SimpleNamespace(client=lambda name: logs)
     with pytest.raises(producer.Refused, match="replaced or changed"):
         life.verify_generations()
+
+
+class StatefulNotes:
+    def __init__(self, *, lose_response=False):
+        self.notes = []
+        self.posts = 0
+        self.lose_response = lose_response
+
+    def pages(self, path):
+        if path.endswith("/hooks"):
+            return [{"id": 42, "url": "https://fixture.example.test/dev/gitlab", "note_events": True, "enable_ssl_verification": True}]
+        return copy.deepcopy(self.notes)
+
+    def call(self, method, path, body=None):
+        assert method == "POST" and path.endswith("/issues/3/notes")
+        self.posts += 1
+        result = {**body, "id": 55, "author": {"id": 12}}
+        self.notes.append(result)
+        if self.lose_response:
+            self.lose_response = False
+            raise producer.Refused("unknown native note response")
+        return result
+
+
+def note_lifecycle(tmp_path, monkeypatch, native):
+    life = hook_lifecycle(tmp_path, monkeypatch, native)
+    life.record(hook={"id": 42, "url": "https://fixture.example.test/dev/gitlab"})
+    path = tmp_path / "note.txt"
+    path.write_text("@agent-codex-developer do the selected fixture work")
+    return life, path
+
+
+def test_lost_native_note_response_and_repeat_observation_never_post_twice(tmp_path, monkeypatch):
+    native = StatefulNotes(lose_response=True)
+    life, path = note_lifecycle(tmp_path, monkeypatch, native)
+    with pytest.raises(producer.Refused, match="unknown native note"):
+        life.trigger(path)
+    assert life.owned["trigger_intent"]["body_sha256"] == producer.digest(path) and native.posts == 1
+    assert life.trigger(path)["native_note_id"] == 55
+    assert life.owned["note_body_sha256"] == producer.digest(path) and not life.owned["trigger_intent"]
+    assert life.trigger(path)["native_note_id"] == 55 and native.posts == 1
+    native.notes[0]["id"] = 56
+    with pytest.raises(producer.Refused, match="replaced"):
+        life.trigger(path)
+    assert native.posts == 1
+
+
+def test_changed_note_input_cannot_adopt_separately_posted_matching_marker(tmp_path, monkeypatch):
+    native = StatefulNotes(lose_response=True)
+    life, path = note_lifecycle(tmp_path, monkeypatch, native)
+    with pytest.raises(producer.Refused):
+        life.trigger(path)
+    original_hash = life.owned["trigger_intent"]["body_sha256"]
+    path.write_text("@agent-codex-developer different work")
+    native.notes[0]["body"] = path.read_text() + "\n<!-- adp-qualification:0123456789abcdef -->"
+    with pytest.raises(producer.Refused, match="input changed"):
+        life.trigger(path)
+    assert native.posts == 1 and life.owned["trigger_intent"]["body_sha256"] == original_hash
+
+
+def test_unowned_preexisting_marker_and_missing_recorded_note_are_never_reposted(tmp_path, monkeypatch):
+    native = StatefulNotes()
+    life, path = note_lifecycle(tmp_path, monkeypatch, native)
+    native.notes.append({"id": 88, "author": {"id": 12}, "body": path.read_text() + "\n<!-- adp-qualification:0123456789abcdef -->"})
+    with pytest.raises(producer.Refused, match="not owned"):
+        life.trigger(path)
+    assert native.posts == 0 and not life.owned.get("trigger_intent")
+    native.notes.clear()
+    assert life.trigger(path)["native_note_id"] == 55
+    native.notes.clear()
+    with pytest.raises(producer.Refused, match="missing recorded note"):
+        life.trigger(path)
+    assert native.posts == 1
