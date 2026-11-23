@@ -78,6 +78,7 @@ run "producer_exact_api_identity_and_routes" {
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/credential-evidence",
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/credential-assume-role",
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/issue-admission",
+      "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/serving-result",
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/recover-undispatched",
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/recover-uncredentialed",
       "arn:aws:execute-api:us-east-1:111122223333:abcdefghij/dev/POST/internal/v1/controller-execution/recover-unstarted-planning",
