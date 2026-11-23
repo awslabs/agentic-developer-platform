@@ -94,7 +94,7 @@ validated before provider mutations:
 | `registrar_role_arn`, `exporter_role_arn` | Separate account-local roles; the first equals `ADP_DEPLOY_ROLE_ARN` |
 | `instance_id`, `instance_url` | Existing GitLab instance and portal URL; URL must match SSM discovery |
 | `targets` | `tenant_parent`, `product_subgroup`, `project`, `qualification_parent`, `approved_root_sha256`, `reviewed_plan_sha256` |
-| `backend` | Exact original bucket, key, region, `encrypt: true`, existing `dynamodb_table` |
+| `backend` | Exact original bucket, key, region, `encrypt: true`, plus either existing `dynamodb_table: "adp-terraform-locks"` or `use_lockfile: true`; preserve the original mode and match the deployment identity's reviewed `registration_state_locking_mode` |
 | `artifacts` | Entries `tfplan`, `variables`, `approved_root`, each with `bucket`, `key`, `version_id`, `sha256` |
 | `product` | `tenant_id`, `group_id`, `product_id`, `product_group_id`, `project_id`, `tag_list`, `access_level`, `operation_id`, `token_secret_arn` |
 | `qualification` | Separate owned tenant: `tenant_id`, `group_id`, `tag_list`, `access_level`, `operation_id`, `token_secret_arn` |

@@ -80,9 +80,14 @@ def validate_config(config, env):
     for role in (config["registrar_role_arn"], config["exporter_role_arn"]):
         require(re.fullmatch(fr"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_-]+", role), "registration_role_invalid")
     backend = config["backend"]
-    require(backend == {"bucket": f"adp-terraform-state-{account}",
+    original_backend = {"bucket": f"adp-terraform-state-{account}",
                         "key": f"{environment}/modules/gitlab/terraform.tfstate", "region": region,
-                        "encrypt": True, "dynamodb_table": "adp-terraform-locks"},
+                        "encrypt": True}
+    # Preserve the reviewed backend's locking mode; never migrate it or accept
+    # unlocked/mixed configurations as part of runner registration.
+    require(isinstance(backend, dict) and backend.get("encrypt") is True and (
+                backend == {**original_backend, "dynamodb_table": "adp-terraform-locks"}
+                or (backend.get("use_lockfile") is True and backend == {**original_backend, "use_lockfile": True})),
             "original_gitlab_backend_required")
     targets, _ = target_binding({"ADP_REGISTRATION_TARGETS_JSON": json.dumps(config["targets"])})
     group_fields = {"tenant_id", "group_id", "tag_list", "access_level", "operation_id", "token_secret_arn"}

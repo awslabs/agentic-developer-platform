@@ -69,10 +69,19 @@ reviewed repository, live resource inventory and immutable input receipt:
 | Input | Scope |
 | --- | --- |
 | `registration_readback` | Resource-policy reads for the admin and two group secrets; six per-run registration evidence objects and the repository's signed delivery object. |
-| `registration_state_access` | Read/write the original GitLab state, read its platform remote state, and use only the existing GitLab DynamoDB lock and checksum rows. |
+| `registration_state_access` | Read/write the original GitLab state, read its platform remote state, and use only the original backend's selected lock. |
+| `registration_state_locking_mode` | `dynamodb` (default) preserves the existing lock/checksum rows; `s3` grants Get/Put/Delete only on the GitLab state's `.tflock` object for an original `use_lockfile: true` backend. |
 | `registration_input_versions` | Read exactly one saved plan, variables file and approved CA root, each restricted to its S3 version ID. |
 | `registration_refresh` | Read existing GitLab resources for an ordinary Terraform refresh. A separate managed policy avoids the role's cumulative inline-policy limit. |
 | `registration_context_repository_id` | Publish the registration workflow's signed, immutable deployment context so the controller can identify its run and target. |
+
+Set the locking mode from the retained original backend configuration before
+reviewing its policy. The protected registration configuration must use that
+same backend: either `dynamodb_table: "adp-terraform-locks"` or
+`use_lockfile: true`, never both or neither. This selects permissions for the
+existing lock; it does not migrate state or change its locking mode. S3 mode
+grants no DynamoDB permissions and never permits deleting the state object.
+Selecting a locking mode alone does not enable `registration_state_access`.
 
 Registration evidence writes require literal `If-None-Match: *`; the six
 registration objects also require `AES256`. Input object keys are
