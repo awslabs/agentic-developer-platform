@@ -11,23 +11,28 @@ from insights.datasets.scheduler import DailyScheduler, NativeJobRejected
 
 
 class NativeCollectionJobs:
-    def __init__(self, authority, token, product_id, project_id, *, opener):
+    def __init__(self, authority, token, product_id, project_id, *, opener, source_refresh=False):
         self.authority = authority
         self.token = token
         self.product_id = product_id
         self.project_id = project_id
         self.opener = opener
+        self.source_refresh = source_refresh
         self.path = "/v1/products/{}/projects/{}".format(
             quote(product_id, safe=""), quote(project_id, safe=""))
 
-    def prepare(self, *, grant_ids, cutoff):
+    def prepare(self, *, grant_ids, cutoff, continuation_cursor=None):
         profile = self.authority.get(self.path, self.token)
         revision = profile["revision"]
         if type(revision) is not int or revision < 1:
             raise ValueError("current profile revision unavailable")
-        return {"profile_revision": revision,
-                "body": {"grant_ids": grant_ids, "cutoff": cutoff.isoformat(),
-                         "page_size": 100, "page_limit": 5}}
+        body = {"grant_ids": grant_ids, "cutoff": cutoff.isoformat(),
+                "page_size": 100, "page_limit": 5}
+        if self.source_refresh:
+            body["source_refresh"] = True
+        if continuation_cursor is not None:
+            body["continuation_cursor"] = continuation_cursor
+        return {"profile_revision": revision, "body": body}
 
     def admit(self, *, native_request, idempotency_key):
         request = Request(self.authority.base_url + self.path + "/collection-jobs", method="POST",
@@ -44,12 +49,17 @@ class NativeCollectionJobs:
             raise
 
     def state(self, job_id):
+        return self.observe(job_id)["state"]
+
+    def observe(self, job_id):
         if not isinstance(job_id, str) or not job_id or "/" in job_id:
             raise ValueError("invalid native job id")
         result = self.authority.get(self.path + "/collection-jobs/" + quote(job_id, safe=""), self.token)
+        if not isinstance(result, dict) or result.get("state") not in ("pending", "running", "succeeded", "failed", "cancelled", "expired"):
+            raise ValueError("invalid native job readback")
         if result.get("product_id") != self.product_id or result.get("project_id") != self.project_id:
             raise PermissionError("native job scope changed")
-        return result["state"]
+        return result
 
 
 def schedule_router(authority, sink, *, enabled, selection, clock, opener):

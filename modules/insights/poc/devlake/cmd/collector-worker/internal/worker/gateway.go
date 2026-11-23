@@ -37,16 +37,18 @@ type Gateway struct {
 }
 
 type Claim struct {
-	JobID        string            `json:"job_id"`
-	TenantID     string            `json:"tenant_id"`
-	AttemptID    string            `json:"attempt_id"`
-	Fence        int               `json:"lease_fence"`
-	Cutoff       time.Time         `json:"cutoff"`
-	WindowEnd    time.Time         `json:"window_end"`
-	PageSize     int               `json:"page_size"`
-	PageLimit    int               `json:"page_limit"`
-	StoryHistory bool              `json:"story_history"`
-	Contexts     []json.RawMessage `json:"contexts"`
+	JobID              string            `json:"job_id"`
+	TenantID           string            `json:"tenant_id"`
+	AttemptID          string            `json:"attempt_id"`
+	Fence              int               `json:"lease_fence"`
+	Cutoff             time.Time         `json:"cutoff"`
+	WindowEnd          time.Time         `json:"window_end"`
+	PageSize           int               `json:"page_size"`
+	PageLimit          int               `json:"page_limit"`
+	SourceRefresh      bool              `json:"source_refresh"`
+	ContinuationCursor string            `json:"continuation_cursor"`
+	StoryHistory       bool              `json:"story_history"`
+	Contexts           []json.RawMessage `json:"contexts"`
 }
 
 type PickupJob struct {
@@ -199,10 +201,11 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 		AttemptID string `json:"attempt_id"`
 		Fence     int    `json:"lease_fence"`
 		Receipt   *struct {
-			BatchID        string `json:"batch_id"`
-			ContentDigest  string `json:"content_digest"`
-			Items          *int   `json:"items"`
-			BatchAttemptID string `json:"batch_attempt_id"`
+			BatchID            string `json:"batch_id"`
+			ContentDigest      string `json:"content_digest"`
+			Items              *int   `json:"items"`
+			BatchAttemptID     string `json:"batch_attempt_id"`
+			ContinuationCursor string `json:"continuation_cursor"`
 		} `json:"receipt"`
 		PublicationRequired bool `json:"publication_required"`
 		StoryHistory        bool `json:"story_history"`
@@ -233,7 +236,8 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 	gateway.JobPath = path[:len(path)-len("/receipt")]
 	gateway.RecoveredClaim = Claim{TenantID: tenant, JobID: jobID, AttemptID: stored.AttemptID, Fence: stored.Fence, StoryHistory: stored.StoryHistory}
 	gateway.PublicationRequired = stored.PublicationRequired
-	return &Result{BatchID: receipt.BatchID, ContentDigest: receipt.ContentDigest, Items: *receipt.Items, BatchAttemptID: receipt.BatchAttemptID}, nil
+	return &Result{BatchID: receipt.BatchID, ContentDigest: receipt.ContentDigest, Items: *receipt.Items,
+		BatchAttemptID: receipt.BatchAttemptID, ContinuationCursor: receipt.ContinuationCursor}, nil
 }
 
 type ExportContinuation struct {
@@ -322,6 +326,9 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 		return collection.Job{}, ErrWork
 	}
 	job := collection.Job{Cutoff: gateway.Claim.Cutoff, PageSize: gateway.Claim.PageSize, PageLimit: gateway.Claim.PageLimit, StoryHistory: gateway.Claim.StoryHistory}
+	if gateway.Claim.ContinuationCursor != "" && !gateway.Claim.SourceRefresh {
+		return collection.Job{}, ErrWork
+	}
 	contexts := make(map[collection.Source]SourceContext)
 	handles := make(map[string]bool)
 	scopeKinds := map[string]string{
@@ -523,6 +530,9 @@ func (gateway *Gateway) Finish(ctx context.Context, state string, receipt Result
 		body["items"] = receipt.Items
 		if receipt.BatchAttemptID != "" {
 			body["batch_attempt_id"] = receipt.BatchAttemptID
+		}
+		if receipt.ContinuationCursor != "" {
+			body["continuation_cursor"] = receipt.ContinuationCursor
 		}
 	}
 	var result map[string]any

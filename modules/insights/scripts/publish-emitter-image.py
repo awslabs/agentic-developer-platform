@@ -37,6 +37,7 @@ WORKER_CONTEXT_PATHS = (
     "modules/insights/worker/story_runtime.py",
     "modules/insights/worker/dataset_runtime.py",
     "modules/insights/worker/schedule_runtime.py",
+    "modules/insights/worker/source_refresh.py",
     "modules/insights/pipelines",
     "modules/insights/datasets",
     "modules/insights/schemas/admission-v2.json",

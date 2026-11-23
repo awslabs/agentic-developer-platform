@@ -29,10 +29,11 @@ type Config struct {
 }
 
 type Result struct {
-	BatchID        string `json:"batch_id"`
-	ContentDigest  string `json:"content_digest"`
-	Items          int    `json:"items"`
-	BatchAttemptID string `json:"batch_attempt_id,omitempty"`
+	BatchID            string `json:"batch_id"`
+	ContentDigest      string `json:"content_digest"`
+	Items              int    `json:"items"`
+	BatchAttemptID     string `json:"batch_attempt_id,omitempty"`
+	ContinuationCursor string `json:"continuation_cursor,omitempty"`
 }
 
 type OpenPool func(celldb.Config) (*sql.DB, error)
@@ -172,13 +173,23 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			return result, err
 		}
 		result = Result{BatchID: batchID, ContentDigest: batch.ContentSHA256, Items: len(batch.Items)}
+		if gateway.Claim.SourceRefresh {
+			cursor, readErr := collection.ReadVerifiedCheckpoint(ctx, writer, reader, job.Sources[0])
+			if readErr != nil || cursor == nil {
+				return result, collection.ErrIncomplete
+			}
+			var next pageContinuation
+			if json.Unmarshal([]byte(*cursor), &next) == nil && next.Kind != "" && next.Page > 0 {
+				result.ContinuationCursor = *cursor
+			}
+		}
 		if origin != gateway.Claim.AttemptID {
 			result.BatchAttemptID = origin
 		}
 		if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 			return result, err
 		}
-		if job.StoryHistory || pipelineSelection(job.Sources) {
+		if (job.StoryHistory || pipelineSelection(job.Sources)) && result.ContinuationCursor == "" {
 			if err := publishCompleted(ctx, config, gateway, open, reader, result); err != nil {
 				return result, err
 			}
@@ -199,11 +210,31 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	}()
 	var items []collection.BatchItem
 	var checkpoints []collection.CheckpointUpdate
+	if gateway.Claim.SourceRefresh && len(job.Sources) != 1 {
+		return result, collection.ErrIncomplete
+	}
 	for _, source := range job.Sources {
 		var current collection.Reconciled
 		var normalized map[collection.NativeKey]collection.BatchItem
+		var continuation string
 		var err error
-		if job.StoryHistory {
+		if gateway.Claim.SourceRefresh {
+			prior, readErr := collection.ReadVerifiedCheckpoint(ctx, writer, reader, source)
+			if readErr != nil || gateway.Claim.ContinuationCursor != "" &&
+				(prior == nil || *prior != gateway.Claim.ContinuationCursor) {
+				return result, collection.ErrIncomplete
+			}
+			if source.Tool == "github" {
+				current, normalized, continuation, err = collectAndProcessGithubWindow(ctx, gateway, writer,
+					source, job, generation, gateway.Claim.ContinuationCursor, true)
+			} else if source.Tool == "jira" {
+				current, normalized, continuation, err = collectWindow(ctx, gateway, writer,
+					source, job, generation, gateway.Claim.ContinuationCursor, true)
+			} else {
+				current, normalized, continuation, err = collectAndProcessNativeWindow(ctx, gateway, writer,
+					source, job, generation, gateway.Claim.ContinuationCursor, true)
+			}
+		} else if job.StoryHistory {
 			current, normalized, err = collectAndProcessStory(ctx, gateway, writer, reader, source, job, generation)
 		} else if source.Tool == "github" {
 			current, normalized, err = collectAndProcessGithub(ctx, gateway, writer, source, job, generation)
@@ -215,12 +246,18 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		if err != nil {
 			return result, err
 		}
+		checkpointCursor := gateway.Claim.AttemptID
+		if continuation != "" {
+			checkpointCursor = continuation
+			result.ContinuationCursor = continuation
+		}
 		plan, checkpoint, err := collection.PlanPersistedIncremental(ctx, writer, reader, job.Sources, source, generation,
-			gateway, collection.SQLGenerationReader{DB: writer}, current, gateway.Claim.AttemptID, fullSourceEnumeration(job), job.Cutoff.UTC(), now)
+			gateway, collection.SQLGenerationReader{DB: writer}, current, checkpointCursor,
+			!gateway.Claim.SourceRefresh && fullSourceEnumeration(job), job.Cutoff.UTC(), now)
 		if err != nil {
 			return result, err
 		}
-		if !job.StoryHistory && pipelineSelection(job.Sources) {
+		if !job.StoryHistory && pipelineSelection(job.Sources) && !gateway.Claim.SourceRefresh {
 			plan, err = pipelineSnapshotPlan(source, plan, current)
 			if err != nil {
 				return result, err
@@ -246,6 +283,13 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		}
 		items = append(items, prepared...)
 		checkpoints = append(checkpoints, checkpoint)
+		if gateway.Claim.SourceRefresh && continuation == "" && pipelineSelection(job.Sources) {
+			history, readErr := collection.ReadCollectedDomainHistory(ctx, reader, job.Sources, gateway, job.Cutoff.UTC(), now)
+			if readErr != nil {
+				return result, readErr
+			}
+			items = completedRefreshItems(items, history.Items, current, normalized)
+		}
 	}
 	batch, err := collection.PrepareSourceBatch(batchID, first.CellID, generation, items, job.Sources)
 	if err != nil {
@@ -271,16 +315,40 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			return result, err
 		}
 	}
-	result = Result{BatchID: batchID, ContentDigest: sealed, Items: len(items)}
+	result = Result{BatchID: batchID, ContentDigest: sealed, Items: len(items), ContinuationCursor: result.ContinuationCursor}
 	if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 		return result, err
 	}
-	if job.StoryHistory || pipelineSelection(job.Sources) {
+	if (job.StoryHistory || pipelineSelection(job.Sources)) && result.ContinuationCursor == "" {
 		if err := publishCompleted(ctx, config, gateway, open, reader, result); err != nil {
 			return result, err
 		}
 	}
 	return result, nil
+}
+
+func completedRefreshItems(items, history []collection.BatchItem, current collection.Reconciled,
+	normalized map[collection.NativeKey]collection.BatchItem) []collection.BatchItem {
+	selected := make(map[collection.NativeKey]bool, len(items)+len(history))
+	for _, item := range items {
+		selected[item.Key] = true
+	}
+	for _, record := range current.Exclusions {
+		selected[record.Key] = true
+	}
+	for _, item := range history {
+		if !selected[item.Key] {
+			items = append(items, item)
+			selected[item.Key] = true
+		}
+	}
+	for _, record := range current.Allowed {
+		if !selected[record.Key] {
+			items = append(items, normalized[record.Key])
+			selected[record.Key] = true
+		}
+	}
+	return items
 }
 
 func pipelineSelection(sources []collection.Source) bool {
@@ -493,6 +561,32 @@ func storyPageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
 }
 
 func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source, job collection.Job, generation int64) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, error) {
+	result, items, _, err := collectWindow(ctx, gateway, writer, source, job, generation, "", false)
+	if err != nil && !job.StoryHistory {
+		return collection.Reconciled{}, nil, err
+	}
+	return result, items, err
+}
+
+type pageContinuation struct {
+	Kind           string    `json:"kind"`
+	Page           int       `json:"page"`
+	Cutoff         time.Time `json:"cutoff"`
+	Until          time.Time `json:"until"`
+	Digest         string    `json:"digest,omitempty"`
+	PreviousDigest string    `json:"previous_digest,omitempty"`
+	Updated        time.Time `json:"updated"`
+	NativeID       string    `json:"native_id,omitempty"`
+}
+
+func (cursor pageContinuation) encode(kind string, page int) string {
+	cursor.Kind, cursor.Page = kind, page
+	encoded, _ := json.Marshal(cursor)
+	return string(encoded)
+}
+
+func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source, job collection.Job,
+	generation int64, startCursor string, refresh bool) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
 	result := collection.Reconciled{}
 	items := map[collection.NativeKey]collection.BatchItem{}
 	seen := map[collection.NativeKey]bool{}
@@ -503,12 +597,50 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 		kinds, err = storyPageKinds(source.Tool, job.PageSize)
 	}
 	if err != nil {
-		return result, nil, err
+		return result, nil, "", err
 	}
+	until := gateway.Claim.WindowEnd
+	if until.IsZero() {
+		until = time.Now().UTC()
+	}
+	start := pageContinuation{Kind: kinds[0].kind, Page: 1, Cutoff: job.Cutoff, Until: until}
+	if startCursor != "" {
+		if !refresh || json.Unmarshal([]byte(startCursor), &start) != nil || start.Page < 1 || start.Page > 10000 {
+			return result, nil, "", collection.ErrIncomplete
+		}
+		var saved pageContinuation
+		_ = json.Unmarshal([]byte(startCursor), &saved)
+		if saved.Cutoff.IsZero() || saved.Until.IsZero() {
+			start = pageContinuation{Kind: kinds[0].kind, Page: 1, Cutoff: job.Cutoff, Until: until}
+		} else if !start.Cutoff.Equal(job.Cutoff) || start.Until.Before(start.Cutoff) || start.Until.After(until) {
+			return result, nil, "", collection.ErrIncomplete
+		}
+	}
+	progress := start
+	if progress.Digest == "" {
+		digest := sha256.Sum256(nil)
+		progress.Digest = hex.EncodeToString(digest[:])
+	}
+	found := false
+	nextCursor := ""
 	used, total := 0, 0
+	byteLimit := 100 * 1024 * 1024
+	if refresh || job.StoryHistory {
+		byteLimit = 64 * 1024 * 1024
+	}
 	var storyParents, reviewParents []StoryParent
-	for _, spec := range kinds {
+	for index, spec := range kinds {
 		kind := spec.kind
+		if kind == start.Kind {
+			found = true
+		}
+		if !found {
+			continue
+		}
+		firstPage := 1
+		if kind == start.Kind {
+			firstPage = start.Page
+		}
 		parents := []StoryParent{{}}
 		if job.StoryHistory && kind != "story_issue" {
 			parents = storyParents
@@ -517,10 +649,10 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 			}
 		}
 		for _, parent := range parents {
-			for page := 1; ; page++ {
+			for page := firstPage; ; page++ {
 				used++
-				if used > job.PageLimit {
-					return result, nil, collection.ErrIncomplete
+				if used > job.PageLimit || page > 10000 {
+					return result, nil, "", collection.ErrIncomplete
 				}
 				var records []sourceapi.Record
 				var response Page
@@ -539,17 +671,39 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 						return collection.NativePage{}, err
 					})
 				if err != nil {
-					return result, nil, err
+					return result, nil, "", err
 				}
-				if !response.Complete && (len(records) == 0 || used == job.PageLimit) {
-					return result, nil, collection.ErrIncomplete
+				if !response.Complete && (len(records) == 0 || !refresh && used == job.PageLimit) {
+					return result, nil, "", collection.ErrIncomplete
 				}
 				for _, record := range records {
 					key := collection.NativeKey{CellID: source.CellID, TenantID: source.TenantID, ProjectID: source.ProjectID,
 						Tool: source.Tool, ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: record.Kind, NativeID: record.ID}
 					total += len(record.Raw)
-					if seen[key] || total > 64*1024*1024 && job.StoryHistory || total > 100*1024*1024 {
-						return result, nil, collection.ErrIncomplete
+					if total > byteLimit || seen[key] && !refresh {
+						return result, nil, "", collection.ErrIncomplete
+					}
+					if refresh && record.Updated != nil && record.Updated.After(start.Until) {
+						if !seen[key] {
+							result.Exclusions = append(result.Exclusions, collection.Exclusion{Key: key, Reason: "out_of_scope"})
+							seen[key] = true
+						}
+						continue
+					}
+					if refresh {
+						updated := time.Time{}
+						if record.Updated != nil {
+							updated = record.Updated.UTC()
+						}
+						identity, _ := json.Marshal([]string{progress.Digest, record.Kind, record.ID, updated.Format(time.RFC3339Nano), record.Revision})
+						digest := sha256.Sum256(identity)
+						progress.Digest = hex.EncodeToString(digest[:])
+						if updated.After(progress.Updated) || updated.Equal(progress.Updated) && record.ID > progress.NativeID {
+							progress.Updated, progress.NativeID = updated, record.ID
+						}
+						if seen[key] {
+							continue
+						}
 					}
 					seen[key] = true
 					if record.Private {
@@ -564,19 +718,19 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 						switch kind {
 						case "story_issue":
 							if record.Story == nil || record.Story.NativeNumber == "" {
-								return result, nil, collection.ErrIncomplete
+								return result, nil, "", collection.ErrIncomplete
 							}
 							storyParents = append(storyParents, StoryParent{ID: record.ID, Number: record.Story.NativeNumber,
 								StoryID: record.ID, StoryNumber: record.Story.NativeNumber})
 						case "story_merge":
 							if record.Story == nil || record.Story.ParentID != parent.ID || record.Story.NativeNumber == "" {
-								return result, nil, collection.ErrIncomplete
+								return result, nil, "", collection.ErrIncomplete
 							}
 							reviewParents = append(reviewParents, StoryParent{ID: record.ID, Number: record.Story.NativeNumber,
 								StoryID: parent.ID, StoryNumber: parent.Number})
 						default:
 							if record.Story == nil || record.Story.ParentID != parent.ID {
-								return result, nil, collection.ErrIncomplete
+								return result, nil, "", collection.ErrIncomplete
 							}
 						}
 					}
@@ -602,13 +756,13 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 					}
 					encoded, err := json.Marshal(normalized)
 					if err != nil {
-						return result, nil, err
+						return result, nil, "", err
 					}
 					items[key] = collection.BatchItem{Key: key, Revision: record.Revision, NativeBytes: record.Raw, NormalizedBytes: encoded,
 						PolicyVersion: fmt.Sprint(gateway.Contexts[source].PolicyRevision), FieldMapVersion: "provider-native-v1", SchemaVersion: "schema-v2"}
 					if source.Tool == "github" && kind == "pull_request" && record.URL != "" {
 						if _, duplicate := nativePulls[record.URL]; duplicate {
-							return result, nil, collection.ErrIncomplete
+							return result, nil, "", collection.ErrIncomplete
 						}
 						nativePulls[record.URL] = key
 					}
@@ -617,13 +771,33 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 					}
 				}
 				if response.Complete {
+					if refresh && used == job.PageLimit && index < len(kinds)-1 {
+						nextCursor = progress.encode(kinds[index+1].kind, 1)
+						goto collected
+					}
 					break
+				}
+				if used == job.PageLimit {
+					if !refresh {
+						return result, nil, "", collection.ErrIncomplete
+					}
+					nextCursor = progress.encode(kind, page+1)
+					goto collected
 				}
 			}
 		}
 		if job.StoryHistory && kind == "story_issue" && len(storyParents) == 0 {
-			return result, nil, collection.ErrIncomplete
+			return result, nil, "", collection.ErrIncomplete
 		}
+	}
+	if !found {
+		return result, nil, "", collection.ErrIncomplete
+	}
+collected:
+	if refresh && nextCursor == "" && (progress.PreviousDigest == "" || progress.Digest != progress.PreviousDigest) {
+		progress.PreviousDigest, progress.Digest = progress.Digest, ""
+		progress.Updated, progress.NativeID = time.Time{}, ""
+		nextCursor = progress.encode(kinds[0].kind, 1)
 	}
 	for key, reference := range nativeReferences {
 		if target, exists := nativePulls[reference]; exists {
@@ -632,7 +806,7 @@ func collect(ctx context.Context, gateway *Gateway, writer *sql.DB, source colle
 			items[key] = item
 		}
 	}
-	return result, items, nil
+	return result, items, nextCursor, nil
 }
 
 func persist(ctx context.Context, transaction *sql.Tx, items []collection.BatchItem) error {

@@ -293,7 +293,7 @@ class CaptureContractTests(unittest.TestCase):
                 def test_failure(self):
                     self.fail("measured failure")
 
-            with patch.object(unittest.defaultTestLoader, "discover", return_value=unittest.defaultTestLoader.loadTestsFromTestCase(Failing)), redirect_stderr(io.StringIO()):
+            with patch.object(publisher, "REQUIRED_SOURCE_SCENARIOS", {}), patch.object(unittest.defaultTestLoader, "discover", return_value=unittest.defaultTestLoader.loadTestsFromTestCase(Failing)), redirect_stderr(io.StringIO()):
                 self.assertFalse(run_tests(destination))
             report = json.loads(destination.read_text())
             self.assertEqual(report["results"][0]["outcome"], "failed")
@@ -348,7 +348,7 @@ class CaptureContractTests(unittest.TestCase):
     def run_and_admit(self, suite):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory) / "report.json"
-            with patch.object(unittest.defaultTestLoader, "discover", return_value=suite), redirect_stderr(io.StringIO()):
+            with patch.object(publisher, "REQUIRED_SOURCE_SCENARIOS", {}), patch.object(unittest.defaultTestLoader, "discover", return_value=suite), redirect_stderr(io.StringIO()):
                 successful = run_tests(destination)
             report = json.loads(destination.read_text())
             _, records = self.publish({**ci(), **report})

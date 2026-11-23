@@ -57,6 +57,8 @@ class CollectionJobInput(BaseModel):
     cutoff: datetime
     page_size: int = Field(default=100, ge=1, le=100)
     page_limit: int = Field(default=5, ge=1, le=5)
+    source_refresh: bool = False
+    continuation_cursor: str | None = Field(default=None, min_length=1, max_length=512)
     story_history: bool = False
 
 
@@ -82,6 +84,7 @@ class FinishInput(LeaseInput):
     batch_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
     items: int | None = Field(default=None, ge=0, le=100000)
     batch_attempt_id: str | None = Field(default=None, min_length=1, max_length=64)
+    continuation_cursor: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 def source_request(job, child, delegation):
@@ -210,14 +213,15 @@ async def create_job(
     preconditions(idempotency_key, expected_revision)
     member, product, _ = await scoped_product(db, actor, product_id, project_id)
     now = utcnow()
-    if len(set(body.grant_ids)) != len(body.grant_ids):
-        raise HTTPException(422, detail={"code": "invalid_collection_selection"})
     if (
-        body.cutoff.tzinfo is None
-        or not now - timedelta(days=30) <= body.cutoff <= now
-        or product.archived_at is not None
-        or product.revision != expected_revision
+        len(set(body.grant_ids)) != len(body.grant_ids)
+        or body.source_refresh
+        and len(body.grant_ids) != 1
+        or body.continuation_cursor is not None
+        and not body.source_refresh
     ):
+        raise HTTPException(422, detail={"code": "invalid_collection_selection"})
+    if body.cutoff.tzinfo is None or product.archived_at is not None:
         raise HTTPException(409, detail={"code": "invalid_collection_selection"})
     selected = []
     for grant_id in sorted(body.grant_ids):
@@ -305,9 +309,11 @@ async def create_job(
     if realm is None or realm.state != "active" or any(grant.policy_revision != realm.revision for grant, _, _, _ in selected):
         raise HTTPException(409, detail={"code": "stale_connector_grant"})
     key_hash = fingerprint({"key": idempotency_key})
-    request_hash = fingerprint(
-        {"body": {**body.model_dump(mode="json"), "grant_ids": sorted(body.grant_ids)}, "product": product_id, "project": project_id}
-    )
+    request_body = body.model_dump(mode="json")
+    if not body.source_refresh and body.continuation_cursor is None:
+        request_body.pop("source_refresh")
+        request_body.pop("continuation_cursor")
+    request_hash = fingerprint({"body": {**request_body, "grant_ids": sorted(body.grant_ids)}, "product": product_id, "project": project_id})
     prior = await db.scalar(
         select(ProductOperation).where(
             ProductOperation.tenant_id == actor.org_id,
@@ -318,17 +324,24 @@ async def create_job(
     )
     if prior is not None:
         prior_grants = prior.request.get("grant_ids")
-        legacy_pair_hash = (
-            isinstance(prior_grants, list)
-            and len(prior_grants) == len(selected) == 2
-            and set(prior_grants) == set(body.grant_ids)
-            and len({binding.provider for _, binding, _, _ in selected}) == 2
-            and fingerprint({"body": {**body.model_dump(mode="json"), "grant_ids": prior_grants}, "product": product_id, "project": project_id})
-            == prior.request_hash
-        )
-        if (prior.request_hash != request_hash and not legacy_pair_hash) or prior.request.get(
-            "expected_revision", expected_revision
-        ) != expected_revision:
+        compatible_bodies = [request_body, body.model_dump(mode="json")]
+        if not body.story_history:
+            compatible_bodies.extend(
+                {key: value for key, value in candidate.items() if key != "story_history"} for candidate in tuple(compatible_bodies)
+            )
+        compatible_hashes = {
+            fingerprint({"body": {**candidate, "grant_ids": order}, "product": product_id, "project": project_id})
+            for candidate in compatible_bodies
+            for order in (sorted(body.grant_ids), prior_grants)
+            if order == sorted(body.grant_ids)
+            or (
+                isinstance(prior_grants, list)
+                and len(prior_grants) == len(selected) == 2
+                and set(prior_grants) == set(body.grant_ids)
+                and len({binding.provider for _, binding, _, _ in selected}) == 2
+            )
+        }
+        if prior.request_hash not in compatible_hashes or prior.request.get("expected_revision", expected_revision) != expected_revision:
             raise HTTPException(409, detail={"code": "idempotency_conflict"})
         prior_children = (
             await db.scalars(
@@ -356,6 +369,8 @@ async def create_job(
             raise HTTPException(409, detail={"code": "idempotency_conflict"})
         response.status_code = 200
         return {"job_id": prior.id, "tenant_id": actor.org_id, "state": prior.state}
+    if product.revision != expected_revision or not now - timedelta(days=30) <= body.cutoff <= now:
+        raise HTTPException(409, detail={"code": "invalid_collection_selection"})
     active = (
         await db.scalars(
             select(ProductOperation).where(
@@ -490,6 +505,24 @@ async def observe_job(
         if isinstance(job.request.get("attempt_started_at"), str):
             result["attempt_started_at"] = job.request["attempt_started_at"]
     if job.state == "succeeded":
+        if job.request.get("source_refresh"):
+            receipt = job.receipt if isinstance(job.receipt, dict) else {}
+            try:
+                cursor = json.loads(job.request.get("continuation_cursor") or "{}")
+                window_end = datetime.fromisoformat(cursor.get("until", result["created_at"]))
+                if window_end.tzinfo is None or window_end > _aware(job.created_at):
+                    raise ValueError()
+            except (ValueError, TypeError, AttributeError):
+                raise HTTPException(409, detail={"code": "invalid_collection_window"}) from None
+            result["backfill"] = {
+                "complete": receipt.get("continuation_cursor") is None,
+                "next_cursor": receipt.get("continuation_cursor"),
+                "cutoff": job.request["cutoff"],
+                "window_end": window_end.isoformat(),
+            }
+            result["publication_required"] = bool(job.request.get("pipeline_publication_required"))
+            if isinstance(job.request.get("published_version"), str):
+                result["published_version"] = job.request["published_version"]
         pins_version = job.request.get("source_pins_version")
         if pins_version is not None and (type(pins_version) is not int or pins_version != 1):
             raise HTTPException(404, detail={"code": "not_found"})
@@ -704,6 +737,8 @@ async def claim_job(tenant: str, job_id: str, body: ClaimInput, request: Request
         "window_end": _aware(job.created_at).isoformat(),
         "page_size": job.request["page_size"],
         "page_limit": job.request["page_limit"],
+        "source_refresh": job.request.get("source_refresh", False),
+        "continuation_cursor": job.request.get("continuation_cursor"),
         "story_history": job.request.get("story_history", False),
         "contexts": [source_request(job, child, delegation).model_dump() for child, delegation in children],
     }
@@ -743,6 +778,8 @@ async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Reque
         (body.batch_id is None) != (body.items is None)
         or (body.batch_id is not None and body.state != "succeeded")
         or (body.batch_attempt_id is not None and body.batch_id is None)
+        or (job.request.get("source_refresh") and body.state == "succeeded" and body.batch_id is None)
+        or (body.continuation_cursor is not None and (body.state != "succeeded" or not job.request.get("source_refresh")))
     ):
         raise HTTPException(422, detail={"code": "invalid_collection_receipt"})
     receipt = {"content_digest": body.content_digest}
@@ -754,6 +791,8 @@ async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Reque
         if body.batch_attempt_id == body.attempt_id or body.batch_id != identity:
             raise HTTPException(422, detail={"code": "invalid_collection_receipt"})
         receipt["batch_attempt_id"] = body.batch_attempt_id
+    if body.continuation_cursor is not None:
+        receipt["continuation_cursor"] = body.continuation_cursor
     if job.lease_owner != body.attempt_id or job.attempt_count != body.lease_fence:
         raise HTTPException(409, detail={"code": "stale_collection_work"})
     if job.state == body.state and job.receipt == receipt:
@@ -767,6 +806,8 @@ async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Reque
             raise HTTPException(422, detail={"code": "sealed_digest_required"})
         await authorize_children(db, actor, job, children)
     await retire_job(db, job, children, body.state, body.content_digest)
+    if body.continuation_cursor is not None:
+        job.request = {**job.request, "pipeline_publication_required": False}
     job.receipt = receipt
     for child, _ in children:
         child.receipt = receipt
@@ -782,6 +823,7 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
     receipt = job.receipt if isinstance(job.receipt, dict) else {}
     if (
         job.state != "succeeded"
+        or receipt.get("continuation_cursor") is not None
         or job.lease_owner != body.attempt_id
         or job.attempt_count != body.lease_fence
         or _aware(job.expires_at) <= now

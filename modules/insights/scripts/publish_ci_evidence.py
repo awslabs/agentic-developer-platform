@@ -20,6 +20,19 @@ sys.path.insert(0, str(INSIGHTS.parent))
 from insights.adapters import ci_evidence, requirements
 
 
+REQUIRED_SOURCE_SCENARIOS = {
+    "SCN-01": "test_source_refresh.SourceRefreshTest.test_slots_and_off",
+    "SCN-02": "test_source_refresh.SourceRefreshTest.test_backfill_continuation",
+    "SCN-03": "test_source_refresh.SourceRefreshTest.test_recovery",
+    "SCN-04": "test_source_refresh.SourceRefreshTest.test_retry_and_freshness",
+}
+
+
+def source_scenarios_pass(selection, observations):
+    return all(test_id in selection and observations.get(test_id) == "passed"
+               for test_id in REQUIRED_SOURCE_SCENARIOS.values())
+
+
 def encoded(records):
     return b"".join(json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n"
                     for record in records)
@@ -146,6 +159,9 @@ def run_tests(destination):
     selection = list(cases(suite))
     if not selection:
         raise ValueError("no tests discovered")
+    missing = set(REQUIRED_SOURCE_SCENARIOS.values()) - set(selection)
+    if missing:
+        raise ValueError("required source refresh scenarios not discovered: " + ", ".join(sorted(missing)))
 
     result = unittest.TextTestRunner(verbosity=1, resultclass=RecordedResult).run(suite)
     report = {"produced_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
@@ -155,7 +171,7 @@ def run_tests(destination):
               "results": [{"test_id": test_id, "attempt": 1, "outcome": outcome}
                           for test_id, outcome in sorted(result.observations.items())]}
     destination.write_text(json.dumps(report, sort_keys=True))
-    return result.wasSuccessful()
+    return result.wasSuccessful() and source_scenarios_pass(selection, result.observations)
 
 
 def publish_ci(report_path, *, environment=os.environ):

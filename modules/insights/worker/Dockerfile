@@ -8,6 +8,7 @@ COPY modules/insights/worker/pipeline_runtime.py /app/pipeline_runtime.py
 COPY modules/insights/worker/story_runtime.py /app/story_runtime.py
 COPY modules/insights/worker/dataset_runtime.py /app/dataset_runtime.py
 COPY modules/insights/worker/schedule_runtime.py /app/schedule_runtime.py
+COPY modules/insights/worker/source_refresh.py /app/source_refresh.py
 COPY modules/insights/emitter/registry_adapter.py modules/insights/emitter/registry_runtime.py modules/insights/emitter/s3_admission.py /app/
 COPY modules/insights/emitter/upload_sessions.py /app/upload_sessions.py
 COPY modules/insights/schemas/admission-v2.json /app/admission-v2.json

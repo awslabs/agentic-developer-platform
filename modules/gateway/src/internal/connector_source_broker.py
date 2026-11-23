@@ -713,8 +713,6 @@ async def jenkins_collection_page(binding, credential, secrets, kind, page, limi
                 or len(builds) > limit
                 or any(not isinstance(build, dict) or type(build.get("number")) is not int or build["number"] < 1 for build in builds)
                 or len({build["number"] for build in builds}) != len(builds)
-                or page == 5
-                and len(builds) == limit
             ):
                 raise ValueError()
             complete = len(builds) < limit
@@ -806,7 +804,7 @@ async def gitlab_collection_page(binding, credential, secrets, kind, page, limit
                 or paging.get("x-per-page") != str(limit)
                 or next_page not in ("", str(page + 1))
                 or next_page
-                and (page == 5 or len(pipelines) != limit)
+                and len(pipelines) != limit
                 or any(
                     not isinstance(item, dict)
                     or type(item.get("id")) is not int
@@ -878,7 +876,7 @@ async def native_gitlab_collection_page(binding, connection, kind, page, limit, 
         and page != 1
         or kind == "pipeline_detail"
         and limit > 10
-        or not 1 <= page <= 5
+        or not 1 <= page <= 10000
         or not 1 <= limit <= 100
     ):
         raise HTTPException(409, detail={"code": "source_read_unavailable"})
@@ -1050,7 +1048,20 @@ async def linear_collection_page(binding, credential, secrets, kind, page, limit
 
 
 async def provider_page(
-    binding, connection, secrets, kind, page, limit, *, client=None, github_client=None, db=None, product_id=None, page_token=None, parent=None
+    binding,
+    connection,
+    secrets,
+    kind,
+    page,
+    limit,
+    *,
+    client=None,
+    github_client=None,
+    db=None,
+    product_id=None,
+    page_token=None,
+    window=None,
+    parent=None,
 ):
     if binding.provider == "atlassian-mcp":
         if not 1 <= limit <= 100:
@@ -1060,7 +1071,7 @@ async def provider_page(
     client = client or httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False)
     close_github = False
     try:
-        if not 1 <= page <= 5 or not 1 <= limit <= 100:
+        if not 1 <= page <= 10000 or not 1 <= limit <= 100 or binding.provider == "linear" and page > 5:
             raise ValueError()
         if binding.provider == "sonarqube" and isinstance(connection, UserCredential):
             return await sonar_collection_page(binding, connection, secrets, kind, page, limit, client=client)
@@ -1206,18 +1217,18 @@ async def provider_page(
                 if len(payload) > MAX_RESPONSE or listed["total_count"] < (page - 1) * limit + len(runs):
                     raise ValueError()
             elif kind not in ("story_event", "story_merge", "story_review"):
+                params = {} if kind == "repository" else {"state": "all", "per_page": limit, "page": page}
+                if kind == "story_issue":
+                    params.update(sort="updated", direction="asc")
+                if window and kind in ("issue", "pull_request"):
+                    params.update(sort="created", direction="asc")
+                    if kind == "issue":
+                        params["since"] = window["cutoff"]
                 payload, headers = await bounded_read(
                     client,
                     "https://api.github.com/repositories/" + binding.native_id + suffix,
                     headers=headers_auth,
-                    params={}
-                    if kind == "repository"
-                    else {
-                        "state": "all",
-                        "per_page": limit,
-                        "page": page,
-                        **({"sort": "updated", "direction": "asc"} if kind == "story_issue" else {}),
-                    },
+                    params=params,
                 )
                 if kind == "story_issue":
                     payload = validate_story_issues(payload, "github", binding.native_id, limit)
@@ -1290,7 +1301,7 @@ async def read_page(
     kind: str = Query(
         pattern=r"^(repository|board|project|issue|story_issue|story_event|story_merge|story_review|story_note|pull_request|workflow_run|application|sync_operation|channel|channel_message|service|incident|job|build|pipeline|pipeline_detail|team)$"
     ),
-    page: int = Query(ge=1, le=5),
+    page: int = Query(ge=1, le=10000),
     limit: int = Query(ge=1, le=100),
     parent_id: str | None = None,
     parent_number: str | None = None,
@@ -1327,6 +1338,20 @@ async def read_page(
         )
         or operation.request.get("read_count", 0) >= job.request["page_limit"]
     ):
+        raise HTTPException(409, detail={"code": "collection_page_bound"})
+    window = None
+    first_page = 1
+    if job.request.get("source_refresh"):
+        try:
+            cursor = json.loads(job.request["continuation_cursor"]) if job.request.get("continuation_cursor") else {}
+            if cursor.get("kind") == kind:
+                first_page = cursor["page"]
+            if type(first_page) is not int or not 1 <= first_page <= 10000:
+                raise ValueError()
+            window = {"cutoff": job.request["cutoff"], "until": cursor.get("until", job.created_at.isoformat())}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(409, detail={"code": "collection_page_bound"}) from None
+    if not (1 <= page <= job.request["page_limit"] or first_page <= page < first_page + job.request["page_limit"]):
         raise HTTPException(409, detail={"code": "collection_page_bound"})
     if kind.startswith("story_"):
         job = await db.scalar(
@@ -1388,6 +1413,7 @@ async def read_page(
         db=db,
         product_id=product_id,
         page_token=page_token,
+        window=window,
         parent=(parent_id, parent_number, story_id, story_number) if parent_id else None,
     )
     db.expire_all()

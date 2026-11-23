@@ -13,9 +13,15 @@ import (
 
 func collectAndProcessNative(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source,
 	job collection.Job, generation int64) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, error) {
-	raw, _, err := collect(ctx, gateway, writer, source, job, generation)
+	result, items, _, err := collectAndProcessNativeWindow(ctx, gateway, writer, source, job, generation, "", false)
+	return result, items, err
+}
+
+func collectAndProcessNativeWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source,
+	job collection.Job, generation int64, cursor string, refresh bool) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
+	raw, _, next, err := collectWindow(ctx, gateway, writer, source, job, generation, cursor, refresh)
 	if err != nil {
-		return collection.Reconciled{}, nil, err
+		return collection.Reconciled{}, nil, "", err
 	}
 	var converted []collection.BatchItem
 	_, _, err = stageAndProcessNativeRows(ctx, writer, source, generation, gateway, raw.Allowed,
@@ -32,18 +38,18 @@ func collectAndProcessNative(ctx context.Context, gateway *Gateway, writer *sql.
 			return err
 		})
 	if err != nil {
-		return collection.Reconciled{}, nil, err
+		return collection.Reconciled{}, nil, "", err
 	}
 	result := collection.Reconciled{Allowed: make([]collection.NativeRecord, 0, len(converted))}
 	items := make(map[collection.NativeKey]collection.BatchItem, len(converted))
 	for _, item := range converted {
 		if _, exists := items[item.Key]; exists {
-			return collection.Reconciled{}, nil, collection.ErrIncomplete
+			return collection.Reconciled{}, nil, "", collection.ErrIncomplete
 		}
 		items[item.Key] = item
 		result.Allowed = append(result.Allowed, collection.NativeRecord{Key: item.Key, Revision: item.Revision, Payload: item.NativeBytes})
 	}
-	return result, items, nil
+	return result, items, next, nil
 }
 
 func collectAndProcessStory(ctx context.Context, gateway *Gateway, writer, reader *sql.DB, source collection.Source,
@@ -125,9 +131,15 @@ func collectAndProcessStory(ctx context.Context, gateway *Gateway, writer, reade
 
 func collectAndProcessGithub(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source,
 	job collection.Job, generation int64) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, error) {
-	raw, normalized, err := collect(ctx, gateway, writer, source, job, generation)
+	result, items, _, err := collectAndProcessGithubWindow(ctx, gateway, writer, source, job, generation, "", false)
+	return result, items, err
+}
+
+func collectAndProcessGithubWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source collection.Source,
+	job collection.Job, generation int64, cursor string, refresh bool) (collection.Reconciled, map[collection.NativeKey]collection.BatchItem, string, error) {
+	raw, normalized, next, err := collectWindow(ctx, gateway, writer, source, job, generation, cursor, refresh)
 	if err != nil {
-		return collection.Reconciled{}, nil, err
+		return collection.Reconciled{}, nil, "", err
 	}
 	var actions []collection.NativeRecord
 	legacy := raw.Allowed[:0:0]
@@ -142,11 +154,11 @@ func collectAndProcessGithub(ctx context.Context, gateway *Gateway, writer *sql.
 		}
 	}
 	if len(actions) == 0 {
-		return raw, normalized, nil
+		return raw, normalized, next, nil
 	}
 	groups, err := githubAttemptGroups(actions)
 	if err != nil {
-		return collection.Reconciled{}, nil, collection.ErrIncomplete
+		return collection.Reconciled{}, nil, "", collection.ErrIncomplete
 	}
 	var converted []collection.BatchItem
 	for _, group := range groups {
@@ -170,16 +182,16 @@ func collectAndProcessGithub(ctx context.Context, gateway *Gateway, writer *sql.
 				return nil
 			})
 		if err != nil {
-			return collection.Reconciled{}, nil, err
+			return collection.Reconciled{}, nil, "", err
 		}
 	}
 	raw.Allowed = legacy
 	for _, item := range converted {
 		if _, exists := normalized[item.Key]; exists {
-			return collection.Reconciled{}, nil, collection.ErrIncomplete
+			return collection.Reconciled{}, nil, "", collection.ErrIncomplete
 		}
 		normalized[item.Key] = item
 		raw.Allowed = append(raw.Allowed, collection.NativeRecord{Key: item.Key, Revision: item.Revision, Payload: item.NativeBytes})
 	}
-	return raw, normalized, nil
+	return raw, normalized, next, nil
 }
