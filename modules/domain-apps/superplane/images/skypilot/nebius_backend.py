@@ -29,6 +29,39 @@ class Refusal(ValueError):
     pass
 
 
+HYBRID_FAILURES = {
+    80: ("setup", "deadline_exceeded"),
+    81: ("setup", "marker_rejected"),
+    82: ("script", "execution_failed"),
+    124: ("execution", "deadline_exceeded"),
+    137: ("execution", "killed"),
+    255: ("ssh", "transport_failed"),
+}
+
+
+class HybridFailure(Refusal):
+    """Only fixed diagnostic vocabulary may reach persisted native errors."""
+
+    def __init__(self, stage, code, exit_code=None):
+        require(
+            (stage, code)
+            in set(HYBRID_FAILURES.values())
+            | {
+                ("ssh", "start_failed"),
+                ("remote", "process_failed"),
+                ("response", "invalid"),
+            }
+        )
+        require(
+            exit_code is None or type(exit_code) is int and -255 <= exit_code <= 255
+        )
+        self.stage, self.code, self.exit_code = stage, code, exit_code
+        super().__init__(
+            f"Hybrid request incomplete: stage={stage} code={code}"
+            + (f" exit_code={exit_code}" if exit_code is not None else "")
+        )
+
+
 def require(condition):
     if not condition:
         raise Refusal("Selected Nebius operation does not match the installed binding")
@@ -428,7 +461,7 @@ def setup_gate(value, deadline):
         + repr(deadline)
         + "\n"
         + "while True:\n"
-        + " if time.time()>=deadline-5:raise RuntimeError('Original setup did not complete before hybrid deadline')\n"
+        + " if time.time()>=deadline-5:raise TimeoutError('Original setup did not complete before hybrid deadline')\n"
         + " try:fd=os.open(marker,os.O_RDONLY|os.O_NOFOLLOW)\n"
         + " except FileNotFoundError:time.sleep(1);continue\n"
         + " try:\n"
@@ -438,6 +471,28 @@ def setup_gate(value, deadline):
         + "  assert json.loads(os.read(fd,4097))==expected\n"
         + " finally:os.close(fd)\n"
         + " break\n"
+    )
+
+
+def hybrid_bootstrap(code, gate=None):
+    """Public fixed wrappers use reserved exits, never exception text or stderr."""
+
+    def execute(source, name):
+        encoded = base64.b64encode(source).decode()
+        return f"exec(compile(base64.b64decode({encoded!r}),{name!r},'exec'))"
+
+    bootstrap = "import base64,os\n"
+    if gate is not None:
+        bootstrap += (
+            "try:\n " + execute(gate.encode(), "<original-setup-gate>") + "\n"
+            "except TimeoutError:os._exit(80)\n"
+            "except BaseException:os._exit(81)\n"
+        )
+    return bootstrap + (
+        "try:\n " + execute(code, "<reviewed-hybrid-step>") + "\n"
+        "except SystemExit as exc:\n"
+        " if exc.code not in (None,0):os._exit(82)\n"
+        "except BaseException:os._exit(82)\n"
     )
 
 
@@ -493,15 +548,12 @@ def hybrid_action(value, deadline):
     )
     # Source is immutable and public. Only the JSON stdin contains activation
     # material. Avoid SkyPilot's task/log wrapper entirely for this fixed step.
-    bootstrap = (
-        "import base64;exec(compile(base64.b64decode("
-        + repr(base64.b64encode(code).decode())
-        + "),'<reviewed-hybrid-step>','exec'))"
-    )
+    gate = None
     if value["script"] == "hybrid_wireguard" and payload.get("role") == "node":
         # SkyPilot 0.12.3 returns from launch while task.setup runs in its job.
         # Tool presence alone cannot prove the complete pinned setup succeeded.
-        bootstrap = setup_gate(value, deadline) + bootstrap
+        gate = setup_gate(value, deadline)
+    bootstrap = hybrid_bootstrap(code, gate)
     remaining = int(deadline - time.time())
     require(remaining >= 5)
     # Calculate the remaining UTC window on the node after SSH connects.
@@ -514,16 +566,29 @@ def hybrid_action(value, deadline):
         + "])"
     )
     command += ["sudo -n python3 -I -c " + shlex.quote(remote)]
-    result = subprocess.run(
-        command,
-        input=json.dumps(payload).encode(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        timeout=remaining,
-        check=False,
-    )
-    require(len(result.stdout) <= 16384 and result.returncode == 0)
-    response = json.loads(result.stdout)
+    try:
+        result = subprocess.run(
+            command,
+            input=json.dumps(payload).encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=remaining,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise HybridFailure("execution", "deadline_exceeded") from None
+    except OSError:
+        raise HybridFailure("ssh", "start_failed") from None
+    if result.returncode != 0:
+        stage, failure = HYBRID_FAILURES.get(
+            result.returncode, ("remote", "process_failed")
+        )
+        raise HybridFailure(stage, failure, result.returncode)
+    try:
+        require(len(result.stdout) <= 16384)
+        response = json.loads(result.stdout)
+    except (ValueError, TypeError):
+        raise HybridFailure("response", "invalid", 0) from None
     require(
         isinstance(response, dict)
         and response.get("status")
@@ -688,6 +753,11 @@ def execute_hybrid_request(public, sealed_input):
         }
         value["input"] = payload
         return hybrid_action(value, public["deadline"])
+    except HybridFailure as exc:
+        # Keep the existing native error/log channel and status response contract.
+        # Reconstruct from validated fields; never propagate a subprocess exception.
+        safe = HybridFailure(exc.stage, exc.code, exc.exit_code)
+        raise Refusal(str(safe)) from None
     except Exception:
         # The existing request worker persists errors/logs; expose no private input.
         raise Refusal(
