@@ -2,14 +2,19 @@
 
 import json
 from urllib.parse import unquote
+from uuid import uuid4
 
 import httpx
 import pytest
 from sqlalchemy import delete, func, select
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.gitlab import repository_routes
 from src.products.models import ProductOperation, ProductSourceBinding
+from src.shared.database_agent_context import get_agent_context_db
 from src.shared.models.organization import TeamMembership
+from tests.migrations.conftest_postgres import pg_server, pg_url, to_async_url  # noqa: F401
 from tests.products.test_i08_api import mutation
 from tests.products.test_managed_gitlab_source import managed_source_setup  # noqa: F401
 from tests.products.test_shared_profile import knowledge_store  # noqa: F401
@@ -75,6 +80,60 @@ async def test_create_is_visible_in_shared_profile_without_manual_binding(creati
     assert source["state"]["exchanges"] == source["state"]["revocations"] == 1
     assert await db_session.scalar(select(func.count()).select_from(ProductSourceBinding)) == 1
     assert "ephemeral-fixture-token" not in result.text
+
+
+@pytest.mark.parametrize("knowledge_backend", ["missing_database", "missing_registry"])
+async def test_created_repository_profile_survives_uninstalled_knowledge(creation, test_client, db_session, app, pg_url, knowledge_backend):  # noqa: F811
+    source = creation
+    created = await test_client.post(source["url"], json={"name": "checkout"}, headers=mutation(1, "knowledge_gitlab_1234"))
+    assert created.status_code == 201, created.text
+    profile_url = f"/v1/products/{source['product'].id}/profile"
+    project = (await test_client.get(source["root"])).json()
+    rid = project["shared_profile"]["resources"][0]["id"]
+    saved = await test_client.patch(
+        profile_url,
+        json={
+            "profile_configuration": {
+                "repositories": {rid: {"purpose": "product_code", "label": "Checkout service"}},
+                "default_repository": rid,
+            }
+        },
+        headers=mutation(2, "knowledge_profile_1234"),
+    )
+    assert saved.status_code == 200, saved.text
+
+    # Use a real asyncpg connection: a missing database raises a raw driver error,
+    # whereas an absent registry table is wrapped by SQLAlchemy after connection.
+    url = make_url(to_async_url(pg_url))
+    if knowledge_backend == "missing_database":
+        url = url.set(database=f"absent_knowledge_{uuid4().hex}")
+    engine = create_async_engine(url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def knowledge_session():
+        async with sessions() as session:
+            yield session
+
+    app.dependency_overrides[get_agent_context_db] = knowledge_session
+    try:
+        response = await test_client.get(profile_url)
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        profile = response.json()
+        assert profile["base_project_id"] == source["root"].rsplit("/", 1)[1]
+        assert profile["revision"] == saved.json()["revision"]
+        assert profile["resources"] == saved.json()["shared_profile"]["resources"]
+        assert profile["resources"][0]["label"] == "Checkout service"
+        assert profile["resources"][0]["default"] is True
+        assert profile["knowledge_count"] is None
+        sections = {section["id"]: section["status"] for section in profile["completion"]["sections"]}
+        assert sections["knowledge"] == "unavailable"
+        assert sections["repositories"] == "complete"
+        assert await db_session.scalar(select(func.count()).select_from(ProductSourceBinding)) == 1
+        assert source["state"]["creates"] == 1
+    finally:
+        app.dependency_overrides.pop(get_agent_context_db)
+        await engine.dispose()
 
 
 @pytest.mark.parametrize("failure", ["provider_response", "before_link"])

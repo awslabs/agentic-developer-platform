@@ -3,6 +3,7 @@
 import asyncio
 import logging
 
+from asyncpg import PostgresError
 from fastapi import APIRouter, Depends, Header, Response
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -42,8 +43,9 @@ async def get_shared_profile(
                 text("SELECT count(*) FROM knowledge_assets WHERE tenant_id = :tenant AND product_id = :product AND status != 'removed'"),
                 {"tenant": access.product.tenant_id, "product": product_id},
             )
-    except (SQLAlchemyError, TimeoutError, OSError):
+    except (SQLAlchemyError, PostgresError, TimeoutError, OSError):
         # Knowledge is a separate store. An outage must not erase saved Profile configuration.
+        # Connection failures such as an uninstalled database can escape SQLAlchemy unwrapped.
         logger.warning("Product Profile knowledge count unavailable")
     result = await shared_profile(db, actor, access.product, knowledge_count=knowledge_count)
     result["base_project_id"] = await base_project(db, access.product)
