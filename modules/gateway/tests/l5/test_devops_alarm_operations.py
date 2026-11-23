@@ -7,14 +7,25 @@ from botocore.exceptions import ClientError
 from fastapi import HTTPException
 from l5_services.models.base import Base
 from l5_services.models.configuration import Configuration, ConfigurationVersion
+from l5_services.models.setup import BindingOperation, SetupIntent
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src import l5_devops_alarm_operations as operations
+from tests.migrations.conftest_postgres import pg_server as pg_server
+from tests.migrations.conftest_postgres import pg_url as pg_url
+from tests.migrations.conftest_postgres import to_async_url
 
 
-@pytest.fixture
-async def selected_alarm(monkeypatch):
-    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+@pytest.fixture(params=["sqlite", "postgresql"])
+async def selected_alarm(monkeypatch, request):
+    url = "sqlite+aiosqlite:///:memory:" if request.param == "sqlite" else to_async_url(request.getfixturevalue("pg_url"))
+    engine = create_async_engine(url)
+    if request.param == "sqlite":
+        @event.listens_for(engine.sync_engine, "connect")
+        def enforce_foreign_keys(connection, _):
+            connection.execute("PRAGMA foreign_keys=ON")
+
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
@@ -48,7 +59,9 @@ async def selected_alarm(monkeypatch):
             gaps=[],
             settings={"visibility": "product_team", "enabled": True, "devops": {"trigger_policies": [manual]}},
         )
-        db.add_all([config, version])
+        db.add(config)
+        await db.flush()
+        db.add(version)
         await db.commit()
         binding = SimpleNamespace(binding_id="binding", generation=1, provider_identity={"region": "us-east-1", "account_id": "123456789012"})
         native = Mock()
@@ -173,4 +186,23 @@ async def test_stale_configuration_and_foreign_metrics_never_create_alarm(select
         await call(f, body=creation().model_copy(update={"configuration_revision": 2}))
     with pytest.raises(HTTPException):
         await call(f, body=creation().model_copy(update={"metric": "CPUUtilization"}))
+    f.native.put_metric_alarm.assert_not_called()
+
+
+async def test_child_integrity_failure_rolls_back_parent_without_claiming_pending(selected_alarm, monkeypatch):
+    f = selected_alarm
+    add = f.backend.db.add
+
+    def invalid_child(value):
+        if isinstance(value, BindingOperation):
+            value.action = None
+        add(value)
+
+    monkeypatch.setattr(f.backend.db, "add", invalid_child)
+    with pytest.raises(HTTPException) as error:
+        await call(f)
+    assert error.value.status_code == 500 and error.value.detail["code"] == "alarm_persistence_failed"
+    assert await f.backend.db.scalar(select(func.count()).select_from(SetupIntent)) == 0
+    assert await f.backend.db.scalar(select(func.count()).select_from(BindingOperation)) == 0
+    f.service.selected_provider.assert_not_awaited()
     f.native.put_metric_alarm.assert_not_called()

@@ -158,7 +158,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
         <p>{alarmPreset.description} Missing data is treated as healthy. Existing alarm actions stay unchanged.</p>
         <button type="button" disabled={busy} onClick={() => void alarmOperation(false)}>{alarmPreset.label}</button>
       </details>}
-      <label>Investigation guidance <textarea value={guidance} maxLength={2000} onChange={e => { edited.current.add('guidance'); setGuidance(e.target.value); }} /></label>
+      <label>Investigation guidance <textarea aria-label="Investigation guidance" value={guidance} maxLength={2000} onChange={e => { edited.current.add('guidance'); setGuidance(e.target.value); }} /></label>
       <label><input type="checkbox" checked={enabled} disabled={busy} onChange={e => setEnabled(e.target.checked)} /> Automatically investigate selected alarms</label>
       <details><summary>Advanced: investigation allowance</summary>
         <label>Daily allowance (USD) <input type="number" min="0.01" step="0.01" value={allowance} onChange={e => setAllowance(e.target.value)} /></label>
