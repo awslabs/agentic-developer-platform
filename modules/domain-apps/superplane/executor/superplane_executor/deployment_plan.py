@@ -120,7 +120,14 @@ def deployment_identity(org_id, workspace_id, request_id):
 
 
 def execution_steps(
-    org_id, workspace_id, allocation_id, action, *, node_bootstrap=False, cleanup=False
+    org_id,
+    workspace_id,
+    allocation_id,
+    action,
+    *,
+    node_bootstrap=False,
+    cleanup=False,
+    direct=False,
 ):
     name = (
         "sp-"
@@ -131,6 +138,10 @@ def execution_steps(
     from .node_command_plan import actions as node_actions
 
     actions = node_actions(action, node_bootstrap, cleanup=cleanup)
+    if direct:
+        if action != "provision" or node_bootstrap or not cleanup:
+            raise OperationRefused("direct execution requires native bounded cleanup")
+        actions = ("launch", "delete_cluster")
     return compact(
         [
             {
@@ -393,6 +404,8 @@ def validate_request(request, target, *, org_id, workspace_id):
         }
         if "registered_handoff_sha256" in request.parameters:
             fields |= {"registered_handoff_sha256"}
+        if "registered_execution_mode" in request.parameters:
+            fields |= {"registered_execution_mode"}
         if "registered_bootstrap" in request.parameters:
             fields |= {"registered_bootstrap"}
     from .network_plan import PARAMETERS

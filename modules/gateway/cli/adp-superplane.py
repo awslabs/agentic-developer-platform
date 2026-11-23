@@ -267,7 +267,9 @@ class IssueRunApi(Api):
         self.last_etag = None
 
     def request(self, method, path, body=None, **kwargs):
-        if method != "POST" or not re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/deployments(?:/preview)?", path):
+        admission = method == "POST" and re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/(?:deployments|batch-jobs)(?:/preview)?", path)
+        execution = method in {"GET", "POST"} and re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/deployments/[0-9a-f-]{36}/execution", path)
+        if not admission and not execution:
             raise CliError("Protected issue transport only submits registered deployment plans.", "usage_error", 1)
         return super().request(method, path, body, authenticated=False)
 
@@ -1034,7 +1036,7 @@ def deployment_revision(value):
     return value
 
 
-def deployment_handoff(path):
+def deployment_handoff(path, *, workload_kind="serving"):
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
             info = os.fstat(handle.fileno())
@@ -1046,7 +1048,7 @@ def deployment_handoff(path):
         handoff = json.loads(raw)
         if (
             not isinstance(handoff, dict)
-            or set(handoff) != {"status", "task", "model_requirements", "sizing", "operation"}
+            or set(handoff) != ({"status", "task", "operation"} if workload_kind == "batch" else {"status", "task", "model_requirements", "sizing", "operation"})
             or handoff["status"] != "planned-not-submitted"
             or not isinstance(handoff["task"], dict)
             or not isinstance(handoff["operation"], dict)
@@ -1059,6 +1061,21 @@ def deployment_handoff(path):
             "invalid_deployment_handoff",
             1,
         ) from None
+
+
+def deployment_batch_options(path):
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
+                raise ValueError("batch options must be a bounded regular file")
+            raw = handle.read(65537)
+        value = json.loads(raw)
+        if len(raw) > 65536 or not isinstance(value, dict) or set(value) != {"image", "command", "args", "gpu_count", "cpu", "memory"}:
+            raise ValueError("invalid batch options")
+        return value
+    except (OSError, TypeError, ValueError, UnicodeError):
+        raise CliError("Read a bounded JSON file containing the installed profile's exact batch options.", "invalid_batch_options", 1) from None
 
 
 def deployment_preview(args, api, identifier, path, body):
@@ -1117,6 +1134,21 @@ def deployment_preview(args, api, identifier, path, body):
 
 
 def deploy(args, api):
+    if args.subcommand == "execution":
+        identifier = deployment_uuid(args.workspace, "--workspace")
+        deployment_id = deployment_uuid(args.id, "--id")
+        path = f"{API_BASE}/workspaces/{identifier}/deployments/{deployment_id}/execution"
+        command = "superplane deploy execution"
+        if args.action:
+            preview = mutation_guard(args, command, {"deployment_id": deployment_id, "action": args.action}, "Execute the original approved deployment action?")
+            if preview is not None:
+                return preview
+            result = api.request("POST", path, {"action": args.action})
+        else:
+            result = api.request("GET", path)
+        if not isinstance(result, dict) or result.get("deployment_id") != deployment_id:
+            raise CliError("Execution response does not match the original deployment.", "invalid_deployment_response", 4)
+        return common.envelope("ok", command, result)
     if args.subcommand == "profiles":
         return lifecycle_helper().deployment_profiles(args, api)
     if args.subcommand not in {"list", "result"}:
@@ -1139,13 +1171,15 @@ def deploy(args, api):
         if args.handoff_file is not None:
             if not 1 <= len(args.product_run_id) <= 255:
                 raise CliError("--product-run-id must contain 1–255 characters.", "usage_error", 1)
-            handoff = deployment_handoff(args.handoff_file)
+            handoff = deployment_handoff(args.handoff_file, workload_kind=getattr(args, "workload_kind", "serving"))
     identifier = (
         deployment_uuid(args.workspace, "--workspace") if isinstance(api, IssueRunApi) else workspace_id(api, getattr(args, "workspace", None))
     )
     if looks_like_uuid(identifier):
         identifier = str(uuid.UUID(identifier))
-    base = f"{API_BASE}/workspaces/{segment(identifier)}/deployments"
+    batch = getattr(args, "workload_kind", "serving") == "batch"
+    collection = "batch-jobs" if batch else "deployments"
+    base = f"{API_BASE}/workspaces/{segment(identifier)}/{collection}"
 
     if args.subcommand == "result":
         deployment_id = deployment_uuid(args.id, "--id")
@@ -1172,12 +1206,22 @@ def deploy(args, api):
         # omitted" help was false — nothing generated it and the request was a 422.
         body = {
             "name": deployment_name(args.name),
-            "model_name": args.model,
-            "precision": args.precision,
             "profile_id": args.profile_id,
         }
+        if batch:
+            if not args.batch_options_file or args.model or any(getattr(args, field, None) is not None for field in ("precision", "namespace", "serving_framework", "replicas", "gpu_per_replica", "tensor_parallel_size", "max_model_len")):
+                raise CliError("Batch execution requires --batch-options-file and no serving options.", "usage_error", 1)
+            body["batch_options"] = deployment_batch_options(args.batch_options_file)
+        else:
+            if not args.model or getattr(args, "batch_options_file", None):
+                raise CliError("Serving requires --model and no batch options file.", "usage_error", 1)
+            body.update(model_name=args.model, precision=args.precision or "fp16")
         if handoff is not None:
             body.update(planning=handoff, product_run_id=args.product_run_id)
+        if getattr(args, "execution_mode", None) is not None:
+            if handoff is None:
+                raise CliError("--execution-mode requires the registered planning handoff.", "usage_error", 1)
+            body["execution_mode"] = args.execution_mode
         if getattr(args, "namespace", None) is not None:
             body["expected_namespace"] = args.namespace
         if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", args.profile_id):
@@ -1211,7 +1255,7 @@ def deploy(args, api):
         )
         if preview:
             return preview
-        progress(f"Requesting deployment of {args.model} in {args.workspace or 'the selected workspace'}...")
+        progress(f"Requesting {'batch ' + args.name if batch else 'deployment of ' + args.model} in {args.workspace or 'the selected workspace'}...")
         if isinstance(api, IssueRunApi):
             created = api.request("POST", base, {**body, "operation_id": operation_id})
             return common.envelope(
@@ -1227,7 +1271,7 @@ def deploy(args, api):
             base,
             body,
             expected_name=args.name,
-            id_field="deployment_id",
+            id_field="job_id" if batch else "deployment_id",
             operation_id=operation_id,
         )
         if created["status"].lower() in CREATE_PENDING_STATUSES:
@@ -2119,20 +2163,27 @@ def parser():
 
     deploy_command = commands.add_parser("deploy", help="Review, approve, create, list and tear down model deployments")
     deploy_subcommands = deploy_command.add_subparsers(dest="subcommand", required=True)
+    execution_deploy = mutation(leaf(deploy_subcommands, "execution", help="Observe or execute an original approved issue deployment"))
+    execution_deploy.add_argument("--workspace", required=True, help="Registered workspace UUID")
+    execution_deploy.add_argument("--id", required=True, help="Original deployment UUID")
+    execution_deploy.add_argument("--action", choices=("launch", "down"), help="Omit to observe; actions remain bound to the original approval")
     for name, help_text in (
         ("preview", "Review a model deployment and optionally request approval"),
         ("create", "Submit the exact approved model deployment"),
     ):
         create_deploy = mutation(leaf(deploy_subcommands, name, help=help_text))
-        create_deploy.add_argument("--model", required=True, help="Model to serve, for example a HuggingFace name")
+        create_deploy.add_argument("--model", help="Required for serving; for example a HuggingFace model name")
+        create_deploy.add_argument("--workload-kind", choices=("serving", "batch"), default="serving")
+        create_deploy.add_argument("--batch-options-file", help="Exact installed batch profile options as bounded JSON; required for batch")
         create_deploy.add_argument("--namespace", help="Assert the workspace-owned namespace; never override placement")
-        create_deploy.add_argument("--precision", default="fp16", choices=("fp8", "fp16", "bf16", "awq", "int8"))
+        create_deploy.add_argument("--precision", choices=("fp8", "fp16", "bf16", "awq", "int8"), help="Serving precision; defaults to fp16")
         create_deploy.add_argument("--name", required=True, help="Deployment name (lowercase letters, digits, hyphens)")
         create_deploy.add_argument("--workspace")
         create_deploy.add_argument("--operation-id", required=True, help="Request UUID; reuse unchanged from preview through submission and recovery")
         create_deploy.add_argument("--profile-id", required=True, help="Configured serving profile with reviewed image and authentication")
         create_deploy.add_argument("--handoff-file", help="Bounded planning handoff from the SkyPilot skill; requires --product-run-id")
         create_deploy.add_argument("--product-run-id", help="Original Product run identity; requires --handoff-file")
+        create_deploy.add_argument("--execution-mode", choices=("issue-agent",), help="Bind the approved plan to direct execution by its original issue agent")
         create_deploy.add_argument("--serving-framework", choices=("vllm", "sglang"), help="Defaults to the server's choice")
         create_deploy.add_argument("--replicas", type=int, help="The current controller supports one replica")
         create_deploy.add_argument("--gpu-per-replica", type=int, help="1-8")
@@ -2288,7 +2339,7 @@ def run(args, api):
         return redirect(args.command)
     if (
         args.command == "deploy"
-        and args.subcommand in {"preview", "create"}
+        and args.subcommand in {"preview", "create", "execution"}
         and (os.environ.get("ADP_AGENT_AUTHORITY_ENABLED") == "true" or os.environ.get("ADP_RUN_CREDENTIAL_FILE"))
     ):
         return deploy(args, IssueRunApi())

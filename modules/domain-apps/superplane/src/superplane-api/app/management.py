@@ -105,8 +105,26 @@ MANAGEMENT_ROUTES = frozenset(
 )
 
 
+DIRECT_ISSUE_ROUTES = frozenset(
+    {
+        ("POST", "/workspaces/{workspace_id}/batch-jobs/preview"),
+        ("POST", "/workspaces/{workspace_id}/batch-jobs"),
+        ("GET", "/workspaces/{workspace_id}/deployments/{dep_id}/execution"),
+        ("POST", "/workspaces/{workspace_id}/deployments/{dep_id}/execution"),
+    }
+)
+
+
 async def enforce_management_surface(request: Request) -> None:
     if management_only():
         route = request.scope.get("route")
-        if (request.method, getattr(route, "path", None)) not in MANAGEMENT_ROUTES:
+        from app.config import settings
+
+        selected = (request.method, getattr(route, "path", None))
+        if (
+            selected in DIRECT_ISSUE_ROUTES
+            and settings.superplane_direct_execution_enabled
+        ):
+            return
+        if selected not in MANAGEMENT_ROUTES:
             raise HTTPException(503, "Workspace execution is not activated")

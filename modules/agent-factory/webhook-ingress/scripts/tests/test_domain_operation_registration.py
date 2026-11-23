@@ -11,7 +11,9 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 
 spec = importlib.util.spec_from_file_location(
-    "domain_registration", Path(__file__).parents[4] / "domain-apps/superplane/infra/shared-operation-authority/scripts/register-domain-operation.py"
+    "domain_registration",
+    Path(__file__).parents[4]
+    / "domain-apps/superplane/infra/shared-operation-authority/scripts/register-domain-operation.py",
 )
 registration = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(registration)
@@ -85,6 +87,7 @@ def test_atomic_pair_and_identical_resume_have_only_fixed_scopes(scenario):
     rows = ddb.scan(TableName=document["registry_table"])["Items"]
     assert len(rows) == 2
     assert sorted(scope for row in rows for scope in row["credential_scopes"]["SS"]) == [
+        "credential:assume-role",
         "domain:operation-executor",
         "domain:operation-producer",
         "domain:operation-recovery",
@@ -236,3 +239,95 @@ def test_competing_org_pair_is_atomic_despite_both_preflight_reads_being_absent(
     with pytest.raises(registration.Refused, match="different owner"):
         registration.register(document, session)
     assert registration.register(competing, session)["state"] == "verified"
+
+
+def seed_legacy(document, ddb):
+    rows = registration.records(document, legacy_producer=True)
+    for item in rows:
+        ddb.put_item(TableName=document["registry_table"], Item=item)
+    return rows
+
+
+def test_exact_legacy_pair_requires_upgrade_and_changes_only_producer_capability(scenario):
+    document, session, ddb, *_ = scenario
+    before = seed_legacy(document, ddb)
+    assert registration.register(document, session, check_only=True)["state"] == "upgrade-required"
+    for item in before:
+        assert registration.same_item(
+            ddb.get_item(TableName=document["registry_table"], Key={"agent_id": item["agent_id"]})[
+                "Item"
+            ],
+            item,
+        )
+    assert registration.register(document, session)["state"] == "verified"
+    assert registration.register(document, session, check_only=True)["state"] == "verified"
+    expected = registration.records(document)
+    assert before[1] == expected[1]
+    assert {key for key in before[0] if before[0][key] != expected[0][key]} == {
+        "credential_scopes",
+        "registration_revision",
+    }
+    assert registration.register(document, session)["state"] == "verified"
+
+
+@pytest.mark.parametrize("kind", [0, 1])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("status", {"S": "revoked"}),
+        ("owner", {"S": "foreign"}),
+        ("org_id", {"S": "foreign-org"}),
+        ("credential_scopes", {"SS": ["unreviewed:permission"]}),
+    ],
+)
+def test_concurrent_legacy_authority_change_cannot_be_upgraded(scenario, kind, field, value):
+    document, session, ddb, _, _, clients = scenario
+    before = seed_legacy(document, ddb)
+
+    class ChangedAuthority:
+        def __getattr__(self, name):
+            return getattr(ddb, name)
+
+        def transact_write_items(self, **kwargs):
+            changed = copy.deepcopy(before[kind])
+            changed[field] = value
+            ddb.put_item(TableName=document["registry_table"], Item=changed)
+            return ddb.transact_write_items(**kwargs)
+
+    clients["dynamodb"] = ChangedAuthority()
+    with pytest.raises(ClientError, match="TransactionCanceledException"):
+        registration.register(document, session)
+    producer = ddb.get_item(
+        TableName=document["registry_table"], Key={"agent_id": before[0]["agent_id"]}
+    )["Item"]
+    assert producer["registration_revision"] == before[0]["registration_revision"]
+    assert "credential:assume-role" not in producer["credential_scopes"]["SS"]
+
+
+def test_legacy_upgrade_lost_reply_recovers_same_pair(scenario):
+    document, session, ddb, _, _, clients = scenario
+    seed_legacy(document, ddb)
+
+    class LostReply:
+        def __getattr__(self, name):
+            return getattr(ddb, name)
+
+        def transact_write_items(self, **kwargs):
+            ddb.transact_write_items(**kwargs)
+            raise TimeoutError("transport lost reply")
+
+    clients["dynamodb"] = LostReply()
+    with pytest.raises(TimeoutError):
+        registration.register(document, session)
+    clients["dynamodb"] = ddb
+    assert registration.register(document, session)["state"] == "verified"
+    assert ddb.scan(TableName=document["registry_table"])["Count"] == 2
+
+
+def test_legacy_partial_pair_is_not_repaired(scenario):
+    document, session, ddb, *_ = scenario
+    producer = registration.records(document, legacy_producer=True)[0]
+    ddb.put_item(TableName=document["registry_table"], Item=producer)
+    with pytest.raises(registration.Refused, match="partial"):
+        registration.register(document, session)
+    assert ddb.scan(TableName=document["registry_table"])["Count"] == 1

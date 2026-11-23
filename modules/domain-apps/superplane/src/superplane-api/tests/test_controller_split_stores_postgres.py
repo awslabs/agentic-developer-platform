@@ -350,9 +350,9 @@ async def test_registered_batch_admission_dispatch_status_and_teardown_use_isola
         assert await connection.fetchval("SELECT count(*) FROM harness_operations") == 2
 
 
-@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("held,retry_before_cancel", [(False, False), (True, False), (True, True)])
 async def test_registered_batch_cancellation_preserves_separate_budget_authority(
-    split_registered, monkeypatch, held
+    split_registered, monkeypatch, held, retry_before_cancel
 ):
     from app.routers.proxy import create_batch, preview_batch, cancel_batch
     from app.schemas.proxy import CreateBatchRequest, CancelWorkloadRequest
@@ -420,6 +420,29 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
                 holder="worker",
                 attempt_id=operation["attempt_id"],
             )
+    if retry_before_cancel:
+        from harness_jobs.identity import ResolvedPrincipal
+        from superplane_executor.recovery import ScopedRecovery
+        from types import SimpleNamespace
+
+        async with context.operation_connections.connect() as operations:
+            await operations.execute("UPDATE harness_operations SET state='running' WHERE operation_id=$1", created["operation_id"])
+            await operations.execute("UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 hour' WHERE operation_id=$1", created["operation_id"])
+            original_payload = await operations.fetchval("SELECT request_payload FROM harness_operations WHERE operation_id=$1", created["operation_id"])
+        provider = SimpleNamespace(
+            execution_pool=SimpleNamespace(acquire=context.operation_connections.connect),
+            domain_pool=SimpleNamespace(acquire=context.domain_connections.connect),
+        )
+        recovery = ScopedRecovery(
+            provider,
+            principal=ResolvedPrincipal(str(context.org_id), str(context.workload_id), "authenticated-recovery-run#1", frozenset({"workspace:recover"})),
+            operation_id=created["operation_id"],
+        )
+        (recovered,) = await recovery.run()
+        assert recovered.action == "retried"
+        async with context.operation_connections.connect() as operations:
+            assert await operations.fetchval("SELECT count(*) FROM harness_execution_audit WHERE event='recovery.retry' AND allowed") == 1
+            assert await operations.fetchval("SELECT holder IS NULL AND closed_at IS NULL FROM harness_operation_leases")
     answers = []
     for _ in range(2):
         with context.actor(workspace_id=context.workload_id):
@@ -435,6 +458,22 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
                     )
                 )
     assert answers[0] == answers[1]
+    if retry_before_cancel:
+        assert answers[0]["operation_state"] == "cancelled"
+        assert answers[0]["status"] == "Failed"
+        assert answers[0]["cleanup_status"] == "unconfirmed"
+        assert answers[0]["observed_cost_micros"] is None
+        async with context.sessions() as db:
+            assert await count_workspace_deployment_gpus(context.workload_id, db) == 0
+        async with context.operation_connections.connect() as operations:
+            assert await operations.fetchval("SELECT holder IS NULL AND closed_at IS NOT NULL FROM harness_operation_leases")
+            assert await operations.fetchval("SELECT request_payload FROM harness_operations") == original_payload
+            assert await operations.fetchval("SELECT count(*) FROM harness_provider_call_intent") == 0
+            assert await operations.fetchval("SELECT count(*) FROM harness_allocation_resource") == 0
+            assert await operations.fetchval("SELECT reservation_state FROM harness_approval_consumption") == "retained"
+        async with context.domain_connections.connect() as domain:
+            assert await domain.fetchval("SELECT state FROM operation_budget_reservations") == "retained"
+        return
     assert answers[0]["cancellation_requested"] is True
     assert answers[0]["operation_state"] == (
         "running" if held else "cancelled"

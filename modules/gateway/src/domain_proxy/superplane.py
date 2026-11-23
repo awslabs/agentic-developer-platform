@@ -204,8 +204,15 @@ async def _proxy_to_domain(request: Request, native_path: str, *, content: bytes
     if issue_run and (
         not all(run_headers.values())
         or authorization.lower().startswith("bearer ")
-        or request.method not in {"POST", "GET"}
-        or not re.fullmatch(r"/workspaces/[0-9a-f-]{36}/deployments(?:/preview)?", native_path)
+        or bool(request.url.query)
+        or not (
+            request.method == "POST"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/(?:deployments|batch-jobs)(?:/preview)?", native_path)
+            or request.method == "GET"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/deployments", native_path)
+            or request.method in {"POST", "GET"}
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/deployments/[0-9a-f-]{36}/execution", native_path)
+        )
     ):
         raise HTTPException(403, "issue authority is limited to registered deployments")
     if not issue_run and not authorization.lower().startswith("bearer "):

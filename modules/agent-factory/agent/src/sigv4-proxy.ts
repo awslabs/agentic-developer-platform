@@ -155,9 +155,12 @@ const server = http.createServer(async (req, res) => {
   const method = req.method || 'GET';
   const toolsRoute = /^\/tools(?:\/|\?|$)/.test(req.url || '');
   const deploymentRoute = (req.url || '').startsWith('/superplane/');
-  if (deploymentRoute && (process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' || method !== 'POST' ||
-      !targetUrl.pathname.endsWith('/agent') ||
-      !/^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/deployments(?:\/preview)?$/.test(req.url || ''))) {
+  const deploymentAllowed = method === 'POST' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/(?:deployments|batch-jobs)(?:\/preview)?$/.test(req.url || '') ||
+    ['GET', 'POST'].includes(method) &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/deployments\/[0-9a-f-]{36}\/execution$/.test(req.url || '');
+  if (deploymentRoute && (process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' || !deploymentAllowed ||
+      !targetUrl.pathname.endsWith('/agent'))) {
     res.writeHead(404); res.end(); return;
   }
   if (toolsRoute && (!toolsTargetUrl || process.env.ADP_AGENT_AUTHORITY_ENABLED !== 'true' ||

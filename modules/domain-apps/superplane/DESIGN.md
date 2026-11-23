@@ -1,5 +1,13 @@
 # Superplane authoritative design
 
+Original issue-agent execution can be enabled through the existing
+[paused runtime maintenance](installation/RUNTIME-MAINTENANCE.md) plan with
+`direct_execution: true`. Only the API mounts the existing SkyPilot service token;
+its installed service URL and discovered management endpoint are explicit runtime
+settings. The original agent sequences the approved launch, workload and cleanup.
+The paid worker and dispatch flag remain paused, and existing scoped NetworkPolicy
+is preserved. This mode may retain the independently sourced worker unchanged.
+
 A new workspace can receive its own lifecycle policy through the maintained
 [paused installation extension](installation/WORKSPACE-POLICY-EXTENSION.md). The
 owner reviews one added workspace policy, a new immutable ConfigMap and exactly
@@ -1488,3 +1496,17 @@ exact immutable access-entry ARN to the existing installer role, with at most a
 two-hour time condition. An additionally scoped STS session performs native
 revocation. Review saved plans and remove the policy after verified cleanup;
 provider trust and standing runtime authority remain unchanged.
+
+
+Registered native AWS Spot requests may explicitly seal `execution_mode: issue-agent`
+into their reviewed preview. The original GitHub agent then sequences finite
+`POST /workspaces/{workspace_id}/deployments/{dep_id}/execution` launch/down calls
+and observes their exact durable SkyPilot request IDs with GET. The API reuses
+existing approval, budget, outbox delivery, execution lease and inventory records;
+it never starts a second worker. `SUPERPLANE_DIRECT_EXECUTION_ENABLED` enables
+this finite path independently of paused paid-worker dispatch. The trusted API
+holds the SkyPilot credential and uses the existing Product credential broker
+for independent AWS and EKS observations. It reports capacity and Node absence;
+the agent separately applies the returned approved workload manifest and records
+its actual workload UID, CUDA results, logs and cleanup. Capacity success is not
+a claim that the workload ran successfully.

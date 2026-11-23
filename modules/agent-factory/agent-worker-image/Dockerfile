@@ -432,6 +432,13 @@ RUN printf '#!/bin/sh\nexec python3 -m lib.validation "$@"\n' > /usr/local/bin/a
 # Bound GitLab repository operations for the shared native Codex developer.
 RUN printf '#!/bin/sh\nexec node /app/codex-reviewer/dist/gitlab-cli.js "$@"\n' > /usr/local/bin/adp-gitlab && chmod +x /usr/local/bin/adp-gitlab
 
+# Ship the maintained Superplane CLI beside its standard-library transport.
+# Issue workers use the protected-run path; no laptop login helper is installed.
+COPY modules/gateway/cli/adp modules/gateway/cli/adp-superplane.py modules/gateway/cli/adp_common.py /opt/adp/
+RUN chmod +x /opt/adp/adp && ln -s /opt/adp/adp /usr/local/bin/adp \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy execution --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy preview --help >/dev/null
+
 # Install adp-cred CLI (vault credential access for skills, #137).
 # /usr/local/bin/adp-cred is a small shell wrapper that execs the Python
 # package at /app/adp_cred/. No symlink; the package doesn't ship a

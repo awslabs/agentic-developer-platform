@@ -629,3 +629,35 @@ async def test_prepared_binding_is_not_executable_installed_proof(
     binding_file.unlink()
     assert not await installation.prepared_lifecycle_binding(composition, available)
     dispatcher.transport.post.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_direct_mode_exposes_only_finite_routes_while_paid_admission_stays_paused(
+    monkeypatch,
+):
+    from fastapi import HTTPException
+    from app.management import enforce_management_surface
+    from app.operation_activation import require_admission_enabled
+
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
+    monkeypatch.setattr(settings, "superplane_operation_dispatch_enabled", False)
+    monkeypatch.setattr(settings, "superplane_direct_execution_enabled", True)
+    require_admission_enabled(enabled=False, execution_mode="issue-agent")
+    with pytest.raises(ProvisioningUnavailable):
+        require_admission_enabled()
+    with pytest.raises(ProvisioningUnavailable):
+        require_admission_enabled(lifecycle=True, execution_mode="issue-agent")
+    request = SimpleNamespace(
+        method="POST",
+        scope={
+            "route": SimpleNamespace(
+                path="/workspaces/{workspace_id}/deployments/{dep_id}/execution"
+            )
+        },
+    )
+    await enforce_management_surface(request)
+    monkeypatch.setattr(settings, "superplane_direct_execution_enabled", False)
+    with pytest.raises(HTTPException):
+        await enforce_management_surface(request)
+    with pytest.raises(ProvisioningUnavailable):
+        require_admission_enabled(execution_mode="issue-agent")

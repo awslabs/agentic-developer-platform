@@ -66,6 +66,7 @@ def approved_request(
     profile_path,
     adp_org_id,
     now=None,
+    execution_mode=None,
 ):
     """Build the exact reviewable request; the facade still authorizes and stores it."""
     try:
@@ -166,6 +167,13 @@ def approved_request(
             or not 0 < seconds <= plan["max_runtime_seconds"]
         ):
             raise ValueError("Spot handoff exceeds installed limits")
+        if execution_mode is not None and (
+            execution_mode != "issue-agent"
+            or plan.get("bootstrap_mode") != "skypilot-native"
+            or regions != [binding["region"]]
+            or intended["retention"] != "cleanup"
+        ):
+            raise ValueError("direct execution requires bounded native cleanup")
         parameters = {
             "product_run_id": product_run_id,
             "registered_handoff_sha256": registered_handoff_digest(handoff),
@@ -186,6 +194,8 @@ def approved_request(
             "registered_deadline_utc": intended["deadline_utc"],
             "registered_retention": intended["retention"],
         }
+        if execution_mode is not None:
+            parameters["registered_execution_mode"] = execution_mode
         if plan.get("bootstrap_mode") == "skypilot-native":
             parameters["registered_bootstrap"] = "skypilot-native"
         return OperationRequest("provision", operation_id, parameters)
@@ -347,7 +357,9 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             }
             != {
                 (choice["region"], f"{gpu}:{count}")
-                for choice in handoff["task"]["resources"]["any_of"]
+                for choice in handoff["task"]["resources"].get(
+                    "any_of", [handoff["task"]["resources"]]
+                )
                 for gpu, count in choice["accelerators"].items()
             }
             or handoff["task"]["resources"].get("disk_size")
@@ -397,6 +409,8 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             "planning": handoff,
             "product_run_id": scope["product_run_id"],
         }
+        if scope.get("execution_mode") is not None:
+            document["execution_mode"] = scope["execution_mode"]
         parameters["controller_request_sha256"] = document_digest(document)
         parameters.update(
             (key, value)
@@ -413,6 +427,7 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             "provision",
             node_bootstrap="node_bootstrap" in controller_profile,
             cleanup=parameters["registered_retention"] == "cleanup",
+            direct=parameters.get("registered_execution_mode") == "issue-agent",
         )
         combined = OperationRequest("provision", request.idempotency_key, parameters)
         validate_request(
@@ -522,6 +537,7 @@ async def preview_registered(db, org_id, workspace_id, body):
 
     return approved_preview(
         body.planning,
+        execution_mode=getattr(body, "execution_mode", None),
         principal=principal,
         operation_id=str(body.operation_id),
         product_run_id=body.product_run_id,

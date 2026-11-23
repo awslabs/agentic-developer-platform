@@ -97,6 +97,39 @@ def test_issue_deployment_proxy_forwards_only_run_identity(client, monkeypatch, 
         assert "authorization" not in calls[0].headers
 
 
+@pytest.mark.parametrize(
+    "method,suffix,allowed",
+    [
+        ("POST", "/batch-jobs/preview", True),
+        ("POST", "/batch-jobs", True),
+        ("GET", "/batch-jobs", False),
+        ("GET", "/deployments/00000000-0000-4000-8000-000000000002/execution", True),
+        ("POST", "/deployments/00000000-0000-4000-8000-000000000002/execution", True),
+        ("GET", "/deployments/00000000-0000-4000-8000-000000000002/execution?workspace=other", False),
+        ("POST", "/deployments/00000000-0000-4000-8000-000000000002/cancellation", False),
+        ("GET", "/batch-profiles", False),
+    ],
+)
+def test_issue_direct_execution_route_boundary(client, monkeypatch, method, suffix, allowed):
+    calls = []
+
+    def upstream(request):
+        calls.append(request)
+        return httpx.Response(200, json={"status": "observed"})
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", lambda **kwargs: original(transport=httpx.MockTransport(upstream), **kwargs))
+    path = "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001" + suffix
+    response = client.request(
+        method, path, headers={"X-Adp-Run-Credential": "run", "X-Adp-Workload-Token": "pod"}, json={"action": "launch"} if method == "POST" else None
+    )
+    assert response.status_code == (200 if allowed else 403)
+    assert len(calls) == int(allowed)
+    if allowed:
+        assert calls[0].headers["x-adp-run-credential"] == "run"
+        assert "authorization" not in calls[0].headers
+
+
 @pytest.mark.parametrize("status", [200, 403])
 def test_serving_result_forwarding_preserves_workspace_and_authorization(client, monkeypatch, status):
     calls = []

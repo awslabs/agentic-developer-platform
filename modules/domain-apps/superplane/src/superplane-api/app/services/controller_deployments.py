@@ -335,7 +335,11 @@ async def admit_controller_deployment(
     """
     from app.operation_activation import require_admission_enabled
 
-    require_admission_enabled()
+    require_admission_enabled(
+        execution_mode=getattr(getattr(preview, "request", None), "parameters", {}).get(
+            "registered_execution_mode"
+        )
+    )
     cluster = await db.scalar(
         select(Cluster)
         .join(
@@ -367,6 +371,11 @@ async def admit_controller_deployment(
             raise ProvisioningRefused(str(error)) from error
     if payload_digest(request) != revision:
         raise ProvisioningRefused("controller deployment preview revision changed")
+    direct = request.parameters.get("registered_execution_mode") == "issue-agent"
+    if direct:
+        from app.services.direct_execution import require_configured
+
+        require_configured()
     facade = get_operation_facade()
     if facade is None or composition.dispatcher is None:
         raise ProvisioningUnavailable(
@@ -517,7 +526,7 @@ async def admit_controller_deployment(
             raise ProvisioningRefused(
                 "approval does not match the exact controller deployment"
             )
-        if not await composition.dispatcher.ready(str(org_id)):
+        if not direct and not await composition.dispatcher.ready(str(org_id)):
             raise ProvisioningUnavailable(
                 "governed controller deployment transport is not ready"
             )

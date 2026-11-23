@@ -21,6 +21,9 @@ on:
       - 'modules/agent-factory/agent/**'
       - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'modules/gateway/cli/adp'
+      - 'modules/gateway/cli/adp-superplane.py'
+      - 'modules/gateway/cli/adp_common.py'
       - 'modules/domain-apps/superplane/agent/skills/**'
       - 'modules/domain-apps/superplane/agent/personas/**'
       - 'modules/domain-apps/superplane/agent/package-manifest.json'
@@ -57,6 +60,9 @@ on:
       - 'modules/agent-factory/agent/**'
       - 'modules/gateway/src/admin/persona_models/request-shape-manifest.json'
       - 'modules/agent-factory/agent-worker-image/**'
+      - 'modules/gateway/cli/adp'
+      - 'modules/gateway/cli/adp-superplane.py'
+      - 'modules/gateway/cli/adp_common.py'
       - 'modules/domain-apps/superplane/agent/skills/**'
       - 'modules/domain-apps/superplane/agent/personas/**'
       - 'modules/domain-apps/superplane/agent/package-manifest.json'
@@ -213,6 +219,8 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: modules/agent-factory/codex-reviewer/package-lock.json
+      - name: Test packaged Superplane CLI
+        run: python3 -m unittest discover -s modules/agent-factory/agent-worker-image/tests -p test_superplane_cli_packaging.py
       - name: Test worker rollout ordering
         run: python3 -m unittest discover -s platform/scripts/tests -p test_worker_image_rollout.py
       - name: Build and test Codex adapter

@@ -89,7 +89,11 @@ class HarnessOperationFacade:
         lifecycle = (
             "runtime_config_sha256" in parameters or "lifecycle_phase" in parameters
         )
-        require_admission_enabled(enabled=self._enabled, lifecycle=lifecycle)
+        require_admission_enabled(
+            enabled=self._enabled,
+            lifecycle=lifecycle,
+            execution_mode=parameters.get("registered_execution_mode"),
+        )
         if lifecycle:
             await self._require_lifecycle_binding(org_id)
             require_admission_enabled(enabled=self._enabled, lifecycle=True)

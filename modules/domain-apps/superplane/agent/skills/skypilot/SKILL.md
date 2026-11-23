@@ -73,8 +73,8 @@ stdout: `--handoff-output handoff.json --workspace example-workspace
 values with the actual authorized operation's inputs). The task remains on
 stdout; `handoff.json` records those exact preferences, model assumptions,
 estimated sizing and a `planned-not-submitted` status. Do not submit that file
-as a SkyPilot task. The owner of #10281 must validate it against the current
-authorization and select an installed execution profile before dispatch.
+as a SkyPilot task. The preview API validates it against the current
+authorization and the explicit installed execution profile.
 If an execution environment is expected, add `--require-runtime` to refuse
 missing SkyPilot or ADP CLI binaries before writing the handoff. Omit that flag
 for source-only/offline planning; a successful plan without this check never
@@ -89,22 +89,9 @@ activate it from this skill. The execution adapter owns activation secrecy,
 exact-node checks and cleanup; never embed activation codes or provider secrets
 in the task or handoff.
 
-For a registered, installed AWS Spot serving profile, carry the generated
-`handoff.json` into `adp superplane deploy preview` with `--handoff-file` and an
-explicit registered workspace UUID. Inside a protected issue worker, the CLI
-uses the installed signing proxy and derives the run ID from that worker;
-`--product-run-id`, if supplied, must match. It never falls back to a saved human
-session. First use binds the real invocation to the registered Product/project
-after current owner, workspace, Product, consent and source checks; an existing
-conflicting binding is refused. Review the returned
-deployment plan and obtain its separate human approval before calling
-`adp superplane deploy create` with the same handoff file, Product run,
-operation UUID, profile and model inputs, plus the exact approval ID and plan
-revision. The CLI accepts only a bounded regular handoff file and does not
-print its contents in a create dry run. If the file changes, re-review rather
-than retrying with new data under an old approval. These commands do not grant
-the worker or provider an installed hybrid join path; keep any remote-region
-request pending when that path is unavailable.
+For an installed AWS Spot profile, carry the generated `handoff.json` into the
+preview/create flow below. Keep any remote-region request pending when its
+hybrid join path is unavailable.
 
 Express accelerators and resource constraints. Leave the instance type, cloud and
 region unspecified unless the user or workspace policy restricts them. Do not
@@ -139,6 +126,125 @@ price are estimates; launch may encounter different availability. Execution must
 stay within the approved provider/resource/runtime/cost constraints even during
 SkyPilot fallback. Do not turn a review into an unbounded retry loop.
 
+## Execute from the original GitHub agent
+
+Use `adp superplane deploy preview` and `create` with
+`--execution-mode issue-agent`, the explicit registered workspace UUID,
+`--profile-id`, `--operation-id` and `--handoff-file`. Serving is the default;
+supply its actual model inputs. For a batch program, use `--workload-kind batch`
+and `--batch-options-file` without `--model`. Keep one operation UUID
+and identical inputs from preview through create. Inside the protected issue
+worker, the CLI derives the Product run from that worker and uses its signing
+proxy; it does not use a saved human login. An explicitly supplied
+`--product-run-id` must match that run.
+
+Return the preview and exact approval request to the owner. Reuse an approval
+already granted for this exact plan; the agent cannot approve it for the owner.
+Once approved, call `create` with the returned `--plan-revision`, `--approval-id`
+and `--yes`. Keep the returned deployment UUID with the issue and original run.
+For batch, create returns `job_id`; use it as the deployment UUID in execution
+commands. Creation records the approved request; the same GitHub agent then sequences
+launch, workload validation and cleanup. It does not start a second paid worker.
+
+### Small CUDA batch check
+
+Use this only when a CUDA GPU check matches the authorized request. Fill the
+variables from the registered workspace and issue's limits. This single T4
+request checks CUDA execution; it does not size or serve a language model.
+
+```sh
+python /app/skills/skypilot/scripts/capacity_task.py \
+  --workload-kind batch --name "$CAPACITY_NAME" --gpu T4:1 --nodes 1 \
+  --disk-gb 80 --cpus 4 --memory-gb 16 --hold-seconds 600 \
+  --cloud aws --region "$EKS_REGION" --spot \
+  --handoff-output handoff.json --workspace "$WORKSPACE_ID" \
+  --target "$EKS_CLUSTER" --eks-region "$EKS_REGION" \
+  --budget-usd "$BUDGET_USD" --deadline-utc "$DEADLINE_UTC" \
+  --retention cleanup > capacity.json
+cat > batch-options.json <<'JSON'
+{
+  "image": "nvcr.io/nvidia/k8s/cuda-sample@sha256:9855f4c8500addf185360474184b9efdaf4384284779aa9173dcd70164a4ae6f",
+  "command": ["/cuda-samples/sample"],
+  "args": [],
+  "gpu_count": 1,
+  "cpu": "1000m",
+  "memory": "1Gi"
+}
+JSON
+adp superplane deploy preview --workspace "$WORKSPACE_ID" \
+  --operation-id "$OPERATION_ID" --profile-id "$PROFILE_ID" --name "$CAPACITY_NAME" \
+  --workload-kind batch --batch-options-file batch-options.json \
+  --handoff-file handoff.json --execution-mode issue-agent --json
+```
+
+Batch handoffs contain `status`, `task` and `operation`; do not invent model
+assumptions or sizing for a CUDA program. After the owner approves the returned
+exact plan, run the same command with `create` instead of `preview`, adding
+`--approval-id "$APPROVAL_ID" --plan-revision "$PLAN_REVISION" --yes`.
+
+### Launch and verify
+
+Use the existing execution command for the approved allocation:
+
+```sh
+adp superplane deploy execution --workspace "$WORKSPACE_ID" --id "$DEPLOYMENT_ID" \
+  --action launch --yes --json
+adp superplane deploy execution --workspace "$WORKSPACE_ID" --id "$DEPLOYMENT_ID" --json
+```
+
+The first command asks the API to submit the approved task to the installed
+SkyPilot service. The API retains the service credential and records the SkyPilot
+request ID. The second reads that original request's progress. Poll it while the
+run is authorized; after an uncertain reply, read the same deployment rather than
+creating another operation. A successful launch request means the SkyPilot job
+was submitted, not that the EKS workload finished.
+
+For AWS and Kubernetes checks, use the registered connection through the existing
+credential broker. The installed command scopes credentials to its child command:
+
+```sh
+adp-cred assume --service aws --label "$CONNECTION_LABEL" \
+  --exec aws sts get-caller-identity
+```
+
+Match that AWS account to the registered workspace before using the session.
+Use this same brokered connection for AWS discovery and target `kubectl` calls;
+do not use the management node's instance role or an operator/admin kubeconfig.
+Keep generated kubeconfig and credential profiles in the worker's private local
+storage, outside committed files and issue output. The existing `adp-cred`
+command also writes a local temporary-credential profile; never print it.
+
+The approved task already contains the native EKS join setup. Observe its result:
+
+1. Find EC2 instances by the original `superplane-capacity` tag. Verify their
+   actual region, Spot lifecycle, image, network and count against the plan.
+2. Find target EKS nodes by `superplane.ai/capacity`. Match each node's provider ID
+   to those exact instance IDs, wait for Ready and verify `nvidia.com/gpu` and the
+   installed NVIDIA device plugin. Another healthy cluster node is not proof.
+3. Use the approved workload manifest returned by the execution API, in the
+   registered namespace and constrained to this allocation. Do not rebuild it
+   from guessed model options or scheduling labels. Retain returned object UIDs and capture actual workload logs and
+   result. For a CUDA check, require exit zero and `Test PASSED`; for serving,
+   make the requested inference call. CUDA success is not model-inference proof.
+
+When the plan requires cleanup, remove only the workload objects this operation
+created, using their original UIDs, and request teardown even after a failed
+workload check:
+
+```sh
+adp superplane deploy execution --workspace "$WORKSPACE_ID" --id "$DEPLOYMENT_ID" \
+  --action down --yes --json
+adp superplane deploy execution --workspace "$WORKSPACE_ID" --id "$DEPLOYMENT_ID" --json
+```
+
+Observe the recorded teardown request, then positively verify the original EC2
+instances are terminated and owned volumes/interfaces are absent. Delete only
+the original Kubernetes node UIDs after termination. Preserve pre-existing
+DaemonSets, namespaces and shared networking. Report cleanup as incomplete when
+any of these observations is unavailable; a down handle alone is not completion.
+For retained serving requests, preserve the service according to the approved
+plan. Keep the whole sequence within its runtime and spending limits.
+
 ## Join, run and observe
 
 Read [the placement handoff](references/eks-hybrid.md) for EKS-targeted requests.
@@ -159,9 +265,9 @@ from `sky down` submission alone. Distinguish estimates from provider bills.
 
 ## Current installation boundary
 
-The maintained controller's launch path still accepts AWS-native EKS profiles
-only. This skill and its builder restore agent-side resource planning; they do
-not enable Nebius credentials, WireGuard execution or unrestricted launch access.
-Use only the capabilities actually installed for the run. If the hybrid path is
-unavailable, retain the prepared task and report that exact gap; do not downgrade
-the user's request to AWS-only or bypass the controller's authorization boundary.
+The direct issue-agent path uses installed AWS-native EKS profiles. The existing
+Nebius/WireGuard procedures are separate capabilities; selecting direct execution
+does not install their credentials or networking. Use only the capabilities
+actually installed for the run. If a requested hybrid path is unavailable,
+retain the prepared task and report that exact gap rather than changing the
+user's provider or target.

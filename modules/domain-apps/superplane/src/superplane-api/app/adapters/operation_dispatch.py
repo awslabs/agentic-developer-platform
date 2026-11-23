@@ -54,6 +54,7 @@ JOIN harness_approval_consumption a ON a.operation_id=o.operation_id
 JOIN harness_dispatch_outbox b ON b.operation_id=o.operation_id
 LEFT JOIN harness_operation_leases l ON l.operation_id=o.operation_id
 WHERE a.reservation_state IN ('confirmed','retained','released')
+ AND COALESCE(o.request_payload::jsonb->'parameters'->>'registered_execution_mode','') <> 'issue-agent'
  AND l.closed_at IS NULL
  AND (l.attempts IS NULL OR l.max_attempts IS NULL OR l.attempts<l.max_attempts)
  AND ((l.holder IS NOT NULL AND (l.expires_at<=clock_timestamp()
@@ -624,6 +625,16 @@ class OperationDispatcher:
                 "SELECT * FROM harness_operations WHERE operation_id=$1",
                 envelope.operation_id,
             )
+        if (
+            row is not None
+            and decode_payload(row["request_payload"]).parameters.get(
+                "registered_execution_mode"
+            )
+            == "issue-agent"
+        ):
+            # The original authenticated issue invocation performs finite API calls.
+            # Never dispatch a second worker, including stale queued envelopes.
+            return False
         if row is None or row["state"] not in {"pending", "running"}:
             logger.warning(
                 "Operation delivery refused (operation not pending/running): "
@@ -965,6 +976,7 @@ class OperationDispatcher:
                 "JOIN harness_operations o ON o.operation_id=b.operation_id "
                 "AND o.org_id=b.org_id AND o.workspace_id=b.workspace_id "
                 "WHERE b.delivered_at IS NULL AND b.abandoned_at IS NULL "
+                "AND COALESCE(o.request_payload::jsonb->'parameters'->>'registered_execution_mode','') <> 'issue-agent' "
                 "AND (b.claimed_until IS NULL OR b.claimed_until<now()) "
                 "AND o.operation_id>$1 ORDER BY o.operation_id LIMIT 100",
                 self._dispatch_cursor,
