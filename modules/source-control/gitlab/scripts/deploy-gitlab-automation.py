@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import fcntl
+import hashlib
 import importlib.util
 import json
 import os
@@ -50,6 +51,13 @@ def role_name(arn, account):
 
 def plan_contract(document, variables):
     """Materialize exact policy JSON and refuse unrelated or destructive plans."""
+    require(document.get("complete") is True and document.get("errored") is False
+            and not document.get("deferred_changes"), "Automation plan is incomplete, deferred or errored")
+    require(all(check.get("status") == "pass" for check in document.get("checks", [])),
+            "Automation plan has an unresolved or failed check")
+    addresses = [item["address"] for item in document.get("resource_changes", []) if item.get("mode", "managed") == "managed"]
+    require(len(addresses) == len(ADDRESSES) and set(addresses) == ADDRESSES,
+            "Automation plan must include exactly six owned managed resources")
     rows, checks, imports = [], [], []
     for item in document.get("resource_changes", []):
         if item.get("mode", "managed") != "managed":
@@ -135,13 +143,17 @@ class AutomationInstaller(gitlab.Installer):
         self.principal = self.identity()
         self.bucket = f"adp-terraform-state-{self.account}"
         self.source = self.command(["git", "rev-parse", "HEAD"], cwd=ROOT, label="source").strip()
+        self.source_dirty = bool(self.command(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT, label="source-status").strip())
+        self.source_files = {str(path.relative_to(ROOT)): digest(path) for path in (
+            Path(__file__), HERE / "deploy-gitlab.py", MODULE / "automation/infra/main.tf")}
         self.receipt.update(account_id=self.account, principal_arn=self.principal, source_sha=self.source,
-                            activation_performed=False)
+                            source_dirty=self.source_dirty, source_files_sha256=self.source_files, activation_performed=False)
         self.states = {}
         platform = self.read_state(f"{self.args.env}/platform/terraform.tfstate", "platform")
         for name in ("gateway", "webhook-ingress", "gitlab"):
             self.states[name] = self.read_state(f"{self.args.env}/modules/{name}/terraform.tfstate", name)
         self.existing = self.read_state(f"{self.args.env}/modules/gitlab-automation/terraform.tfstate", "gitlab-automation", optional=True)
+        self.verify_registry_ownership()
         gateway, webhook, hosting = (self.states[k] for k in ("gateway", "webhook-ingress", "gitlab"))
         selected = self.client("ssm").get_parameter(Name=f"/adp/{self.args.env}/gitlab/enabled")["Parameter"]["Value"]
         require(selected == "true", "Complete canonical GitLab hosting and SSO before automation")
@@ -180,6 +192,58 @@ class AutomationInstaller(gitlab.Installer):
         private_json(self.work / "backend.json", self.backend)
         self.record("preflight", {"status": "passed", "new_module": not bool(self.existing)})
 
+    def verify_registry_ownership(self, *, ready=False):
+        """A same-named registry or resource policy outside state is never adopted."""
+        from botocore.exceptions import ClientError
+        name = f"adp-{self.args.env}-gitlab-automation"
+        arn = f"arn:aws:dynamodb:{self.args.region}:{self.account}:table/{name}"
+        tables = [i["attributes"] for r in self.existing.get("resources", [])
+                  if r.get("mode", "managed") == "managed" and r.get("type") == "aws_dynamodb_table"
+                  and r.get("name") == "repositories" for i in r.get("instances", [])]
+        policies = [i["attributes"] for r in self.existing.get("resources", [])
+                    if r.get("mode", "managed") == "managed" and r.get("type") == "aws_dynamodb_resource_policy"
+                    and r.get("name") == "repositories" for i in r.get("instances", [])]
+        require(len(tables) <= 1 and len(policies) <= 1, "Ambiguous automation registry ownership")
+        try:
+            table = self.client("dynamodb").describe_table(TableName=name)["Table"]
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "ResourceNotFoundException":
+                raise
+            require(not ready and not tables and not policies, "Tracked automation registry is missing; reconcile its original state")
+            return
+        require(tables and table.get("TableArn") == arn and tables[0].get("arn") == arn,
+                "Automation registry exists outside its original state; no resources applied")
+        if ready:
+            require(table.get("TableStatus") == "ACTIVE" and table.get("DeletionProtectionEnabled") is True,
+                    "Automation registry is not active with deletion protection")
+            backups = self.client("dynamodb").describe_continuous_backups(TableName=name)["ContinuousBackupsDescription"]
+            require(backups.get("PointInTimeRecoveryDescription", {}).get("PointInTimeRecoveryStatus") == "ENABLED",
+                    "Automation registry recovery protection is not enabled")
+        try:
+            policy = self.client("dynamodb").get_resource_policy(ResourceArn=arn)
+        except ClientError as error:
+            if error.response["Error"]["Code"] != "PolicyNotFoundException":
+                raise
+            require(not ready and not policies, "Tracked automation resource policy is missing")
+            return
+        require(policies and policies[0].get("resource_arn") == arn,
+                "Automation resource policy exists outside its original state")
+        require(json.loads(policy["Policy"]) == json.loads(policies[0]["policy"]),
+                "Automation resource policy changed outside its original state")
+
+    def verify_retained_states(self):
+        checks = []
+        for name in ("platform", "gateway", "webhook-ingress", "gitlab"):
+            previous = self.receipt[name + "_state"]
+            body = self.client("s3").get_object(Bucket=self.bucket, Key=previous["key"], ExpectedBucketOwner=self.account)["Body"].read()
+            after = json.loads(body)
+            unchanged = (after.get("lineage") == previous["lineage"] and after.get("serial") == previous["serial"]
+                         and hashlib.sha256(body).hexdigest() == previous["sha256"])
+            checks.append({"module": name, "lineage_retained": after.get("lineage") == previous["lineage"],
+                           "state_unchanged": unchanged})
+        private_json(self.work / "retained-state-verification.json", {"checks": checks})
+        require(all(check["state_unchanged"] for check in checks), "A prerequisite owner state changed during automation preparation; reconcile before continuing")
+
     def plan_module(self):
         root = MODULE / "automation/infra"
         backend = self.work / "backend.tfvars"
@@ -195,6 +259,7 @@ class AutomationInstaller(gitlab.Installer):
         private_json(self.work / "iam-prerequisites.json", {
             "account_id": self.account, "region": self.args.region, "environment": self.args.env,
             "principal_arn": self.principal, "source_sha": self.source, "backend": self.backend,
+            "source_dirty": self.source_dirty, "source_files_sha256": self.source_files,
             "plan": str(plan), "plan_sha256": digest(plan), **self.contract,
             "note": "After scoped prerequisites are provisioned, import exact matching policies and create a fresh plan. Never replay this create plan or adopt temporary operator permissions.",
         })
@@ -225,6 +290,7 @@ class AutomationInstaller(gitlab.Installer):
         require(digest(plan) == self.receipt["stages"]["infrastructure-plan"]["plan_sha256"], "Saved automation plan changed")
         if self.args.require_no_iam_changes:
             require(not self.contract["checks"], "Fresh automation plan still changes IAM; no infrastructure applied")
+        self.verify_registry_ownership()
         from botocore.exceptions import ClientError
         for name, identifier in self.role_ids.items():
             require(self.client("iam").get_role(RoleName=name)["Role"]["RoleId"] == identifier,
@@ -267,6 +333,9 @@ class AutomationInstaller(gitlab.Installer):
         private_json(self.work / "gitlab-automation-state-after.json", after)
         require(after.get("lineage") and (not self.existing or after["lineage"] == self.existing["lineage"]),
                 "Original automation state lineage changed")
+        self.existing = after
+        self.verify_registry_ownership(ready=True)
+        self.verify_retained_states()
         self.receipt["state_after"] = {"lineage": after["lineage"], "serial": after["serial"]}
         for filename, key in (("gateway.tfvars.json", "gateway_configuration"),
                               ("webhook-ingress.tfvars.json", "webhook_configuration"),
@@ -312,7 +381,7 @@ def main(argv=None):
     try:
         os.umask(0o077)
         require(re.fullmatch(r"[0-9]{12}", args.account), "Invalid AWS account")
-        require(args.env in {"dev", "test", "prod"}, "Invalid environment")
+        require(re.fullmatch(r"[a-z][a-z0-9-]{0,23}", args.env), "Invalid environment")
         require(re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d", args.region), "Invalid region")
         require(not args.import_existing_iam or not (args.plan_only or args.dry_run), "IAM imports require execution mode")
         for tool in ("aws", "terraform", "git"):

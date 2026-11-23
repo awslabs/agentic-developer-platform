@@ -34,7 +34,7 @@ def plan(actions=None):
         {"address": "aws_dynamodb_resource_policy.repositories", "type": "aws_dynamodb_resource_policy", "change": {
             "actions": actions or ["create"], "after": {"resource_arn": f"arn:aws:dynamodb:us-east-1:{ACCOUNT}:table/adp-test-gitlab-automation"}}},
     ])
-    return {"resource_changes": rows}
+    return {"resource_changes": rows, "complete": True, "errored": False}
 
 
 def test_exact_existing_role_access_and_import_handoff():
@@ -78,6 +78,28 @@ def test_noop_plan_needs_no_iam_grant_or_import():
     result = module.plan_contract(plan(["no-op"]), variables())
     assert result["checks"] == result["imports"] == []
     assert len(result["policies"]) == 4
+
+
+@pytest.mark.parametrize("field,value", [("complete", False), ("complete", None), ("errored", True),
+                                         ("errored", None), ("deferred_changes", [{}]),
+                                         ("checks", [{"status": "unknown"}]), ("checks", [{"status": "fail"}])])
+def test_incomplete_or_errored_plan_refused(field, value):
+    document = plan()
+    document[field] = value
+    with pytest.raises(module.gitlab.InstallError):
+        module.plan_contract(document, variables())
+
+
+@pytest.mark.parametrize("address", sorted(module.ADDRESSES))
+def test_every_owned_resource_is_required_exactly_once(address):
+    document = plan()
+    document["resource_changes"] = [row for row in document["resource_changes"] if row["address"] != address]
+    with pytest.raises(module.gitlab.InstallError, match="exactly six"):
+        module.plan_contract(document, variables())
+    document = plan()
+    document["resource_changes"].append(copy.deepcopy(next(row for row in document["resource_changes"] if row["address"] == address)))
+    with pytest.raises(module.gitlab.InstallError, match="exactly six"):
+        module.plan_contract(document, variables())
 
 
 def test_configuration_selects_ingress_without_opening_worker_or_flow_admission():
@@ -177,3 +199,74 @@ def test_altered_saved_plan_cannot_apply(tmp_path):
     with pytest.raises(module.gitlab.InstallError, match="plan changed"):
         runtime.apply_module(saved)
     assert runtime.calls == []
+
+
+class RegistryRuntime(module.AutomationInstaller):
+    def __init__(self):
+        self.account = ACCOUNT
+        self.args = SimpleNamespace(env="test", region="us-east-1")
+        self.existing = {"resources": []}
+        self.table = None
+        self.policy = None
+        self.pitr = "ENABLED"
+
+    def client(self, name):
+        assert name == "dynamodb"
+        return self
+
+    def describe_table(self, **kwargs):
+        if self.table is None:
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "DescribeTable")
+        return {"Table": self.table}
+
+    def get_resource_policy(self, **kwargs):
+        if self.policy is None:
+            from botocore.exceptions import ClientError
+            raise ClientError({"Error": {"Code": "PolicyNotFoundException"}}, "GetResourcePolicy")
+        return {"Policy": json.dumps(self.policy)}
+
+    def describe_continuous_backups(self, **kwargs):
+        return {"ContinuousBackupsDescription": {"PointInTimeRecoveryDescription": {"PointInTimeRecoveryStatus": self.pitr}}}
+
+    def install_fixture(self):
+        arn = f"arn:aws:dynamodb:us-east-1:{ACCOUNT}:table/adp-test-gitlab-automation"
+        self.table = {"TableArn": arn, "TableStatus": "ACTIVE", "DeletionProtectionEnabled": True}
+        self.policy = {"Version": "2012-10-17", "Statement": [{"Effect": "Deny", "Action": "dynamodb:GetItem", "Resource": arn}]}
+        self.existing["resources"] = [
+            {"type": "aws_dynamodb_table", "name": "repositories", "instances": [{"attributes": {"arn": arn}}]},
+            {"type": "aws_dynamodb_resource_policy", "name": "repositories", "instances": [{"attributes": {
+                "resource_arn": arn, "policy": json.dumps(self.policy)}}]},
+        ]
+
+
+def test_fresh_registry_proves_absence_and_installed_registry_proves_exact_ownership():
+    runtime = RegistryRuntime()
+    runtime.verify_registry_ownership()
+    runtime.install_fixture()
+    runtime.verify_registry_ownership(ready=True)
+
+
+@pytest.mark.parametrize("defect", ["untracked_table", "untracked_policy", "missing_table", "missing_policy",
+                                   "policy_drift", "inactive", "unprotected", "no_recovery"])
+def test_registry_collision_or_failed_readback_refused(defect):
+    runtime = RegistryRuntime()
+    runtime.install_fixture()
+    if defect == "untracked_table":
+        runtime.existing["resources"] = []
+    elif defect == "untracked_policy":
+        runtime.existing["resources"].pop()
+    elif defect == "missing_table":
+        runtime.table = None
+    elif defect == "missing_policy":
+        runtime.policy = None
+    elif defect == "policy_drift":
+        runtime.policy = {"Version": "2012-10-17", "Statement": []}
+    elif defect == "inactive":
+        runtime.table["TableStatus"] = "UPDATING"
+    elif defect == "unprotected":
+        runtime.table["DeletionProtectionEnabled"] = False
+    else:
+        runtime.pitr = "DISABLED"
+    with pytest.raises(module.gitlab.InstallError):
+        runtime.verify_registry_ownership(ready=True)
