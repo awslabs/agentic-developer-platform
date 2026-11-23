@@ -17,6 +17,47 @@ VARIABLES = {"account_id": "123456789012", "environment": "test",
              "image": "123456789012.dkr.ecr.us-east-1.amazonaws.com/adp-test-agent-context-context-mcp@sha256:" + "a" * 64}
 
 
+@pytest.fixture
+def eks_binding():
+    issuer = "oidc.eks.us-east-1.amazonaws.com/id/" + "A" * 32
+    outputs = {"eks_cluster_name": "adp-test-eks-cluster", "eks_cluster_endpoint": "https://cluster.example.test",
+               "eks_oidc_issuer": issuer, "eks_oidc_provider_arn": "arn:aws:iam::123456789012:oidc-provider/" + issuer,
+               "vpc_id": "vpc-12345678"}
+    platform = {"outputs": {key: {"value": value} for key, value in outputs.items()}}
+    live = {"arn": "arn:aws:eks:us-east-1:123456789012:cluster/adp-test-eks-cluster",
+            "endpoint": outputs["eks_cluster_endpoint"], "identity": {"oidc": {"issuer": "https://" + issuer}},
+            "resourcesVpcConfig": {"vpcId": outputs["vpc_id"]}}
+    return platform, live, issuer
+
+
+@pytest.mark.parametrize("prefix", ["", "https://"])
+def test_eks_binding_accepts_canonical_schemeless_output_and_https_url(eks_binding, prefix):
+    platform, live, issuer = eks_binding
+    platform["outputs"]["eks_oidc_issuer"]["value"] = prefix + issuer
+    assert module.verify_eks_binding(platform, live, account="123456789012", region="us-east-1") == issuer
+
+
+@pytest.mark.parametrize("defect", ["cluster", "endpoint", "issuer", "vpc", "provider", "provider_account", "http"])
+def test_eks_binding_normalization_never_accepts_another_identity(eks_binding, defect):
+    platform, live, issuer = eks_binding
+    if defect == "cluster":
+        live["arn"] += "-other"
+    elif defect == "endpoint":
+        live["endpoint"] = "https://other.example.test"
+    elif defect == "issuer":
+        live["identity"]["oidc"]["issuer"] = "https://" + issuer[:-1] + "B"
+    elif defect == "vpc":
+        live["resourcesVpcConfig"]["vpcId"] = "vpc-ffffffff"
+    elif defect == "provider":
+        platform["outputs"]["eks_oidc_provider_arn"]["value"] += "other"
+    elif defect == "provider_account":
+        platform["outputs"]["eks_oidc_provider_arn"]["value"] = "arn:aws:iam::999999999999:oidc-provider/" + issuer
+    else:
+        platform["outputs"]["eks_oidc_issuer"]["value"] = "http://" + issuer
+    with pytest.raises(module.common.InstallError, match="EKS target"):
+        module.verify_eks_binding(platform, live, account="123456789012", region="us-east-1")
+
+
 @pytest.fixture(scope="module")
 def rendered(tmp_path_factory):
     root = tmp_path_factory.mktemp("worker-door-plan") / "infra"

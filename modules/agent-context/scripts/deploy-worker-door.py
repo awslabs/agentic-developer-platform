@@ -43,6 +43,22 @@ ADDRESSES = set(ROLES) | set(POLICIES) | JOBS | {
 }
 
 
+def verify_eks_binding(platform, live, *, account, region):
+    get = common.state_output
+    issuer = get(platform, "eks_oidc_issuer")
+    require(isinstance(issuer, str) and bool(issuer), "Original Door OIDC issuer is missing")
+    # The canonical platform output omits https://; EKS returns the full URL.
+    # Normalize only that prefix, retaining exact issuer and provider identity.
+    issuer = issuer.removeprefix("https://")
+    require(live["arn"] == f"arn:aws:eks:{region}:{account}:cluster/{get(platform, 'eks_cluster_name')}"
+            and live["endpoint"] == get(platform, "eks_cluster_endpoint")
+            and live["identity"]["oidc"]["issuer"] == "https://" + issuer
+            and get(platform, "eks_oidc_provider_arn") == f"arn:aws:iam::{account}:oidc-provider/{issuer}"
+            and live["resourcesVpcConfig"]["vpcId"] == get(platform, "vpc_id"),
+            "Door EKS target differs from original platform state")
+    return issuer
+
+
 def state_resources(state):
     result = {}
     for resource in state.get("resources", []):
@@ -200,10 +216,7 @@ class Installer(common.Installer):
         get = common.state_output
         self.cluster = get(platform, "eks_cluster_name")
         live = self.client("eks").describe_cluster(name=self.cluster)["cluster"]
-        require(live["arn"] == f"arn:aws:eks:{self.args.region}:{self.account}:cluster/{self.cluster}"
-                and live["endpoint"] == get(platform, "eks_cluster_endpoint")
-                and live["identity"]["oidc"]["issuer"] == get(platform, "eks_oidc_issuer")
-                and live["resourcesVpcConfig"]["vpcId"] == get(platform, "vpc_id"), "Door EKS target differs from original platform state")
+        issuer = verify_eks_binding(platform, live, account=self.account, region=self.args.region)
         self.command(["aws", "eks", "update-kubeconfig", "--name", self.cluster, "--region", self.args.region,
                       "--kubeconfig", self.work / "kubeconfig"], label="kubeconfig")
         source = json.loads(self.kubectl(["get", "configmap", "adp-control-verification-keys", "-n", "adp-agents", "-o", "json"], label="public-keys"))
@@ -217,7 +230,7 @@ class Installer(common.Installer):
         self.key_uid = source["metadata"]["uid"]
         self.variables = {"account_id": self.account, "environment": self.args.env, "aws_region": self.args.region,
             "cluster_name": self.cluster, "cluster_endpoint": live["endpoint"], "cluster_ca": live["certificateAuthority"]["data"],
-            "oidc_issuer": get(platform, "eks_oidc_issuer"), "oidc_provider_arn": get(platform, "eks_oidc_provider_arn"),
+            "oidc_issuer": issuer, "oidc_provider_arn": get(platform, "eks_oidc_provider_arn"),
             "rds_host": database["address"], "rds_resource_id": database["resource_id"],
             "rds_master_secret_arn": get(gateway, "rds_master_user_secret_arn"), "verification_keys": keys, "image": self.args.image}
         require(all(isinstance(value, str) and value for value in self.variables.values()), "Original Door dependencies are incomplete")
