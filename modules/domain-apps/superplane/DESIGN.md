@@ -1,5 +1,13 @@
 # Superplane authoritative design
 
+An installation may configure one Nebius account through the existing owner
+installation path using [Nebius connection setup](installation/NEBIUS-CONNECTION.md).
+The private local or native-vault-delivered service-account JSON is projected only
+to SkyPilot's standard credential directory; normal rendering preserves the
+explicit credential, tenant and project binding. This introduces no broker or
+paid worker. Provider authentication is checked separately from projection, and
+does not claim Nebius execution, hybrid joining or cleanup are implemented.
+
 Original issue-agent execution can be enabled through the existing
 [paused runtime maintenance](installation/RUNTIME-MAINTENANCE.md) plan with
 `direct_execution: true`. Only the API mounts the existing SkyPilot service token;
