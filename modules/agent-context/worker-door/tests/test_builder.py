@@ -42,8 +42,25 @@ def plans(tmp_path_factory):
 
 
 def test_actual_full_root_selected_plan_has_only_original_three_resources(plans):
-    assert contract(plans[0]) == {"iam_resources": [], "target": "module.images_build", "pass_role": [
+    assert contract(plans[0]) == {"iam_resources": [], "target": "module.images_build", "unselected_unknown_checks": [], "pass_role": [
         {"action": "iam:PassRole", "resource": ROLE, "service": "codebuild.amazonaws.com"}]}
+
+
+def test_named_target_records_only_known_unselected_unknown_variable_checks(plans):
+    plan = copy.deepcopy(plans[0])
+    plan["checks"] = [{"address": {"to_display": name}, "status": "unknown"} for name in module.UNSELECTED_CHECKS]
+    plan["checks"].append({"address": {"to_display": "module.images_build.var.image_names"}, "status": "pass"})
+    assert contract(plan)["unselected_unknown_checks"] == sorted(module.UNSELECTED_CHECKS)
+
+
+@pytest.mark.parametrize("address,status", [("module.images_build.var.image_names", "unknown"),
+    ("module.images_build.var.image_names", "fail"), ("module.other.var.future_dependency", "unknown"),
+    ("module.product_context_storage.var.alias_prefix", "fail")])
+def test_unexpected_or_failed_plan_checks_still_block(plans, address, status):
+    plan = copy.deepcopy(plans[0])
+    plan["checks"] = [{"address": {"to_display": address}, "status": status}]
+    with pytest.raises(module.common.InstallError, match="check"):
+        contract(plan)
 
 
 def test_default_keeps_all_five_original_builders(plans):

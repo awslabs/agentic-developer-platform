@@ -18,6 +18,8 @@ SPEC.loader.exec_module(door)
 build, common = door.build, door.common
 require, private_json = door.require, door.private_json
 INFRA = door.CONTEXT / "terraform"
+UNSELECTED_CHECKS = {"module.product_context_storage.var." + name
+                     for name in ("alias_prefix", "managed_product_keys", "upload_origins")}
 
 
 def plan_contract(document, *, account, region, environment, role_arn):
@@ -25,7 +27,15 @@ def plan_contract(document, *, account, region, environment, role_arn):
     # incomplete globally; the exact original three-resource boundary is the
     # completeness contract for this stage, never a general targeting escape.
     require(document.get("errored") is False and not document.get("deferred_changes"), "Builder plan is errored or deferred")
-    require(all(row.get("status") == "pass" for row in document.get("checks", [])), "Builder plan has an unresolved check")
+    unselected_checks = []
+    for row in document.get("checks", []):
+        address = row.get("address", {}).get("to_display")
+        if row.get("status") == "unknown" and address in UNSELECTED_CHECKS:
+            # Terraform records these unrelated variable validations even
+            # though this fixed module target cannot evaluate their inputs.
+            unselected_checks.append(address)
+        else:
+            require(row.get("status") == "pass", "Builder plan has an unresolved or failed selected check")
     rows = [row for row in document.get("resource_changes", []) if row.get("mode", "managed") == "managed"]
     require(len(rows) == 3 and {row["address"] for row in rows} == build.ADDRESSES, "Builder plan escapes its exact original module addresses")
     name = f"adp-{environment}-agent-context-context-mcp"
@@ -67,7 +77,8 @@ def plan_contract(document, *, account, region, environment, role_arn):
                     "Builder publishes to another repository")
             if actions != ["no-op"]:
                 changes.append({"action": "iam:PassRole", "resource": role_arn, "service": "codebuild.amazonaws.com"})
-    return {"pass_role": changes, "iam_resources": [], "target": "module.images_build"}
+    return {"pass_role": changes, "iam_resources": [], "target": "module.images_build",
+            "unselected_unknown_checks": sorted(unselected_checks)}
 
 
 class Installer(door.Installer):
