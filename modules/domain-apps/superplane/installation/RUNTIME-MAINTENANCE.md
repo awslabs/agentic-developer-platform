@@ -21,6 +21,12 @@ preserves the worker image, exact binding bytes and all worker configuration. Th
 normal installation and maintenance defaults still require the worker's source to
 match the release. API build-context and clean-checkout verification remain in force.
 
+Source verification covers the API and any changed paid-worker image. It does not
+require unchanged controller or monitor images to have been built from the new
+maintenance source. A changed worker must match the exact selected source; a
+retained worker remains bound to its recorded immutable image. Account, operator,
+cluster, checkout and saved-object equality checks still run on plan and replay.
+
 To enable the original issue agent's direct SkyPilot path, set
 `direct_execution: true` in the reviewed environment and add `--direct-execution`
 when planning. This composes with `--retain-worker`: the paused worker image,

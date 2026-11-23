@@ -19,10 +19,65 @@ from installation.runtime_maintenance import (
     plan,
     reviewed,
 )
+from installation.runtime_maintenance import Installer as MaintenanceInstaller
 
 from .test_paid_worker import lifecycle_config, native
 
 __all__ = ["native"]
+
+
+def test_maintenance_source_scope_preserves_target_gates_and_rejects_selected_changes(
+    retained, monkeypatch
+):
+    installer, server, _ = retained
+    assert MaintenanceInstaller.target is Installer.target
+    source = installer.lock["source_revision"]
+    older = "1" * 40 if source != "1" * 40 else "2" * 40
+    for name in (
+        "superplane-api",
+        "superplane-controller",
+        "superplane-platform-monitor",
+    ):
+        installer.lock["image_sources"][name]["source_revision"] = older
+    changed = {"modules/domain-apps/superplane/src/superplane-controller"}
+    queries = []
+    original_call = installer.commands.call
+
+    def call(args, **kwargs):
+        if args[0] != "git":
+            return original_call(args, **kwargs)
+        revision, path = args[-1].split(":", 1)
+        queries.append(path)
+        return SimpleNamespace(
+            stdout=("d" if revision == source and path in changed else "c") * 40
+        )
+
+    monkeypatch.setattr(installer.commands, "call", call)
+    with pytest.raises(Refusal, match="superplane-controller"):
+        Installer.verify_image_sources(installer)
+    queries.clear()
+    MaintenanceInstaller.verify_image_sources(installer)
+    assert installer.receipt["runtime_maintenance_source_components"] == [
+        "superplane-api"
+    ]
+    assert not any(
+        "superplane-controller" in path and "deploy/crds" not in path
+        for path in queries
+    )
+    changed.add("modules/domain-apps/superplane/src/superplane-api")
+    with pytest.raises(Refusal, match="superplane-api"):
+        MaintenanceInstaller.verify_image_sources(installer)
+    assert not server.patches and not server.lock
+
+
+def test_maintenance_changed_worker_cannot_reuse_foreign_build_source(retained):
+    installer, server, _ = retained
+    server.values[TARGETS[1]]["spec"]["jobTargetRef"]["template"]["spec"]["containers"][
+        0
+    ]["image"] = "example.test/previous@sha256:" + "9" * 64
+    with pytest.raises(Refusal, match="Changed paid worker"):
+        MaintenanceInstaller.verify_image_sources(installer)
+    assert not server.patches and not server.lock
 
 
 class Server:

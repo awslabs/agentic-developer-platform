@@ -13,9 +13,20 @@ import time
 from pathlib import Path
 
 from . import paid_worker
-from .config import LABEL, Refusal, digest, https_origin, image, load, require, validate
+from .config import (
+    LABEL,
+    MODULE,
+    Refusal,
+    digest,
+    https_origin,
+    image,
+    load,
+    require,
+    validate,
+)
+from .image_provenance import reused_image_sources
 from .lifecycle_worker import expected_binding
-from .runner import Installer, atomic, local_lock
+from .runner import Installer as BaseInstaller, atomic, local_lock
 
 TARGETS = (
     ("Deployment", "superplane-api"),
@@ -24,6 +35,36 @@ TARGETS = (
     ("ConfigMap", "superplane-paid-worker-config"),
 )
 KIND = "paused-runtime-maintenance-v1"
+
+
+class Installer(BaseInstaller):
+    """Keep normal target gates; qualify source only for maintained images."""
+
+    def verify_image_sources(self):
+        current = objects(self)
+        paused(self, current)
+        components = ["superplane-api"]
+        worker = container(
+            current[1]["spec"]["jobTargetRef"]["template"]["spec"], "paid-worker"
+        )
+        previous = self.receipt.get("runtime_maintenance_source_components", [])
+        if (
+            worker["image"] != image(self.lock, "superplane-paid-worker")
+            or "superplane-paid-worker" in previous
+        ):
+            require(
+                self.lock["image_sources"]["superplane-paid-worker"].get(
+                    "source_revision"
+                )
+                == self.lock["source_revision"],
+                "Changed paid worker must be built from the exact maintenance source",
+            )
+            components.append("superplane-paid-worker")
+        self.receipt["reused_image_sources"] = reused_image_sources(
+            self.lock, components, self.commands, MODULE
+        )
+        self.receipt["runtime_maintenance_source_components"] = components
+        self.save()
 
 
 def payload(value):
