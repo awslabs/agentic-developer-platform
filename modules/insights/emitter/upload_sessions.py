@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -198,7 +199,7 @@ class UploadSessions:
         if committed:
             self.allowed(token, actor, project_id, session["product_id"], committed[0]["sources"])
             self.sink.commit_upload(session, committed[0])
-            self.sink.discard_staging(session)
+            self._discard_admitted_staging(session)
             return committed[0]["receipt"], False
         return None
 
@@ -349,8 +350,21 @@ class UploadSessions:
             raise HTTPException(422, detail="invalid_session") from error
         except ValueError as error:
             raise HTTPException(409, detail="conflicting_manifest") from error
-        self.sink.discard_staging(session)
+        self._discard_admitted_staging(session)
         return receipt, first
+
+    def _discard_admitted_staging(self, session):
+        from botocore.exceptions import ClientError
+
+        try:
+            self.sink.discard_staging(session)
+        except ClientError as error:
+            # Admission is already durable. Cleanup is not publication authority
+            # and must not turn the committed receipt into a false failure.
+            logging.getLogger(__name__).warning(
+                "admitted_staging_cleanup_deferred: %s",
+                error.response.get("Error", {}).get("Code", "unknown"),
+            )
 
     def reject(self, session, reason):
         self.sink.quarantine({"tenant_id": session["tenant_id"], "project_id": session["project_id"],

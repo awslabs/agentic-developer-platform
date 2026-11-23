@@ -865,12 +865,15 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
                 and grant.cell_id == job.request["cell_id"]
                 and grant.consumer == actor.agent_registry_id
                 and grant.binding_generation == child.binding_generation
+                and grant.policy_revision == original.policy_revision
                 and grant.source_selections == [child.request["source_ref"]]
                 and _aware(grant.expires_at) > now
             ]
-            if len(matches) != 1:
+            if not matches:
                 raise HTTPException(409, detail={"code": "export_grant_required"})
-            selected.append((child, matches[0]))
+            # Renewing the same owner's exact authority must not block export.
+            # Pin one current grant; later retries continue to recheck that ID.
+            selected.append((child, max(matches, key=lambda grant: (_aware(grant.expires_at), grant.id))))
         export_children = []
         for child, grant in selected:
             deadline = min(_aware(job.expires_at), _aware(grant.expires_at), now + timedelta(minutes=10))

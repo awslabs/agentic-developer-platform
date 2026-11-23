@@ -40,6 +40,7 @@ WORKER_CONTEXT_PATHS = (
     "modules/insights/worker/pipeline_runtime.py",
     "modules/insights/worker/story_runtime.py",
     "modules/insights/worker/story_trace.py",
+    "modules/insights/worker/events.py",
     "modules/insights/worker/dataset_runtime.py",
     "modules/insights/worker/schedule_runtime.py",
     "modules/insights/worker/source_refresh.py",

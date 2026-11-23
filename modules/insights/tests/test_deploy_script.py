@@ -114,7 +114,7 @@ class DeployScriptTest(unittest.TestCase):
     def test_unrelated_stages_preserve_rollout_owned_distiller(self):
         workloads = (SCRIPT.parent / "platform/workloads.tf").read_text()
         deployment = workloads.split('resource "kubernetes_deployment_v1" "service" {', 1)[1].split('\nresource ', 1)[0]
-        self.assertIn('ignore_changes = [spec[0].replicas]', deployment)
+        self.assertRegex(deployment, r'ignore_changes\s*=\s*\[\s*spec\[0\]\.replicas\s*[,\]]')
         for stage in (("--infra",), ("--emitter", "--image", IMAGE), ("--worker", "--image", WORKER_IMAGE)):
             with self.subTest(stage=stage):
                 result = self.invoke(*stage, "--env", "dev", "--region", "us-east-1", env=self.env | {
@@ -163,6 +163,8 @@ class DeployScriptTest(unittest.TestCase):
                             for action in identity_read["Action"]))
         self.assertIn("arn:aws:s3:::adp-terraform-state-000000000000/dev/platform/terraform.tfstate", str(policy))
         self.assertIn("ecr:DescribeImages", str(policy))
+        self.assertIn("s3:GetEncryptionConfiguration", str(policy))
+        self.assertNotIn("s3:GetBucketEncryption", str(policy))
         ssm_read = next(statement for statement in policy["Statement"] if statement["Action"] == "ssm:GetParameter")
         self.assertEqual(set(ssm_read["Resource"]), {
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/platform/account-id",

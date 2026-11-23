@@ -98,6 +98,8 @@ else
   DOMAIN=$(_ssm "/adp/${ENVIRONMENT}/gateway/cognito-domain")
   BROKER=$(_ssm "/adp/${ENVIRONMENT}/gateway/github-auth-broker-url")
   WS_URL=$(_ssm "/adp/${ENVIRONMENT}/gateway/agent-ws-url")
+  INSIGHTS_STORY_TRACE_ENABLED=${ADP_INSIGHTS_STORY_TRACE_ENABLED:-false}
+  [[ "$INSIGHTS_STORY_TRACE_ENABLED" == true || "$INSIGHTS_STORY_TRACE_ENABLED" == false ]] || fail "ADP_INSIGHTS_STORY_TRACE_ENABLED must be true or false."
   for v in POOL_ID CLIENT_ID DOMAIN; do
     [ -n "${!v}" ] || warn "VITE source $v is empty — login may be misconfigured (check gateway-infra)."
   done
@@ -114,6 +116,7 @@ else
     VITE_COGNITO_DOMAIN='${DOMAIN}' \
     VITE_GITHUB_AUTH_BROKER_URL='${BROKER}' \
     VITE_AGENT_WS_URL='${WS_URL}' \
+    VITE_INSIGHTS_STORY_TRACE_ENABLED='${INSIGHTS_STORY_TRACE_ENABLED}' \
     npm run build)"
   ok "Frontend built"
 fi

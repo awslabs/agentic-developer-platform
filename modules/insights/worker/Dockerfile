@@ -7,6 +7,7 @@ COPY modules/insights/worker/server.py /app/server.py
 COPY modules/insights/worker/pipeline_runtime.py /app/pipeline_runtime.py
 COPY modules/insights/worker/story_runtime.py /app/story_runtime.py
 COPY modules/insights/worker/story_trace.py /app/story_trace.py
+COPY modules/insights/worker/events.py /app/events.py
 COPY modules/insights/worker/dataset_runtime.py /app/dataset_runtime.py
 COPY modules/insights/worker/schedule_runtime.py /app/schedule_runtime.py
 COPY modules/insights/worker/source_refresh.py /app/source_refresh.py

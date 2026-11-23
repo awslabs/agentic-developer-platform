@@ -67,7 +67,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
     reader.query_limits()
     origin = urlsplit(gateway_url)
     if (
-        origin.scheme != "https"
+        (origin.scheme != "https" and gateway_url != "http://bedrockgateway.adp-gateway.svc.cluster.local")
         or not origin.netloc
         or origin.username
         or origin.password

@@ -58,6 +58,11 @@ variable "enable_worker_repository" {
   default     = false
   description = "Operator-approved first-time worker repository creation; default infrastructure stages do not create it."
 }
+variable "enable_collector_repository" {
+  type        = bool
+  default     = false
+  description = "Create the persistent Go collector image repository before installing collection cells."
+}
 variable "deployment_role_boundaries" {
   type        = map(string)
   default     = {}
@@ -113,10 +118,38 @@ variable "l5_authority_gateway_url" {
 variable "insights_gateway_url" {
   type        = string
   default     = ""
-  description = "Operator-approved HTTPS Gateway origin for registry authorization."
+  description = "Operator-approved HTTPS Gateway base URL for registry authorization, including its API path when deployed behind a proxy."
   validation {
-    condition     = var.insights_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?$", var.insights_gateway_url))
-    error_message = "Registry authority requires a protected HTTPS origin without path or credentials."
+    condition     = var.insights_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*$", var.insights_gateway_url))
+    error_message = "Registry authority requires a protected HTTPS base URL without credentials, query, fragment or traversal."
+  }
+}
+
+variable "insights_admission_enabled" {
+  type        = bool
+  default     = false
+  description = "Enable authenticated sealed-batch admission after workload IAM and source authority are ready."
+}
+
+variable "insights_dataset_publication_enabled" {
+  type        = bool
+  default     = false
+  description = "Enable the worker's authenticated immutable dataset publisher. Does not enable a collection schedule."
+}
+
+variable "insights_story_trace_enabled" {
+  type        = bool
+  default     = false
+  description = "Enable the worker's currently authorized story/history reader."
+}
+
+variable "worker_cursor_secret_name" {
+  type        = string
+  default     = ""
+  description = "Existing adp-insights Kubernetes Secret containing cursor-signing-key. Secret material is never a Terraform input."
+  validation {
+    condition     = var.worker_cursor_secret_name == "" || can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", var.worker_cursor_secret_name))
+    error_message = "Supply a Kubernetes Secret name, not secret material."
   }
 }
 
@@ -169,6 +202,10 @@ data "terraform_remote_state" "platform" {
 
 data "aws_prefix_list" "s3" {
   name = "com.amazonaws.${var.aws_region}.s3"
+}
+
+data "aws_eks_cluster" "insights" {
+  name = data.terraform_remote_state.platform.outputs.eks_cluster_name
 }
 
 data "aws_vpc_endpoint" "sts" {

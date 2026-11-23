@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"regexp"
 	"strings"
 	"time"
 
@@ -255,8 +256,8 @@ func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportConti
 		return ExportContinuation{}, nil, ErrWork
 	}
 	destination, err := url.Parse(continuation.PublicationURL)
-	if err != nil || destination.Scheme != "https" || destination.Host == "" || destination.User != nil || destination.RawQuery != "" || destination.Fragment != "" ||
-		destination.Path != gateway.publicationPath() {
+	if err != nil || !publicationTransportMatches(destination) || destination.Host == "" || destination.User != nil || destination.RawQuery != "" || destination.Fragment != "" ||
+		!publicationPathMatches(destination, gateway.publicationPath()) {
 		return ExportContinuation{}, nil, ErrWork
 	}
 	contexts := make(map[collection.Source]SourceContext)
@@ -422,7 +423,7 @@ func (gateway *Gateway) CurrentSource(ctx context.Context, source collection.Sou
 
 func (gateway *Gateway) Publish(ctx context.Context, destination, token string, generation int64, pages []collection.AuthorizedExportPage) error {
 	endpoint, err := url.Parse(destination)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || endpoint.Path != gateway.publicationPath() {
+	if err != nil || !publicationTransportMatches(endpoint) || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" || !publicationPathMatches(endpoint, gateway.publicationPath()) {
 		return ErrWork
 	}
 	query := endpoint.Query()
@@ -465,6 +466,22 @@ func (gateway *Gateway) Publish(ctx context.Context, destination, token string, 
 		return ErrWork
 	}
 	return nil
+}
+
+var publicationPrefix = regexp.MustCompile(`^(/[A-Za-z0-9_-]+)*$`)
+
+func publicationTransportMatches(endpoint *url.URL) bool {
+	// Cluster publication uses the same private Gateway service as the readers.
+	// Every request still carries its current, job-scoped publication token.
+	return endpoint.Scheme == "https" || endpoint.Scheme == "http" &&
+		endpoint.Host == "bedrockgateway.adp-gateway.svc.cluster.local"
+}
+
+func publicationPathMatches(endpoint *url.URL, suffix string) bool {
+	// The authenticated Gateway supplies the destination. Preserve its API mount
+	// prefix while refusing encoded paths, traversal and a different publisher.
+	return endpoint.EscapedPath() == endpoint.Path && strings.HasSuffix(endpoint.Path, suffix) &&
+		publicationPrefix.MatchString(strings.TrimSuffix(endpoint.Path, suffix))
 }
 
 func (gateway *Gateway) publicationPath() string {

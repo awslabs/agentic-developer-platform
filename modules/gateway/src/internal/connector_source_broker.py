@@ -726,7 +726,7 @@ async def jenkins_collection_page(binding, credential, secrets, kind, page, limi
             await client.aclose()
 
 
-async def gitlab_collection_page(binding, credential, secrets, kind, page, limit, *, client=None, parent=None):
+async def gitlab_collection_page(binding, credential, secrets, kind, page, limit, *, client=None, parent=None, window=None):
     from src.product_onboarding.expanded_provider import material
 
     if (
@@ -769,11 +769,14 @@ async def gitlab_collection_page(binding, credential, secrets, kind, page, limit
                 client, base + "/projects/" + binding.native_id, headers, "gitlab", binding.native_id, kind, page, limit, *parent
             )
         if kind == "story_issue":
+            params = {"page": page, "per_page": limit, "scope": "all", "order_by": "updated_at", "sort": "asc"}
+            if window:
+                params.update(updated_after=window["cutoff"], updated_before=window["until"])
             payload, paging = await bounded_read(
                 client,
                 base + "/projects/" + binding.native_id + "/issues",
                 headers=headers,
-                params={"page": page, "per_page": limit, "scope": "all", "order_by": "updated_at", "sort": "asc"},
+                params=params,
             )
             next_page = paging.get("x-next-page")
             rows = json.loads(payload)
@@ -859,7 +862,7 @@ async def gitlab_collection_page(binding, credential, secrets, kind, page, limit
             await client.aclose()
 
 
-async def native_gitlab_collection_page(binding, connection, kind, page, limit, *, parent=None):
+async def native_gitlab_collection_page(binding, connection, kind, page, limit, *, parent=None, window=None):
     from src.gitlab.managed_source import ManagedGitlabConnection, native_oauth, response_json, validate_repository
 
     if (
@@ -901,6 +904,8 @@ async def native_gitlab_collection_page(binding, connection, kind, page, limit, 
             params = {"page": page, "per_page": limit}
             if kind == "story_issue":
                 params.update(scope="all", order_by="updated_at", sort="asc")
+                if window:
+                    params.update(updated_after=window["cutoff"], updated_before=window["until"])
             if kind == "story_issue":
                 linked_payload, response_headers = await bounded_read(client, base + suffix, headers=headers, params=params)
                 rows = json.loads(linked_payload)
@@ -1084,9 +1089,9 @@ async def provider_page(
         if binding.provider == "jenkins" and isinstance(connection, UserCredential):
             return await jenkins_collection_page(binding, connection, secrets, kind, page, limit, client=client)
         if binding.provider == "gitlab" and isinstance(connection, UserCredential):
-            return await gitlab_collection_page(binding, connection, secrets, kind, page, limit, client=client, parent=parent)
+            return await gitlab_collection_page(binding, connection, secrets, kind, page, limit, client=client, parent=parent, window=window)
         if binding.provider == "gitlab" and binding.managed_gitlab_product_id:
-            return await native_gitlab_collection_page(binding, connection, kind, page, limit, parent=parent)
+            return await native_gitlab_collection_page(binding, connection, kind, page, limit, parent=parent, window=window)
         if binding.provider == "linear" and isinstance(connection, UserCredential):
             return await linear_collection_page(binding, connection, secrets, kind, page, limit, client=client)
         if not NATIVE_ID.fullmatch(binding.native_id):
@@ -1220,6 +1225,8 @@ async def provider_page(
                 params = {} if kind == "repository" else {"state": "all", "per_page": limit, "page": page}
                 if kind == "story_issue":
                     params.update(sort="updated", direction="asc")
+                    if window:
+                        params["since"] = window["cutoff"]
                 if window and kind in ("issue", "pull_request"):
                     params.update(sort="created", direction="asc")
                     if kind == "issue":
@@ -1339,7 +1346,10 @@ async def read_page(
         or operation.request.get("read_count", 0) >= job.request["page_limit"]
     ):
         raise HTTPException(409, detail={"code": "collection_page_bound"})
-    window = None
+    # Story jobs must query their admitted window at the provider. Otherwise a
+    # small recent-history request walks the oldest repository pages and can
+    # exhaust its budget before reaching any selected story.
+    window = {"cutoff": job.request["cutoff"], "until": job.created_at.isoformat()} if job.request.get("story_history") else None
     first_page = 1
     if job.request.get("source_refresh"):
         try:
@@ -1457,4 +1467,11 @@ async def read_page(
             "jira_seen_tokens": stored_request.get("jira_seen_tokens", []) + ([next_token] if next_token else []),
         }
         await db.commit()
+    if kind.startswith("story_"):
+        from src.internal.connector_story_policy import register_story_page
+
+        current = await read_context(handle, request, response, db, authorizer)
+        if current != after:
+            raise HTTPException(409, detail={"code": "stale_connector_context"})
+        await register_story_page(db, current, operation_id, kind, result, limit, story_native_rows, parent_id)
     return result

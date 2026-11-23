@@ -59,7 +59,13 @@ resource "aws_iam_role_policy" "service" {
       ], [for statement in [{
         Effect = "Allow"
         Action = ["s3:PutObject"]
-        Resource = each.key == "worker-reader" ? ["${aws_s3_bucket.evidence.arn}/pipelines/v1/*", "${aws_s3_bucket.evidence.arn}/datasets/v2/*"] : each.key == "emitter" ? [
+        Resource = each.key == "worker-reader" ? concat(
+          ["${aws_s3_bucket.evidence.arn}/pipelines/v1/*", "${aws_s3_bucket.evidence.arn}/datasets/v2/*"],
+          var.insights_admission_enabled ? [
+            "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/uploads/*",
+            "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/quarantine/*"
+          ] : []
+          ) : each.key == "emitter" ? [
           "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*",
           "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*"
         ] : ["${aws_s3_bucket.evidence.arn}/assurance/v1/*/insights/*"]

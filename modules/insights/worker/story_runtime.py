@@ -125,7 +125,8 @@ def _records(pages, scope, sources, generation):
 
 def story_router(gateway_url, sink, *, enabled, opener=urlopen):
     origin = urlsplit(gateway_url)
-    if origin.scheme != "https" or not origin.netloc or origin.username or origin.query or origin.fragment:
+    private_gateway = gateway_url == "http://bedrockgateway.adp-gateway.svc.cluster.local"
+    if (not private_gateway and origin.scheme != "https") or not origin.netloc or origin.username or origin.query or origin.fragment:
         raise ValueError("Gateway publication authority requires HTTPS")
     router = APIRouter()
 

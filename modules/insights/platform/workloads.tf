@@ -82,13 +82,30 @@ resource "kubernetes_deployment_v1" "service" {
               INSIGHTS_GATEWAY_URL         = var.insights_gateway_url
               INSIGHTS_PROFILE_URL         = var.insights_profile_url
               INSIGHTS_CATALOG_URL         = var.insights_catalog_url
+              INSIGHTS_ADMISSION_ENABLED   = tostring(var.insights_admission_enabled)
               }, each.key == "emitter" ? {
               L5_CONSUMER_VERIFICATION_KEYS = jsonencode(var.l5_consumer_verification_keys)
               L5_AUTHORITY_GATEWAY_URL      = var.l5_authority_gateway_url
-            } : {}) : {}
+              } : {
+              INSIGHTS_DATASET_PUBLICATION_ENABLED = tostring(var.insights_dataset_publication_enabled)
+              INSIGHTS_STORY_TRACE_ENABLED         = tostring(var.insights_story_trace_enabled)
+              INSIGHTS_PUBLICATION_GATEWAY_URL     = "http://bedrockgateway.adp-gateway.svc.cluster.local"
+            }) : {}
             content {
               name  = env.key
               value = env.value
+            }
+          }
+          dynamic "env" {
+            for_each = each.key == "worker" && var.worker_cursor_secret_name != "" ? [1] : []
+            content {
+              name = "INSIGHTS_PIPELINE_CURSOR_SECRET"
+              value_from {
+                secret_key_ref {
+                  name = var.worker_cursor_secret_name
+                  key  = "cursor-signing-key"
+                }
+              }
             }
           }
           resources {
@@ -98,6 +115,7 @@ resource "kubernetes_deployment_v1" "service" {
           security_context {
             allow_privilege_escalation = false
             read_only_root_filesystem  = true
+            run_as_non_root            = true
             run_as_user                = 10001
             capabilities { drop = ["ALL"] }
           }
@@ -106,7 +124,19 @@ resource "kubernetes_deployment_v1" "service" {
     }
   }
   lifecycle {
-    ignore_changes = [spec[0].replicas]
+    # The cluster telemetry controller owns these annotations. Preserve its
+    # admission settings instead of rewriting them on every module release.
+    ignore_changes = [
+      spec[0].replicas,
+      spec[0].template[0].metadata[0].annotations["cloudwatch.aws.amazon.com/auto-annotate-python"],
+      spec[0].template[0].metadata[0].annotations["cloudwatch.aws.amazon.com/auto-annotate-java"],
+      spec[0].template[0].metadata[0].annotations["cloudwatch.aws.amazon.com/auto-annotate-nodejs"],
+      spec[0].template[0].metadata[0].annotations["cloudwatch.aws.amazon.com/auto-annotate-dotnet"],
+      spec[0].template[0].metadata[0].annotations["instrumentation.opentelemetry.io/inject-python"],
+      spec[0].template[0].metadata[0].annotations["instrumentation.opentelemetry.io/inject-java"],
+      spec[0].template[0].metadata[0].annotations["instrumentation.opentelemetry.io/inject-nodejs"],
+      spec[0].template[0].metadata[0].annotations["instrumentation.opentelemetry.io/inject-dotnet"],
+    ]
     precondition {
       condition = each.key == "distiller" || alltrue([
         var.insights_gateway_url != "", var.insights_profile_url != "", var.insights_catalog_url != ""
@@ -116,6 +146,10 @@ resource "kubernetes_deployment_v1" "service" {
     precondition {
       condition     = each.key == "distiller" || alltrue([for origin in local.registry_https_origins : contains(keys(var.registry_https_addresses), origin)])
       error_message = "Admit exact destination addresses for every configured registry HTTPS origin before installing an image."
+    }
+    precondition {
+      condition     = each.key != "worker" || !var.insights_story_trace_enabled || var.worker_cursor_secret_name != ""
+      error_message = "Story trace requires an existing worker cursor-signing Secret before activation."
     }
   }
   depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https]
@@ -259,10 +293,20 @@ resource "kubernetes_network_policy_v1" "allowed" {
       to {
         namespace_selector { match_labels = { "kubernetes.io/metadata.name" = "kube-system" } }
       }
+      # EKS Auto Mode DNS is control-plane managed and has no kube-system pod.
+      to {
+        ip_block {
+          cidr = data.aws_eks_cluster.insights.kubernetes_network_config[0].ip_family == "ipv6" ? "${cidrhost(data.aws_eks_cluster.insights.kubernetes_network_config[0].service_ipv6_cidr, 10)}/128" : "${cidrhost(data.aws_eks_cluster.insights.kubernetes_network_config[0].service_ipv4_cidr, 10)}/32"
+        }
+      }
     }
     egress {
       ports {
         port     = "8080"
+        protocol = "TCP"
+      }
+      ports {
+        port     = "80"
         protocol = "TCP"
       }
       to {

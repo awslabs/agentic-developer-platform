@@ -11,7 +11,7 @@ def checked_roles(config, manifest, manifest_digest):
     writer = config["writer_db_username"]
     reader = config["reader_db_username"]
     if (not isinstance(database, str) or not migration_receipt.IDENTIFIER.fullmatch(database) or
-            not isinstance(cell, str) or not migration_receipt.IDENTIFIER.fullmatch(cell) or
+            not isinstance(cell, str) or not migration_receipt.CELL_ID.fullmatch(cell) or
             not isinstance(resource_id, str) or not migration_receipt.RESOURCE_ID.fullmatch(resource_id) or
             not isinstance(manifest_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", manifest_digest) or
             not all(isinstance(role, str) and migration_receipt.ROLE.fullmatch(role)

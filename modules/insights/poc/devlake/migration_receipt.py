@@ -12,6 +12,7 @@ SCHEMA = Path(__file__).with_name("schema-manifest.json")
 HOST = re.compile(r"[a-zA-Z0-9.-]+\.rds\.amazonaws\.com\Z")
 RESOURCE_ID = re.compile(r"(?:db|cluster)-[A-Za-z0-9]+\Z")
 IDENTIFIER = re.compile(r"[a-z][a-z0-9_-]{0,62}\Z")
+CELL_ID = re.compile(r"(?:[a-z][a-z0-9_-]{0,62}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z")
 ROLE = re.compile(r"[A-Za-z0-9+=,.@_-]{1,64}\Z")
 TABLE = re.compile(r"(?:_raw_(?:github|jira|slack|sonarqube|jenkins|argocd|gitlab|pagerduty|linear)_[a-z0-9_]+|_tool_(?:github|jira|slack|sonarqube|jenkins|argocd|gitlab|pagerduty|linear)_[a-z0-9_]+|_devlake_subtask_states|[a-z][a-z0-9_]*)\Z")
 STAGING_TABLES = {"collection_generations", "native_connections", "collection_batch_manifests", "collection_batch_items", "collection_checkpoints", "github_attempt_snapshots", "github_attempt_raw_snapshots"}
@@ -76,7 +77,7 @@ def checked_manifest():
 
 
 def readback(host, database, cell, resource_id, username, ca_path, region, account, role, label):
-    if (not HOST.fullmatch(host) or not all(IDENTIFIER.fullmatch(value) for value in (database, cell)) or
+    if (not HOST.fullmatch(host) or not IDENTIFIER.fullmatch(database) or not CELL_ID.fullmatch(cell) or
             not ROLE.fullmatch(username) or not ROLE.fullmatch(role) or
             not RESOURCE_ID.fullmatch(resource_id) or
             not re.fullmatch(r"[0-9]{12}", account) or not label or

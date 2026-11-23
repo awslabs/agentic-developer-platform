@@ -1171,6 +1171,7 @@ async def test_completed_job_creates_export_only_continuation(test_client, db_se
     assert not (await db_session.scalars(select(ProductOperation).where(ProductOperation.operation == "exportConnectorSource"))).all()
 
     grant_path = two_sources["path"].replace("collection-jobs", "collection-grants")
+    renewed_grants = set()
     for collection_grant_id in two_sources["body"]["grant_ids"]:
         original = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], collection_grant_id))
         binding = await db_session.get(ProductSourceBinding, (two_sources["tenant"], original.binding_id))
@@ -1187,10 +1188,25 @@ async def test_completed_job_creates_export_only_continuation(test_client, db_se
             headers={**two_sources["headers"], "Idempotency-Key": "export-" + binding.id},
         )
         assert exported.status_code == 201, exported.text
+        renewed = await test_client.post(
+            grant_path,
+            json={
+                "binding_id": binding.id,
+                "binding_generation": binding.generation,
+                "binding_revision": binding.revision,
+                "cell_id": original.cell_id,
+                "consumer": original.consumer,
+                "purpose": "export",
+            },
+            headers={**two_sources["headers"], "Idempotency-Key": "renew-export-" + binding.id},
+        )
+        assert renewed.status_code == 201, renewed.text
+        renewed_grants.add(renewed.json()["id"])
     continuation = await test_client.post(path + "/export", json=lease)
     assert continuation.status_code == 200, continuation.text
     assert continuation.json()["receipt"] == receipt
     assert len(continuation.json()["contexts"]) == 2
+    assert {item["grant_id"] for item in continuation.json()["contexts"]} == renewed_grants
     renewed = await test_client.post(path + "/export", json=lease)
     assert renewed.status_code == 200
     assert renewed.json()["receipt"] == continuation.json()["receipt"]

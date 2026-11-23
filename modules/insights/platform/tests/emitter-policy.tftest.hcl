@@ -1,6 +1,13 @@
 mock_provider "aws" {}
 mock_provider "kubernetes" {}
 
+override_data {
+  target = data.aws_eks_cluster.insights
+  values = {
+    kubernetes_network_config = [{ ip_family = "ipv4", service_ipv4_cidr = "172.20.0.0/16" }]
+  }
+}
+
 variables {
   environment    = "dev"
   aws_region     = "us-east-1"
@@ -130,6 +137,18 @@ run "service_writes_are_prefix_limited" {
   assert {
     condition     = !strcontains(aws_iam_role_policy.service["emitter"].policy, "s3:DeleteObject")
     error_message = "The receiver must retain versioned history and must not delete objects."
+  }
+}
+
+run "collector_repository_does_not_activate_workloads" {
+  command = plan
+  variables { enable_collector_repository = true }
+  assert {
+    condition = (contains(keys(aws_ecr_repository.services), "collector") &&
+      aws_ecr_repository.services["collector"].image_tag_mutability == "IMMUTABLE" &&
+      length(kubernetes_deployment_v1.service) == 0 &&
+    !contains(keys(aws_iam_role.service), "worker-reader"))
+    error_message = "Publishing a collector image must not install a workload or create reader IAM."
   }
 }
 
@@ -400,4 +419,75 @@ run "reject_https_invalid_port" {
     registry_https_addresses = { "https://gateway.example:65536" = ["192.0.2.10/32"] }
   }
   expect_failures = [var.registry_https_addresses]
+}
+
+run "live_api_prefix_and_disabled_worker_features" {
+  command = plan
+  variables {
+    insights_gateway_url = "https://gateway.example/api"
+    emitter_image        = "example.invalid/emitter@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+  assert {
+    condition     = { for item in kubernetes_deployment_v1.service["emitter"].spec[0].template[0].spec[0].container[0].env : item.name => item.value }["INSIGHTS_GATEWAY_URL"] == "https://gateway.example/api"
+    error_message = "Forwarded authority calls must retain the deployed API base path."
+  }
+  assert {
+    condition     = { for item in kubernetes_deployment_v1.service["emitter"].spec[0].template[0].spec[0].container[0].env : item.name => item.value }["INSIGHTS_ADMISSION_ENABLED"] == "false"
+    error_message = "Installing an emitter must not implicitly enable source admission."
+  }
+}
+
+run "story_activation_requires_cursor_secret" {
+  command = plan
+  variables {
+    enable_worker_repository     = true
+    worker_image                 = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    insights_story_trace_enabled = true
+    deployment_role_boundaries = {
+      "arn:aws:iam::000000000000:role/adp-dev-insights-emitter"       = "arn:aws:iam::000000000000:policy/insights-emitter-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-distiller"     = "arn:aws:iam::000000000000:policy/insights-distiller-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-worker-reader" = "arn:aws:iam::000000000000:policy/insights-reader-ceiling"
+    }
+  }
+  expect_failures = [kubernetes_deployment_v1.service["worker"]]
+}
+
+run "admitted_worker_uses_secret_and_bounded_upload_writes" {
+  command = plan
+  variables {
+    enable_worker_repository             = true
+    worker_image                         = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    insights_admission_enabled           = true
+    insights_dataset_publication_enabled = true
+    insights_story_trace_enabled         = true
+    worker_cursor_secret_name            = "insights-worker-cursor"
+    deployment_role_boundaries = {
+      "arn:aws:iam::000000000000:role/adp-dev-insights-emitter"       = "arn:aws:iam::000000000000:policy/insights-emitter-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-distiller"     = "arn:aws:iam::000000000000:policy/insights-distiller-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-worker-reader" = "arn:aws:iam::000000000000:policy/insights-reader-ceiling"
+    }
+  }
+  assert {
+    condition = alltrue([for name in ["INSIGHTS_ADMISSION_ENABLED", "INSIGHTS_DATASET_PUBLICATION_ENABLED", "INSIGHTS_STORY_TRACE_ENABLED"] :
+      { for item in kubernetes_deployment_v1.service["worker"].spec[0].template[0].spec[0].container[0].env : item.name => item.value }[name] == "true"
+    ])
+    error_message = "Reviewed worker activation flags must reach the actual container."
+  }
+  assert {
+    condition     = kubernetes_deployment_v1.service["worker"].spec[0].template[0].spec[0].container[0].security_context[0].run_as_non_root
+    error_message = "The container must preserve the namespace's restricted non-root admission policy."
+  }
+  assert {
+    condition     = one([for item in kubernetes_deployment_v1.service["worker"].spec[0].template[0].spec[0].container[0].env : item if item.name == "INSIGHTS_PIPELINE_CURSOR_SECRET"]).value_from[0].secret_key_ref[0].name == "insights-worker-cursor"
+    error_message = "Cursor signing must use the existing Secret reference."
+  }
+  assert {
+    condition = toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource) == toset([
+      "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*",
+      "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*",
+      "arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/uploads/*",
+      "arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/quarantine/*"
+    ])
+    error_message = "Story publication may seal uploads and quarantine failures, but must not write arbitrary registry facts or cursors."
+  }
 }

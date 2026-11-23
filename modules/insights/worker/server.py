@@ -17,6 +17,7 @@ from source_refresh import source_router
 from pipeline_runtime import pipeline_router
 from story_runtime import story_router
 from story_trace import trace_router
+from events import events_router
 from s3_admission import S3Admission
 
 
@@ -44,14 +45,17 @@ def install_read_routes():
 
 
 install_read_routes()
-app.include_router(pipeline_router(os.environ["INSIGHTS_GATEWAY_URL"],
+publication_gateway = os.environ.get("INSIGHTS_PUBLICATION_GATEWAY_URL", os.environ["INSIGHTS_GATEWAY_URL"])
+app.include_router(pipeline_router(publication_gateway,
                                    boto3.client("s3", region_name=os.environ["AWS_REGION"]),
                                    os.environ["L5_INSIGHTS_EVIDENCE_BUCKET"]))
-app.include_router(story_router(os.environ["INSIGHTS_GATEWAY_URL"], store(),
+app.include_router(story_router(publication_gateway, store(),
                                 enabled=lambda: os.environ.get("INSIGHTS_ADMISSION_ENABLED") == "true"))
 app.include_router(dataset_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_DATASET_PUBLICATION_ENABLED") == "true"))
 app.include_router(trace_router(authority(), store(),
+    enabled=lambda: os.environ.get("INSIGHTS_STORY_TRACE_ENABLED") == "true"))
+app.include_router(events_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_STORY_TRACE_ENABLED") == "true"))
 app.include_router(schedule_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_DATASET_SCHEDULE_ENABLED") == "true",

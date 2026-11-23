@@ -69,6 +69,11 @@ jobs:
       TF_VAR_insights_catalog_url: ${{ vars.ADP_INSIGHTS_CATALOG_URL || '' }}
       TF_VAR_registry_https_addresses: ${{ vars.ADP_INSIGHTS_REGISTRY_HTTPS_ADDRESSES || '{}' }}
       TF_VAR_enable_worker_repository: ${{ vars.ADP_INSIGHTS_ENABLE_WORKER_REPOSITORY || 'false' }}
+      TF_VAR_enable_collector_repository: ${{ vars.ADP_INSIGHTS_ENABLE_COLLECTOR_REPOSITORY || 'false' }}
+      TF_VAR_insights_admission_enabled: ${{ vars.ADP_INSIGHTS_ADMISSION_ENABLED || 'false' }}
+      TF_VAR_insights_dataset_publication_enabled: ${{ vars.ADP_INSIGHTS_DATASET_PUBLICATION_ENABLED || 'false' }}
+      TF_VAR_insights_story_trace_enabled: ${{ vars.ADP_INSIGHTS_STORY_TRACE_ENABLED || 'false' }}
+      TF_VAR_worker_cursor_secret_name: ${{ vars.ADP_INSIGHTS_WORKER_CURSOR_SECRET_NAME || '' }}
     steps:
       - uses: actions/checkout@v4
         with:

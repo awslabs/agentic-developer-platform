@@ -28,6 +28,8 @@ DIRECT_VERIFIERS = {
 
 
 INLINE_VERIFIERS = {
+    "/internal/v1/stories/publish": ("src.insights_results.publication.publish", "verify_publication_authority"),
+    "/internal/v1/pipelines/publish": ("src.insights_results.publication.publish", "verify_publication_authority"),
     "/internal/v1/collection-jobs/{tenant}/{job_id}/publication-authority": (
         "src.products.collection_jobs.publication_authority",
         "verify_publication_authority",

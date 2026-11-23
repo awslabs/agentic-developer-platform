@@ -184,6 +184,8 @@ UNIT_MODULES = [
     "src.products.well_architected_budget_routes",
     "src.products.work_scope_routes",
     "src.insights_results.routes",
+    "src.insights_results.events",
+    "src.insights_results.publication",
     "src.products.source_routes",
     "src.products.repository_pin",
     "src.products.connector_grants",

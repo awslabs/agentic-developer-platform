@@ -91,6 +91,9 @@ class ConnectorGatewayWiringTests(unittest.TestCase):
             self.assertIn("__DEVLAKE_COLLECTION_ENABLED__", source)
             for connector, collection, address, consumer, valid in (
                 ("false", "false", "", "", True),
+                ("true", "false", "", "", True),
+                ("true", "true", "", "", True),
+                ("true", "true", "", "worker-one", False),
                 ("true", "false", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery", "worker-one", True),
                 ("true", "true", "http://connector-api.insights.svc.cluster.local:8080/v1/profile-discovery", "worker-one", True),
                 ("false", "true", "", "", False),

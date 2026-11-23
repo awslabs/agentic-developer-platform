@@ -20,6 +20,20 @@ sys.path.insert(0, str(ROOT / "worker"))
 sys.path.insert(0, str(ROOT / "tests"))
 
 class StoryPublicationTest(unittest.TestCase):
+    def test_publication_authority_uses_only_the_exact_private_gateway(self):
+        from story_runtime import story_router
+        from pipeline_runtime import pipeline_router
+
+        for router in (lambda url: story_router(url, None, enabled=lambda: True),
+                       lambda url: pipeline_router(url, None, "example-bucket")):
+            router("http://bedrockgateway.adp-gateway.svc.cluster.local")
+            for url in ("http://gateway.example", "http://127.0.0.1",
+                        "http://bedrockgateway.adp-gateway.svc.cluster.local.evil",
+                        "http://bedrockgateway.adp-gateway.svc.cluster.local:8080",
+                        "http://user@bedrockgateway.adp-gateway.svc.cluster.local"):
+                with self.assertRaises(ValueError):
+                    router(url)
+
     def setUp(self):
         from s3_admission import S3Admission
         from story_runtime import story_router
@@ -116,6 +130,21 @@ class StoryPublicationTest(unittest.TestCase):
         conflict = self.publish(changed)
         self.assertEqual(conflict.status_code, 409, conflict.text)
         self.assertEqual(len(list(Path(self.directory.name).rglob("uploads/manifests/*.json"))), 1)
+
+    def test_cleanup_denial_preserves_durable_admission_and_replay(self):
+        from botocore.exceptions import ClientError
+
+        def denied(**kwargs):
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "DeleteObject")
+
+        self.store.delete_object = denied
+        with self.assertLogs("upload_sessions", level="WARNING") as logs:
+            first = self.publish(self.body())
+            replay = self.publish(self.body())
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(replay.json(), first.json())
+        self.assertEqual(len(list(Path(self.directory.name).rglob("uploads/manifests/*.json"))), 1)
+        self.assertTrue(all("admitted_staging_cleanup_deferred: AccessDenied" in entry for entry in logs.output))
 
     def test_pending_prior_revision_is_not_claimed_as_admitted(self):
         original_upload = self.sink.upload_object

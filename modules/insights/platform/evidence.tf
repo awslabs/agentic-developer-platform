@@ -62,7 +62,7 @@ resource "aws_s3_bucket_policy" "evidence" {
 }
 
 resource "aws_ecr_repository" "services" {
-  for_each             = toset(concat(["emitter", "distiller"], var.enable_worker_repository ? ["worker"] : []))
+  for_each             = toset(concat(["emitter", "distiller"], var.enable_worker_repository ? ["worker"] : [], var.enable_collector_repository ? ["collector"] : []))
   name                 = "${local.prefix}-${each.key}"
   image_tag_mutability = "IMMUTABLE"
   image_scanning_configuration { scan_on_push = true }

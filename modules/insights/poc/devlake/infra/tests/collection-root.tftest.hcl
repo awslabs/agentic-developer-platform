@@ -24,7 +24,7 @@ run "disabled_collection_reads_no_shared_state" {
   assert {
     condition = (length(data.terraform_remote_state.platform) == 0 && length(aws_iam_role.worker) == 0 &&
       length(kubernetes_namespace_v1.collection) == 0 && length(kubernetes_deployment_v1.worker) == 0 &&
-    length(aws_iam_role_policy.worker_database) == 0)
+    length(aws_iam_role_policy.worker_database) == 0 && length(aws_iam_policy.worker_boundary) == 0)
     error_message = "Default-off collection must not read shared state or provision resources."
   }
 }
@@ -38,7 +38,7 @@ run "enabled_cell_runs_only_with_explicit_config" {
     existing_db_endpoint      = "fixture.cluster-abc.us-east-1.rds.amazonaws.com"
     existing_db_resource_id   = "cluster-FIXTURE123"
     ca_configmap_name         = "approved-rds-ca"
-    schema_manifest_sha256    = "44bbfa76c120e37f90b132917114f2a2ec5794d341226b09789da20a0bc412ac"
+    schema_manifest_sha256    = "57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f"
     worker_image              = "registry.example.invalid/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     worker_config_secret_name = "approved-cell-config"
     gateway_api_id            = "abc123def4"
@@ -50,11 +50,15 @@ run "enabled_cell_runs_only_with_explicit_config" {
   }
   assert {
     condition = (kubernetes_deployment_v1.worker[0].spec[0].replicas == "1" &&
+      kubernetes_deployment_v1.worker[0].spec[0].template[0].spec[0].container[0].security_context[0].run_as_non_root &&
       kubernetes_deployment_v1.worker[0].spec[0].template[0].spec[0].container[0].image == var.worker_image &&
       join(" ", kubernetes_deployment_v1.worker[0].spec[0].template[0].spec[0].container[0].args) == "--config /etc/devlake-worker/config.json --pickup" &&
       length(kubernetes_network_policy_v1.deny) == 1 &&
-      length(kubernetes_network_policy_v1.worker_egress[0].spec[0].egress) == 1 &&
-    kubernetes_network_policy_v1.worker_egress[0].spec[0].egress[0].to[0].ip_block[0].cidr == "10.0.0.0/24")
+      length(kubernetes_network_policy_v1.worker_egress[0].spec[0].egress) == 2 &&
+      kubernetes_network_policy_v1.worker_egress[0].spec[0].egress[0].ports[0].port == "8080" &&
+      kubernetes_network_policy_v1.worker_egress[0].spec[0].egress[0].to[0].namespace_selector[0].match_labels["kubernetes.io/metadata.name"] == "adp-gateway" &&
+      kubernetes_network_policy_v1.worker_egress[0].spec[0].egress[0].to[0].pod_selector[0].match_labels.app == "bedrockgateway" &&
+    kubernetes_network_policy_v1.worker_egress[0].spec[0].egress[1].to[0].ip_block[0].cidr == "10.0.0.0/24")
     error_message = "An explicitly enabled cell must poll with bounded egress and pinned configuration."
   }
   assert {
@@ -90,6 +94,8 @@ run "enabled_cell_runs_only_with_explicit_config" {
         "POST/internal/v1/collection-jobs/tenant/job/claim",
         "POST/internal/v1/collection-jobs/tenant/job/renew",
         "POST/internal/v1/collection-jobs/tenant/job/finish",
+        "POST/internal/v1/collection-jobs/tenant/job/export",
+        "POST/internal/v1/collection-jobs/tenant/job/published",
         "POST/internal/v1/connector-contexts/resolve",
         "GET/internal/v1/connector-contexts/handle",
         "GET/internal/v1/connector-contexts/handle/page",
@@ -121,6 +127,46 @@ run "reject_gateway_wildcards" {
   expect_failures = [var.gateway_api_id, var.gateway_stage]
 }
 
+run "native_uuid_cell_preserves_runtime_identity_and_fits_iam" {
+  command = plan
+  variables {
+    environment               = "prod"
+    enabled                   = true
+    connectors_enabled        = true
+    cell_id                   = "12345678-abcd-4abc-8abc-123456789abc"
+    existing_db_endpoint      = "fixture.cluster-abc.us-east-1.rds.amazonaws.com"
+    existing_db_resource_id   = "cluster-FIXTURE123"
+    ca_configmap_name         = "approved-rds-ca"
+    schema_manifest_sha256    = "57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f"
+    worker_image              = "registry.example.invalid/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    worker_config_secret_name = "approved-cell-config"
+    gateway_api_id            = "abc123def4"
+    gateway_stage             = "prod"
+    allowed_egress_cidrs      = ["10.0.0.0/24"]
+    manage_worker_boundary    = true
+    writer_db_username        = "fixture_writer"
+    reader_db_username        = "fixture_reader"
+  }
+  assert {
+    condition = (
+      length(aws_iam_role.worker[0].name) <= 64 &&
+      endswith(aws_iam_role.worker[0].name, "12345678abcd4abc8abc123456789abc-worker") &&
+      length([for entry in kubernetes_deployment_v1.worker[0].spec[0].template[0].spec[0].container[0].env : entry
+      if entry.name == "DEVLAKE_CELL_ID" && entry.value == var.cell_id]) == 1 &&
+      jsondecode(aws_iam_role.worker[0].assume_role_policy).Statement[0].Condition.StringEquals["oidc.eks.us-east-1.amazonaws.com/id/fixture:sub"] == "system:serviceaccount:adp-insights-devlake-${var.cell_id}:devlake-${var.cell_id}-worker"
+    )
+    error_message = "Native UUID cells must keep their registered identity and exact service-account trust within the IAM name limit."
+  }
+  assert {
+    condition = (length(aws_iam_policy.worker_boundary) == 1 &&
+      aws_iam_policy.worker_boundary[0].policy == aws_iam_role_policy.worker_database[0].policy &&
+      !strcontains(aws_iam_policy.worker_boundary[0].policy, "iam:") &&
+      !strcontains(aws_iam_policy.worker_boundary[0].policy, "s3:") &&
+    !strcontains(aws_iam_policy.worker_boundary[0].policy, "migrator"))
+    error_message = "The collector ceiling must allow only its exact DB users and native collection callbacks."
+  }
+}
+
 run "reject_collection_without_connectors" {
   command = plan
   variables {
@@ -129,7 +175,7 @@ run "reject_collection_without_connectors" {
     existing_db_endpoint     = "fixture.cluster-abc.us-east-1.rds.amazonaws.com"
     existing_db_resource_id  = "cluster-FIXTURE123"
     ca_configmap_name        = "approved-rds-ca"
-    schema_manifest_sha256   = "44bbfa76c120e37f90b132917114f2a2ec5794d341226b09789da20a0bc412ac"
+    schema_manifest_sha256   = "57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f"
     worker_image             = "registry.example.invalid/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     worker_role_boundary_arn = "arn:aws:iam::000000000000:policy/operator-approved-worker"
     writer_db_username       = "fixture_writer"
@@ -165,7 +211,7 @@ run "reject_unregistered_reader" {
     existing_db_endpoint      = "fixture.cluster-abc.us-east-1.rds.amazonaws.com"
     existing_db_resource_id   = "cluster-FIXTURE123"
     ca_configmap_name         = "approved-rds-ca"
-    schema_manifest_sha256    = "44bbfa76c120e37f90b132917114f2a2ec5794d341226b09789da20a0bc412ac"
+    schema_manifest_sha256    = "57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f"
     worker_image              = "registry.example.invalid/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     worker_config_secret_name = "approved-cell-config"
     gateway_api_id            = "abc123def4"

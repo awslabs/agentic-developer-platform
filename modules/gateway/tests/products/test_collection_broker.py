@@ -15,7 +15,14 @@ from src.auth.vault_routes import get_secrets_manager
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.connector_source_broker import gitlab_collection_page, jira_auth, jira_boards, provider_page
 from src.products.connector_policy import descriptor_digest
-from src.products.models import ConnectorCollectionGrant, ConnectorOperationContext, ConnectorPolicyRealm, ProductOperation, ProductSourceBinding
+from src.products.models import (
+    ConnectorCollectionGrant,
+    ConnectorEvidenceDependency,
+    ConnectorOperationContext,
+    ConnectorPolicyRealm,
+    ProductOperation,
+    ProductSourceBinding,
+)
 from src.products.verification import observe_binding
 from src.shared.models.vault import ChannelTenantMap, UserCredential
 from tests.products.test_collection_jobs import admit, managed_native_collection_job
@@ -74,7 +81,9 @@ async def test_managed_gitlab_story_issue_page_uses_selected_numeric_project(
     monkeypatch,
     app,
 ):
-    _, path = await native_page_context(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app, story_history=True)
+    selected, path = await native_page_context(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app, story_history=True)
+    job = await db_session.get(ProductOperation, (source_member.org_id, selected["job_id"]))
+    cutoff, until = job.request["cutoff"], job.created_at.isoformat()
     requests = []
     payload = b'[ { "id": 7, "project_id": 5, "iid": 3, "state": "opened", "updated_at": "2026-10-02T00:00:00Z" } ]'
 
@@ -89,6 +98,10 @@ async def test_managed_gitlab_story_issue_page_uses_selected_numeric_project(
         return httpx.Response(200, json=managed_gitlab_source["repository"])
 
     managed_gitlab_source["state"]["provider_request"] = provider
+    context_path = path.split("/page?")[0]
+    before = await test_client.get(context_path)
+    assert before.status_code == 200
+    assert before.json()["policy_envelope"]["dependency_versions"]
     result = await test_client.get(path.replace("kind=pipeline", "kind=story_issue"))
     assert result.status_code == 200, result.text
     assert base64.b64decode(result.json()["payload"]) == payload
@@ -96,12 +109,17 @@ async def test_managed_gitlab_story_issue_page_uses_selected_numeric_project(
         {"id": 7, "project_id": 5, "iid": 3, "state": "opened", "updated_at": "2026-10-02T00:00:00Z"}
     ]
     assert result.json()["complete"] is True
+    after = await test_client.get(context_path)
+    assert after.status_code == 200
+    assert after.json() == before.json()
     assert [request.url.path for request in requests] == [
         "/gitlab/api/v4/projects/5",
         "/gitlab/api/v4/projects/5/issues",
         "/gitlab/api/v4/projects/5",
     ]
     assert requests[1].url.params["order_by"] == "updated_at"
+    assert requests[1].url.params["updated_after"] == cutoff
+    assert requests[1].url.params["updated_before"] == until
     original = base64.b64decode(result.json()["payload"])
     payload = payload.replace(b'"state": "opened"', b'"state":"opened"')
     replay = await test_client.get(path.replace("kind=pipeline", "kind=story_issue"))
@@ -109,6 +127,18 @@ async def test_managed_gitlab_story_issue_page_uses_selected_numeric_project(
     retained = base64.b64decode(replay.json()["payload"])
     assert retained == payload and retained != original
     assert json.loads(retained) == json.loads(original)
+    rows = (await db_session.scalars(select(ConnectorEvidenceDependency))).all()
+    assert len(rows) == 2  # The selected repository and its observed issue.
+    issue = next(row for row in rows if row.identity["record_type"] == "story_issue")
+    derived = await test_client.post(path.split("/page?")[0] + "/derive", json={"root": issue.identity})
+    assert derived.status_code == 200, derived.text
+    assert derived.json()["policy_envelope"]["audience"] == "private"
+    assert set(item["record_type"] for item in derived.json()["policy_envelope"]["dependency_identities"]) == {"repository", "story_issue"}
+    issue.state = "revoked"
+    await db_session.commit()
+    denied = await test_client.get(path.replace("kind=pipeline", "kind=story_issue"))
+    assert denied.status_code == 409 and denied.json()["detail"]["code"] == "policy_denied"
+    assert (await db_session.get(ConnectorEvidenceDependency, (issue.tenant_id, issue.id), populate_existing=True)).state == "revoked"
 
 
 @pytest.mark.asyncio
@@ -151,6 +181,8 @@ async def test_managed_gitlab_story_event_requires_selected_context_and_verified
 
     async def provider(request):
         requests.append(request.url.path)
+        if request.url.path.endswith("/issues"):
+            return httpx.Response(200, json=[{"id": 7, "project_id": 5, "iid": 3}], headers={"X-Page": "1", "X-Per-Page": "100", "X-Next-Page": ""})
         if request.url.path.endswith("/issues/3"):
             return httpx.Response(200, json={"id": 7, "project_id": 5, "iid": 3})
         if request.url.path.endswith("/related_merge_requests"):
@@ -162,6 +194,8 @@ async def test_managed_gitlab_story_event_requires_selected_context_and_verified
         return httpx.Response(200, json=managed_gitlab_source["repository"])
 
     managed_gitlab_source["state"]["provider_request"] = provider
+    root = await test_client.get(path.replace("kind=pipeline", "kind=story_issue"))
+    assert root.status_code == 200, root.text
     linked = path.replace("kind=pipeline", "kind=story_event") + "&parent_id=7&parent_number=3&story_id=7&story_number=3"
     denied = await test_client.get(linked.replace("parent_id=7", "parent_id=8"))
     assert denied.status_code in (404, 409), (denied.text, requests)
@@ -174,7 +208,7 @@ async def test_managed_gitlab_story_event_requires_selected_context_and_verified
         "/gitlab/api/v4/projects/5",
     ]
     job = await db_session.get(ProductOperation, (source_member.org_id, selected["job_id"]), populate_existing=True)
-    assert job.request["story_nested_reserved"] == 40
+    assert job.request["story_nested_reserved"] == 60
     reads = len(requests)
     malformed = await test_client.get(linked.replace("parent_id=7", "parent_id=0"))
     assert malformed.status_code == 409
@@ -513,13 +547,15 @@ async def test_story_issue_page_retains_native_github_issue_bytes_and_incomplete
         return httpx.Response(200, content=payload, headers={"link": '<next>; rel="next"'})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
-        result = await provider_page(binding, connection, None, "story_issue", 5, 2, client=client, github_client=github)
+        window = {"cutoff": "2026-10-01T00:00:00+00:00", "until": "2026-10-02T00:00:00+00:00"}
+        result = await provider_page(binding, connection, None, "story_issue", 5, 2, client=client, github_client=github, window=window)
         assert base64.b64decode(result["payload"]) == payload
         assert result["complete"] is False
         assert requests[0].url.params["state"] == "all"
         assert requests[0].url.params["sort"] == "updated"
         assert requests[0].url.params["direction"] == "asc"
         assert requests[0].url.params["page"] == "5"
+        assert requests[0].url.params["since"] == window["cutoff"]
         github.get_installation_repository.return_value = {**repository, "owner": {"id": 99}}
         with pytest.raises(HTTPException):
             await provider_page(binding, connection, None, "story_issue", 1, 2, client=client, github_client=github)
@@ -551,11 +587,14 @@ async def test_story_issue_page_rejects_foreign_gitlab_project(monkeypatch):
         return httpx.Response(200, json={"id": 42, "namespace": {"kind": "group", "id": 27}, "visibility": "private"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
-        result = await gitlab_collection_page(binding, credential, secrets, "story_issue", 5, 1, client=client)
+        window = {"cutoff": "2026-10-01T00:00:00+00:00", "until": "2026-10-02T00:00:00+00:00"}
+        result = await gitlab_collection_page(binding, credential, secrets, "story_issue", 5, 1, client=client, window=window)
         assert json.loads(base64.b64decode(result["payload"])) == [{"id": 7, "project_id": 42, "iid": 3}]
         assert result["complete"] is False and result["private"] is False
         assert requests[1].url.params["order_by"] == "updated_at"
         assert requests[1].url.path == "/api/v4/projects/42/issues"
+        assert requests[1].url.params["updated_after"] == window["cutoff"]
+        assert requests[1].url.params["updated_before"] == window["until"]
 
     def foreign(request):
         if request.url.path.endswith("/issues"):
