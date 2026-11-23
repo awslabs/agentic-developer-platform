@@ -17,6 +17,8 @@ on:
       - 'modules/agent-context/door/**'
       - 'modules/agent-context/alembic/**'
       - 'modules/agent-context/worker-door/**'
+      - 'modules/agent-context/terraform/**'
+      - 'codebuild/bs-agent-context-image.yml'
       - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
@@ -49,6 +51,8 @@ on:
       - 'modules/agent-context/door/**'
       - 'modules/agent-context/alembic/**'
       - 'modules/agent-context/worker-door/**'
+      - 'modules/agent-context/terraform/**'
+      - 'codebuild/bs-agent-context-image.yml'
       - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
@@ -89,7 +93,7 @@ jobs:
           terraform_version: '1.14.6'
           terraform_wrapper: false
       - name: Install isolated installer test dependencies
-        run: pip install pytest boto3 cryptography psycopg2-binary sqlalchemy alembic asyncpg
+        run: pip install pytest boto3 cryptography psycopg2-binary sqlalchemy alembic asyncpg pyyaml
       - name: Require the real PostgreSQL fixture runtime
         run: docker info >/dev/null
       - name: Verify actual plans, ownership and first-install database migrations

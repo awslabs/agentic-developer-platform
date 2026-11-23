@@ -14,6 +14,42 @@ It never enables worker authority or admits a run.
 
 ## Install
 
+When the context-mcp builder is absent, prepare it from the committed release
+source and the already-confirmed account:
+
+```bash
+python3 modules/agent-context/scripts/prepare-worker-door-build.py \
+  --account 123456789012 --env test --region us-east-1 \
+  --work-dir /private/worker-door-builder-preview --plan-only
+```
+
+This named stage targets only `module.images_build` in the original
+`<environment>/modules/agent-context/terraform.tfstate` backend. It selects
+`context-mcp`, preserving the original ECR, lifecycle-policy and CodeBuild
+addresses, and reuses the platform-owned image-build role. The saved plan must
+contain exactly those three resources and no IAM or runtime resources. The
+private handoff records the exact role and `codebuild.amazonaws.com` PassRole
+prerequisite. Existing full installations retain all five image builders by
+default; this selected preparation refuses full-module state or unowned name
+collisions. It does not import or take ownership of the platform role.
+
+After reviewing that scope and its access prerequisite, rerun in a fresh
+private directory without `--plan-only`. Preparation creates only the builder;
+it does not start a build. From the same committed release checkout, run the
+canonical source-isolated image build:
+
+```bash
+SOURCE_SHA="$(git rev-parse HEAD)" \
+  ADP_RELEASE_BUILD=true AWS_REGION=us-east-1 \
+  STATE_BUCKET=adp-terraform-state-123456789012 \
+  bash platform/scripts/codebuild-run.sh adp-test-agent-context-context-mcp-build
+```
+
+The build archives the selected commit and publishes only its full SHA tag;
+it never overwrites `latest` or a short tag in the immutable repository. Resolve
+the completed build's digest from ECR. For an already published source commit,
+verify and reuse its immutable digest instead of rebuilding that tag.
+
 Build the context-mcp image from the selected release source. That image packages
 the Door, the bounded database bootstrap and the canonical Alembic migrations.
 The target ECR repository must contain its immutable digest tagged with that

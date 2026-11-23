@@ -25,6 +25,9 @@ INFRA = CONTEXT / "worker-door/infra"
 SPEC = importlib.util.spec_from_file_location("gitlab_installer", ROOT / "modules/source-control/gitlab/scripts/deploy-gitlab.py")
 common = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(common)
+BUILD_SPEC = importlib.util.spec_from_file_location("worker_door_build", CONTEXT / "scripts/worker_door_build.py")
+build = importlib.util.module_from_spec(BUILD_SPEC)
+BUILD_SPEC.loader.exec_module(build)
 require, private_json, digest = common.require, common.private_json, common.digest
 ROLES = {f'aws_iam_role.door["{name}"]': name for name in ("runtime", "bootstrap")}
 POLICIES = {"aws_iam_role_policy.bootstrap": ("bootstrap", "exact-database-bootstrap"),
@@ -124,6 +127,10 @@ class Installer(common.Installer):
                 self.process_env.pop(key)
         self.process_env.update(AWS_PROFILE=profile, AWS_DEFAULT_PROFILE=profile, TF_WORKSPACE="default")
 
+    def client(self, name):
+        from botocore.config import Config
+        return self.session.client(name, config=Config(ignore_configured_endpoint_urls=True))
+
     def record(self, stage, result):
         self.receipt["stages"][stage] = result
         private_json(self.work / "worker-door-install.json", self.receipt)
@@ -153,6 +160,7 @@ class Installer(common.Installer):
         self.receipt.update(account_id=self.account, principal_arn=self.principal, source_sha=self.source,
                             authority_activation=False, mode="stored-content")
         inputs = ["modules/agent-context/worker-door", "modules/agent-context/scripts/deploy-worker-door.py",
+                  "modules/agent-context/scripts/worker_door_build.py",
                   "modules/agent-context/door", "modules/agent-context/alembic", "modules/agent-context/personal_context",
                   "modules/agent-context/images/context-mcp", "libs/python/adp-common", "codebuild/bs-agent-context-image.yml",
                   "modules/source-control/gitlab/scripts/deploy-gitlab.py"]
@@ -161,9 +169,17 @@ class Installer(common.Installer):
         self.verify_image()
         self.states = {"platform": self.read_state(f"{self.args.env}/platform/terraform.tfstate", "platform"),
                        "gateway": self.read_state(f"{self.args.env}/modules/gateway/terraform.tfstate", "gateway")}
-        for key in (f"{self.args.env}/modules/agent-context/terraform.tfstate", f"{self.args.env}/agent-context/terraform.tfstate"):
-            full = self.read_state(key, "full-agent-context", optional=True)
-            require(not full.get("resources"), "The full agent-context module already owns this installation")
+        for index, key in enumerate((f"{self.args.env}/modules/agent-context/terraform.tfstate", f"{self.args.env}/agent-context/terraform.tfstate")):
+            label = "context-image-build" if index == 0 else "legacy-agent-context"
+            full = self.read_state(key, label, optional=True)
+            owned = build.resources(full)
+            if owned:
+                require(index == 0, "Legacy agent-context ownership requires reconciliation")
+                binding = build.role_binding(self.states["platform"])
+                build.verify_role(self.client("iam"), binding)
+                build.verify_resources(self.client, full, account=self.account, region=self.args.region,
+                                       environment=self.args.env, role_arn=binding["role"]["arn"])
+                self.states[label] = full
         self.existing = self.read_state(f"{self.args.env}/modules/worker-door/terraform.tfstate", "worker-door", optional=True)
         self.owned = state_resources(self.existing)
         platform, gateway = self.states["platform"], self.states["gateway"]
@@ -269,6 +285,11 @@ class Installer(common.Installer):
             before = self.receipt[name + "_state"]
             raw = self.client("s3").get_object(Bucket=self.bucket, Key=before["key"], ExpectedBucketOwner=self.account)["Body"].read()
             require(hashlib.sha256(raw).hexdigest() == before["sha256"], "Original Door dependency state changed: " + name)
+        if "context-image-build" in self.states:
+            binding = build.role_binding(self.states["platform"])
+            build.verify_role(self.client("iam"), binding)
+            build.verify_resources(self.client, self.states["context-image-build"], account=self.account,
+                                   region=self.args.region, environment=self.args.env, role_arn=binding["role"]["arn"])
         source = json.loads(self.kubectl(["get", "configmap", "adp-control-verification-keys", "-n", "adp-agents", "-o", "json"], label="public-keys-recheck"))
         require(source["metadata"]["uid"] == self.key_uid and source["data"]["keys.json"] == self.variables["verification_keys"],
                 "Worker public verification keys changed after planning")

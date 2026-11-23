@@ -19,6 +19,12 @@ variable "account_id" {
   type        = string
 }
 
+variable "image_names" {
+  description = "Image builders selected in the canonical images_build module."
+  type        = set(string)
+  default     = ["ingestion", "codegraph-context", "litellm-proxy", "deepwiki", "context-mcp"]
+}
+
 variable "namespace" {
   description = "Kubernetes namespace for the platform"
   type        = string
