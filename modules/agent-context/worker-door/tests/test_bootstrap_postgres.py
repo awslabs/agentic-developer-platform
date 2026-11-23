@@ -71,12 +71,14 @@ def test_non_superuser_bootstrap_retries_and_complete_alembic_schema(postgres):
 
 def test_foreign_role_refuses_without_changing_its_comment(postgres):
     admin, port = postgres
-    with admin.cursor() as cursor: cursor.execute("CREATE ROLE foreign_door LOGIN")
+    with admin.cursor() as cursor:
+        cursor.execute("CREATE ROLE foreign_door LOGIN")
     connection = master(port)
     try:
         with pytest.raises(ValueError, match="another installation"):
             module.bootstrap(connection, database="foreign_db", role="foreign_door", owner="adp:fixture:door")
-    finally: connection.close()
+    finally:
+        connection.close()
     with admin.cursor() as cursor:
         cursor.execute("SELECT shobj_description(oid, 'pg_authid') FROM pg_roles WHERE rolname='foreign_door'")
         assert cursor.fetchone()[0] is None
@@ -86,12 +88,14 @@ def test_foreign_role_refuses_without_changing_its_comment(postgres):
 
 def test_foreign_database_owner_refused(postgres):
     admin, port = postgres
-    with admin.cursor() as cursor: cursor.execute("CREATE DATABASE existing_foreign")
+    with admin.cursor() as cursor:
+        cursor.execute("CREATE DATABASE existing_foreign")
     connection = master(port)
     try:
         with pytest.raises(ValueError, match="database belongs"):
             module.bootstrap(connection, database="existing_foreign", role="isolated_door", owner="adp:fixture:isolated")
-    finally: connection.close()
+    finally:
+        connection.close()
     with admin.cursor() as cursor:
         cursor.execute("SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='existing_foreign'")
         assert cursor.fetchone()[0] == "postgres"

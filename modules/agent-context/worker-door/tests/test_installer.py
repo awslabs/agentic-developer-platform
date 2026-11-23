@@ -58,19 +58,30 @@ def test_actual_plan_rejects_unsafe_changes(rendered, defect):
     plan = copy.deepcopy(rendered)
     rows = {row["address"]: row for row in plan["resource_changes"]}
     role = rows['aws_iam_role.door["runtime"]']["change"]
-    if defect == "incomplete": plan["complete"] = False
-    elif defect == "deferred": plan["deferred_changes"] = [{}]
-    elif defect == "errored": plan["errored"] = True
-    elif defect == "missing": plan["resource_changes"].pop()
-    elif defect == "duplicate": plan["resource_changes"].append(copy.deepcopy(plan["resource_changes"][0]))
-    elif defect == "foreign": plan["resource_changes"][0]["address"] = "aws_iam_role.operator"
-    elif defect == "delete": role["actions"] = ["delete"]
-    elif defect == "replace": role["actions"] = ["delete", "create"]
-    elif defect == "role": role["after"]["name"] = "foreign-role"
-    elif defect == "unknown_policy": role["after_unknown"]["assume_role_policy"] = True
+    if defect == "incomplete":
+        plan["complete"] = False
+    elif defect == "deferred":
+        plan["deferred_changes"] = [{}]
+    elif defect == "errored":
+        plan["errored"] = True
+    elif defect == "missing":
+        plan["resource_changes"].pop()
+    elif defect == "duplicate":
+        plan["resource_changes"].append(copy.deepcopy(plan["resource_changes"][0]))
+    elif defect == "foreign":
+        plan["resource_changes"][0]["address"] = "aws_iam_role.operator"
+    elif defect == "delete":
+        role["actions"] = ["delete"]
+    elif defect == "replace":
+        role["actions"] = ["delete", "create"]
+    elif defect == "role":
+        role["after"]["name"] = "foreign-role"
+    elif defect == "unknown_policy":
+        role["after_unknown"]["assume_role_policy"] = True
     elif defect == "image":
         rows["kubernetes_deployment_v1.door"]["change"]["after"]["spec"][0]["template"][0]["spec"][0]["container"][0]["image"] = "unreviewed:latest"
-    else: rows["aws_s3_bucket.content"]["change"]["after"]["force_destroy"] = True
+    else:
+        rows["aws_s3_bucket.content"]["change"]["after"]["force_destroy"] = True
     with pytest.raises(module.common.InstallError):
         module.plan_contract(plan, VARIABLES)
 
@@ -91,7 +102,8 @@ def test_namespace_collision_or_replacement_refused(before, live):
     runtime.owned = {"kubernetes_namespace_v1.door": before} if before else {}
     runtime.args = SimpleNamespace(env="test")
     runtime.kubectl = lambda *a, **kw: json.dumps(live) if live else ""
-    with pytest.raises(module.common.InstallError): runtime.verify_namespace()
+    with pytest.raises(module.common.InstallError):
+        runtime.verify_namespace()
 
 
 def test_import_only_never_applies_and_requires_fresh_imported_iam_plan(tmp_path, rendered):
@@ -107,7 +119,8 @@ def test_import_only_never_applies_and_requires_fresh_imported_iam_plan(tmp_path
         runtime.contract = module.plan_contract(rendered, VARIABLES)
         if len(calls) > 1:
             for row in runtime.contract["resources"]:
-                if row["address"] == selected: row["api_mutation"] = False
+                if row["address"] == selected:
+                    row["api_mutation"] = False
         return tmp_path / "plan"
     runtime.plan = plan
     runtime.import_selected = lambda: [selected]
@@ -134,7 +147,8 @@ def test_sdk_and_terraform_use_same_profile_without_inherited_credential_or_vari
     injected = {"AWS_ACCESS_KEY_ID": "fixture", "AWS_SESSION_TOKEN": "fixture", "AWS_ROLE_ARN": "fixture",
                 "AWS_WEB_IDENTITY_TOKEN_FILE": "/fixture", "AWS_ENDPOINT_URL_STS": "https://other.example.test",
                 "TF_CLI_ARGS_plan": "-var-file=other", "TF_VAR_account_id": "000000000999", "TF_WORKSPACE": "foreign"}
-    for key, value in injected.items(): monkeypatch.setenv(key, value)
+    for key, value in injected.items():
+        monkeypatch.setenv(key, value)
     runtime = module.Installer(SimpleNamespace(region="us-east-1", work_dir=str(tmp_path), env="test"), {})
     assert sessions[-1] == {"profile_name": "confirmed-fixture", "region_name": "us-east-1"}
     assert runtime.process_env["AWS_PROFILE"] == runtime.process_env["AWS_DEFAULT_PROFILE"] == "confirmed-fixture"
@@ -156,14 +170,17 @@ def test_storage_collision_and_retained_ownership_drift_are_refused(defect):
         assert kwargs["ExpectedBucketOwner"] == runtime.account
         if defect == "missing_bucket":
             raise ClientError({"Error": {"Code": "404"}}, "HeadBucket")
-    if defect == "foreign_bucket": runtime.owned.pop("aws_s3_bucket.content")
-    if defect == "foreign_policy": runtime.owned.pop("aws_s3_bucket_policy.content")
+    if defect == "foreign_bucket":
+        runtime.owned.pop("aws_s3_bucket.content")
+    if defect == "foreign_policy":
+        runtime.owned.pop("aws_s3_bucket_policy.content")
     live_policy = {"Version": "2012-10-17", "Statement": []} if defect == "changed_policy" else policy
     client = SimpleNamespace(head_bucket=head,
         get_bucket_tagging=lambda **kwargs: {"TagSet": [{"Key": "Module", "Value": "foreign" if defect == "tags" else "worker-door"}]},
         get_bucket_policy=lambda **kwargs: {"Policy": json.dumps(live_policy)})
     runtime.client = lambda _: client
-    with pytest.raises(module.common.InstallError): runtime.verify_storage()
+    with pytest.raises(module.common.InstallError):
+        runtime.verify_storage()
 
 
 @pytest.mark.parametrize("substitute_secret", [False, True])

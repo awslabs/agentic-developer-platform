@@ -15,6 +15,9 @@ on:
       - 'modules/agent-context/images/context-mcp/**'
       - 'modules/gateway/security/stdlib/**'
       - 'modules/agent-context/door/**'
+      - 'modules/agent-context/alembic/**'
+      - 'modules/agent-context/worker-door/**'
+      - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
@@ -44,6 +47,9 @@ on:
       - 'modules/agent-context/images/context-mcp/**'
       - 'modules/gateway/security/stdlib/**'
       - 'modules/agent-context/door/**'
+      - 'modules/agent-context/alembic/**'
+      - 'modules/agent-context/worker-door/**'
+      - 'modules/source-control/gitlab/scripts/deploy-gitlab.py'
       - 'modules/agent-context/agent_context/**'
       - 'modules/agent-context/pipeline/**'
       - 'modules/agent-context/personal_context/**'
@@ -65,6 +71,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  worker-door:
+    name: Worker Door installer and PostgreSQL bootstrap
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: '1.14.6'
+          terraform_wrapper: false
+      - name: Install isolated installer test dependencies
+        run: pip install pytest boto3 cryptography psycopg2-binary sqlalchemy alembic asyncpg
+      - name: Require the real PostgreSQL fixture runtime
+        run: docker info >/dev/null
+      - name: Verify actual plans, ownership and first-install database migrations
+        run: python -m pytest modules/agent-context/worker-door/tests -q
+
   door-image:
     name: Door production dependencies
     runs-on: arc-runner-org
