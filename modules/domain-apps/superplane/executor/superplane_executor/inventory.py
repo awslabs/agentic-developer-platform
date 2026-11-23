@@ -27,7 +27,6 @@ from harness_jobs.store import OperationStore
 
 from .plan import Plan
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -593,10 +592,9 @@ class Finalizer:
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1",
                 lease.operation_id,
             )
-            complete = (
-                await confirmed_plan_progress(connection, lease.operation_id)
-                == PlanProgress.COMPLETE
-            )
+            complete = await confirmed_plan_progress(
+                connection, lease.operation_id
+            ) in (PlanProgress.COMPLETE, PlanProgress.RESOLVED_FAILURE)
             calls = [
                 await read_call(connection, idempotency_key=row["idempotency_key"])
                 for row in rows

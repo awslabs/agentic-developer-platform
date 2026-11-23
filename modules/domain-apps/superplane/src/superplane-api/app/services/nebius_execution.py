@@ -595,6 +595,86 @@ async def fail_interrupted_listings(finalizer, context):
             )
 
 
+async def capture_failed_launch_membership(provider, rows, statuses):
+    """Capture real owned handles before down; never reconstruct an empty past."""
+    if (
+        len(rows) != 1
+        or rows[0]["operation_kind"] != "launch"
+        or statuses != ["FAILED"]
+    ):
+        return
+    inventory = await provider.inventory(fresh=True)
+    if not any(inventory[k] for k in KINDS):
+        return
+    context, plan = provider.context, provider.plan
+    finalizer = NebiusFinalizer(provider, context)
+    resources = await finalizer.discover(context.operation, context.target, plan, rows)
+    require(bool(resources), "Failed launch ownership is unavailable")
+    await context.verify()
+    async with context.owner.operation_connect() as connection:
+        await finalizer.authority.enumerate_resources(
+            connection,
+            context.operation.grant.lease,
+            resources=tuple(resources.values()),
+        )
+    provider.meta["failed_launch_cleanup"] = {
+        "request_id": rows[0]["request_id"],
+        "membership": sorted(resources),
+    }
+    await provider.save()
+
+
+async def reconcile_failed_launch(provider, observations):
+    """Resolve an actual failed launch only after its captured allocation is gone."""
+    captured = provider.meta.get("failed_launch_cleanup")
+    if not captured or len(observations) != 2:
+        return False, False
+    launch, down = observations
+    if (
+        launch["action"] != "launch"
+        or launch["status"] != "FAILED"
+        or launch["request_id"] != captured.get("request_id")
+        or down["action"] != "down"
+        or down["status"] != "SUCCEEDED"
+        or not down["observed"]
+    ):
+        return False, False
+    context = provider.context
+    finalizer = NebiusFinalizer(provider, context)
+    resources = await finalizer.known(
+        context.operation.grant.lease,
+        context.operation.request.parameters["allocation_id"],
+    )
+    require(
+        bool(resources) and sorted(resources) == captured.get("membership"),
+        "Failed launch original membership changed",
+    )
+    inventory = await provider.inventory(fresh=True)
+    if any(inventory[k] for k in KINDS):
+        return False, False
+    rows = await context.journal()
+    require(
+        [row["operation_kind"] for row in rows] == ["launch", "delete_cluster"]
+        and rows[0]["request_id"] == captured["request_id"]
+        and rows[1]["request_id"] == down["request_id"],
+        "Failed launch original requests changed",
+    )
+    await context.verify()
+    async with context.owner.operation_connect() as connection:
+        call = await read_call(connection, idempotency_key=rows[0]["idempotency_key"])
+    require(call is not None, "Original launch intent is unavailable")
+    if call.outcome is CallOutcome.ABSENT:
+        return True, False
+    require(call.outcome is None, "Original launch outcome changed")
+    await context.runtime.observe(
+        idempotency_key=rows[0]["idempotency_key"],
+        outcome=CallOutcome.ABSENT,
+        detail="Terminal failed launch and captured owned provider allocation absent",
+        provider_ref=None,
+    )
+    return True, True
+
+
 async def execute(context, action):
     if action is not None:
         require(allowed_action(action))
@@ -641,20 +721,35 @@ async def execute(context, action):
                     observations[-1]["observed"] = bool(
                         confirmed and confirmed.outcome is CallOutcome.SUCCEEDED
                     )
+                failed_cleaned, failure_changed = await reconcile_failed_launch(
+                    provider, observations
+                )
+                newly_observed = newly_observed or failure_changed
                 if (
                     action is None
                     and not newly_observed
                     and observations
-                    and all(item["observed"] for item in observations)
-                    and len(observations) == len(admitted_steps(context.record))
+                    and (
+                        failed_cleaned
+                        or (
+                            all(item["observed"] for item in observations)
+                            and len(observations) == len(admitted_steps(context.record))
+                        )
+                    )
                 ):
                     await fail_interrupted_listings(finalizer, context)
                     assessment = await finalizer(context.operation.grant, {})
                     if assessment is not None and assessment.may_mark_released:
-                        await context.verify()
-                        context.settled = await context.runtime.settle(
-                            state=OperationState.SUCCEEDED,
-                            detail="Nebius allocation and hybrid dependencies observed absent",
+                        from app.services.direct_settlement import settle
+
+                        await settle(
+                            context,
+                            state=OperationState.FAILED
+                            if failed_cleaned
+                            else OperationState.SUCCEEDED,
+                            detail="Failed Nebius launch; original owned allocation observed absent"
+                            if failed_cleaned
+                            else "Nebius allocation and hybrid dependencies observed absent",
                         )
                 return {
                     "deployment_id": str(context.intent.id),
@@ -662,9 +757,11 @@ async def execute(context, action):
                     "cluster_name": plan.cluster_name,
                     "requests": observations,
                     "workload_kind": context.intent.workload_kind,
-                    "operation_state": "succeeded"
+                    "operation_state": ("failed" if failed_cleaned else "succeeded")
                     if getattr(context, "settled", False)
                     else context.record.state.value,
+                    "cleanup_confirmed": bool(getattr(context, "settled", False)),
+                    "budget_released": bool(getattr(context, "budget_released", False)),
                     "target": {
                         k: context.target["registered_binding"][k]
                         for k in (
@@ -737,12 +834,15 @@ async def submit(provider, action):
             any(row["operation_kind"] == "launch" for row in rows),
             "Original launch has not been attempted",
         )
+        statuses = []
         for row in rows:
             status, _ = await status_for(provider, row)
+            statuses.append(status)
             require(
                 status not in ACTIVE and status != "UNKNOWN",
                 "An original provider request is still active or unresolved",
             )
+        await capture_failed_launch_membership(provider, rows, statuses)
     if kind == "launch":
         await provider.cloud(context.operation, plan)
         await provider.workspace.verify(context.operation, context.target)

@@ -5,6 +5,7 @@ There is no background task, RPC worker, or replacement operation queue here.
 """
 
 import asyncio
+import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -31,7 +32,6 @@ from app.models.deployment import Deployment
 from app.services import deployment_operations
 from app.services.controller_deployments import require_current_approval
 from app.services.provisioning import ProvisioningUnavailable
-
 
 LEASE_DURATION = timedelta(minutes=15)
 
@@ -142,9 +142,10 @@ class Context:
         self._session = None
 
     async def verify(self, operation_id=None, expected=None, *, require_active=False):
-        from app.services.issue_admission import candidate
-        from app.services.compute_connection import from_operation
         from superplane_executor.registered_target import require_current
+
+        from app.services.compute_connection import from_operation
+        from app.services.issue_admission import candidate
 
         if (
             not self.issue
@@ -164,8 +165,13 @@ class Context:
             any(
                 current.get(key) != self.issue.get(key)
                 for key in (
-                    "subject", "user_id", "adp_org_id", "product_run_id",
-                    "org_id", "workspace_id", "compute_connection",
+                    "subject",
+                    "user_id",
+                    "adp_org_id",
+                    "product_run_id",
+                    "org_id",
+                    "workspace_id",
+                    "compute_connection",
                 )
             )
             or self.original.request.parameters.get("product_run_id")
@@ -432,8 +438,10 @@ async def execute(request, db, org_id, workspace_id, deployment_id, action=None)
                 ):
                     assessment = await finalizer(context.operation.grant, {})
                     if assessment is not None and assessment.may_mark_released:
-                        await context.verify()
-                        context.settled = await context.runtime.settle(
+                        from app.services.direct_settlement import settle
+
+                        await settle(
+                            context,
                             state=OperationState.SUCCEEDED,
                             detail="direct capacity plan completed with verified allocation absence",
                         )
@@ -441,7 +449,7 @@ async def execute(request, db, org_id, workspace_id, deployment_id, action=None)
                     context.operation.grant.lease,
                     context.original.request.parameters["allocation_id"],
                 )
-                from superplane_executor.node_inventory import decode, KIND
+                from superplane_executor.node_inventory import KIND, decode
 
                 return {
                     "deployment_id": str(intent.id),
@@ -591,6 +599,23 @@ async def observe(context, provider, plan, row, status):
 
 
 async def terminal_report(context):
+    from app.services.direct_settlement import deliver
+
+    budget_released = await deliver(context)
+    async with context.owner.domain_connect() as connection:
+        accounting = await connection.fetchval(
+            "SELECT observation FROM controller_execution_accounting "
+            "WHERE operation_id=$1 AND org_id::text=$2 AND workspace_id::text=$3",
+            context.record.operation_id,
+            context.record.org_id,
+            context.record.workspace_id,
+        )
+    if isinstance(accounting, str):
+        accounting = json.loads(accounting)
+    accounting = accounting if isinstance(accounting, dict) else {}
+    failed_launch = accounting.get("nebius_execution", {}).get(
+        "failed_launch_cleanup", {}
+    )
     rows = await context.journal()
     requests = []
     async with context.owner.operation_connect() as connection:
@@ -604,6 +629,13 @@ async def terminal_report(context):
                     "request_id": row["request_id"],
                     "status": "SUCCEEDED"
                     if call and call.outcome is CallOutcome.SUCCEEDED
+                    else "FAILED"
+                    if (
+                        call
+                        and call.outcome is CallOutcome.ABSENT
+                        and row["operation_kind"] == "launch"
+                        and row["request_id"] == failed_launch.get("request_id")
+                    )
                     else "UNKNOWN",
                 }
             )
@@ -611,6 +643,9 @@ async def terminal_report(context):
         "deployment_id": str(context.intent.id),
         "operation_id": context.record.operation_id,
         "operation_state": context.record.state.value,
+        "budget_released": budget_released,
+        "cleanup_confirmed": accounting.get("inventory_complete") is True
+        and accounting.get("may_mark_released") is True,
         "cluster_name": rows[0]["cluster_name"] if rows else None,
         "requests": requests,
         "workload_kind": context.intent.workload_kind,

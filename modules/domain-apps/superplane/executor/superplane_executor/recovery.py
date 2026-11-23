@@ -8,7 +8,6 @@ receipt commits with the operation and the owning receiver deduplicates budget e
 import hashlib
 import json
 
-from harness_jobs.execution import BudgetDisposition
 from harness_jobs.identity import OperationRefused, ResolvedPrincipal, decode_payload
 from harness_jobs.recovery import sweep_scoped_expired_leases
 
@@ -211,8 +210,8 @@ class ScopedRecovery:
 
     async def _prepare_unheld_cancellation(self, lease):
         """Release only a no-call claim; never certify inventory or release money."""
-        from harness_jobs.leases import lock_lease
         from harness_jobs.identity import payload_digest as request_digest
+        from harness_jobs.leases import lock_lease
 
         async with self.provider.execution_pool.acquire() as connection:
             async with connection.transaction():
@@ -276,119 +275,20 @@ class ScopedRecovery:
         accounting = self.prepared.get((lease.operation_id, lease.fence_token))
         if accounting is None:
             raise OperationRefused("fresh allocation finalization missing")
-        original = await connection.fetchrow(
-            "SELECT job_id,attempt_id FROM harness_operations WHERE operation_id=$1 "
-            "AND org_id=$2 AND workspace_id=$3",
-            lease.operation_id,
-            lease.org_id,
-            lease.workspace_id,
-        )
-        if original is None:
-            raise OperationRefused("original admission unavailable")
-        payload = {
-            **accounting,
-            "version": 1,
-            "operation_id": lease.operation_id,
-            "job_id": original["job_id"],
-            "attempt_id": original["attempt_id"],
-            "org_id": lease.org_id,
-            "workspace_id": lease.workspace_id,
-            "claim": {
-                "holder": lease.holder,
-                "attempt_id": lease.attempt_id,
-                "fence_token": lease.fence_token,
-            },
-            "action": result.action,
-            "call_dispositions": {
-                key: value.value for key, value in result.call_dispositions
-            },
-            "budget": result.budget_disposition,
-        }
-        # Call absence alone cannot return a reservation with unverified inventory.
-        if (
-            payload["budget"] == BudgetDisposition.RELEASE.value
-            and not payload["release_permitted"]
-        ):
-            payload["budget"] = BudgetDisposition.RETAIN.value
-        digest = payload_digest(payload)
-        receipt_id = "recovery:" + digest
-        await connection.execute(
-            "INSERT INTO harness_recovery_settlements "
-            "(receipt_id,operation_id,org_id,workspace_id,job_id,attempt_id,claim_holder,"
-            "claim_attempt_id,claim_fence_token,payload_digest,accounting) "
-            "VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)",
-            receipt_id,
-            lease.operation_id,
-            lease.org_id,
-            lease.workspace_id,
-            original["job_id"],
-            original["attempt_id"],
-            lease.holder,
-            lease.attempt_id,
-            lease.fence_token,
-            digest,
-            canonical(payload),
-        )
+        from .terminal_settlement import record_settlement
+
+        await record_settlement(connection, lease, result, accounting)
 
     async def deliver_pending(self):
-        if self.ledger is None:
-            return ()
-        async with self.provider.execution_pool.acquire() as connection:
-            rows = await connection.fetch(
-                "SELECT r.* FROM harness_recovery_settlements r "
-                "JOIN harness_operations o USING(operation_id) "
-                "JOIN harness_operation_leases l USING(operation_id) "
-                "WHERE r.org_id=$1 AND r.workspace_id=$2 AND r.delivered_at IS NULL "
-                "AND ($4::text IS NULL OR r.operation_id=$4) "
-                "AND o.org_id=r.org_id AND o.workspace_id=r.workspace_id "
-                "AND o.job_id=r.job_id AND o.attempt_id=r.attempt_id "
-                "AND o.state=r.accounting->>'action' AND l.closed_at IS NOT NULL "
-                "AND l.closed_holder=r.claim_holder AND l.closed_attempt_id=r.claim_attempt_id "
-                "AND l.fence_token=r.claim_fence_token "
-                "ORDER BY r.created_at LIMIT $3",
-                self.principal.org_id,
-                self.principal.workspace_id,
-                MAX_RECOVERED_OPERATIONS,
-                self.operation_id,
-            )
-        delivered = []
-        for row in rows:
-            payload = (
-                json.loads(row["accounting"])
-                if isinstance(row["accounting"], str)
-                else row["accounting"]
-            )
-            if payload_digest(payload) != row["payload_digest"]:
-                raise OperationRefused("settlement receipt digest mismatch")
-            receipt = await self.ledger.deliver_settlement(
-                **{
-                    key: row[key]
-                    for key in (
-                        "receipt_id",
-                        "payload_digest",
-                        "operation_id",
-                        "job_id",
-                        "attempt_id",
-                        "org_id",
-                        "workspace_id",
-                    )
-                },
-                accounting=payload,
-            )
-            if receipt != row["receipt_id"]:
-                raise OperationRefused(
-                    "ledger did not acknowledge exact settlement receipt"
-                )
-            from workspace_provisioning.recovery_receipts import project_and_acknowledge
+        from .terminal_settlement import deliver_pending
 
-            await project_and_acknowledge(
-                self.provider.execution_pool.acquire,
-                self.provider.domain_pool.acquire,
-                row,
-                payload,
-            )
-            delivered.append(row["operation_id"])
-        return tuple(delivered)
+        return await deliver_pending(
+            self.provider,
+            self.ledger,
+            org_id=self.principal.org_id,
+            workspace_id=self.principal.workspace_id,
+            operation_id=self.operation_id,
+        )
 
     async def run(self, *, limit=MAX_RECOVERED_OPERATIONS):
         if type(limit) is not int or not 1 <= limit <= 200:

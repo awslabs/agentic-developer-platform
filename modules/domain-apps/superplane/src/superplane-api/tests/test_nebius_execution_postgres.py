@@ -37,6 +37,18 @@ pytest_plugins = ("tests.test_controller_deployment_postgres",)
 @pytest.fixture
 async def nebius_run(registered, monkeypatch):  # noqa: F811
     c = registered
+    from app.services.provisioning import get_operation_facade
+
+    c.composition.ledger = get_operation_facade()._service.ledger
+    from app.models.operation_approval import OperationSettlementReceipt
+
+    async with c.sessions() as db:
+        await (await db.connection()).run_sync(
+            lambda connection: OperationSettlementReceipt.__table__.create(
+                connection, checkfirst=True
+            )
+        )
+        await db.commit()
     policy = json.loads(c.policy_path.read_text())
     installed = policy["tenants"][str(c.org_id)]["registered_profiles"][
         "approved-model"
@@ -413,7 +425,11 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
         if path in {"/launch", "/down"}:
             rid = str(uuid.uuid4())
             handles[path] = rid
-            states[rid] = "SUCCEEDED"
+            states[rid] = (
+                getattr(c, "launch_status", "SUCCEEDED")
+                if path == "/launch"
+                else "SUCCEEDED"
+            )
             cloud.exists = path == "/launch"
             if cloud.exists:
                 cloud.launches += 1
@@ -687,6 +703,8 @@ async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(
     removal["Status"] = "Success"
     final = await c.invoke()
     assert final["operation_state"] == "succeeded"
+    assert final["cleanup_confirmed"] is True
+    assert final["budget_released"] is True
     await c.invoke("down")
     assert c.provider_calls.count("/launch") == c.provider_calls.count("/down") == 1
     assert c.cloud.actions.count("create_activation") == 2
@@ -793,6 +811,270 @@ async def test_failed_gateway_action_can_remove_owned_effects(nebius_run):
     assert c.provider_calls.count("/down") == 1
     # Cleanup never turns failed or omitted provisioning steps into a passed test.
     assert cleaned["operation_state"] == "running"
+
+
+async def test_failed_launch_with_captured_membership_settles_failed(nebius_run):
+    from harness_jobs.approval import SpendEnvelope
+    from harness_jobs.execution_plan import PlanProgress, confirmed_plan_progress
+
+    c = nebius_run
+    await c.composition.ledger.reserve(
+        job_id="other-job",
+        attempt_id="other-attempt",
+        org_id=str(c.org_id),
+        workspace_id=str(c.workload_id),
+        envelope=SpendEnvelope(1, 60, 100),
+    )
+    c.launch_status = "FAILED"
+    launched = await c.invoke("launch")
+    assert launched["requests"][0]["status"] == "FAILED"
+    assert c.cloud.exists
+    await c.invoke("down")
+    assert not c.cloud.exists
+    final = await c.invoke()
+    assert final["operation_state"] == "failed"
+    assert final["cleanup_confirmed"] is True
+    assert final["budget_released"] is True
+    assert [r["action"] for r in final["requests"]] == ["launch", "down"]
+    assert final["requests"][0]["status"] == "FAILED"
+    assert final["requests"][0]["observed"] is False
+    assert c.hybrid_requests == {}
+    async with c.connections.connect() as connection:
+        assert (
+            await confirmed_plan_progress(connection, c.operation_id)
+            is PlanProgress.RESOLVED_FAILURE
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT state FROM harness_operations WHERE operation_id=$1",
+                c.operation_id,
+            )
+            == "failed"
+        )
+        assert await connection.fetchval(
+            "SELECT closed_at IS NOT NULL FROM harness_operation_leases WHERE operation_id=$1",
+            c.operation_id,
+        )
+        calls = await connection.fetch(
+            "SELECT operation_kind,outcome FROM harness_provider_call_intent WHERE operation_id=$1 ORDER BY created_at",
+            c.operation_id,
+        )
+        assert len(calls) == 2
+        assert calls[0]["outcome"].startswith("absent:")
+        assert calls[1]["outcome"].startswith("succeeded:")
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_allocation_seal")
+            == 1
+        )
+        assert (
+            await connection.fetchval("SELECT state FROM controller_capacity")
+            == "retired"
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT b.state FROM operation_budget_reservations b JOIN harness_operations o "
+                "ON o.job_id=b.job_id AND o.attempt_id=b.attempt_id WHERE o.operation_id=$1",
+                c.operation_id,
+            )
+            == "released"
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_settlements WHERE operation_id=$1 AND delivered_at IS NOT NULL",
+                c.operation_id,
+            )
+            == 1
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT state FROM operation_budget_reservations WHERE job_id='other-job'"
+            )
+            == "reserved"
+        )
+
+
+@pytest.mark.parametrize("lost_after_commit", [False, True])
+async def test_original_settlement_delivery_is_retryable_without_reexecution(
+    nebius_run, monkeypatch, lost_after_commit
+):
+    from harness_jobs.admission import BudgetUnavailable
+
+    c = nebius_run
+    c.launch_status = "FAILED"
+    await c.invoke("launch")
+    await c.invoke("down")
+    original = c.composition.ledger.deliver_settlement
+
+    async def unavailable(**receipt):
+        if lost_after_commit:
+            await original(**receipt)
+        raise BudgetUnavailable("test response unavailable")
+
+    monkeypatch.setattr(c.composition.ledger, "deliver_settlement", unavailable)
+    result = await c.invoke()
+    assert result["operation_state"] == "failed" and result["cleanup_confirmed"]
+    assert result["budget_released"] is False
+    async with c.connections.connect() as connection:
+        assert await connection.fetchval(
+            "SELECT state FROM operation_budget_reservations"
+        ) == ("released" if lost_after_commit else "confirmed")
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_settlements WHERE delivered_at IS NULL"
+            )
+            == 1
+        )
+    monkeypatch.setattr(c.composition.ledger, "deliver_settlement", original)
+    provider_calls = list(c.provider_calls)
+    for _ in range(2):
+        result = await c.invoke()
+        assert result["operation_state"] == "failed"
+        assert result["requests"][0]["status"] == "FAILED"
+        assert result["cleanup_confirmed"] and result["budget_released"]
+    assert c.provider_calls == provider_calls
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM operation_settlement_receipts"
+            )
+            == 1
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM operation_budget_reservations WHERE state='released'"
+            )
+            == 1
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_settlements WHERE delivered_at IS NOT NULL"
+            )
+            == 1
+        )
+
+
+async def test_original_close_and_receipt_roll_back_together(nebius_run, monkeypatch):
+    from app.services import direct_settlement
+
+    c = nebius_run
+    c.launch_status = "FAILED"
+    await c.invoke("launch")
+    await c.invoke("down")
+    original = direct_settlement.record_settlement
+
+    async def interrupted(*args, **kwargs):
+        await original(*args, **kwargs)
+        raise RuntimeError("test receipt interruption")
+
+    monkeypatch.setattr(direct_settlement, "record_settlement", interrupted)
+    with pytest.raises(RuntimeError, match="receipt interruption"):
+        await c.invoke()
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval("SELECT state FROM harness_operations")
+            == "running"
+        )
+        assert (
+            await connection.fetchval("SELECT closed_at FROM harness_operation_leases")
+            is None
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_recovery_settlements"
+            )
+            == 0
+        )
+        assert (
+            await connection.fetchval("SELECT state FROM operation_budget_reservations")
+            == "confirmed"
+        )
+    monkeypatch.setattr(direct_settlement, "record_settlement", original)
+    result = await c.invoke()
+    assert result["operation_state"] == "failed" and result["budget_released"]
+
+
+async def test_failed_launch_without_predown_handles_stays_unresolved(nebius_run):
+    c = nebius_run
+    c.launch_status = "FAILED"
+    await c.invoke("launch")
+    # Provider already cleaned up before our first owned inventory. Do not invent
+    # historical handles or an empty complete inventory to obtain settlement.
+    c.cloud.exists = False
+    await c.invoke("down")
+    result = await c.invoke()
+    assert result["operation_state"] == "running"
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_allocation_seal")
+            == 0
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT stage FROM harness_provider_call_intent WHERE operation_kind='launch'"
+            )
+            == "intended"
+        )
+
+
+@pytest.mark.parametrize("barrier", ["present", "consent", "actor"])
+async def test_failed_launch_cleanup_rechecks_absence_and_original_authority(
+    nebius_run, barrier
+):
+    from fastapi import HTTPException
+
+    c = nebius_run
+    c.launch_status = "FAILED"
+    await c.invoke("launch")
+    await c.invoke("down")
+    if barrier == "present":
+        c.cloud.exists = True
+        assert (await c.invoke())["operation_state"] == "running"
+    else:
+        with pytest.raises(HTTPException):
+            await c.invoke(
+                **(
+                    {"consent": False}
+                    if barrier == "consent"
+                    else {"run_id": "foreign"}
+                )
+            )
+    async with c.connections.connect() as connection:
+        assert not await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM harness_allocation_seal)"
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT state FROM harness_operations WHERE operation_id=$1",
+                c.operation_id,
+            )
+            == "running"
+        )
+
+
+@pytest.mark.parametrize("status", ["PENDING", "RUNNING", "UNKNOWN"])
+async def test_failed_launch_closure_never_converts_unresolved_request(
+    nebius_run, status
+):
+    c = nebius_run
+    c.launch_status = status
+    if status == "UNKNOWN":
+        with pytest.raises(OperationRefused, match="status unavailable"):
+            await c.invoke("launch")
+    else:
+        await c.invoke("launch")
+    with pytest.raises(OperationRefused):
+        await c.invoke("down")
+    assert c.cloud.exists
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent"
+            )
+            == 1
+        )
+        assert not await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM harness_allocation_seal)"
+        )
 
 
 async def test_serving_csr_receipt_uses_original_verified_identity(nebius_run):

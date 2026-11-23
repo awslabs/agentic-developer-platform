@@ -1308,7 +1308,7 @@ class InventoryAuthority:
                 await self._require_listing(connection, lease, allocation_id, attempt)
                 if await confirmed_plan_progress(
                     connection, lease.operation_id
-                ) is not (PlanProgress.COMPLETE):
+                ) not in (PlanProgress.COMPLETE, PlanProgress.RESOLVED_FAILURE):
                     refusal_after_commit = _Refused(
                         "resource creation has not finished under the fence; an "
                         "enumeration taken mid-creation cannot prove completeness",
@@ -1495,7 +1495,7 @@ class InventoryAuthority:
                     )
                 if await confirmed_plan_progress(
                     connection, lease.operation_id
-                ) is not (PlanProgress.COMPLETE):
+                ) not in (PlanProgress.COMPLETE, PlanProgress.RESOLVED_FAILURE):
                     raise _Refused(
                         "resource creation has not finished under the fence",
                         "creation unfinished",
@@ -2070,8 +2070,9 @@ class InventoryAuthority:
             return False
         if len(resources) > MAX_INVENTORY_RESOURCES or not resources:
             return False
-        if await confirmed_plan_progress(connection, lease.operation_id) is not (
-            PlanProgress.COMPLETE
+        if await confirmed_plan_progress(connection, lease.operation_id) not in (
+            PlanProgress.COMPLETE,
+            PlanProgress.RESOLVED_FAILURE,
         ):
             return False
         if sealed_revision is None or sealed_revision != _revision(resources):
