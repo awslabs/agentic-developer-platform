@@ -105,6 +105,28 @@ async def verify_product_scope(admin, tenant_id, group_id, product_id, product_g
     return project
 
 
+def project_ci_member(members, developer_user_id):
+    if not isinstance(members, list) or any(not isinstance(row, dict) for row in members):
+        raise RegistrationError("developer_access_not_verified")
+    selected = [row for row in members if row.get("id") == developer_user_id]
+    if (len(selected) != 1 or type(selected[0].get("id")) is not int
+            or type(selected[0].get("access_level")) is not int
+            or selected[0]["access_level"] not in (30, 40)):
+        raise RegistrationError("developer_access_not_verified")
+    return {"id": selected[0]["id"], "access_level": selected[0]["access_level"]}
+
+
+async def verify_ci_developer(admin, developer_user_id):
+    # The reviewed Product binding selects the current ADP human. An admin
+    # user read additionally excludes blocked users, admins and resource-token
+    # bots/service accounts; usernames need not use ADP's generated prefix.
+    user = await admin.request("GET", f"users/{developer_user_id}", missing=True)
+    if (not isinstance(user, dict) or type(user.get("id")) is not int
+            or user["id"] != developer_user_id or user.get("state") != "active"
+            or user.get("is_admin") is not False or user.get("bot") is not False):
+        raise RegistrationError("developer_identity_not_verified")
+
+
 async def enable_project_ci(admin, tenant_id, group_id, product_id, product_group_id, project_id, developer_user_id):
     if type(developer_user_id) is not int or developer_user_id <= 0 or developer_user_id == admin.owner_id:
         raise RegistrationError("developer_identity_not_verified")
@@ -113,14 +135,12 @@ async def enable_project_ci(admin, tenant_id, group_id, product_id, product_grou
             or type(before.get("group_runners_enabled")) is not bool
             or before.get("builds_access_level") not in ("enabled", "disabled")):
         raise RegistrationError("project_ci_scope_not_verified")
+    await verify_ci_developer(admin, developer_user_id)
     members = await admin.pages(f"projects/{project_id}/members/all")
-    if (not isinstance(members, list)
-            or sum(type(row.get("id")) is int and row["id"] == developer_user_id
-                   and row.get("access_level") == 30 for row in members if isinstance(row, dict)) != 1
-            or any(not isinstance(row, dict) or row.get("id") == developer_user_id and row.get("access_level") != 30
-                   for row in members)):
-        raise RegistrationError("developer_access_not_verified")
-    # New repositories inherit instance runners as enabled. Converge this
+    # Current Product member/lead mappings grant Maintainer (40); existing
+    # Developer (30) membership is also sufficient. Never grant/change a role.
+    developer = project_ci_member(members, developer_user_id)
+    # Existing repositories may inherit instance runners as enabled. Converge this
     # verified Product project to its tenant's group runners before any job.
     if (before["builds_access_level"] != "enabled" or before["group_runners_enabled"] is not True
             or before["shared_runners_enabled"] is not False):
@@ -128,12 +148,15 @@ async def enable_project_ci(admin, tenant_id, group_id, product_id, product_grou
             "builds_access_level": "enabled", "group_runners_enabled": True, "shared_runners_enabled": False,
         })
     after = await verify_product_scope(admin, tenant_id, group_id, product_id, product_group_id, project_id)
+    await verify_ci_developer(admin, developer_user_id)
+    members_after = await admin.pages(f"projects/{project_id}/members/all")
+    developer_after = project_ci_member(members_after, developer_user_id)
     if (after.get("builds_access_level") != "enabled"
             or after.get("shared_runners_enabled") is not False
             or after.get("group_runners_enabled") is not True
-            or await admin.pages(f"projects/{project_id}/members/all") != members):
+            or members_after != members or developer_after != developer):
         raise RegistrationError("project_ci_enablement_not_verified")
-    return after
+    return {"project": after, "developer": developer_after}
 
 
 async def create_paused_runner(admin, tenant_id, group_id, tag_list, access_level, operation_id, *, qualification_parent=None):

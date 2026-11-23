@@ -521,12 +521,12 @@ async def activate(config, directory, session, plan):
         observations.update(observe_infrastructure(config, session, lock))
         observations["eks-manager-ready"] = {"group_id": p["group_id"], "ready_replicas": 1, "live_managers": 1}
         try:
-            await registrar.enable_project_ci(admin, p["tenant_id"], p["group_id"], p["product_id"], p["product_group_id"], p["project_id"], config["developer_user_id"])
+            ci = await registrar.enable_project_ci(admin, p["tenant_id"], p["group_id"], p["product_id"], p["product_group_id"], p["project_id"], config["developer_user_id"])
         except registrar.RegistrationError as error:
             # Registrar errors contain safe codes, never provider payloads.
             raise ValueError(str(error)) from None
         observations["project-ci-enabled"] = {"project_id": p["project_id"], "enabled": True, "shared_runners": False,
-            "developer_user_id": config["developer_user_id"], "developer_access": 30}
+            "developer_user_id": ci["developer"]["id"], "developer_access": ci["developer"]["access_level"]}
         assigned = await admin.pages(f"projects/{p['project_id']}/runners")
         require(any(x.get("id") == runner_id and x.get("runner_type") == "group_type" for x in assigned), "runner_project_assignment_missing")
         observations["adp-project-runner-assignment"] = {"project_id": p["project_id"], "group_id": p["group_id"], "assigned": True}

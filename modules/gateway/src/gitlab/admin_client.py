@@ -12,10 +12,8 @@ from src.gitlab.config import host
 # Who may create a repository inside a Product group (#9970).
 #
 # "developer" is the lowest level that lets an ordinary Product team member create one.
-# Team roles map to Developer (`member`) or Maintainer (`lead`) in src/gitlab/homes.py, so
-# while this said "maintainer" every ordinary member was refused by GitLab, and raising
-# people to Maintainer to work around it would also hand them protected branches, project
-# settings, webhooks, CI variables and runners -- the controls the AIDLC gates rest on.
+# Current `member` and `lead` roles both map to Maintainer in src/gitlab/homes.py;
+# this threshold also permits existing Developer memberships without changing roles.
 #
 # This is deliberately NOT applied to the descendant lockdown in `descendants()`: that path
 # strips every membership from legacy subgroups, so the stricter value belongs there.

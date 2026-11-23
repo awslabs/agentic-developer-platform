@@ -1189,9 +1189,19 @@ also needs the same pair in its reviewed
 The workflow permits only manager Helm/ConfigMap changes; IAM, foundation,
 instance or destructive changes must be reconciled before activation. It uses
 the registrar lifecycle inside the current job to promote, roll out, verify and
-unpause the manager. It then preserves Developer membership while enabling CI,
-verifies the exact product runner assignment, runs the reviewed smoke commit,
-checks its artifact and waits for all owned job instances to disappear. Seven
+unpause the manager. It then enables CI for the bound current Product human,
+preserving their existing Developer (30) or Maintainer (40) access and every
+project membership. ADP's current Product member and lead roles map to
+Maintainer. The registrar reads the selected user before and after enablement
+and rejects inactive users, administrators and bots; the selected user must
+differ from the service owner. This provider check supplements the reviewed
+ADP human binding and does not infer human provenance from a username or role.
+Owner (50), weaker roles, missing or duplicate selected membership and any
+membership change fail verification. The receipt records the actual role read back from
+GitLab. Activation verifies the exact product runner assignment and uses the
+protected registrar to run the reviewed smoke commit; it does not impersonate
+the selected Product member. It checks the artifact and waits for all owned job
+instances to disappear. Seven
 versioned observations feed the accepted delivery contract. A source merge or
 an infrastructure-only foundation apply cannot produce that receipt.
 
