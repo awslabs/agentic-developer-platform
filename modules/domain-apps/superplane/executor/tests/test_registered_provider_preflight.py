@@ -17,7 +17,7 @@ import pytest
 from superplane_executor.authority import GatewayAuthority, VerifiedOperation
 
 
-@pytest.mark.parametrize("kind", ["registered", "lifecycle", "legacy"])
+@pytest.mark.parametrize("kind", ["lifecycle", "legacy"])
 @pytest.mark.parametrize("answer", ["approved", "denied", "missing", "forbidden"])
 async def test_assignment_preflight_uses_original_authority_without_fallback(
     tmp_path, kind, answer

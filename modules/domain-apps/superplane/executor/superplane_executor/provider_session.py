@@ -148,6 +148,17 @@ async def session_for(
             pending = asyncio.run_coroutine_threadsafe(read(), loop)
             try:
                 answer = pending.result(timeout=60)
+                from harness_jobs.identity import decode_payload
+
+                if decode_payload(operation.request_payload).parameters.get(
+                    "product_run_id"
+                ):
+                    from .registered_readiness import admitted_preflight
+
+                    binding, expiry = admitted_preflight(answer, operation)
+                    if binding["role_arn"] != pinned[0]:
+                        raise ValueError("registered provider role changed")
+                    return min(authority_deadline, expiry)
                 expiry = datetime.fromisoformat(answer["authority_expires_at"])
                 if (
                     answer.get("admits_work") is not True
