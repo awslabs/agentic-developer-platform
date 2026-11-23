@@ -57,6 +57,7 @@ class SuperplaneCliPackagingTest(unittest.TestCase):
         for action, options in [
             ("execution", ["--workspace", "--id", "--action", "launch", "down"]),
             ("preview", ["--execution-mode", "issue-agent", "--workload-kind"]),
+            ("profiles", ["--workspace", "--workload-kind", "serving", "batch"]),
         ]:
             result = self.run_cli("superplane", "deploy", action, "--help")
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -132,6 +133,47 @@ class SuperplaneCliPackagingTest(unittest.TestCase):
             result = self.run_cli(option, "foreign", "superplane", "deploy", "execution", "--help")
             self.assertEqual(result.returncode, 2, result.stderr)
             self.assertIn("original run binding", result.stderr)
+
+
+    def test_profiles_from_shipped_wrapper_reach_only_selected_catalog(self):
+        paths = []
+        value = {"workspace_id": WORKSPACE, "profiles": [{"profile_id": "regional-gpu", "regions": ["eu-west-1"], "execution_mode": "issue-agent"}], "can_submit": True, "capacity_verified": False}
+
+        class Proxy(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append((self.path, self.headers.get("Authorization")))
+                data = json.dumps(value).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Proxy)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.env["SIGV4_PROXY_PORT"] = str(server.server_port)
+        credential = self.root / "run.jwt"
+        claims = base64.urlsafe_b64encode(b'{"invocation_id":"original-run"}').decode().rstrip("=")
+        credential.write_text("header." + claims + ".signature")
+        self.env["ADP_RUN_CREDENTIAL_FILE"] = str(credential)
+        for kind, collection in [(None, "deployment-profiles"), ("serving", "deployment-profiles"), ("batch", "batch-profiles")]:
+            arguments = ["superplane", "deploy", "profiles", "--workspace", WORKSPACE, "--json"]
+            if kind is not None:
+                arguments += ["--workload-kind", kind]
+            result = self.run_cli(*arguments)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(result.stderr, "")
+            self.assertEqual(json.loads(result.stdout)["detail"], value)
+            self.assertEqual(paths[-1], (f"/superplane/v1/workspaces/{WORKSPACE}/{collection}", None))
+        invalid = self.run_cli("superplane", "deploy", "profiles", "--workspace", WORKSPACE, "--workload-kind", "other")
+        self.assertEqual(invalid.returncode, 1)
+        self.assertEqual(len(paths), 3)
 
 
 if __name__ == "__main__":

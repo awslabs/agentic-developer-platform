@@ -437,10 +437,11 @@ RUN printf '#!/bin/sh\nexec node /app/codex-reviewer/dist/gitlab-cli.js "$@"\n' 
 
 # Ship the maintained Superplane CLI beside its standard-library transport.
 # Issue workers use the protected-run path; no laptop login helper is installed.
-COPY modules/gateway/cli/adp modules/gateway/cli/adp-superplane.py modules/gateway/cli/adp_common.py modules/gateway/cli/adp_deployments.py /opt/adp/
+COPY modules/gateway/cli/adp modules/gateway/cli/adp-superplane.py modules/gateway/cli/adp-superplane-lifecycle.py modules/gateway/cli/adp_common.py modules/gateway/cli/adp_deployments.py /opt/adp/
 RUN chmod +x /opt/adp/adp && ln -s /opt/adp/adp /usr/local/bin/adp \
     && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy execution --help >/dev/null \
-    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy preview --help >/dev/null
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy preview --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy profiles --help >/dev/null
 
 # Install adp-cred CLI (vault credential access for skills, #137).
 # /usr/local/bin/adp-cred is a small shell wrapper that execs the Python

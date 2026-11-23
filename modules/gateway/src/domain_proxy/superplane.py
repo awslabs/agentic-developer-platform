@@ -209,7 +209,7 @@ async def _proxy_to_domain(request: Request, native_path: str, *, content: bytes
             request.method == "POST"
             and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/(?:deployments|batch-jobs)(?:/preview)?", native_path)
             or request.method == "GET"
-            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/deployments", native_path)
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/(?:deployments|deployment-profiles|batch-profiles)", native_path)
             or request.method in {"POST", "GET"}
             and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/deployments/[0-9a-f-]{36}/execution", native_path)
         )

@@ -881,3 +881,112 @@ async def test_registered_catalog_discovers_current_regional_profiles_without_ad
             "operation_budget_reservations",
         ):
             assert await connection.fetchval("SELECT count(*) FROM " + table) == 0
+
+
+@pytest.mark.parametrize("collection", ["deployment-profiles", "batch-profiles"])
+@pytest.mark.parametrize(
+    "fault", [None, "query", "body", "mixed-human", "foreign-workspace", "revoked"]
+)
+async def test_issue_catalog_http_preserves_original_authority_without_paid_admission(
+    registered,
+    collection,
+    fault,
+):
+    import hashlib
+    import httpx
+    from fastapi import Depends, FastAPI
+    from superplane_auth.policy import DomainTokenPolicy
+    from app.current_identity import CurrentIdentity
+    from app.database import get_session
+    from app.domain_guard import enforce_domain_authorization
+    from app.models.workspace_grant import WorkspaceGrantRecord
+    from app.routers.proxy import router
+
+    context = registered
+    calls = []
+    application = FastAPI(dependencies=[Depends(enforce_domain_authorization)])
+    application.include_router(router)
+    application.state.domain_policy = DomainTokenPolicy(
+        allowed_client_ids=["client"],
+        expected_issuer="https://issuer.example.invalid",
+    )
+    application.state.trust_composition = context.composition
+
+    class Identity:
+        @property
+        def transport(self):
+            return self
+
+        async def read(self, **kwargs):
+            return CurrentIdentity(
+                "requester", "human", "adp-test", "membership", True, True
+            )
+
+        async def post(self, route, payload, **kwargs):
+            calls.append(payload)
+            assert route == "/issue-admission"
+            assert payload["run_credential"] == "run-proof"
+            assert payload["workload_token"] == "pod-proof"
+            assert payload["workspace_id"] == str(context.workload_id)
+            return {
+                "version": 1,
+                "org_id": str(context.org_id),
+                "adp_org_id": "adp-test",
+                "workspace_id": str(uuid.uuid4())
+                if fault == "foreign-workspace"
+                else str(context.workload_id),
+                "product_run_id": "fixture-product-run",
+                "subject": "requester",
+                "request_sha256": payload["request_sha256"],
+            }
+
+    application.state.current_identity_reader = Identity()
+
+    async def database_session():
+        async with context.sessions() as session:
+            yield session
+
+    application.dependency_overrides[get_session] = database_session
+    if fault == "revoked":
+        async with context.sessions() as db:
+            grant = await db.scalar(
+                select(WorkspaceGrantRecord).where(
+                    WorkspaceGrantRecord.workspace_id == context.workload_id,
+                    WorkspaceGrantRecord.principal == "requester",
+                )
+            )
+            grant.revoked_at = datetime.now(UTC)
+            await db.commit()
+    path = f"/workspaces/{context.workload_id}/{collection}"
+    headers = {"X-Adp-Run-Credential": "run-proof", "X-Adp-Workload-Token": "pod-proof"}
+    if fault == "mixed-human":
+        headers["Authorization"] = "Bearer borrowed-session"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=application),
+        base_url="https://fixture.invalid",
+    ) as client:
+        response = await client.request(
+            "GET",
+            path + ("?workspace=other" if fault == "query" else ""),
+            headers=headers,
+            content=b"{}" if fault == "body" else b"",
+        )
+    assert response.status_code == (200 if fault is None else 403), response.text
+    if fault is None:
+        result = response.json()
+        assert result["workspace_id"] == str(context.workload_id)
+        assert result["capacity_verified"] is False
+        assert len(result["profiles"]) == (
+            1 if collection == "deployment-profiles" else 0
+        )
+        assert (
+            calls[0]["request_sha256"]
+            == hashlib.sha256(b"GET\n" + path.encode() + b"\n").hexdigest()
+        )
+    async with context.connections.connect() as connection:
+        for table in (
+            "harness_operations",
+            "controller_deployment_operations",
+            "operation_budget_reservations",
+        ):
+            assert await connection.fetchval("SELECT count(*) FROM " + table) == 0

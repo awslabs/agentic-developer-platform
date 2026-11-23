@@ -257,3 +257,34 @@ def test_provider_create_refuses_domain_without_operation_contract(isolated):
     with pytest.raises(cli.common.CliError, match="nothing was written"):
         extension.provider_connection(args, api)
     assert all(call.args[0] == "GET" for call in api.request.call_args_list)
+
+
+@pytest.mark.parametrize("kind,collection", [(None, "deployment-profiles"), ("serving", "deployment-profiles"), ("batch", "batch-profiles")])
+def test_deployment_profiles_routes_workload_kind_and_preserves_metadata(kind, collection):
+    api = Mock()
+    profile = {"profile_id": "regional-gpu", "regions": ["eu-west-1"], "accelerators": ["L4:1"], "execution_mode": "issue-agent"}
+    value = {"workspace_id": WORKSPACE, "profiles": [profile], "can_submit": True, "capacity_verified": False}
+    api.request.return_value = value
+    argv = ["deploy", "profiles", "--workspace", WORKSPACE, "--json"]
+    if kind is not None:
+        argv.extend(["--workload-kind", kind])
+    args = cli.parser().parse_args(argv)
+    result = extension.deployment_profiles(args, api)
+    api.request.assert_called_once_with("GET", f"/superplane/v1/workspaces/{WORKSPACE}/{collection}")
+    assert result["status"] == "ok" and result["detail"] == value
+    assert args.workload_kind == (kind or "serving")
+
+
+def test_deployment_profiles_rejects_unknown_kind_before_transport():
+    with pytest.raises(cli.CliError, match="invalid choice") as error:
+        cli.parser().parse_args(["deploy", "profiles", "--workspace", WORKSPACE, "--workload-kind", "unknown"])
+    assert error.value.exit_code == 1
+
+
+@pytest.mark.parametrize("kind", ["serving", "batch"])
+def test_deployment_profiles_rejects_malformed_catalog(kind):
+    api = Mock()
+    api.request.return_value = {"workspace_id": WORKSPACE, "profiles": [], "can_submit": "true"}
+    args = cli.parser().parse_args(["deploy", "profiles", "--workspace", WORKSPACE, "--workload-kind", kind])
+    with pytest.raises(cli.CliError, match="Malformed deployment profile"):
+        extension.deployment_profiles(args, api)

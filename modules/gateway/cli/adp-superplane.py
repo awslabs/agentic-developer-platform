@@ -269,7 +269,10 @@ class IssueRunApi(Api):
     def request(self, method, path, body=None, **kwargs):
         admission = method == "POST" and re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/(?:deployments|batch-jobs)(?:/preview)?", path)
         execution = method in {"GET", "POST"} and re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/deployments/[0-9a-f-]{36}/execution", path)
-        if not admission and not execution:
+        catalog = method == "GET" and body is None and re.fullmatch(
+            r"/superplane/v1/workspaces/[0-9a-f-]{36}/(?:deployment-profiles|batch-profiles)", path
+        )
+        if not admission and not execution and not catalog:
             raise CliError("Protected issue transport only submits registered deployment plans.", "usage_error", 1)
         return super().request(method, path, body, authenticated=False)
 
@@ -2339,7 +2342,7 @@ def run(args, api):
         return redirect(args.command)
     if (
         args.command == "deploy"
-        and args.subcommand in {"preview", "create", "execution"}
+        and args.subcommand in {"preview", "create", "execution", "profiles"}
         and (os.environ.get("ADP_AGENT_AUTHORITY_ENABLED") == "true" or os.environ.get("ADP_RUN_CREDENTIAL_FILE"))
     ):
         return deploy(args, IssueRunApi())

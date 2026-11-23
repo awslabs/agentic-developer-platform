@@ -2458,11 +2458,11 @@ main() {
         fi
         case "${1:-}:${2:-}" in
             --help:*|-h:*|:|deploy:--help|deploy:-h|deploy:)
-                printf '%s\n' 'Usage: adp superplane deploy {preview|create|execution} [options]' \
+                printf '%s\n' 'Usage: adp superplane deploy {profiles|preview|create|execution} [options]' \
                     'Original issue agents use their registered workspace and protected run; no laptop login or workspace discovery is needed.'
                 return 0 ;;
-            deploy:preview|deploy:create|deploy:execution) exec_python_helper "adp-superplane.py" "$@"; return $? ;;
-            *) print_error "Issue-agent Superplane commands only support deploy preview, create and execution."; return 2 ;;
+            deploy:profiles|deploy:preview|deploy:create|deploy:execution) exec_python_helper "adp-superplane.py" "$@"; return $? ;;
+            *) print_error "Issue-agent Superplane commands only support deploy profiles, preview, create and execution."; return 2 ;;
         esac
     fi
 

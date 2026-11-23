@@ -22,6 +22,26 @@ with the nodeadm identity. SkyPilot chooses the instance within the selected
 resource constraints; the agent does not create instances with a parallel EC2
 launcher.
 
+## Discover installed choices
+
+Use the existing authenticated ADP CLI. Serving is the default; batch profiles
+include CUDA checks and other finite GPU jobs:
+
+```sh
+adp superplane deploy profiles --workspace "$WORKSPACE_ID" --workload-kind serving --json
+adp superplane deploy profiles --workspace "$WORKSPACE_ID" --workload-kind batch --json
+```
+
+These read the existing `deployment-profiles` and `batch-profiles` endpoints.
+For registered workspaces, each choice includes its profile ID, provider, Spot
+setting, compute regions, accelerator choices, node/GPU limits, CPU, memory,
+disk, image, model or batch options, and maximum runtime/cost. Use the returned
+`execution_mode` for the subsequent preview/create request when it is non-null.
+`can_submit` reports current admission eligibility; `capacity_verified: false`
+means the catalog does not establish GPU availability. Preview, approval and
+normal execution checks still apply. A batch profile will not appear in the
+serving catalog.
+
 ## Plan and execute
 
 Post the selected compute region, target cluster, GPU requirements, Spot choice,

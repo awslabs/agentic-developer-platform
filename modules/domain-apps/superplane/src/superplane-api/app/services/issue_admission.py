@@ -21,8 +21,13 @@ async def candidate(request, db, *, compute_connection=None):
         r"/workspaces/([0-9a-f-]{36})/(?:deployments|batch-jobs)(/preview)?",
         request.url.path,
     )
+    catalog = re.fullmatch(
+        r"/workspaces/([0-9a-f-]{36})/(?:deployment-profiles|batch-profiles)",
+        request.url.path,
+    )
     if (
-        (matched is None and execution is None)
+        (matched is None and execution is None and catalog is None)
+        or (catalog is not None and request.method != "GET")
         or request.method not in {"POST", "GET"}
         or (request.method == "GET" and matched is not None and matched[2])
         or bool(request.url.query)
@@ -31,7 +36,7 @@ async def candidate(request, db, *, compute_connection=None):
         raise HTTPException(
             403, "issue authority is limited to registered deployment admission"
         )
-    workspace_id = (execution or matched)[1]
+    workspace_id = (execution or matched or catalog)[1]
     try:
         workspace_uuid = uuid.UUID(workspace_id)
     except ValueError:
@@ -87,6 +92,8 @@ async def candidate(request, db, *, compute_connection=None):
     if transport is None:
         raise HTTPException(503, "protected issue admission unavailable")
     raw = await request.body()
+    if catalog is not None and raw:
+        raise HTTPException(403, "profile discovery does not accept a request body")
     digest = hashlib.sha256(
         request.method.encode() + b"\n" + request.url.path.encode() + b"\n" + raw
     ).hexdigest()
