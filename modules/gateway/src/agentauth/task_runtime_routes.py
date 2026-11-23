@@ -198,12 +198,6 @@ class ModelText(BaseModel):
     text: str = Field(min_length=1, max_length=32000)
 
 
-class ModelMessage(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    role: Literal["user", "assistant"]
-    content: list[ModelText] = Field(min_length=1, max_length=16)
-
-
 class ModelToolUse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["tool_use"]
@@ -219,6 +213,20 @@ class ModelThinking(BaseModel):
     type: Literal["thinking"]
     thinking: str = Field(max_length=32000)
     signature: str = Field(min_length=1, max_length=16000)
+
+
+class ModelMessage(BaseModel):
+    """Text conversation with opaque provider state, without tool authority."""
+
+    model_config = ConfigDict(extra="forbid")
+    role: Literal["user", "assistant"]
+    content: list[ModelText | ModelThinking] = Field(min_length=1, max_length=16)
+
+    @model_validator(mode="after")
+    def assistant_state(self):
+        if self.role != "assistant" and any(isinstance(block, ModelThinking) for block in self.content):
+            raise ValueError("signed provider state requires assistant role")
+        return self
 
 
 class ModelImageSource(BaseModel):

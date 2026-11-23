@@ -41,7 +41,7 @@ async def test_native_signed_thinking_keeps_text_result_and_all_usage(monkeypatc
         operation_id="original-turn",
         before_send=before_send,
     )
-    assert result["content"] == [document["content"][1]]
+    assert result["content"] == document["content"]
     assert result["usage"] == {"input_tokens": 110, "output_tokens": 80}
     assert result["provider_request_id"] == "provider-original"
     assert price.await_args.kwargs["raw_usage"] == document["usage"]
@@ -52,10 +52,10 @@ async def test_native_signed_thinking_keeps_text_result_and_all_usage(monkeypatc
     assert "thinking" not in json.loads(client.invoke_model.call_args.kwargs["body"])
 
 
-def test_sdk_preserves_signed_state_but_text_contract_omits_it():
+def test_sdk_and_text_contracts_preserve_signed_conversation_state():
     content = [{"type": "thinking", "thinking": "private", "signature": "sig"}, {"type": "text", "text": "visible"}]
     assert module.messages_response_content({"content": content}, {"tools": []}) == content
-    assert module.messages_response_content({"content": content}, {}) == [content[1]]
+    assert module.messages_response_content({"content": content}, {}) == content
 
 
 @pytest.mark.parametrize(
@@ -76,7 +76,8 @@ def test_text_contract_still_rejects_unknown_or_malformed_blocks(block):
 def test_reasoning_only_token_limit_does_not_fabricate_text():
     # A metered response can exhaust its bound before emitting visible text.
     # The caller still validates stop/usage and preserves the real accounting.
-    assert module.messages_response_content({"content": [{"type": "thinking", "thinking": "", "signature": "sig"}]}, {}) == []
+    content = [{"type": "thinking", "thinking": "", "signature": "sig"}]
+    assert module.messages_response_content({"content": content}, {}) == content
 
 
 @pytest.mark.parametrize("stop_reason", [None, "end_turn", "max_tokens", "invented"])

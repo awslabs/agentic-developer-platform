@@ -73,10 +73,12 @@ def _valid_response_block(block, request):
 
 
 def messages_response_content(document, request):
-    """Validate provider blocks, then expose only text to the text Task contract.
+    """Validate and retain provider blocks for lossless conversation history.
 
     Bedrock can return signed thinking even without a requested tool or thinking
-    mode. It remains opaque SDK state; it must never become progress/report text.
+    mode. It remains opaque conversation state; it must never become progress
+    or report text. The child extracts text for JSON parsing but returns these
+    original blocks in subsequent assistant messages.
     Unknown or malformed blocks still fail, and token usage is accounted from
     the complete provider response by the caller.
     """
@@ -89,8 +91,6 @@ def messages_response_content(document, request):
         or any(not _valid_response_block(block, request) for block in content)
     ):
         raise TaskStoreError("task provider returned unsupported content")
-    if "tools" not in request:
-        return [block for block in content if block["type"] == "text"]
     return content
 
 

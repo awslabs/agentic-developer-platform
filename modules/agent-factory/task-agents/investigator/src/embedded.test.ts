@@ -140,6 +140,50 @@ function confirmModel(frame: Record<string, unknown>, send: (f: unknown) => void
 }
 
 describe('embedded run over the real process protocol', () => {
+  test('three setup turns preserve original assistant blocks without publishing opaque state', async () => {
+    const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'signed-state', capability: 'investigation',
+      discovery: { version: 2, max_reads: 8 }, current_values: {}, evidence: [] };
+    const prior: unknown[][] = [];
+    let turns = 0;
+    let reads = 0;
+    const result = await runChild({ setup: true,
+      start: startFrame({ inputs: { l5_setup: context }, tool_grants: ['l5_setup.inspect'] }),
+      respond(frame, send) {
+        if (frame.type === 'model.request') {
+          const messages = frame.messages as { role: string; content: unknown }[];
+          assert.deepEqual(messages.filter(m => m.role === 'assistant').map(m => m.content), prior);
+          turns++;
+          const raw = turns < 3 ? { inspect: [
+            { kind: 'repository_tree', path: '', offset: 0 },
+            { kind: 'repository_tree', path: 'infra', offset: 0 },
+            { kind: 'repository_file', path: 'infra/main.tf', offset: 0 },
+          ] } : { schema_version: context.schema_version, context_id: context.context_id,
+            capability: context.capability, values: {}, sources: {}, notes: ['No verified workload was supplied.'] };
+          const content = [
+            { type: 'thinking', thinking: '', signature: `opaque-signature-${turns}` },
+            // Formatting must survive parsing and validation unchanged.
+            { type: 'text', text: '\n' + JSON.stringify(raw, null, 2) + '\n' },
+          ];
+          prior.push(content);
+          send({ protocol_version: 1, type: 'model.result', request_id: randomUUID(), task_id: frame.task_id,
+            turn_id: frame.turn_id, operation_status: 'confirmed', content, stop_reason: 'end_turn' });
+        } else if (frame.type === 'tool.request') {
+          reads++;
+          send({ protocol_version: 1, type: 'tool.result', request_id: frame.request_id, task_id: frame.task_id,
+            tool: frame.tool, operation_status: 'confirmed', result: { evidence: [{ id: `read:${reads}`, kind: 'repository_file', value: { exists: true } }] },
+            artifact: { artifact_id: 'art_' + randomUUID(), content_type: 'application/json', content_sha256: 'a'.repeat(64), byte_length: 10 } });
+        }
+      },
+    });
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(turns, 3);
+    assert.equal(reads, 6);
+    const published = result.frames.filter(({ frame }) => ['progress', 'result', 'error'].includes(String(frame.type)));
+    assert.ok(published.some(({ frame }) => frame.type === 'result'));
+    assert.ok(!JSON.stringify(published).includes('opaque-signature'));
+    assert.ok(!result.stderr.includes('opaque-signature'));
+  });
+
   for (const capability of ['release_readiness', 'release_verification']) {
     test(`${capability} packaged guidance works through the real Task protocol`, async () => {
       const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'release-stdio', capability,

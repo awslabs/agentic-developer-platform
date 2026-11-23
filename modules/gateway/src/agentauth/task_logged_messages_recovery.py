@@ -52,7 +52,9 @@ def validate_logged_messages(operation, grant, event, request, *, account, regio
         ModelMessage.model_validate(message)
     response = event["output"]["outputBodyJson"]
     try:
-        content = messages_response_content(response, native)
+        # This historical accounting-only contract never continues a Task.
+        # Keep its text-only proof stable while live conversations retain state.
+        content = [block for block in messages_response_content(response, native) if block["type"] == "text"]
     except TaskStoreError as error:
         raise ValueError("Logged Messages response has unsupported content") from error
     usage = response.get("usage", {})

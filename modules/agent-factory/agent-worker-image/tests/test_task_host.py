@@ -22,6 +22,53 @@ CONTRACTS = Path(__file__).resolve().parents[4] / "docs/task-api/contracts/v1/fi
 FIXTURE_PYTHON = "/usr/bin/python3"
 
 
+def test_model_host_keeps_signed_blocks_and_binds_them_in_digest(assignment_and_bootstrap, monkeypatch):
+    from lib.task_host import _canonical_digest
+    from lib.task_protocol import validate_child_frame
+
+    assignment, _, bootstrap = assignment_and_bootstrap
+    host = TaskHost(client=FakeClient(bootstrap, []))
+    monkeypatch.setattr(host, "_turn", lambda *args, **kwargs: {"messages": []})
+    turn_id = "00000000-0000-4000-8000-000000000010"
+    content = [
+        {"type": "thinking", "thinking": "", "signature": "opaque-state"},
+        {"type": "text", "text": ' { "inspect": [] }\n'},
+    ]
+    frame = {"protocol_version": 1, "type": "model.request", "task_id": assignment.task_id,
+             "request_id": turn_id, "turn_id": turn_id, "messages": [
+                 {"role": "user", "content": "Read deployment"},
+                 {"role": "assistant", "content": content},
+                 {"role": "user", "content": "Observed workload"},
+             ], "max_tokens": 64}
+    validate_child_frame(frame, assignment.task_id)
+    prepared = host._model_request(assignment, {}, frame, 64)
+    assert prepared["messages"][1]["content"] == content
+    assert prepared["messages"][0]["content"] == [{"type": "text", "text": "Read deployment"}]
+    request = {"messages": prepared["messages"], "max_tokens": 64}
+    assert prepared["request_digest"] == _canonical_digest(request)
+    altered = copy.deepcopy(request)
+    altered["messages"][1]["content"][0]["signature"] = "different-state"
+    assert _canonical_digest(altered) != prepared["request_digest"]
+
+
+@pytest.mark.parametrize("role,content", [
+    ("user", [{"type": "thinking", "thinking": "", "signature": "sig"}]),
+    ("assistant", [{"type": "thinking", "thinking": "", "signature": ""}]),
+    ("assistant", [{"type": "thinking", "thinking": "", "signature": "s" * 16001}]),
+    ("assistant", [{"type": "thinking", "thinking": "x" * 32001, "signature": "sig"}]),
+    ("assistant", [{"type": "thinking", "thinking": "", "signature": "sig", "extra": True}]),
+    ("assistant", [{"type": "tool_use", "id": "tool_1", "name": "Bash", "input": {}}]),
+    ("user", [{"type": "tool_result", "tool_use_id": "tool_1", "content": "unverified"}]),
+    ("assistant", []),
+    ("assistant", [{"type": "text", "text": "x"}] * 17),
+])
+def test_model_host_rejects_invalid_state_or_new_tool_authority(role, content):
+    from lib.task_protocol import TaskProtocolError, normalize_model_messages
+
+    with pytest.raises(TaskProtocolError):
+        normalize_model_messages([{"role": role, "content": content}])
+
+
 @pytest.fixture(scope="module")
 def clean_fixture_python(tmp_path_factory):
     from lib import task_host

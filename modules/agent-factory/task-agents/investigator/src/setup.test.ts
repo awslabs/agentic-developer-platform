@@ -17,6 +17,21 @@ function start(): StartFrame {
 function host(): HostBridge {
   return { async progress() {}, async model() { return { status: 'confirmed', text: JSON.stringify(document) }; }, async askCaller() { return null; } };
 }
+test('JSON correction retains the original response and its opaque state', async () => {
+  const bridge = host();
+  const content = [{ type: 'thinking', thinking: '', signature: 'opaque-state' }, { type: 'text', text: 'incomplete JSON {' }];
+  let calls = 0;
+  bridge.model = async request => {
+    calls++;
+    if (calls === 1) return { status: 'confirmed', text: 'incomplete JSON {', content };
+    assert.deepEqual(request.messages[1], { role: 'assistant', content });
+    assert.ok(JSON.stringify(request.messages[2]).includes('valid JSON'));
+    return { status: 'confirmed', text: JSON.stringify(document) };
+  };
+  const result = await populateSetup(start(), bridge, new TaskControlAdapter());
+  assert.equal(calls, 2);
+  assert.ok(!JSON.stringify(result.report).includes('opaque-state'));
+});
 test('incident agent chooses reads and uses their returned evidence in its next decision', async () => {
   const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
   const selected = { ...context, capability: 'investigation', discovery: { version: 1 }, evidence: [
