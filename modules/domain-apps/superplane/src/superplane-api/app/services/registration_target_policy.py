@@ -24,11 +24,11 @@ def require_registered_target_policy(org_id, adp_org_id, operation_id, binding):
     if not observed["available"]:
         raise refusal(403, "target_policy_denied", "The target is not authorized")
     try:
-        profile_id = observed["profiles"][0]
-        profile = installed_profile(path, org_id, adp_org_id, profile_id, binding)
-        validate_registration_profile(
-            org_id, operation_id, binding, profile_id, profile
-        )
+        for profile_id in observed["profiles"]:
+            profile = installed_profile(path, org_id, adp_org_id, profile_id, binding)
+            validate_registration_profile(
+                org_id, operation_id, binding, profile_id, profile
+            )
     except (OSError, KeyError, TypeError, ValueError, AttributeError, OperationRefused):
         raise refusal(
             403, "target_policy_denied", "The target is not authorized"

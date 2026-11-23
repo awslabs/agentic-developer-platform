@@ -4,7 +4,9 @@ from harness_jobs.execution import CallOutcome, read_call
 from superplane_executor.provider import verify_sky_identity
 
 
-async def reconcile_empty(context, provider, finalizer, plan, rows, observations):
+async def reconcile_empty(
+    context, provider, finalizer, plan, rows, observations, *, verify_identity=None
+):
     if len(rows) != 2 or len(observations) != 2:
         return False
     by_kind = {row["operation_kind"]: row for row in rows}
@@ -37,8 +39,11 @@ async def reconcile_empty(context, provider, finalizer, plan, rows, observations
     ):
         return False
     await context.verify()
-    _, role = await provider.session_for(context.operation, plan)
-    verify_sky_identity(await provider.sky.identity(), plan, role)
+    if verify_identity is None:
+        _, role = await provider.session_for(context.operation, plan)
+        verify_sky_identity(await provider.sky.identity(), plan, role)
+    else:
+        await verify_identity()
     # This complete discovery includes terminated instances and retained handles,
     # all approved regions, Kubernetes and dependent resources. Errors propagate.
     # An observed member, even if absent now, must use ordinary member accounting.

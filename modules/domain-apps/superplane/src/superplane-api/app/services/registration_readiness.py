@@ -249,7 +249,7 @@ async def probe_registration_readiness(
             selected._superplane_role_id = pinned_role_id
             return selected
 
-        proof = {}
+        proofs = {}
 
         async def inspect(actual, profile_id, profile):
             from app.services.registered_dispatch import (
@@ -273,7 +273,7 @@ async def probe_registration_readiness(
             observed = await observe_bound_target(
                 {key: actual[key] for key in REGISTRATION_FIELDS}, profile, select
             )
-            proof.update(
+            proof = dict(
                 version=1,
                 operation_id=operation_id,
                 profile_id=profile_id,
@@ -296,6 +296,7 @@ async def probe_registration_readiness(
                     "target_access": observed.get("network", False),
                 },
             )
+            proofs[profile_id] = proof
             return proof
 
         policy_path = (
@@ -320,15 +321,17 @@ async def probe_registration_readiness(
             }
         if not result["available"]:
             return result
-        if (
-            _digest(
-                installed_profile(
-                    policy_path, org_id, scope[2], result["profiles"][0], binding
+        for profile_id in result["profiles"]:
+            if (
+                _digest(
+                    installed_profile(
+                        policy_path, org_id, scope[2], profile_id, binding
+                    )
                 )
-            )
-            != proof["profile_digest"]
-        ):
-            return unavailable
+                != proofs[profile_id]["profile_digest"]
+            ):
+                return unavailable
+        proof = proofs[result["profiles"][0]]
         return {
             **result,
             "operation_id": operation_id,

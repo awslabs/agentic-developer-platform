@@ -264,7 +264,7 @@ async def create(request, db, org_id, workspace_id, body):
         )
         await require_current_consent(request, db, review.request)
         reviewed_plan = json.loads(review.request.parameters["controller_plan"])
-        if batch and reviewed_plan.get("version") == 5:
+        if batch and "registered_hybrid" in review.request.parameters:
             replicas = reviewed_plan.get("batch_parallelism", 1)
         # This is the maintained namespace/quota owner. Its durable Pending row
         # precedes shared admission, and remains reserved across a lost reply.

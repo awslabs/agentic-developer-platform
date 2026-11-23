@@ -216,6 +216,7 @@ async def register_existing_cluster(
         "cluster_arn": target["cluster_arn"],
         "binding": binding,
         "execution_profile_id": readiness["profiles"][0],
+        "execution_profile_ids": readiness["profiles"],
         "registration_status": "registered",
         "ready_for_execution": True,
         "checks": [
