@@ -146,6 +146,20 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
         expect(direct.headers['x-adp-workload-token']).toBe('current-pod');
       }
     }
+    for (const collection of ['deployment-profiles', 'batch-profiles']) {
+      const catalogPath = deploymentPath.replace('/deployments', '/' + collection);
+      expect(await request(catalogPath, Buffer.alloc(0), 'GET')).toBe(mode.startsWith('protected') ? 200 : 404);
+      if (mode.startsWith('protected')) {
+        const catalog = captures.pop()!;
+        expect(catalog.path).toBe('/api' + catalogPath);
+        expect(catalog.body.length).toBe(0);
+        expect(catalog.headers['x-adp-run-credential']).toBe('refreshed-credential');
+        expect(catalog.headers['x-adp-workload-token']).toBe('current-pod');
+      }
+      expect(await request(catalogPath, bytes, 'POST')).toBe(404);
+      expect(await request(catalogPath + '?workspace=foreign', Buffer.alloc(0), 'GET')).toBe(404);
+      expect(await request(catalogPath, bytes, 'GET')).toBe(mode.startsWith('protected') ? 400 : 404);
+    }
     expect(await request(executionPath, bytes, 'DELETE')).toBe(404);
     expect(await request(executionPath + '?cluster=other')).toBe(404);
     expect(await request(executionPath.replace('/execution', '/credentials'))).toBe(404);

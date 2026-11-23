@@ -116,6 +116,8 @@ jobs:
             dir: modules/domain-apps/superplane/infra/release-builders
           - name: cluster-connectivity
             dir: modules/domain-apps/superplane/infra/cluster-connectivity
+          - name: execution-prerequisites
+            dir: modules/domain-apps/superplane/infra/cluster-connectivity/execution-prerequisites
           - name: workspaces
             dir: modules/domain-apps/superplane/infra/workspaces
           - name: domain-runtime
@@ -168,7 +170,7 @@ jobs:
         with:
           # Reader identity preconditions use plan-time mocks so tests never
           # attempt teardown of persistent resources protected from deletion.
-          terraform_version: ${{ (matrix.name == 'control-plane' || matrix.name == 'cluster-connectivity') && '1.14.0' || '1.9.8' }}
+          terraform_version: ${{ (matrix.name == 'control-plane' || matrix.name == 'cluster-connectivity' || matrix.name == 'execution-prerequisites') && '1.14.0' || '1.9.8' }}
           # The wrapper intercepts stdout, which the test-count guard below parses.
           terraform_wrapper: false
 

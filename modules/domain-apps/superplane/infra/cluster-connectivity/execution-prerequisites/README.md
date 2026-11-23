@@ -130,3 +130,74 @@ Route installation alone does not establish Pod connectivity. Verify an ordinary
 remote Pod's private API TLS, ClusterFirst DNS and external HTTPS paths, then
 retain its identity and real results. Keep DNS service capacity independent from
 transient GPU allocation; a host-only probe cannot prove Pod DNS or Cilium.
+
+## AWS compute regions with the existing hybrid gateway
+
+`aws_hybrid_execution` prepares up to eight explicit AWS compute regions in this
+same connection backend. Each region receives a dedicated VPC, a public subnet
+in every selected standard AZ, an internet gateway and a security group allowing
+external SSH only from the supplied management egress `/32` addresses. A
+same-security-group rule supports SkyPilot's private head/worker bootstrap. The existing
+WireGuard gateway handles cluster connectivity; no peering, transit gateway or
+additional EKS cluster is created. The regional networks remain after individual
+workloads finish. Public IPv4 and any later GPU instances have their ordinary AWS
+charges; this setup creates no GPU instance or capacity reservation.
+
+Supply private inputs alongside the existing `hybrid_execution`, native and
+gateway configuration. For example, the new object has this shape:
+
+```json
+{
+  "product_role_name": "ADP-Agent-example",
+  "ssh_source_ipv4_cidrs": ["203.0.113.10/32"],
+  "regions": {
+    "us-west-2": {
+      "vpc_cidr": "10.240.0.0/16",
+      "availability_zones": ["us-west-2a", "us-west-2b", "us-west-2c"],
+      "image_ids": ["ami-0123456789abcdef0"],
+      "instance_types": ["p5.4xlarge"]
+    }
+  }
+}
+```
+
+Discover the actual enabled regions, instance offerings, AZs and available GPU
+images through the connected AWS account before preparing these inputs. Select
+nonoverlapping network CIDRs relative to the cluster's WireGuard and Pod routes.
+The AMI must be an x86_64 Ubuntu GPU image with working `nvidia-smi`; the existing
+hybrid setup installs the pinned nodeadm, NVIDIA toolkit and WireGuard packages.
+An EKS-optimized AL2023 image is not interchangeable with that Ubuntu setup.
+The Product role gets scoped Spot launch/read/termination permissions for each
+configured region. The new minimal EC2 instance profile has no SSM or EKS
+permissions; nodeadm uses the existing hybrid role through its own activation in
+the cluster region. Existing role trust, native node identities and gateway
+permissions remain unchanged.
+
+Plan/apply through the original backend using the commands above, retaining all
+existing inputs. Review that only the selected regional resources and policies
+are added. Replan afterward. Export `terraform output -json` privately, then use
+the maintained renderer with the executor/contracts packages on `PYTHONPATH`:
+
+```sh
+python3 installation/aws_hybrid_profiles.py \
+  --base-profile-json /private/registered-workload-profile.json \
+  --hybrid-json /private/existing-hybrid-descriptor.json \
+  --terraform-outputs-json /private/node-setup/outputs.json \
+  --prefix regional-workload > /private/regional-profiles.json
+```
+
+Run the renderer from the Superplane module directory. It preserves the base
+profile's registered cluster, workload, generic GPU requirements, budget and
+runtime, producing one Spot hybrid profile per region. If a region has multiple
+pinned images or instance types, provide `--selections-json` mapping that region
+to the selected `image_id` and `instance_type`; the renderer rejects choices
+outside the installed sets. Merge the resulting map into the existing tenant's
+`registered_profiles` and install through the maintained profile configuration
+path. The renderer itself neither installs profiles nor grants launch approval.
+
+The issue agent selects among these profiles using the
+[regional execution instructions](../../../agent/skills/skypilot/references/aws-hybrid-issue-execution.md).
+Each attempt uses one region; a later candidate requires the original attempt's
+settlement and the normal approval for its own concrete plan. Networks and
+profiles alone do not prove EC2 capacity, Ready/GPU joining, workload execution,
+management-to-node logs, or cleanup. Verify those stages on a real remote node.

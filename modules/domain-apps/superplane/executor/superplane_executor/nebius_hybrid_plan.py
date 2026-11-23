@@ -117,24 +117,26 @@ def validate(value, node_count, cluster_arn):
         raise OperationRefused("approved Nebius hybrid inputs are invalid") from None
 
 
-def steps(org_id, workspace_id, allocation_id, count):
+def steps(org_id, workspace_id, allocation_id, count, *, provider="nebius"):
+    if provider not in {"aws", "nebius"}:
+        raise OperationRefused("unsupported hybrid compute provider")
     name = (
         "sp-"
         + hashlib.sha256(
             json.dumps([org_id, workspace_id, allocation_id]).encode()
         ).hexdigest()[:32]
     )
-    actions = [("nebius", "launch")]
+    actions = [(provider, "launch")]
     for i in range(count):
         actions.extend(
             [
-                ("nebius", f"wireguard-node-{i}"),
+                (provider, f"wireguard-node-{i}"),
                 ("aws", f"wireguard-gateway-{i}"),
-                ("nebius", f"join-node-{i}"),
-                ("nebius", f"finalize-node-{i}"),
+                (provider, f"join-node-{i}"),
+                (provider, f"finalize-node-{i}"),
             ]
         )
-    actions.append(("nebius", "delete_cluster"))
+    actions.append((provider, "delete_cluster"))
     actions.extend(("aws", f"cleanup-node-{i}") for i in range(count))
     return [
         {

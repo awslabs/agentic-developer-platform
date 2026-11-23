@@ -158,6 +158,38 @@ def valid_nebius_capacity(plan):
     )
 
 
+def valid_aws_hybrid_capacity(plan):
+    """One installed compute-region candidate; target region stays independently bound."""
+    regions = plan.get("regions")
+    cluster_arn = plan.get("cluster_arn", "")
+    accelerators = plan.get("accelerators")
+    return (
+        isinstance(regions, list)
+        and len(regions) == 1
+        and isinstance(regions[0], dict)
+        and isinstance(regions[0].get("region"), str)
+        and bool(re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", regions[0]["region"]))
+        and isinstance(cluster_arn, str)
+        and len(cluster_arn.split(":")) == 6
+        and regions[0]["region"] != cluster_arn.split(":")[3]
+        and isinstance(plan.get("hybrid"), dict)
+        and bool(plan["hybrid"])
+        and "compute_connection" not in plan
+        and "node_bootstrap" not in plan
+        and type(plan.get("max_gpus_per_node")) is int
+        and 1 <= plan["max_gpus_per_node"] <= 8
+        and plan.get("physical_gpus") == plan["max_gpus_per_node"]
+        and isinstance(accelerators, list)
+        and bool(accelerators)
+        and all(
+            isinstance(value, str)
+            and re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}:[1-8]", value)
+            and int(value.rsplit(":", 1)[1]) <= plan["max_gpus_per_node"]
+            for value in accelerators
+        )
+    )
+
+
 def valid_profile(profile):
     if not isinstance(profile, dict) or set(profile) not in (
         {"binding", "plan"},
@@ -173,7 +205,14 @@ def valid_profile(profile):
         )
         and isinstance(plan, dict)
         and (
-            (plan.get("provider") == "aws" and plan.get("spot") is True)
+            (
+                plan.get("provider") == "aws"
+                and plan.get("spot") is True
+                and (
+                    plan.get("bootstrap_mode") != "skypilot-hybrid"
+                    or valid_aws_hybrid_capacity(plan)
+                )
+            )
             or (
                 plan.get("provider") == "nebius"
                 and valid_nebius_capacity(plan)
@@ -362,7 +401,14 @@ def render_registered_profiles(org_id, adp_org_id, profiles, *, workspaces=None)
 
 
 def probe_registered_profiles(
-    path, org_id, adp_org_id, binding, checks, *, required_checks=RUNTIME_CHECKS
+    path,
+    org_id,
+    adp_org_id,
+    binding,
+    checks,
+    *,
+    required_checks=RUNTIME_CHECKS,
+    profile_id=None,
 ):
     """Read-only execution-context eligibility; never predicts available GPU capacity."""
     missing = []
@@ -393,9 +439,10 @@ def probe_registered_profiles(
         ):
             raise ValueError("invalid installation or target")
         profiles = sorted(
-            profile_id
-            for profile_id, profile in tenant["registered_profiles"].items()
-            if isinstance(profile, dict)
+            candidate_id
+            for candidate_id, profile in tenant["registered_profiles"].items()
+            if (profile_id is None or profile_id == candidate_id)
+            and isinstance(profile, dict)
             and valid_profile(profile)
             and valid_binding({key: binding[key] for key in REGISTRATION_FIELDS})
             and matches_registered_target(profile, binding)
@@ -408,11 +455,9 @@ def probe_registered_profiles(
         }
     if not profiles:
         missing.insert(0, "registered_profile")
-    if len(profiles) != 1:
-        missing.insert(0, "unambiguous_profile")
     return {
         "available": not missing,
-        "profiles": profiles if len(profiles) == 1 else [],
+        "profiles": profiles,
         "missing": missing,
     }
 

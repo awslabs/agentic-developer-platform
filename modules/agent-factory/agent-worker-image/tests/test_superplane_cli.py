@@ -155,18 +155,18 @@ class InstalledSuperplaneCli(unittest.TestCase):
                     unsupported = invoke("deploy", "list")
                     self.assertEqual(unsupported.returncode, 2)
                     self.assertIn(
-                        "only support deploy preview, create and execution", unsupported.stderr
+                        "only support deploy profiles, preview, create and execution", unsupported.stderr
                     )
                     unsupported_discovery = invoke("workspace", "list")
                     self.assertEqual(unsupported_discovery.returncode, 2)
                     self.assertIn(
-                        "only support deploy preview, create and execution",
+                        "only support deploy profiles, preview, create and execution",
                         unsupported_discovery.stderr,
                     )
                     for args in [("--help",), ("deploy", "--help"), ("deploy", "-h"), ("deploy",)]:
                         discovery = invoke(*args)
                         self.assertEqual(discovery.returncode, 0)
-                        self.assertIn("deploy {preview|create|execution}", discovery.stdout)
+                        self.assertIn("deploy {profiles|preview|create|execution}", discovery.stdout)
                         # Exit zero alone missed the packaging regression.
                         self.assertEqual(discovery.stderr, "")
                     self.assertEqual(len(observed), 1)

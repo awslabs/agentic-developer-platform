@@ -1,4 +1,4 @@
-"""Original-issue Nebius execution over existing SkyPilot requests and journals.
+"""Original-issue hybrid execution over existing SkyPilot requests and journals.
 
 All retained data is public provider identity or progress. Activation material is
 passed once in memory to the backend's encrypted native request envelope.
@@ -46,7 +46,7 @@ KINDS = {
 ACTIVE = {"PENDING", "WAITING", "RUNNING"}
 
 
-def require(value, message="Original Nebius execution binding differs"):
+def require(value, message="Original hybrid execution binding differs"):
     if not value:
         raise OperationRefused(message)
 
@@ -64,6 +64,36 @@ def allowed_action(action):
 
 
 class IssueNebiusProvider(Provider):
+    compute_provider = "nebius"
+    metadata_key = "nebius_execution"
+    kinds = KINDS
+
+    @property
+    def compute_region(self):
+        return self.plan.data["region"]
+
+    def make_backend(self, sky, plan, context):
+        return NebiusBackend(
+            sky,
+            {**plan.data["compute_connection"], "region": self.compute_region},
+            context.verify,
+        )
+
+    def launch_config(self):
+        return {
+            "nebius": {
+                "tenant_id": self.plan.data["compute_connection"]["tenant_id"],
+                "project_id": self.plan.data["compute_connection"]["project_id"],
+                "use_static_ip_address": False,
+            }
+        }
+
+    async def reconcile_failure(self, observations):
+        return await reconcile_failed_launch(self, observations)
+
+    def finalizer(self):
+        return NebiusFinalizer(self, self.context)
+
     def __init__(self, context, sky, plan):
         from app.services.direct_execution import IssueWorkspace
 
@@ -75,11 +105,7 @@ class IssueNebiusProvider(Provider):
         )
         self.context = self.registry = context
         self.plan = plan
-        self.backend = NebiusBackend(
-            sky,
-            {**plan.data["compute_connection"], "region": plan.data["region"]},
-            context.verify,
-        )
+        self.backend = self.make_backend(sky, plan, context)
         lease = context.operation.grant.lease
         self.scope = {
             "org_id": lease.org_id,
@@ -101,7 +127,7 @@ class IssueNebiusProvider(Provider):
             )
         if isinstance(raw, str):
             raw = json.loads(raw)
-        self.meta = (raw or {}).get("nebius_execution", {})
+        self.meta = (raw or {}).get(self.metadata_key, {})
         require(isinstance(self.meta, dict))
 
     async def save(self):
@@ -118,7 +144,7 @@ class IssueNebiusProvider(Provider):
                     self.scope["operation_id"],
                     self.scope["org_id"],
                     self.scope["workspace_id"],
-                    json.dumps({"nebius_execution": self.meta}),
+                    json.dumps({self.metadata_key: self.meta}),
                 )
 
     async def session_for(self, operation, plan):
@@ -381,11 +407,11 @@ class NebiusFinalizer(Finalizer):
         return None
 
     async def listing_providers(self, operation):
-        return ("nebius", "aws")
+        return tuple(dict.fromkeys((self.provider.compute_provider, "aws")))
 
     async def accounting_with_costs(self, operation, target, calls, assessment=None):
         result = self.accounting(operation, calls, assessment)
-        result["nebius_execution"] = self.provider.meta
+        result[self.provider.metadata_key] = self.provider.meta
         return result
 
     async def discover(self, operation, target, plan, calls):
@@ -395,11 +421,16 @@ class NebiusFinalizer(Finalizer):
         )
         bykind = {c["operation_kind"]: c["idempotency_key"] for c in calls}
         launch = frozenset({bykind["launch"]}) if "launch" in bykind else frozenset()
-        for collection, (ids_key, kind) in KINDS.items():
+        for collection, (ids_key, kind) in self.provider.kinds.items():
             for provider_id in self.provider.meta["retention"][ids_key]:
-                ref = plan.resource_reference(kind, provider_id, plan.data["region"])
+                ref = plan.resource_reference(
+                    kind, provider_id, self.provider.compute_region
+                )
                 resources.setdefault(
-                    ref, AllocationResource(ref, "nebius", ref, kind, launch)
+                    ref,
+                    AllocationResource(
+                        ref, self.provider.compute_provider, ref, kind, launch
+                    ),
                 )
         for i, a in self.provider.meta.get("activations", {}).items():
             if a.get("activation_id"):
@@ -439,11 +470,13 @@ class NebiusFinalizer(Finalizer):
 
     async def observe(self, operation, target, plan, resource):
         presence = ResourcePresence.UNKNOWN
-        if resource.provider == "nebius":
+        if resource.provider == self.provider.compute_provider and resource.kind in {
+            kind for _, kind in self.provider.kinds.values()
+        }:
             observed = self.provider.observation or await self.provider.inventory()
             current = {
-                plan.resource_reference(kind, item["id"], plan.data["region"])
-                for collection, (_, kind) in KINDS.items()
+                plan.resource_reference(kind, item["id"], self.provider.compute_region)
+                for collection, (_, kind) in self.provider.kinds.items()
                 for item in observed[collection]
             }
             presence = (
@@ -524,7 +557,12 @@ class NebiusFinalizer(Finalizer):
         return ResourceObservation(
             presence,
             resource.provider_reference,
-            "exact original allocation observation",
+            None
+            if presence is ResourcePresence.UNKNOWN
+            else "exact original allocation observation",
+            detail="Original resource identity or provider observation unavailable"
+            if presence is ResourcePresence.UNKNOWN
+            else "",
         )
 
 
@@ -604,10 +642,10 @@ async def capture_failed_launch_membership(provider, rows, statuses):
     ):
         return
     inventory = await provider.inventory(fresh=True)
-    if not any(inventory[k] for k in KINDS):
+    if not any(inventory[k] for k in provider.kinds):
         return
     context, plan = provider.context, provider.plan
-    finalizer = NebiusFinalizer(provider, context)
+    finalizer = provider.finalizer()
     resources = await finalizer.discover(context.operation, context.target, plan, rows)
     require(bool(resources), "Failed launch ownership is unavailable")
     await context.verify()
@@ -640,7 +678,7 @@ async def reconcile_failed_launch(provider, observations):
     ):
         return False, False
     context = provider.context
-    finalizer = NebiusFinalizer(provider, context)
+    finalizer = provider.finalizer()
     resources = await finalizer.known(
         context.operation.grant.lease,
         context.operation.request.parameters["allocation_id"],
@@ -650,7 +688,7 @@ async def reconcile_failed_launch(provider, observations):
         "Failed launch original membership changed",
     )
     inventory = await provider.inventory(fresh=True)
-    if any(inventory[k] for k in KINDS):
+    if any(inventory[k] for k in provider.kinds):
         return False, False
     rows = await context.journal()
     require(
@@ -675,7 +713,7 @@ async def reconcile_failed_launch(provider, observations):
     return True, True
 
 
-async def execute(context, action):
+async def execute(context, action, *, provider_type=None):
     if action is not None:
         require(allowed_action(action))
     plan = Plan.read(context.operation, context.target)
@@ -684,8 +722,8 @@ async def execute(context, action):
         settings.superplane_direct_skypilot_token_file,
         client=httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False),
     )
-    provider = IssueNebiusProvider(context, sky, plan)
-    finalizer = NebiusFinalizer(provider, context)
+    provider = (provider_type or IssueNebiusProvider)(context, sky, plan)
+    finalizer = provider.finalizer()
     try:
         async with context.owner.operation_connect() as lock:
             key = "harness-provider-dispatch:" + context.record.operation_id
@@ -721,8 +759,8 @@ async def execute(context, action):
                     observations[-1]["observed"] = bool(
                         confirmed and confirmed.outcome is CallOutcome.SUCCEEDED
                     )
-                failed_cleaned, failure_changed = await reconcile_failed_launch(
-                    provider, observations
+                failed_cleaned, failure_changed = await provider.reconcile_failure(
+                    observations
                 )
                 newly_observed = newly_observed or failure_changed
                 if (
@@ -747,9 +785,9 @@ async def execute(context, action):
                             state=OperationState.FAILED
                             if failed_cleaned
                             else OperationState.SUCCEEDED,
-                            detail="Failed Nebius launch; original owned allocation observed absent"
+                            detail="Failed hybrid launch; original owned allocation observed absent"
                             if failed_cleaned
-                            else "Nebius allocation and hybrid dependencies observed absent",
+                            else "Compute allocation and hybrid dependencies observed absent",
                         )
                 return {
                     "deployment_id": str(context.intent.id),
@@ -777,7 +815,17 @@ async def execute(context, action):
                         context.operation, context.target, plan
                     ),
                     "nodes": list(provider.meta.get("nodes", {}).values()),
-                    "compute_connection": plan.data["compute_connection"],
+                    **(
+                        {"compute_connection": plan.data["compute_connection"]}
+                        if "compute_connection" in plan.data
+                        else {
+                            "compute": {
+                                "provider": provider.compute_provider,
+                                "region": provider.compute_region,
+                                "account_id": plan.data["provider_account_id"],
+                            }
+                        }
+                    ),
                     "next_actions": [
                         s.operation_kind
                         for s in admitted_steps(context.record)
@@ -848,8 +896,8 @@ async def submit(provider, action):
         await provider.workspace.verify(context.operation, context.target)
         inventory = await provider.inventory()
         require(
-            not any(inventory[k] for k in KINDS),
-            "Original Nebius allocation already exists",
+            not any(inventory[k] for k in provider.kinds),
+            "Original compute allocation already exists",
         )
     else:
         inventory = await provider.inventory()
@@ -876,12 +924,12 @@ async def submit(provider, action):
                 for a in private
                 for c in plan.hybrid["allowed_cidrs"]
             ),
-            "WireGuard routes overlap the Nebius private network",
+            "WireGuard routes overlap the compute private network",
         )
     if kind.startswith("cleanup-node-"):
         require(
-            not any(inventory[k] for k in KINDS),
-            "Observe complete Nebius resource deletion before hybrid cleanup",
+            not any(inventory[k] for k in provider.kinds),
+            "Observe complete compute resource deletion before hybrid cleanup",
         )
         node = provider.meta.get("nodes", {}).get(str(index))
         if not node and provider.meta.get("activations", {}).get(str(index), {}).get(
@@ -927,13 +975,7 @@ async def submit(provider, action):
                 "down": True,
                 "idle_minutes_to_autostop": 0,
                 "env_vars": plan.request_environment,
-                "override_skypilot_config": {
-                    "nebius": {
-                        "tenant_id": plan.data["compute_connection"]["tenant_id"],
-                        "project_id": plan.data["compute_connection"]["project_id"],
-                        "use_static_ip_address": False,
-                    }
-                },
+                "override_skypilot_config": provider.launch_config(),
             }
         else:
             body = {
@@ -944,7 +986,7 @@ async def submit(provider, action):
         request_id = await provider.sky.submit(
             "/launch" if kind == "launch" else "/down", body
         )
-        await provider.remember(call, plan, request_id, plan.data["region"])
+        await provider.remember(call, plan, request_id, provider.compute_region)
         provider.observation = None
         return
     if kind.startswith(("wireguard-gateway-", "cleanup-node-")):
@@ -976,7 +1018,7 @@ async def submit(provider, action):
         "request_id": request_id,
     }
     await provider.save()
-    await provider.remember(call, plan, request_id, plan.data["region"])
+    await provider.remember(call, plan, request_id, provider.compute_region)
     await provider.backend.submit_hybrid_action(
         provider.scope,
         provider.allocated(index),
@@ -1226,11 +1268,11 @@ async def observe(provider, row, status, result):
             or provider.meta["allocated_instance_ids"] == ids
         )
         provider.meta["allocated_instance_ids"] = ids
-        reference = plan.resource_reference("instance", ids[0], plan.data["region"])
+        reference = plan.resource_reference("instance", ids[0], provider.compute_region)
         await provider.save()
     elif kind == "delete_cluster":
         inventory = await provider.inventory()
-        if any(inventory[k] for k in KINDS):
+        if any(inventory[k] for k in provider.kinds):
             return
     elif kind.startswith("cleanup-node-"):
         index = int(kind.rsplit("-", 1)[1])

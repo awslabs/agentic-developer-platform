@@ -156,6 +156,7 @@ async def test_registration_prewrite_observation_and_refusals(tmp_path, monkeypa
         def client(self, service, *, region_name):
             events.append((service, region_name))
             if service == "sts":
+
                 def read_identity():
                     if failure is not None:
                         raise failure
@@ -253,7 +254,9 @@ async def test_registration_prewrite_observation_and_refusals(tmp_path, monkeypa
     assert refused["available"] is False
     assert "private-provider-detail" not in json.dumps(refused)
     failure = None
-    monkeypatch.setattr(registered_readiness, "spot_launch_permission", lambda *_: False)
+    monkeypatch.setattr(
+        registered_readiness, "spot_launch_permission", lambda *_: False
+    )
     unsupported = await probe()
     assert unsupported["available"] is False
     assert "provider_actions" in unsupported["missing"]
@@ -357,3 +360,61 @@ async def test_registration_refuses_changed_authority_after_observation(
     )
     assert result["available"] is False
     assert calls == ["read", "read"]
+
+
+@pytest.mark.asyncio
+async def test_registration_keeps_distinct_concurrent_candidate_proofs(
+    tmp_path, monkeypatch
+):
+    import asyncio
+    from copy import deepcopy
+    from app.services.registration_readiness import _digest
+
+    binding = target()
+    first, second = profile(), profile()
+    second["plan"]["max_cost_micros"] += 1
+    path = tmp_path / "profiles.json"
+    path.write_text(
+        render_registered_profiles(ORG, "adp-a", {"first": first, "second": second})
+    )
+    caller = SimpleNamespace(
+        source_org_id="adp-a",
+        principal=SimpleNamespace(org_id=ORG, subject="human-a", account_type="human"),
+    )
+
+    async def current():
+        return caller, deepcopy(binding), connection()
+
+    async def observed(actual, profile, select):
+        # Complete the second profile before the first to detect shared proof mutation.
+        await asyncio.sleep(0.01 if profile == first else 0)
+        return dict.fromkeys(registered_readiness.CHECKS, True)
+
+    monkeypatch.setattr(
+        "app.services.registration_readiness.observe_bound_target", observed
+    )
+    monkeypatch.setattr(
+        "app.services.registration_readiness.boto3.Session",
+        lambda **kw: SimpleNamespace(
+            _session=SimpleNamespace(set_default_client_config=lambda config: None)
+        ),
+    )
+    result = await probe_registration_readiness(
+        ORG,
+        caller,
+        OPERATION,
+        binding,
+        datetime.now(UTC) + timedelta(seconds=90),
+        connection=connection(),
+        revalidate=current,
+        path=path,
+        session={
+            "access_key_id": "test",
+            "secret_access_key": "test",
+            "session_token": "test",
+            "expiration": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        },
+    )
+    assert result["available"]
+    assert result["profiles"] == ["first", "second"]
+    assert result["profile_digest"] == _digest(first)

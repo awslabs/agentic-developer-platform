@@ -580,6 +580,7 @@ def test_installed_asset_manifest_and_helper_run_from_selected_package(
         "skills/skypilot/scripts/workload_baselines/qwen_probe.py",
         "skills/skypilot/references/hybrid-node-scripts.md",
         "skills/skypilot/references/nebius-issue-execution.md",
+        "skills/skypilot/references/aws-hybrid-issue-execution.md",
         "skills/skypilot/references/eks-hybrid.md",
         "skills/skypilot/references/model-workload.json",
         "skills/superplane/SKILL.md",

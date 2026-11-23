@@ -33,14 +33,14 @@ SCRIPT_DIGESTS = {
 
 def require(condition):
     if not condition:
-        raise OperationRefused("Nebius backend metadata or operation binding differs")
+        raise OperationRefused("Hybrid backend metadata or operation binding differs")
 
 
 def uuid_value(value):
     try:
         require(isinstance(value, str) and str(uuid.UUID(value)) == value)
     except (ValueError, TypeError, AttributeError):
-        raise OperationRefused("Nebius operation identity is invalid") from None
+        raise OperationRefused("Hybrid operation identity is invalid") from None
 
 
 def provider_id(value, prefix):
@@ -144,6 +144,9 @@ def private_input(scope, script, value):
 class NebiusBackend:
     """Use a configured SkyPilot transport and the original issue's authority."""
 
+    prefix = PREFIX
+    instance_prefix = "computeinstance-"
+
     def __init__(self, sky, selected, authorize):
         require(isinstance(selected, dict) and set(selected) == BINDING_FIELDS)
         require(selected["provider"] == "nebius" and callable(authorize))
@@ -164,13 +167,13 @@ class NebiusBackend:
         # No cached consent, native materialization, alternate token or retries.
         await self.authorize()
         kwargs.setdefault("timeout", 20)
-        response = await self.sky.request(method, PREFIX + path, **kwargs)
+        response = await self.sky.request(method, self.prefix + path, **kwargs)
         try:
             value = response.json()
             require(isinstance(value, dict))
             return value
         except (ValueError, TypeError):
-            raise OperationRefused("Nebius backend response is invalid") from None
+            raise OperationRefused("Hybrid backend response is invalid") from None
 
     async def identity(self):
         value = await self._request("GET", "/identity")
@@ -423,7 +426,7 @@ class NebiusBackend:
 
     def hybrid_handle(self, scope, instance_id, script, action, request_id, deadline):
         scope = scope_value(scope)
-        provider_id(instance_id, "computeinstance-")
+        provider_id(instance_id, self.instance_prefix)
         require(script in SCRIPT_DIGESTS)
         require(
             action
@@ -458,7 +461,7 @@ class NebiusBackend:
             }
         )
         scope_value({k: handle[k] for k in SCOPE_FIELDS})
-        provider_id(handle["instance_id"], "computeinstance-")
+        provider_id(handle["instance_id"], self.instance_prefix)
         uuid_value(handle["request_id"])
         require(type(handle["deadline"]) is int and handle["deadline"] > 0)
         require(
@@ -557,7 +560,7 @@ class NebiusBackend:
                     == 32
                 )
             except (ValueError, TypeError):
-                raise OperationRefused("Nebius node public key is invalid") from None
+                raise OperationRefused("Hybrid node public key is invalid") from None
         else:
             require(
                 result

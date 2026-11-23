@@ -107,7 +107,10 @@ def test_issue_deployment_proxy_forwards_only_run_identity(client, monkeypatch, 
         ("POST", "/deployments/00000000-0000-4000-8000-000000000002/execution", True),
         ("GET", "/deployments/00000000-0000-4000-8000-000000000002/execution?workspace=other", False),
         ("POST", "/deployments/00000000-0000-4000-8000-000000000002/cancellation", False),
-        ("GET", "/batch-profiles", False),
+        ("GET", "/batch-profiles", True),
+        ("GET", "/deployment-profiles", True),
+        ("GET", "/batch-profiles?workspace=other", False),
+        ("GET", "/deployment-profiles?workspace=other", False),
     ],
 )
 def test_issue_direct_execution_route_boundary(client, monkeypatch, method, suffix, allowed):

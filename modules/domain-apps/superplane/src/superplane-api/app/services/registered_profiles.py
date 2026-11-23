@@ -26,6 +26,7 @@ async def probe_for_registered_operation(db, path, operation, inspect):
     from harness_jobs.identity import (
         admitted_credential_reference,
         admitted_credential_target,
+        decode_payload,
     )
     from sqlalchemy import select
 
@@ -88,6 +89,9 @@ async def probe_for_registered_operation(db, path, operation, inspect):
             binding,
             inspect,
             operation_id=operation_id,
+            profile_id=decode_payload(request_payload).parameters.get(
+                "registered_profile_id"
+            ),
         )
         if not result["available"]:
             return result

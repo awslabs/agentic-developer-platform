@@ -73,6 +73,7 @@ def approved_request(
         now = now or datetime.now(UTC)
         plan = profile["plan"]
         nebius = plan.get("provider") == "nebius"
+        hybrid = plan.get("bootstrap_mode") == "skypilot-hybrid"
         intended = handoff["operation"]
         task = handoff["task"]
         resources = task["resources"]
@@ -173,13 +174,18 @@ def approved_request(
         if execution_mode is not None and (
             execution_mode != "issue-agent"
             or plan.get("bootstrap_mode")
-            != ("skypilot-hybrid" if nebius else "skypilot-native")
-            or (not nebius and regions != [binding["region"]])
+            != ("skypilot-hybrid" if hybrid else "skypilot-native")
+            or (not hybrid and regions != [binding["region"]])
+            or (
+                hybrid
+                and not nebius
+                and (len(regions) != 1 or regions[0] == binding["region"])
+            )
             or intended["retention"] != "cleanup"
         ):
             raise ValueError("direct execution requires bounded native cleanup")
-        if nebius and execution_mode != "issue-agent":
-            raise ValueError("Nebius requires original issue execution")
+        if (nebius or hybrid) and execution_mode != "issue-agent":
+            raise ValueError("Hybrid requires original issue execution")
         parameters = {
             "product_run_id": product_run_id,
             "registered_handoff_sha256": registered_handoff_digest(handoff),
@@ -206,6 +212,7 @@ def approved_request(
             parameters["registered_compute_connection"] = json.dumps(
                 plan["compute_connection"], sort_keys=True, separators=(",", ":")
             )
+        if hybrid:
             parameters["registered_hybrid"] = json.dumps(
                 plan["hybrid"], sort_keys=True, separators=(",", ":")
             )
@@ -280,6 +287,8 @@ def execution_profile(profile, binding, cluster_id):
         "max_runtime_seconds",
         "credential_reference",
         "serving_auth_contract",
+        "hybrid",
+        "batch_parallelism",
     }
     bootstrap = plan.get("bootstrap_mode", "ssm-prepared")
     if bootstrap == "skypilot-native":
@@ -288,6 +297,17 @@ def execution_profile(profile, binding, cluster_id):
         ] != [binding["region"]]:
             raise ValueError(
                 "SkyPilot native bootstrap requires only the cluster's own region"
+            )
+    elif bootstrap == "skypilot-hybrid":
+        regions = _regions(plan)
+        if (
+            len(regions) != 1
+            or regions[0] == binding["region"]
+            or "node_bootstrap" in plan
+            or not isinstance(plan.get("hybrid"), dict)
+        ):
+            raise ValueError(
+                "AWS hybrid requires one remote region and hybrid prerequisites"
             )
     elif bootstrap != "ssm-prepared" or "node_bootstrap" not in plan:
         raise ValueError("registered joining prerequisites missing")
@@ -461,7 +481,7 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
         parameters["controller_profile_sha256"] = document_digest(scope["profile"])
         from superplane_executor.deployment_plan import execution_steps
 
-        if not nebius:
+        if not nebius and "hybrid" not in controller_profile:
             parameters["execution_steps"] = execution_steps(
                 scope["principal"].org_id,
                 scope["principal"].workspace_id,

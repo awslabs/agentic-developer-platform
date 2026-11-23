@@ -377,6 +377,13 @@ async def execute(request, db, org_id, workspace_id, deployment_id, action=None)
         from app.services.nebius_execution import execute as execute_nebius
 
         return await execute_nebius(context, action)
+    if (
+        context.original.request.parameters.get("registered_bootstrap")
+        == "skypilot-hybrid"
+    ):
+        from app.services.aws_hybrid_execution import execute as execute_aws_hybrid
+
+        return await execute_aws_hybrid(context, action)
     sky = SkyPilot(
         settings.superplane_direct_skypilot_url,
         settings.superplane_direct_skypilot_token_file,
@@ -624,9 +631,12 @@ async def terminal_report(context):
     if isinstance(accounting, str):
         accounting = json.loads(accounting)
     accounting = accounting if isinstance(accounting, dict) else {}
-    failed_launch = accounting.get("nebius_execution", {}).get(
-        "failed_launch_cleanup", {}
-    )
+    failed_launch = accounting.get(
+        "aws_hybrid_execution"
+        if context.original.request.parameters.get("provider") == "aws"
+        else "nebius_execution",
+        {},
+    ).get("failed_launch_cleanup", {})
     rows = await context.journal()
     requests = []
     async with context.owner.operation_connect() as connection:

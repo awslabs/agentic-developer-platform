@@ -94,6 +94,7 @@ REGIONAL_BINDING_TUPLE = (
 )
 REGIONAL_BINDING_FIELDS = frozenset(REGIONAL_BINDING_TUPLE)
 REGIONAL_PROFILE_FIELDS = (GPU_PROFILE_FIELDS - REGIONAL_BINDING_FIELDS) | {"regions"}
+AWS_HYBRID_PROFILE_FIELDS = REGIONAL_PROFILE_FIELDS | {"hybrid"}
 NEBIUS_PROFILE_FIELDS = (
     GPU_PROFILE_FIELDS - {"image_id", "instance_profile", "vpc_name", "security_group"}
 ) | {"compute_connection", "spot", "hybrid"}
@@ -218,6 +219,8 @@ def build_deployment_preview(
             PROFILE_FIELDS,
             GPU_PROFILE_FIELDS,
             REGIONAL_PROFILE_FIELDS,
+            AWS_HYBRID_PROFILE_FIELDS,
+            AWS_HYBRID_PROFILE_FIELDS | {"batch_parallelism"},
             NEBIUS_PROFILE_FIELDS,
             NEBIUS_PROFILE_FIELDS | {"batch_parallelism"},
             REGIONAL_PROFILE_FIELDS | {"network"},
@@ -332,7 +335,7 @@ def build_deployment_preview(
         )
         data = {key: profile[key] for key in shared_fields}
         certificate = data.pop("certificate_authority")
-        if is_nebius and "batch_parallelism" in profile:
+        if (is_nebius or "hybrid" in profile) and "batch_parallelism" in profile:
             data["batch_parallelism"] = profile["batch_parallelism"]
         if is_regional:
             data["regions_sha256"] = document_digest(profile["regions"])
@@ -384,7 +387,7 @@ def build_deployment_preview(
             ),
             **reference,
         }
-        if is_nebius:
+        if is_nebius or "hybrid" in profile:
             from .nebius_hybrid_plan import (
                 validate as validate_hybrid,
                 steps as hybrid_steps,
@@ -394,11 +397,18 @@ def build_deployment_preview(
                 profile["hybrid"], profile["node_count"], profile["cluster_arn"]
             )
             parameters["registered_hybrid"] = compact(profile["hybrid"])
-            parameters["registered_compute_connection"] = compact(
-                profile["compute_connection"]
-            )
+            if is_nebius:
+                parameters["registered_compute_connection"] = compact(
+                    profile["compute_connection"]
+                )
             parameters["execution_steps"] = compact(
-                hybrid_steps(org_id, workspace_id, allocation_id, profile["node_count"])
+                hybrid_steps(
+                    org_id,
+                    workspace_id,
+                    allocation_id,
+                    profile["node_count"],
+                    provider="nebius" if is_nebius else "aws",
+                )
             )
         if "node_bootstrap" in profile:
             from .node_command_plan import PARAMETER, validate
@@ -432,6 +442,8 @@ def validate_request(request, target, *, org_id, workspace_id):
     )
     if json.loads(request.parameters.get("controller_plan", "{} ")).get("version") == 4:
         fields = fields | {"controller_regions"}
+        if "registered_hybrid" in request.parameters:
+            fields |= {"registered_hybrid"}
     if json.loads(request.parameters.get("controller_plan", "{}")).get("version") == 5:
         fields |= {"registered_compute_connection", "registered_hybrid"}
     if "registered_spot" in request.parameters:

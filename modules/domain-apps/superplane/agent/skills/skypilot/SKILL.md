@@ -92,6 +92,13 @@ When the user selects AWS Spot and allowed regions, repeat AWS and each allowed
 region for **every** acceptable GPU alternative. Never replace an unavailable
 Spot choice with on-demand or another provider. For the synthetic example:
 
+For registered AWS hybrid execution, use the
+[AWS regional execution path](references/aws-hybrid-issue-execution.md): discover
+the installed regional profiles, select one per attempt and try another only
+after the original attempt settles. The multi-region YAML below is capacity
+planning output; it does not override the installed path's regional network
+bindings or transfer an earlier plan's approval.
+
 ```sh
 python /app/skills/skypilot/scripts/capacity_task.py \
   --name issue-123-capacity --model-requirements /app/skills/skypilot/references/model-workload.json \

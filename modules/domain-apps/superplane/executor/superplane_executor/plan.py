@@ -128,6 +128,11 @@ class Plan:
                     }
                 if data["version"] == 4:
                     fields = (fields - REGIONAL_BINDING_FIELDS) | {"regions_sha256"}
+                    if (
+                        "registered_hybrid" in request.parameters
+                        and "batch_parallelism" in data
+                    ):
+                        fields |= {"batch_parallelism"}
                 if data["version"] == 5:
                     fields = (
                         fields
@@ -185,7 +190,7 @@ class Plan:
                             r"sg-[a-f0-9]{8,17}", entry["security_group_id"]
                         )
                         or not isinstance(entry["subnet_ids"], list)
-                        or not 1 <= len(entry["subnet_ids"]) <= 4
+                        or not 1 <= len(entry["subnet_ids"]) <= 8
                         or len(set(entry["subnet_ids"])) != len(entry["subnet_ids"])
                         or any(
                             not re.fullmatch(r"subnet-[a-f0-9]{8,17}", subnet)
@@ -309,15 +314,21 @@ class Plan:
                 read as read_node_bootstrap,
             )
 
-            if data["version"] == 5:
+            aws_hybrid = (
+                data["version"] == 4 and "registered_hybrid" in request.parameters
+            )
+            hybrid = None
+            if data["version"] == 5 or aws_hybrid:
                 if request.action != "provision":
-                    raise ValueError("Nebius cleanup remains in the original execution")
+                    raise ValueError("Hybrid cleanup remains in the original execution")
                 if any(
                     key.startswith("controller_network_")
                     or key == "controller_node_bootstrap"
                     for key in request.parameters
                 ):
-                    raise ValueError("AWS bootstrap cannot be used for Nebius")
+                    raise ValueError(
+                        "Legacy AWS bootstrap cannot be mixed with the hybrid script path"
+                    )
                 from .nebius_hybrid_plan import (
                     validate as validate_hybrid,
                     steps as hybrid_steps,
@@ -325,6 +336,23 @@ class Plan:
 
                 hybrid = json.loads(request.parameters["registered_hybrid"])
                 validate_hybrid(hybrid, data["node_count"], data["cluster_arn"])
+                if aws_hybrid and (
+                    len(data["regions"]) != 1
+                    or data["node_count"] > 8
+                    or data["regions"][0]["region"] == data["cluster_arn"].split(":")[3]
+                ):
+                    raise ValueError(
+                        "AWS hybrid requires one explicit remote compute region"
+                    )
+                if (
+                    aws_hybrid
+                    and "batch_parallelism" in data
+                    and (
+                        type(data["batch_parallelism"]) is not int
+                        or not 1 <= data["batch_parallelism"] <= data["node_count"]
+                    )
+                ):
+                    raise ValueError("unbounded batch parallelism")
                 node_bootstrap = None
             else:
                 node_bootstrap = read_node_bootstrap(request.parameters, data, target)
@@ -336,6 +364,7 @@ class Plan:
             if (
                 "registered_execution_mode" in request.parameters
                 and data["version"] != 5
+                and not aws_hybrid
             ):
                 if (
                     request.parameters["registered_execution_mode"] != "issue-agent"
@@ -357,9 +386,15 @@ class Plan:
                 }
                 for index, action in enumerate(actions)
             )
-            if data["version"] == 5:
+            if data["version"] == 5 or aws_hybrid:
                 expected = tuple(
-                    hybrid_steps(org_id, workspace_id, allocation, data["node_count"])
+                    hybrid_steps(
+                        org_id,
+                        workspace_id,
+                        allocation,
+                        data["node_count"],
+                        provider="aws" if aws_hybrid else "nebius",
+                    )
                 )
             from .cleanup_graph import (
                 PARAMETER as GRAPH,
@@ -392,8 +427,8 @@ class Plan:
                 "auth_secret",
             }:
                 raise ValueError("unsupported workload")
-            if data["version"] == 5:
-                if workload["kind"] != "batch":
+            if data["version"] == 5 or aws_hybrid:
+                if data["version"] == 5 and workload["kind"] != "batch":
                     raise ValueError("Nebius currently supports batch workloads")
                 if (
                     type(workload["gpu_count"]) is not int
@@ -528,6 +563,20 @@ class Plan:
                 ):
                     raise ValueError("registered Nebius hybrid binding changed")
                 spot_only = data["spot"]
+            elif aws_hybrid:
+                regions = [binding["region"] for binding in data["regions"]]
+                if "registered_spot" in request.parameters and (
+                    request.parameters.get("registered_spot") != "true"
+                    or request.parameters.get("registered_retention") != "cleanup"
+                    or request.parameters.get("registered_execution_mode")
+                    != "issue-agent"
+                    or request.parameters.get("registered_bootstrap")
+                    != "skypilot-hybrid"
+                    or request.parameters.get("registered_regions")
+                    != json.dumps(regions, separators=(",", ":"))
+                ):
+                    raise ValueError("registered AWS hybrid binding changed")
+                spot_only = True
             elif spot_only:
                 regions = (
                     [binding["region"] for binding in data["regions"]]
@@ -566,7 +615,7 @@ class Plan:
                 node_bootstrap,
                 graph,
                 spot_only,
-                hybrid if data["version"] == 5 else None,
+                hybrid,
             )
         except (KeyError, TypeError, ValueError, AttributeError, ssl.SSLError):
             raise OperationRefused(
@@ -631,7 +680,7 @@ class Plan:
         )
 
     def require_supported_join(self):
-        if self.data["version"] == 5:
+        if self.hybrid is not None:
             from .nebius_hybrid_plan import validate
 
             validate(self.hybrid, self.data["node_count"], self.data["cluster_arn"])
@@ -745,6 +794,21 @@ class Plan:
             + str(int(self.operation_deadline(operation).timestamp()))
             + ' - $(date +%s))); if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi',
         }
+        if self.hybrid is not None:
+            from .nebius_hybrid_plan import setup
+            from .nebius_task import completion_marker
+
+            task["setup"] = setup(self.hybrid) + "\n" + completion_marker(operation)
+            task["resources"]["labels"].update(
+                {
+                    "superplane-org": operation.grant.lease.org_id,
+                    "superplane-workspace": operation.grant.lease.workspace_id,
+                    "superplane-operation": operation.grant.lease.operation_id,
+                    "superplane-allocation": operation.request.parameters[
+                        "allocation_id"
+                    ],
+                }
+            )
         if self.node_bootstrap is not None:
             # SSM is the sole bootstrap owner for this explicitly approved path.
             # Neither public NodeConfig nor bootstrap invocation enters SkyPilot.

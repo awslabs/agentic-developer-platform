@@ -66,9 +66,10 @@ def configure(commands, workspaces, deployments, leaf, mutation, events):
     profiles = leaf(
         deployments,
         "profiles",
-        help="Read server-supported serving profiles and readiness",
+        help="Read server-supported workload profiles and admission eligibility",
     )
     profiles.add_argument("--workspace", required=True)
+    profiles.add_argument("--workload-kind", choices=("serving", "batch"), default="serving")
     delete = mutation(
         leaf(
             workspaces,
@@ -564,9 +565,8 @@ def cluster_list(args, api):
 
 def deployment_profiles(args, api):
     workspace = identifier(args.workspace)
-    value = api.request(
-        "GET", BASE + "/workspaces/" + workspace + "/deployment-profiles"
-    )
+    collection = "batch-profiles" if args.workload_kind == "batch" else "deployment-profiles"
+    value = api.request("GET", BASE + "/workspaces/" + workspace + "/" + collection)
     if (
         not isinstance(value, dict)
         or value.get("workspace_id") != workspace

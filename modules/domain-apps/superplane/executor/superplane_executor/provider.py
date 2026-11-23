@@ -22,7 +22,9 @@ def launch_overrides(plan):
         if not (plan.spot_only and plan.node_bootstrap is None):
             return None
         regions = binding["regions"]
-        if len(regions) != 1 or regions[0]["region"] != plan.cluster_region:
+        if len(regions) != 1 or (
+            plan.hybrid is None and regions[0]["region"] != plan.cluster_region
+        ):
             raise OperationRefused("native SkyPilot launch requires the cluster region")
         binding = regions[0]
     return {

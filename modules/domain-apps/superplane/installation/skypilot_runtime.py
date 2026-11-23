@@ -1,7 +1,7 @@
 """Pinned SkyPilot backend guard, mounted as sitecustomize in every child process.
 
 AWS RunInstances otherwise tags only instances in SkyPilot 0.12.0. Propagate the
-allocation tag in the same provider call to independently billable attachments,
+allocation tags in the same provider call to independently billable attachments,
 so an interrupted launch still leaves discoverable volumes and interfaces.
 """
 
@@ -108,12 +108,35 @@ def prepare_native_file_transfer(client, parameters):
 
 def prepare_instances(parameters):
     specs = parameters.setdefault("TagSpecifications", [])
-    instance = next((s for s in specs if s["ResourceType"] == "instance"), {})
-    labels = {tag["Key"]: tag["Value"] for tag in instance.get("Tags", [])}
+    instances = [s for s in specs if s["ResourceType"] == "instance"]
+    if len(instances) != 1:
+        raise ValueError("one governed instance tag set required")
+    pairs = instances[0].get("Tags", [])
+    labels = {tag["Key"]: tag["Value"] for tag in pairs}
+    if len(labels) != len(pairs):
+        raise ValueError("ambiguous instance tags")
     capacity = labels.get("superplane-capacity", "")
     if not re.fullmatch(r"sp-[a-f0-9]{32}", capacity):
         raise ValueError("governed allocation tag required")
-    for resource in ("volume", "network-interface"):
+    ownership = {"superplane-capacity": capacity}
+    hybrid_keys = {
+        "superplane-org",
+        "superplane-workspace",
+        "superplane-operation",
+        "superplane-allocation",
+    }
+    resources = ["volume", "network-interface"]
+    if hybrid_keys & labels.keys():
+        if not hybrid_keys <= labels.keys() or any(
+            not isinstance(labels[key], str) or not 1 <= len(labels[key]) <= 256
+            for key in hybrid_keys
+        ):
+            raise ValueError("complete hybrid allocation tags required")
+        ownership.update({key: labels[key] for key in sorted(hybrid_keys)})
+        if parameters.get("InstanceMarketOptions", {}).get("MarketType") != "spot":
+            raise ValueError("AWS hybrid allocation requires Spot")
+        resources.append("spot-instances-request")
+    for resource in resources:
         matches = [s for s in specs if s["ResourceType"] == resource]
         if len(matches) > 1:
             raise ValueError("ambiguous provider resource tags")
@@ -121,11 +144,12 @@ def prepare_instances(parameters):
             matches = [{"ResourceType": resource, "Tags": []}]
             specs.extend(matches)
         tags = matches[0]["Tags"]
-        existing = [t for t in tags if t["Key"] == "superplane-capacity"]
-        if existing and (len(existing) != 1 or existing[0]["Value"] != capacity):
-            raise ValueError("provider allocation tag mismatch")
-        if not existing:
-            tags.append({"Key": "superplane-capacity", "Value": capacity})
+        for key, value in ownership.items():
+            existing = [t for t in tags if t["Key"] == key]
+            if existing and (len(existing) != 1 or existing[0]["Value"] != value):
+                raise ValueError("provider allocation tag mismatch")
+            if not existing:
+                tags.append({"Key": key, "Value": value})
 
 
 def verify_region_binding(client, parameters):

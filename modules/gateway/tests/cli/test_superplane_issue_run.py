@@ -129,6 +129,8 @@ def test_direct_transport_never_allows_approval_or_arbitrary_provider_routes():
     for method, path in (
         ("POST", "/superplane/v1/operation-approvals"),
         ("POST", "/launch"),
+        ("POST", "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/batch-profiles"),
+        ("GET", "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/deployment-profiles?workspace=other"),
         (
             "GET",
             "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/deployments/00000000-0000-4000-8000-000000000002/execution?other=target",

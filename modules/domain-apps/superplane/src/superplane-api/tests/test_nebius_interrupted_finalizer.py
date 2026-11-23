@@ -164,7 +164,13 @@ async def test_new_observation_defers_finalizer_until_next_get(
     sky = SimpleNamespace(aclose=AsyncMock())
     monkeypatch.setattr(neo, "SkyPilot", lambda *_args, **_kwargs: sky)
     workspace = SimpleNamespace(approved_workload=lambda *_: [])
-    provider = SimpleNamespace(load=AsyncMock(), workspace=workspace, meta={})
+    # Keep the real provider's orchestration hooks while replacing external I/O.
+    provider = object.__new__(neo.IssueNebiusProvider)
+    provider.context = context
+    provider.plan = plan
+    provider.load = AsyncMock()
+    provider.workspace = workspace
+    provider.meta = {}
     monkeypatch.setattr(neo, "IssueNebiusProvider", lambda *_: provider)
     finalizer = AsyncMock(return_value=None)
     monkeypatch.setattr(neo, "NebiusFinalizer", lambda *_: finalizer)

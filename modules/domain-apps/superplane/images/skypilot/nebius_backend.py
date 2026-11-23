@@ -64,7 +64,7 @@ class HybridFailure(Refusal):
 
 def require(condition):
     if not condition:
-        raise Refusal("Selected Nebius operation does not match the installed binding")
+        raise Refusal("Selected hybrid operation does not match the installed binding")
 
 
 def identifier(value):
@@ -496,13 +496,20 @@ def hybrid_bootstrap(code, gate=None):
     )
 
 
-def hybrid_action(value, deadline):
+def hybrid_action(value, deadline, *, aws_binding=None):
     require(type(deadline) is int and time.time() < deadline)
     code, payload = script_input(value)
     name = value["cluster_name"]
-    handle = handle_for(name)
+    if aws_binding is not None:
+        from aws_hybrid_backend import (
+            handle_for as selected_handle,
+            inventory as selected_inventory,
+        )
+    else:
+        selected_handle, selected_inventory = handle_for, inventory
+    handle = selected_handle(name)
     require(handle is not None)
-    observed = inventory(
+    observed = selected_inventory(
         {
             k: value[k]
             for k in (
@@ -512,15 +519,19 @@ def hybrid_action(value, deadline):
                 "operation_id",
                 "cluster_name",
             )
-        },
+        }
+        | ({"binding": aws_binding} if aws_binding is not None else {}),
         handle=handle,
     )
     instances = [i for i in observed["instances"] if i["id"] == value["instance_id"]]
     require(len(instances) == 1 and instances[0]["state"] == "RUNNING")
     runners = handle.get_command_runners(force_cached=True, avoid_ssh_control=True)
     info = handle.cached_cluster_info
-    require(info is not None and info.provider_name == "nebius")
-    # Nebius has one SSH endpoint per provider instance. Preserve SkyPilot's
+    require(
+        info is not None
+        and info.provider_name == ("aws" if aws_binding is not None else "nebius")
+    )
+    # Each provider instance has its own SSH endpoint. Preserve SkyPilot's
     # exact head-first ordering, without guessing which IP belongs to a node.
     ordered = (
         [info.get_head_instance()] if info.get_head_instance() else []
@@ -660,7 +671,14 @@ def validate_handle(public, *, submitting=False):
     identifier(public["request_id"])
     require(
         isinstance(public["instance_id"], str)
-        and re.fullmatch(r"computeinstance-[a-zA-Z0-9]{8,64}", public["instance_id"])
+        and re.fullmatch(
+            (
+                r"i-[0-9a-f]{17}"
+                if public.get("binding", {}).get("provider") == "aws"
+                else r"computeinstance-[a-zA-Z0-9]{8,64}"
+            ),
+            public["instance_id"],
+        )
     )
     require(public["script"] in {"hybrid_node", "hybrid_wireguard"})
     require(
@@ -677,6 +695,11 @@ def validate_handle(public, *, submitting=False):
     if submitting:
         require(time.time() < public["deadline"] <= time.time() + 900)
     binding = public["binding"]
+    if isinstance(binding, dict) and binding.get("provider") == "aws":
+        from aws_hybrid_backend import validate_binding
+
+        validate_binding(binding)
+        return
     require(
         isinstance(binding, dict)
         and set(binding)
@@ -709,6 +732,22 @@ def wrapping_key():
     ).derive(raw)
 
 
+def request_wrapping_key(public):
+    if public["binding"]["provider"] == "aws":
+        from aws_hybrid_backend import wrapping_key as aws_key
+
+        return aws_key(public)
+    return wrapping_key()
+
+
+def request_name(public):
+    return (
+        "adp.aws.hybrid"
+        if public["binding"]["provider"] == "aws"
+        else HYBRID_REQUEST_NAME
+    )
+
+
 def associated_data(public):
     return json.dumps(public, sort_keys=True, separators=(",", ":")).encode()
 
@@ -718,7 +757,7 @@ def seal_input(payload, public):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     nonce = os.urandom(12)
-    encrypted = AESGCM(wrapping_key()).encrypt(
+    encrypted = AESGCM(request_wrapping_key(public)).encrypt(
         nonce, json.dumps(payload).encode(), associated_data(public)
     )
     return base64.b64encode(nonce + encrypted).decode()
@@ -730,12 +769,22 @@ def execute_hybrid_request(public, sealed_input):
 
         validate_handle(public)
         require(time.time() < public["deadline"])
-        observed = Provider().identity()
+        aws_binding = (
+            public["binding"] if public["binding"]["provider"] == "aws" else None
+        )
+        if aws_binding is not None:
+            from aws_hybrid_backend import Provider as AWSProvider
+
+            observed = AWSProvider(aws_binding).identity()
+        else:
+            observed = Provider().identity()
         require({k: observed[k] for k in public["binding"]} == public["binding"])
         raw = base64.b64decode(sealed_input, validate=True)
         require(28 < len(raw) <= 98304)
         payload = json.loads(
-            AESGCM(wrapping_key()).decrypt(raw[:12], raw[12:], associated_data(public))
+            AESGCM(request_wrapping_key(public)).decrypt(
+                raw[:12], raw[12:], associated_data(public)
+            )
         )
         require(payload.get("action") == public["action"])
         value = {
@@ -752,6 +801,8 @@ def execute_hybrid_request(public, sealed_input):
             )
         }
         value["input"] = payload
+        if aws_binding is not None:
+            return hybrid_action(value, public["deadline"], aws_binding=aws_binding)
         return hybrid_action(value, public["deadline"])
     except HybridFailure as exc:
         # Keep the existing native error/log channel and status response contract.
@@ -768,7 +819,7 @@ def execute_hybrid_request(public, sealed_input):
 def original_request_matches(original, public):
     from sky.server import constants
 
-    require(original.name == constants.REQUEST_NAME_PREFIX + HYBRID_REQUEST_NAME)
+    require(original.name == constants.REQUEST_NAME_PREFIX + request_name(public))
     require(
         isinstance(original.request_body, HybridRequestBody)
         and original.request_body.public == public
@@ -815,15 +866,19 @@ async def submit_hybrid_request(value, request):
             ).hexdigest()[:8],
             "SKYPILOT_USER": "superplane-executor",
         },
-        entrypoint="adp-nebius-hybrid",
-        entrypoint_command="adp-nebius-hybrid",
+        entrypoint="adp-aws-hybrid"
+        if public["binding"]["provider"] == "aws"
+        else "adp-nebius-hybrid",
+        entrypoint_command="adp-aws-hybrid"
+        if public["binding"]["provider"] == "aws"
+        else "adp-nebius-hybrid",
         override_skypilot_config={},
         override_skypilot_config_path=None,
     )
     require(time.time() < public["deadline"])
     await executor.schedule_request_async(
         public["request_id"],
-        request_name=HYBRID_REQUEST_NAME,
+        request_name=request_name(public),
         request_body=body,
         func=execute_hybrid_request,
         request_cluster_name=public["cluster_name"],

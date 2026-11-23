@@ -35,8 +35,10 @@ pytest_plugins = ("tests.test_controller_deployment_postgres",)
 
 
 @pytest.fixture
-async def nebius_run(registered, monkeypatch):  # noqa: F811
+async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     c = registered
+    aws_hybrid = getattr(request, "param", "nebius") == "aws"
+    c.aws_hybrid = aws_hybrid
     from app.services.provisioning import get_operation_facade
 
     c.composition.ledger = get_operation_facade()._service.ledger
@@ -71,6 +73,13 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
         physical_gpus=1,
         batch_parallelism=2,
     )
+    if aws_hybrid:
+        from tests.test_controller_deployment_plan import regional_profile_fixture
+
+        plan.pop("compute_connection")
+        plan.pop("region")
+        plan["regions"] = [regional_profile_fixture(uuid.uuid4())["regions"][1]]
+        plan.update(provider="aws", spot=True, accelerators=["A10G:1"])
     account = plan["provider_account_id"]
     plan["hybrid"]["role_arn"] = f"arn:aws:iam::{account}:role/hybrid-node"
     trust = {
@@ -120,6 +129,20 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
         },
         run="sleep 600",
     )
+    if aws_hybrid:
+        compute_region = plan["regions"][0]["region"]
+        body.planning["operation"].update(
+            provider="aws",
+            spot=True,
+            allowed_regions=[compute_region],
+            join_path_by_region={compute_region: "hybrid"},
+        )
+        body.planning["task"]["resources"].update(
+            cloud="aws",
+            region=compute_region,
+            use_spot=True,
+            accelerators={"A10G": 1},
+        )
     for key, value in {
         "superplane_direct_execution_enabled": True,
         "superplane_operation_dispatch_enabled": False,
@@ -159,7 +182,7 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
             "product_run_id": "fixture-product-run",
             "request_sha256": payload["request_sha256"],
             "compute_connection": {
-                **plan["compute_connection"],
+                **plan.get("compute_connection", {}),
                 "owner_user_id": "original-owner",
                 "org_id": "adp-test",
             },
@@ -346,7 +369,25 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
     c.hybrid_requests = {}
     c.protected_delay = 0
     c.timings = []
-    selected = {**plan["compute_connection"], "region": "eu-north1"}
+    selected = (
+        {
+            "provider": "aws",
+            "account_id": account,
+            "region": compute_region,
+            "binding": plan["regions"][0],
+            **{
+                key: plan[key]
+                for key in (
+                    "accelerators",
+                    "max_gpus_per_node",
+                    "node_count",
+                    "disk_size",
+                )
+            },
+        }
+        if aws_hybrid
+        else {**plan["compute_connection"], "region": "eu-north1"}
+    )
 
     def make_nodes(body):
         names = body["cloud_cluster_name"]
@@ -409,10 +450,63 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
             **absent,
         }
 
+    def make_aws_nodes(body):
+        from app.services.aws_hybrid_execution import IssueAWSHybridProvider
+
+        names = body["cloud_cluster_name"]
+        current = {key: [] for key in IssueAWSHybridProvider.kinds}
+        if cloud.exists:
+            for i in range(2):
+                iid, did = f"i-{i:017x}", f"vol-{i:017x}"
+                common = {"name": names, "parent_id": account, "region": compute_region}
+                current["instances"].append(
+                    {
+                        **common,
+                        "id": iid,
+                        "state": "RUNNING",
+                        "addresses": [f"192.168.0.{i + 2}"],
+                        "disk_ids": [did],
+                        "gpu_cluster_id": "",
+                        "security_group_ids": [
+                            selected["binding"]["security_group_id"]
+                        ],
+                    }
+                )
+                current["disks"].append({**common, "id": did, "state": "IN_USE"})
+        leaked = getattr(c, "leaked_collection", None)
+        if leaked:
+            current[leaked] = [
+                {
+                    "id": "sir-abcdefgh"
+                    if leaked == "spot_requests"
+                    else "eni-00000000000000003",
+                    "name": names,
+                    "parent_id": account,
+                    "region": compute_region,
+                    "state": "AVAILABLE",
+                }
+            ]
+        return {
+            "provider": "aws",
+            "account_id": account,
+            "region": compute_region,
+            "operation_id": body["operation_id"],
+            "cluster_name": body["cluster_name"],
+            "cloud_cluster_name": names,
+            "complete": True,
+            "ownership_basis": "exact-allocation-ec2-tags",
+            **current,
+            **{
+                "absent_" + ids: sorted(set(body[ids]) - {v["id"] for v in current[k]})
+                for k, (ids, _) in IssueAWSHybridProvider.kinds.items()
+            },
+        }
+
     async def transport(request):
         path = request.url.path
         c.provider_calls.append(path)
-        if path == "/internal/nebius/identity":
+        prefix = "/internal/aws-hybrid" if aws_hybrid else "/internal/nebius"
+        if path == prefix + "/identity":
             return httpx.Response(200, json={**selected, "configured": True})
         if path == "/api/status":
             rid = request.url.params["request_ids"]
@@ -420,8 +514,10 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
                 200, json=[{"request_id": rid, "status": states[rid]}]
             )
         body = json.loads(request.content)
-        if path == "/internal/nebius/inventory":
-            return httpx.Response(200, json=make_nodes(body))
+        if path == prefix + "/inventory":
+            return httpx.Response(
+                200, json=(make_aws_nodes(body) if aws_hybrid else make_nodes(body))
+            )
         if path in {"/launch", "/down"}:
             rid = str(uuid.uuid4())
             handles[path] = rid
@@ -430,14 +526,14 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
                 if path == "/launch"
                 else "SUCCEEDED"
             )
-            cloud.exists = path == "/launch"
+            cloud.exists = path == "/launch" and not getattr(c, "empty_launch", False)
             if cloud.exists:
                 cloud.launches += 1
                 cloud.sky_tasks.append(json.loads(body["task"]))
             return httpx.Response(
                 200, json=None, headers={"X-Skypilot-Request-ID": rid}
             )
-        if path == "/internal/nebius/hybrid-action":
+        if path == prefix + "/hybrid-action":
             handle = {k: v for k, v in body.items() if k != "input"}
             handle["action"] = body["input"]["action"]
             payload = body["input"]
@@ -503,7 +599,7 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
             if cloud.lose_action:
                 raise httpx.ReadError("lost response after accepted request")
             return httpx.Response(200, json=handle)
-        if path == "/internal/nebius/hybrid-action-status":
+        if path == prefix + "/hybrid-action-status":
             return httpx.Response(200, json=c.hybrid_requests[body["request_id"]])
         raise AssertionError(path)
 
@@ -529,18 +625,24 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
             "workspace_id": str(c.workload_id),
             "product_run_id": run_id,
             "compute_connection": {
-                **plan["compute_connection"],
+                **plan.get("compute_connection", {}),
                 "owner_user_id": "original-owner",
                 "org_id": "adp-test",
             },
         }
+
+        if aws_hybrid:
+            proof.pop("compute_connection")
 
         async def protected(route, payload, **kwargs):
             nonlocal calls
             calls += 1
             await asyncio.sleep(c.protected_delay)
             assert route == "/issue-admission"
-            assert payload["compute_connection"] == plan["compute_connection"]
+            if aws_hybrid:
+                assert "compute_connection" not in payload
+            else:
+                assert payload["compute_connection"] == plan["compute_connection"]
             answer = {**proof, "request_sha256": payload["request_sha256"]}
             if not consent:
                 answer["compute_connection"] = {
@@ -595,6 +697,7 @@ async def nebius_run(registered, monkeypatch):  # noqa: F811
         await domain.aclose()
 
 
+@pytest.mark.parametrize("nebius_run", ["nebius", "aws"], indirect=True)
 @pytest.mark.parametrize("interrupt_listing", [False, True])
 async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(
     nebius_run, monkeypatch, interrupt_listing
@@ -684,7 +787,7 @@ async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(
             interrupted = await connection.fetch(
                 "SELECT query_id FROM harness_provider_listing WHERE state='in_progress'"
             )
-            assert len(interrupted) == 2
+            assert len(interrupted) == (1 if c.aws_hybrid else 2)
             assert not await connection.fetchval(
                 "SELECT EXISTS(SELECT 1 FROM harness_allocation_seal)"
             )
@@ -813,6 +916,7 @@ async def test_failed_gateway_action_can_remove_owned_effects(nebius_run):
     assert cleaned["operation_state"] == "running"
 
 
+@pytest.mark.parametrize("nebius_run", ["nebius", "aws"], indirect=True)
 async def test_failed_launch_with_captured_membership_settles_failed(nebius_run):
     from harness_jobs.approval import SpendEnvelope
     from harness_jobs.execution_plan import PlanProgress, confirmed_plan_progress
@@ -1149,3 +1253,41 @@ async def test_original_node_receipt_precedes_gpu_plugin_readiness(nebius_run):
     assert ready["nodes"][0]["gpus"] == 1
     assert ready["requests"][-1]["observed"] is True
     assert len(c.hybrid_requests) == 3
+
+
+@pytest.mark.parametrize("nebius_run", ["aws"], indirect=True)
+@pytest.mark.parametrize("leaked", [None, "spot_requests", "network_interfaces"])
+async def test_aws_empty_failure_requires_complete_inventory_before_settlement(
+    nebius_run, leaked
+):
+    c = nebius_run
+    c.launch_status = "FAILED"
+    c.empty_launch = True
+    failed = await c.invoke("launch")
+    assert failed["requests"][0]["status"] == "FAILED"
+    c.leaked_collection = leaked
+    await c.invoke("down")
+    if leaked:
+        pending = await c.invoke()
+        assert pending["operation_state"] == "running"
+        assert not pending["budget_released"]
+        async with c.connections.connect() as connection:
+            assert not await connection.fetchval(
+                "SELECT EXISTS(SELECT 1 FROM harness_allocation_seal)"
+            )
+        c.leaked_collection = None
+        await c.invoke()  # Observe the original down request after the leak disappears.
+    final = await c.invoke()
+    assert final["operation_state"] == "failed"
+    assert final["cleanup_confirmed"] and final["budget_released"]
+    assert c.provider_calls.count("/launch") == c.provider_calls.count("/down") == 1
+    assert final["requests"][0]["status"] == "FAILED"
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval("SELECT state FROM operation_budget_reservations")
+            == "released"
+        )
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_allocation_seal")
+            == 1
+        )

@@ -749,3 +749,244 @@ async def test_registered_cleanup_removes_only_original_workload_objects(
             await cleanup.registry.target(
                 cleanup.operation, cleanup.operation.grant.lease.holder
             )
+
+
+@pytest.mark.parametrize("kind", ["serving", "batch"])
+@pytest.mark.parametrize(
+    "fault", [None, "disabled", "revoked", "read-only", "foreign-org", "receipt"]
+)
+async def test_registered_catalog_discovers_current_regional_profiles_without_admission(
+    registered,
+    monkeypatch,
+    kind,
+    fault,
+):
+    from app.config import settings
+    from app.models.workspace_grant import WorkspaceGrantRecord
+    from app.routers.proxy import batch_profiles, deployment_profiles
+    from tests.test_nebius_deployment_plan import hybrid_fixture
+
+    context = registered
+    document = json.loads(context.policy_path.read_text())
+    tenant = document["tenants"][str(context.org_id)]
+    original = tenant["registered_profiles"]["approved-model"]
+    profiles = {}
+    regions = [
+        "us-east-1",
+        "us-east-2",
+        "us-west-1",
+        "eu-west-1",
+        "eu-west-2",
+        "eu-central-1",
+        "ap-south-1",
+    ]
+    for region in regions:
+        profile = deepcopy(original)
+        plan = profile["plan"]
+        for key in ("network", "node_bootstrap"):
+            plan.pop(key, None)
+        plan.update(bootstrap_mode="skypilot-hybrid", hybrid=hybrid_fixture(1))
+        plan["regions"] = [{**plan["regions"][1], "region": region}]
+        plan.update(accelerators=["L4:1"], max_gpus_per_node=1, physical_gpus=1)
+        profiles[region] = profile
+    batch = deepcopy(profiles[regions[0]])
+    batch["plan"]["model_options"] = {}
+    batch["plan"]["serving_auth_contract"] = None
+    batch["plan"]["workload"].update(
+        kind="batch", port=None, auth_secret=None, command=["nvidia-smi"], args=[]
+    )
+    profiles["batch-check"] = batch
+    foreign = deepcopy(profiles[regions[0]])
+    foreign["selector"]["project_id"] = "other-project"
+    profiles["foreign-project"] = foreign
+    stale = deepcopy(profiles[regions[0]])
+    stale["plan"]["namespace"] = "stale-namespace"
+    profiles["stale-target"] = stale
+    malformed = deepcopy(profiles[regions[0]])
+    malformed["plan"]["workload"]["image"] = "not-a-pinned-image"
+    profiles["invalid-plan"] = malformed
+    tenant["registered_profiles"] = profiles
+    context.policy_path.write_text(json.dumps(document))
+    monkeypatch.setattr(
+        settings, "superplane_direct_execution_enabled", fault != "disabled"
+    )
+    monkeypatch.setattr(settings, "superplane_operation_dispatch_enabled", False)
+
+    async def forbidden(*args, **kwargs):
+        pytest.fail("registered configuration discovery contacted managed execution")
+
+    monkeypatch.setattr(context.composition.dispatcher, "ready", forbidden)
+    if fault in {"revoked", "read-only"}:
+        async with context.sessions() as db:
+            grant = await db.scalar(
+                select(WorkspaceGrantRecord).where(
+                    WorkspaceGrantRecord.workspace_id == context.workload_id,
+                    WorkspaceGrantRecord.principal == "requester",
+                )
+            )
+            if fault == "revoked":
+                grant.revoked_at = datetime.now(UTC)
+            else:
+                grant.permissions = "workspace:read"
+            await db.commit()
+    if fault == "receipt":
+        async with context.sessions() as db:
+            workspace = await db.get(Workspace, context.workload_id)
+            workspace.namespace_name = "changed-namespace"
+            await db.commit()
+    org_id = uuid.uuid4() if fault == "foreign-org" else context.org_id
+    from app.services.proxy import ProxyError
+
+    with context.actor(workspace_id=context.workload_id):
+        async with context.sessions() as db:
+            if fault == "foreign-org":
+                with pytest.raises(ProxyError, match="Workspace not found"):
+                    await deployment_profiles(
+                        context.workload_id, context.api_request, org_id, db
+                    )
+                return
+            route = batch_profiles if kind == "batch" else deployment_profiles
+            result = await route(context.workload_id, context.api_request, org_id, db)
+    assert result["capacity_verified"] is False
+    assert result["can_submit"] is (fault is None)
+    if fault in {None, "disabled"}:
+        expected = ["batch-check"] if kind == "batch" else sorted(regions)
+        assert [item["profile_id"] for item in result["profiles"]] == expected
+        for item in result["profiles"]:
+            assert item["workload_kind"] == kind
+            assert item["provider"] == "aws" and item["spot"] is True
+            assert item["accelerators"] == ["L4:1"]
+            assert item["max_resource_units"] == 1
+            assert item["execution_mode"] == ("issue-agent" if fault is None else None)
+            assert item["can_submit"] is (fault is None)
+        assert not any(
+            key in json.dumps(result)
+            for key in (
+                "credential_reference",
+                "role_arn",
+                "auth_secret",
+                "certificate_authority",
+                "instance_profile",
+                "subnet_id",
+                "security_group",
+                "namespace_uid",
+            )
+        )
+    else:
+        assert result["profiles"] == []
+    async with context.connections.connect() as connection:
+        for table in (
+            "harness_operations",
+            "controller_deployment_operations",
+            "operation_budget_reservations",
+        ):
+            assert await connection.fetchval("SELECT count(*) FROM " + table) == 0
+
+
+@pytest.mark.parametrize("collection", ["deployment-profiles", "batch-profiles"])
+@pytest.mark.parametrize(
+    "fault", [None, "query", "body", "mixed-human", "foreign-workspace", "revoked"]
+)
+async def test_issue_catalog_http_preserves_original_authority_without_paid_admission(
+    registered,
+    collection,
+    fault,
+):
+    import hashlib
+    import httpx
+    from fastapi import Depends, FastAPI
+    from superplane_auth.policy import DomainTokenPolicy
+    from app.current_identity import CurrentIdentity
+    from app.database import get_session
+    from app.domain_guard import enforce_domain_authorization
+    from app.models.workspace_grant import WorkspaceGrantRecord
+    from app.routers.proxy import router
+
+    context = registered
+    calls = []
+    application = FastAPI(dependencies=[Depends(enforce_domain_authorization)])
+    application.include_router(router)
+    application.state.domain_policy = DomainTokenPolicy(
+        allowed_client_ids=["client"],
+        expected_issuer="https://issuer.example.invalid",
+    )
+    application.state.trust_composition = context.composition
+
+    class Identity:
+        @property
+        def transport(self):
+            return self
+
+        async def read(self, **kwargs):
+            return CurrentIdentity(
+                "requester", "human", "adp-test", "membership", True, True
+            )
+
+        async def post(self, route, payload, **kwargs):
+            calls.append(payload)
+            assert route == "/issue-admission"
+            assert payload["run_credential"] == "run-proof"
+            assert payload["workload_token"] == "pod-proof"
+            assert payload["workspace_id"] == str(context.workload_id)
+            return {
+                "version": 1,
+                "org_id": str(context.org_id),
+                "adp_org_id": "adp-test",
+                "workspace_id": str(uuid.uuid4())
+                if fault == "foreign-workspace"
+                else str(context.workload_id),
+                "product_run_id": "fixture-product-run",
+                "subject": "requester",
+                "request_sha256": payload["request_sha256"],
+            }
+
+    application.state.current_identity_reader = Identity()
+
+    async def database_session():
+        async with context.sessions() as session:
+            yield session
+
+    application.dependency_overrides[get_session] = database_session
+    if fault == "revoked":
+        async with context.sessions() as db:
+            grant = await db.scalar(
+                select(WorkspaceGrantRecord).where(
+                    WorkspaceGrantRecord.workspace_id == context.workload_id,
+                    WorkspaceGrantRecord.principal == "requester",
+                )
+            )
+            grant.revoked_at = datetime.now(UTC)
+            await db.commit()
+    path = f"/workspaces/{context.workload_id}/{collection}"
+    headers = {"X-Adp-Run-Credential": "run-proof", "X-Adp-Workload-Token": "pod-proof"}
+    if fault == "mixed-human":
+        headers["Authorization"] = "Bearer borrowed-session"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=application),
+        base_url="https://fixture.invalid",
+    ) as client:
+        response = await client.request(
+            "GET",
+            path + ("?workspace=other" if fault == "query" else ""),
+            headers=headers,
+            content=b"{}" if fault == "body" else b"",
+        )
+    assert response.status_code == (200 if fault is None else 403), response.text
+    if fault is None:
+        result = response.json()
+        assert result["workspace_id"] == str(context.workload_id)
+        assert result["capacity_verified"] is False
+        assert len(result["profiles"]) == (
+            1 if collection == "deployment-profiles" else 0
+        )
+        assert (
+            calls[0]["request_sha256"]
+            == hashlib.sha256(b"GET\n" + path.encode() + b"\n").hexdigest()
+        )
+    async with context.connections.connect() as connection:
+        for table in (
+            "harness_operations",
+            "controller_deployment_operations",
+            "operation_budget_reservations",
+        ):
+            assert await connection.fetchval("SELECT count(*) FROM " + table) == 0
