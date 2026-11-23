@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,6 +15,43 @@ REPO = next(parent for parent in RUNNERS.parents if (parent / ".git").exists())
 # network changes. Advancing this baseline requires a new instance-source review;
 # never derive it from HEAD or skip the unchanged/untracked source assertions.
 REVIEWED_INSTANCE_BASELINE = "b93f5ca065f57e18103b1265783a26b8ba819096"
+INSTANCE_PATH = "modules/source-control/gitlab/infra"
+RECONCILER_PATH = f"{INSTANCE_PATH}/home-reconciler.yaml"
+
+
+def assert_reviewed_instance_source(repo, baseline=REVIEWED_INSTANCE_BASELINE):
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, capture_output=True, check=True).stdout
+
+    changed = set(git("diff", "--name-only", "--no-renames", "-z", baseline, "--", INSTANCE_PATH)
+                  .decode().rstrip("\0").split("\0")) - {""}
+    unexpected = changed - {RECONCILER_PATH}
+    if unexpected:
+        raise AssertionError(f"GitLab instance sources changed since reviewed RC11: {sorted(unexpected)}")
+    if git("ls-files", "--others", "--exclude-standard", "-z", "--", INSTANCE_PATH):
+        raise AssertionError("Untracked instance sources found")
+
+    # The only reviewed exception is this optional, final envFrom reference.
+    # Reconstruct it from the fixed RC11 bytes: no other manifest field, mode,
+    # Terraform file or new source is exempted from the original boundary.
+    original = git("show", f"{baseline}:{RECONCILER_PATH}")
+    anchor = (b"            - configMapRef:\n"
+              b"                name: adp-gitlab-runtime\n"
+              b"                optional: true\n"
+              b"          env:\n")
+    reviewed = (b"            - configMapRef:\n"
+                b"                name: adp-gitlab-runtime\n"
+                b"                optional: true\n"
+                b"            - configMapRef:\n"
+                b"                name: adp-gitlab-credential-preparation\n"
+                b"                optional: true\n"
+                b"          env:\n")
+    if original.count(anchor) != 1:
+        raise AssertionError("Reviewed RC11 reconciler envFrom anchor changed")
+    if git("diff", "--summary", "--no-renames", baseline, "--", RECONCILER_PATH):
+        raise AssertionError("Reviewed reconciler file type, mode or existence changed")
+    if (repo / RECONCILER_PATH).read_bytes() != original.replace(anchor, reviewed, 1):
+        raise AssertionError("Reconciler differs from the exact reviewed optional credential-preparation reference")
 
 
 def blocks(source):
@@ -89,13 +127,117 @@ class StateBoundaryTests(unittest.TestCase):
             self.assertIn(required, scope)
 
     def test_instance_source_has_not_changed_since_reviewed_rc11(self):
-        instance = str((GITLAB / "infra").relative_to(REPO))
-        diff = subprocess.run(["git", "diff", "--name-only", REVIEWED_INSTANCE_BASELINE, "--", instance],
-                              cwd=REPO, capture_output=True, text=True, check=True)
-        untracked = subprocess.run(["git", "ls-files", "--others", "--exclude-standard", "--", instance],
-                                   cwd=REPO, capture_output=True, text=True, check=True)
-        self.assertEqual(diff.stdout.strip(), "", "GitLab instance Terraform changed since reviewed RC11")
-        self.assertEqual(untracked.stdout.strip(), "", "Untracked instance Terraform sources found")
+        assert_reviewed_instance_source(REPO)
+
+
+class InstanceBoundaryRejectionTests(unittest.TestCase):
+    """Exercise the real Git boundary, including tracked and untracked changes."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        self.manifest = self.repo / RECONCILER_PATH
+        self.manifest.parent.mkdir(parents=True)
+        self.manifest.write_bytes(subprocess.run(
+            ["git", "show", f"{REVIEWED_INSTANCE_BASELINE}:{RECONCILER_PATH}"],
+            cwd=REPO, capture_output=True, check=True).stdout)
+        self.terraform = self.manifest.parent / "main.tf"
+        self.terraform.write_text('resource "aws_instance" "gitlab" {}\n')
+        self.other_manifest = self.manifest.parent / "other.yaml"
+        self.other_manifest.write_text("kind: ServiceAccount\n")
+        self.git("init", "-q")
+        self.git("config", "core.filemode", "true")
+        self.git("add", ".")
+        self.git("-c", "user.name=Boundary Test", "-c", "user.email=boundary@example.invalid",
+                 "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                 "commit", "-qm", "Reviewed instance")
+        self.baseline = self.git("rev-parse", "HEAD").decode().strip()
+        self.reviewed_manifest = (REPO / RECONCILER_PATH).read_bytes()
+        self.manifest.write_bytes(self.reviewed_manifest)
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, capture_output=True, check=True).stdout
+
+    def assert_rejected(self, message):
+        with self.assertRaisesRegex(AssertionError, message):
+            assert_reviewed_instance_source(self.repo, self.baseline)
+
+    def test_accepts_only_reviewed_optional_reference(self):
+        assert_reviewed_instance_source(self.repo, self.baseline)
+        self.git("add", RECONCILER_PATH)
+        assert_reviewed_instance_source(self.repo, self.baseline)
+
+    def test_rejects_adjacent_reconciler_changes(self):
+        for before, after in (
+            (b"name: adp-gitlab-credential-preparation", b"name: another-config"),
+            (b"name: adp-gitlab-credential-preparation\n                optional: true",
+             b"name: adp-gitlab-credential-preparation\n                optional: false"),
+            (b"          env:\n", b"            - secretRef:\n                name: extra\n          env:\n"),
+            (b"replicas: 1", b"replicas: 2"),
+            (b"serviceAccountName: gitlab-home-reconciler", b"serviceAccountName: another-role"),
+            (b"image: REPLACE_WITH_GATEWAY_IMAGE", b"image: another-image"),
+            (b"allowPrivilegeEscalation: false", b"allowPrivilegeEscalation: true"),
+        ):
+            with self.subTest(change=after):
+                self.assertIn(before, self.reviewed_manifest)
+                self.manifest.write_bytes(self.reviewed_manifest.replace(before, after, 1))
+                self.assert_rejected("exact reviewed optional")
+                self.git("add", RECONCILER_PATH)
+                self.assert_rejected("exact reviewed optional")
+
+    def test_rejects_reference_reordering(self):
+        runtime = (b"            - configMapRef:\n"
+                   b"                name: adp-gitlab-runtime\n"
+                   b"                optional: true\n")
+        preparation = runtime.replace(b"adp-gitlab-runtime", b"adp-gitlab-credential-preparation")
+        self.assertIn(runtime + preparation, self.reviewed_manifest)
+        self.manifest.write_bytes(self.reviewed_manifest.replace(runtime + preparation, preparation + runtime))
+        self.assert_rejected("exact reviewed optional")
+
+    def test_rejects_deleted_reconciler(self):
+        self.manifest.unlink()
+        self.assert_rejected("file type, mode or existence")
+
+    def test_rejects_removed_preparation_reference(self):
+        self.manifest.write_bytes(self.git("show", f"{self.baseline}:{RECONCILER_PATH}"))
+        self.assert_rejected("exact reviewed optional")
+
+    def test_rejects_reconciler_mode_change(self):
+        self.manifest.chmod(0o755)
+        self.assert_rejected("file type, mode or existence")
+
+    def test_rejects_reconciler_symlink(self):
+        target = self.repo / "replacement.yaml"
+        target.write_bytes(self.reviewed_manifest)
+        self.manifest.unlink()
+        self.manifest.symlink_to(target)
+        self.assert_rejected("file type, mode or existence")
+
+    def test_rejects_modified_terraform(self):
+        self.terraform.write_text('resource "aws_instance" "other" {}\n')
+        self.assert_rejected("sources changed since reviewed RC11")
+        self.git("add", str(self.terraform.relative_to(self.repo)))
+        self.assert_rejected("sources changed since reviewed RC11")
+
+    def test_rejects_deleted_terraform(self):
+        self.terraform.unlink()
+        self.assert_rejected("sources changed since reviewed RC11")
+
+    def test_rejects_terraform_mode_change(self):
+        self.terraform.chmod(0o755)
+        self.assert_rejected("sources changed since reviewed RC11")
+
+    def test_rejects_adjacent_manifest_change(self):
+        self.other_manifest.write_text("kind: Deployment\n")
+        self.assert_rejected("sources changed since reviewed RC11")
+
+    def test_rejects_new_untracked_and_staged_sources(self):
+        new_source = self.manifest.parent / "new.tf"
+        new_source.write_text('resource "aws_iam_role" "new" {}\n')
+        self.assert_rejected("Untracked instance sources")
+        self.git("add", str(new_source.relative_to(self.repo)))
+        self.assert_rejected("sources changed since reviewed RC11")
 
 
 if __name__ == "__main__":
