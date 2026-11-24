@@ -488,6 +488,136 @@ def state(resources):
     return {"lineage": "original-lineage", "serial": 1, "version": 4, "resources": result}
 
 
+def checked_state():
+    return {**state({"aws_lambda_function.producer[0]": "owned"}), "terraform_version": "1.14.6",
+            "outputs": {"example": {"value": ["first", "second"], "sensitive": False}},
+            "check_results": [
+                {"object_kind": "var", "config_addr": "var.source_sha", "status": "pass",
+                 "objects": [{"object_addr": "var.source_sha", "status": "pass"}]},
+                {"object_kind": "resource", "config_addr": "aws_lambda_function.producer", "status": "pass",
+                 "objects": [{"object_addr": "aws_lambda_function.producer[0]", "status": "pass"},
+                             {"object_addr": "aws_lambda_function.producer[1]", "status": "pass"}],
+                 "metadata": {"example": [1, 2]}}]}
+
+
+def test_state_digest_ignores_only_check_record_order_without_mutating_or_changing_generic_canonical():
+    original = checked_state()
+    before = copy.deepcopy(original)
+    reordered = {**original, "check_results": list(reversed(original["check_results"]))}
+    assert producer.canonical(original) != producer.canonical(reordered)
+    assert producer.state_digest(original) == producer.state_digest(reordered)
+    assert original == before
+    reordered_objects = copy.deepcopy(original)
+    reordered_objects["check_results"][1]["objects"].reverse()
+    assert producer.state_digest(original) != producer.state_digest(reordered_objects)
+
+
+@pytest.mark.parametrize("path,value", [
+    (("check_results", 0, "status"), "fail"),
+    (("check_results", 0, "config_addr"), "var.other"),
+    (("check_results", 0, "object_kind"), "check"),
+    (("check_results", 0, "objects", 0, "status"), "unknown"),
+    (("check_results", 0, "objects", 0, "object_addr"), "var.other"),
+    (("check_results", 0, "objects", 0, "failure_messages"), ["changed"]),
+    (("check_results", 1, "metadata", "example"), [2, 1]),
+    (("check_results", 1, "new_metadata"), {"value": "changed"}),
+    (("resources", 0, "instances", 0, "attributes", "id"), "replacement"),
+    (("resources", 0, "instances", 0, "attributes", "last_modified"), "changed"),
+    (("outputs", "example", "value"), ["second", "first"]),
+    (("outputs", "example", "sensitive"), True),
+    (("lineage",), "replacement-lineage"), (("serial",), 2), (("version",), 5),
+    (("terraform_version",), "1.15.0"), (("new_state_field",), {"value": "retained"}),
+    (("check_results",), []), (("check_results",), None),
+])
+def test_state_digest_preserves_all_check_object_resource_output_and_metadata_values(path, value):
+    original = checked_state()
+    changed = copy.deepcopy(original)
+    target = changed
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    assert producer.state_digest(changed) != producer.state_digest(original)
+
+
+@pytest.mark.parametrize("path,value", [
+    (("check_results",), {}), (("check_results",), "invalid"), (("check_results", 0), None),
+    (("check_results", 0, "object_kind"), None), (("check_results", 0, "config_addr"), ""),
+    (("check_results", 0, "config_addr"), 1), (("check_results", 0, "status"), True),
+    (("check_results", 0, "objects"), {}), (("check_results", 0, "objects", 0), "invalid"),
+    (("check_results", 0, "objects", 0, "object_addr"), []),
+    (("check_results", 0, "objects", 0, "status"), None),
+])
+def test_state_digest_refuses_malformed_check_records_and_objects(path, value):
+    changed = checked_state()
+    target = changed
+    for key in path[:-1]:
+        target = target[key]
+    target[path[-1]] = value
+    with pytest.raises(producer.Refused, match="invalid Terraform state"):
+        producer.state_digest(changed)
+
+
+@pytest.mark.parametrize("object_duplicate", [False, True])
+def test_state_digest_refuses_duplicate_keyed_records_even_with_different_payloads(object_duplicate):
+    changed = checked_state()
+    collection = changed["check_results"][0]["objects"] if object_duplicate else changed["check_results"]
+    collection.append({**collection[0], "status": "fail"})
+    with pytest.raises(producer.Refused, match="duplicate Terraform state check"):
+        producer.state_digest(changed)
+
+
+def test_state_digest_preserves_missing_null_and_empty_check_collections():
+    original = state({})
+    values = [original, {**original, "check_results": None}, {**original, "check_results": []}]
+    assert len({producer.state_digest(value) for value in values}) == 3
+    assert producer.state_digest(original) == hashlib.sha256(producer.canonical(original).encode()).hexdigest()
+    with pytest.raises(producer.Refused, match="invalid Terraform state"):
+        producer.state_digest([])
+
+
+@pytest.mark.parametrize("changed_status", [False, True])
+def test_fresh_cleanup_plan_and_apply_share_state_binding_and_refuse_changed_check(tmp_path, changed_status):
+    life = lifecycle(tmp_path)
+    for method in ("cloud", "live_fixture", "verify_generations", "no_retained_consumers", "initialize"):
+        setattr(life, method, Mock())
+    life.record(resources={"aws_lambda_function.producer[0]": "owned"})
+    life.cleanup_provenance = {"operator_source_sha": "new-reviewed-operator"}
+    inputs = life.directory / "inputs.json"
+    inputs.write_text("{}")
+    life.inputs = lambda stage: inputs
+    original = checked_state()
+    life.state = lambda: original
+    document = cleanup_plan(tmp_path)
+
+    def terraform(*args):
+        if args[0] == "plan":
+            (life.directory / "cleanup.plan").write_bytes(b"reviewed destroy plan")
+            return b""
+        if args[0] == "show":
+            return json.dumps(document).encode()
+        assert args[0] == "apply"
+        return b""
+
+    life.tf = Mock(side_effect=terraform)
+    life.capture_state = Mock(side_effect=lambda: life.record(resources={}, operation=None))
+    receipt = life.plan("cleanup")
+    current = copy.deepcopy(original)
+    current["check_results"].reverse()
+    if changed_status:
+        current["check_results"][0]["status"] = "fail"
+    life.state = lambda: current
+    if changed_status:
+        with pytest.raises(producer.Refused, match="original state changed"):
+            life.apply("cleanup", receipt["plan_sha256"])
+        life.capture_state.assert_not_called()
+        assert all(call.args[0] != "apply" for call in life.tf.call_args_list)
+        assert not life.owned.get("operation")
+    else:
+        assert life.apply("cleanup", receipt["plan_sha256"]) == {"stage": "cleanup", "applied": True, "remaining_resources": 0}
+        life.capture_state.assert_called_once()
+        assert sum(call.args[0] == "apply" for call in life.tf.call_args_list) == 1
+
+
 def test_state_requires_original_lineage_and_exact_recorded_resources(tmp_path):
     life = lifecycle(tmp_path)
     recorded = {"aws_secretsmanager_secret.webhook": "owned-secret"}

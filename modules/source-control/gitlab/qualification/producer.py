@@ -62,6 +62,34 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
+def state_digest(value):
+    """Bind every state value, independent of Terraform's check record order."""
+    require(isinstance(value, dict), "invalid Terraform state")
+    checks = value.get("check_results")
+    if checks is not None:
+        require(isinstance(checks, list), "invalid Terraform state check results")
+        identities = set()
+        for check in checks:
+            require(isinstance(check, dict) and all(isinstance(check.get(key), str) and check[key]
+                    for key in ("object_kind", "config_addr", "status")), "invalid Terraform state check record")
+            identity = (check["object_kind"], check["config_addr"])
+            require(identity not in identities, "duplicate Terraform state check identity")
+            identities.add(identity)
+            objects = check.get("objects")
+            if objects is not None:
+                require(isinstance(objects, list), "invalid Terraform state check objects")
+                addresses = set()
+                for item in objects:
+                    require(isinstance(item, dict) and all(isinstance(item.get(key), str) and item[key]
+                            for key in ("object_addr", "status")), "invalid Terraform state check object")
+                    require(item["object_addr"] not in addresses, "duplicate Terraform state check object identity")
+                    addresses.add(item["object_addr"])
+        # Only this keyed collection has exhibited unstable state-pull ordering.
+        # Preserve object ordering, payloads, unknown fields and all other state.
+        value = {**value, "check_results": sorted(checks, key=lambda row: (row["object_kind"], row["config_addr"]))}
+    return hashlib.sha256(canonical(value).encode()).hexdigest()
+
+
 def private_json(path, value):
     ownership._atomic_write(Path(path), value)
 
@@ -721,7 +749,7 @@ class Lifecycle:
         changes = review_plan(document, stage, self.owned.get("resources"))
         private_json(path.with_suffix(".plan.json"), document)
         receipt = {"stage": stage, "config_sha256": self.config_sha, "plan_sha256": digest(path),
-                   "inputs_sha256": digest(values), "source_sha": self.b["source_sha"], "state_sha256": hashlib.sha256(canonical(state).encode()).hexdigest(),
+                   "inputs_sha256": digest(values), "source_sha": self.b["source_sha"], "state_sha256": state_digest(state),
                    "backend": {"bucket": self.b["state_bucket"], "key": self.key}, "iam_noop": all(c["change"]["actions"] == ["no-op"] for a, c in changes.items() if a in IAM)}
         if stage == "cleanup":
             receipt["cleanup_provenance"] = self.cleanup_provenance
@@ -792,7 +820,7 @@ class Lifecycle:
             require(receipt.get("cleanup_provenance") == self.cleanup_provenance,
                     "cleanup operator/artifact provenance changed; make a fresh plan")
         require(receipt["plan_sha256"] == reviewed_hash == digest(path) and receipt["config_sha256"] == self.config_sha
-                and receipt["inputs_sha256"] == digest(values) and receipt["state_sha256"] == hashlib.sha256(canonical(self.state()).encode()).hexdigest(), "reviewed plan/config/inputs/original state changed; make a fresh plan")
+                and receipt["inputs_sha256"] == digest(values) and receipt["state_sha256"] == state_digest(self.state()), "reviewed plan/config/inputs/original state changed; make a fresh plan")
         changes = review_plan(json.loads(self.tf("show", "-json", path)), stage, self.owned.get("resources"))
         require(stage != "full" or receipt["iam_noop"], "full apply requires imported IAM and a fresh zero-IAM plan")
         self.record(operation={"stage": stage, "plan_sha256": reviewed_hash,
