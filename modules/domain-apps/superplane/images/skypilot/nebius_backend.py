@@ -33,6 +33,7 @@ HYBRID_FAILURES = {
     80: ("setup", "deadline_exceeded"),
     81: ("setup", "marker_rejected"),
     82: ("script", "execution_failed"),
+    83: ("setup", "prerequisite_failed"),
     124: ("execution", "deadline_exceeded"),
     137: ("execution", "killed"),
     255: ("ssh", "transport_failed"),
@@ -449,27 +450,48 @@ def setup_gate(value, deadline):
             for k in ("org_id", "workspace_id", "operation_id", "allocation_id")
         },
     }
+    failed = {
+        **expected,
+        "status": "failed",
+        "stage": "setup",
+        "reason": "prerequisite_failed",
+    }
     return (
         "import os,stat,json,time\n"
         + "marker="
         + repr(SETUP_MARKER)
         + "\n"
+        + "failure_marker="
+        + repr(SETUP_MARKER.replace("complete", "failed"))
+        + "\n"
         + "expected="
         + repr(expected)
+        + "\n"
+        + "failed="
+        + repr(failed)
         + "\n"
         + "deadline="
         + repr(deadline)
         + "\n"
-        + "while True:\n"
-        + " if time.time()>=deadline-5:raise TimeoutError('Original setup did not complete before hybrid deadline')\n"
-        + " try:fd=os.open(marker,os.O_RDONLY|os.O_NOFOLLOW)\n"
-        + " except FileNotFoundError:time.sleep(1);continue\n"
+        + "missing=object()\n"
+        + "def read_marker(path):\n"
+        + " try:fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW)\n"
+        + " except FileNotFoundError:return missing\n"
         + " try:\n"
-        + "  parent=os.lstat(os.path.dirname(marker));info=os.fstat(fd)\n"
+        + "  parent=os.lstat(os.path.dirname(path));info=os.fstat(fd)\n"
         + "  assert stat.S_ISDIR(parent.st_mode) and parent.st_uid==0 and stat.S_IMODE(parent.st_mode)==0o700\n"
         + "  assert stat.S_ISREG(info.st_mode) and info.st_uid==0 and stat.S_IMODE(info.st_mode)==0o600 and info.st_size<=4096\n"
-        + "  assert json.loads(os.read(fd,4097))==expected\n"
+        + "  return json.loads(os.read(fd,4097))\n"
         + " finally:os.close(fd)\n"
+        + "while True:\n"
+        + " if time.time()>=deadline-5:raise TimeoutError('Original setup did not complete before hybrid deadline')\n"
+        + " failure=read_marker(failure_marker)\n"
+        + " if failure is not missing:\n"
+        + "  assert failure==failed\n"
+        + "  raise RuntimeError('Original setup prerequisites failed')\n"
+        + " complete=read_marker(marker)\n"
+        + " if complete is missing:time.sleep(1);continue\n"
+        + " assert complete==expected\n"
         + " break\n"
     )
 
@@ -486,6 +508,7 @@ def hybrid_bootstrap(code, gate=None):
         bootstrap += (
             "try:\n " + execute(gate.encode(), "<original-setup-gate>") + "\n"
             "except TimeoutError:os._exit(80)\n"
+            "except RuntimeError:os._exit(83)\n"
             "except BaseException:os._exit(81)\n"
         )
     return bootstrap + (

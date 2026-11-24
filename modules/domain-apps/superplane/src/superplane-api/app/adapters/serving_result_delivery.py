@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ class ServingResultDelivery:
                 delivered.append(row["operation_id"])
             except asyncio.CancelledError:
                 raise
-            except Exception:
+            except Exception as error:
                 async with self.domain_connect() as connection:
                     await connection.execute(
                         "UPDATE controller_operation_reports SET "
@@ -93,5 +94,15 @@ class ServingResultDelivery:
                         "AND COALESCE(delivery_receipt_json::jsonb->>'final','false') <> 'true'",
                         row["operation_id"],
                     )
-                logger.warning("Serving result publication deferred", exc_info=False)
+                operation_id = str(row["operation_id"])
+                logger.warning(
+                    "Serving result publication deferred operation_id=%s exception_type=%s",
+                    operation_id
+                    if re.fullmatch(
+                        r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", operation_id
+                    )
+                    else "unavailable",
+                    type(error).__name__,
+                    exc_info=False,
+                )
         return tuple(delivered)

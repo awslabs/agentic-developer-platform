@@ -12,10 +12,12 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shlex
 import stat
 import subprocess
 import sys
+import time
 import uuid
 
 
@@ -55,6 +57,96 @@ def private_write(path, value):
         output.write(json.dumps(value))
         output.flush()
         os.fsync(output.fileno())
+
+
+def nodeadm_capture(command, descriptor, limit, *, timeout=600):
+    """Drain both streams with a bounded tail and the original join deadline."""
+    tail, total = b"", 0
+    with subprocess.Popen(
+        command,
+        pass_fds=(descriptor,),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    ) as process:
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                deadline = time.monotonic() + timeout
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return tail, total, None, "deadline_exceeded"
+                    if not selector.select(remaining):
+                        continue
+                    chunk = os.read(process.stdout.fileno(), 8192)
+                    if not chunk:
+                        try:
+                            code = process.wait(
+                                timeout=max(0.001, deadline - time.monotonic())
+                            )
+                        except subprocess.TimeoutExpired:
+                            return tail, total, None, "deadline_exceeded"
+                        return (
+                            tail,
+                            total,
+                            code,
+                            "succeeded" if code == 0 else "command_failed",
+                        )
+                    total += len(chunk)
+                    tail = (tail + chunk)[-limit:]
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+
+
+def nodeadm_init(command, descriptor, value):
+    """Keep a private redacted diagnostic tail; never forward nodeadm output."""
+    path = STATE / (value["operation_id"] + ".nodeadm-init.json")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as log:
+        private = {
+            encoded.encode()
+            for key in ("activation_id", "activation_code")
+            for encoded in (
+                value[key],
+                json.dumps(value[key])[1:-1],
+                json.dumps(value[key], ensure_ascii=False)[1:-1],
+            )
+        }
+        boundary = max(map(len, private))
+        limit = 65536 + 2 * boundary
+        output, total, returncode, status = b"", 0, None, "start_failed"
+        try:
+            output, total, returncode, status = nodeadm_capture(
+                command, descriptor, limit
+            )
+        except OSError:
+            pass
+        # Redact full secrets before trimming. If the bounded buffer starts inside
+        # a secret, drop its entire possible suffix as well; never persist raw output.
+        for secret in sorted(private, key=len, reverse=True):
+            output = output.replace(secret, b"[REDACTED]")
+        if total > limit:
+            output = output[boundary:]
+        json.dump(
+            {
+                "operation_id": value["operation_id"],
+                "stage": "nodeadm_init",
+                "status": status,
+                "exit_code": returncode,
+                "output": output[-65536:].decode("utf-8", errors="replace"),
+                "truncated": total > 65536,
+            },
+            log,
+        )
+        log.flush()
+        os.fsync(log.fileno())
+    require(
+        status == "succeeded",
+        "nodeadm init failed; inspect its private operation diagnostic on this node",
+    )
 
 
 def nodeadm_environment(content, node_ip):
@@ -219,19 +311,7 @@ def join(value):
         ]
         for skip in value.get("nodeadm_validation_skips", []):
             command.extend(["--skip", skip])
-        result = subprocess.run(
-            command,
-            pass_fds=(descriptor,),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=600,
-            check=False,
-        )
-        require(
-            result.returncode == 0,
-            "nodeadm init failed; inspect the original activation and node before retrying",
-        )
+        nodeadm_init(command, descriptor, value)
     finally:
         os.close(descriptor)
     identifier, region = managed_id()
@@ -302,7 +382,9 @@ def main():
         value = validate(json.loads(raw))
         STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
         require(
-            STATE.stat().st_uid == 0 and stat.S_IMODE(STATE.stat().st_mode) == 0o700,
+            not STATE.is_symlink()
+            and STATE.stat().st_uid == 0
+            and stat.S_IMODE(STATE.stat().st_mode) == 0o700,
             "Private node state ownership differs",
         )
         result = join(value) if value["action"] == "join" else finalize(value)

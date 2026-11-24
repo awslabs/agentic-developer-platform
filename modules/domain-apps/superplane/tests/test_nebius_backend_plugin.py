@@ -354,6 +354,11 @@ def test_transport_and_response_failures_never_include_private_output(
     [
         ("raise TimeoutError('private-setup-input')", b"print('must-not-run')", 80),
         ("raise ValueError('private-marker-input')", b"print('must-not-run')", 81),
+        (
+            "raise RuntimeError('Original setup prerequisites failed')",
+            b"print('must-not-run')",
+            83,
+        ),
         (None, b"raise RuntimeError('private-activation-test-value')", 82),
         (None, b"import sys;sys.exit('private-error')", 82),
         (None, b"import sys;sys.exit(255)", 82),
@@ -384,7 +389,22 @@ def test_wrong_provider_instance_fails_before_ssh(plugin, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "case", ["delayed", "wrong-scope", "wrong-owner", "symlink", "timeout"]
+    "case",
+    [
+        "delayed",
+        "wrong-scope",
+        "wrong-owner",
+        "symlink",
+        "timeout",
+        "failed",
+        "failed-and-complete",
+        "failed-wrong-scope",
+        "failed-symlink",
+        "failed-wrong-owner",
+        "failed-wrong-mode",
+        "failed-wrong-reason",
+        "failed-null",
+    ],
 )
 def test_setup_gate_requires_completed_original_setup(
     plugin, monkeypatch, tmp_path, case
@@ -411,7 +431,27 @@ def test_setup_gate_requires_completed_original_setup(
         marker.write_text(json.dumps(expected))
         marker.chmod(0o600)
 
-    if case == "wrong-scope":
+    if case.startswith("failed"):
+        failure = marker.with_name("nebius-setup-failed.json")
+        document = {
+            **expected,
+            "status": "failed",
+            "stage": "setup",
+            "reason": "prerequisite_failed",
+        }
+        if case == "failed-wrong-scope":
+            document["allocation_id"] = "stale-allocation"
+        if case == "failed-wrong-reason":
+            document["reason"] = "untrusted-provider-text"
+        failure.write_text(json.dumps(None if case == "failed-null" else document))
+        failure.chmod(0o644 if case == "failed-wrong-mode" else 0o600)
+        if case == "failed-symlink":
+            target = failure.with_suffix(".target")
+            failure.rename(target)
+            failure.symlink_to(target)
+        if case == "failed-and-complete":
+            write()
+    elif case == "wrong-scope":
         expected["operation_id"] = "55555555-5555-4555-8555-555555555555"
         write()
     elif case in {"wrong-owner", "symlink"}:
@@ -429,7 +469,7 @@ def test_setup_gate_requires_completed_original_setup(
     def ownership(observed):
         return NS(
             st_mode=observed.st_mode,
-            st_uid=1000 if case == "wrong-owner" else 0,
+            st_uid=1000 if case in {"wrong-owner", "failed-wrong-owner"} else 0,
             st_size=observed.st_size,
         )
 
@@ -459,6 +499,8 @@ def test_setup_gate_requires_completed_original_setup(
         with pytest.raises((AssertionError, RuntimeError, OSError)):
             exec(compile(program, "<actual-setup-gate>", "exec"), namespace)
         assert "workload_started" not in namespace
+        if case.startswith("failed"):
+            assert ticks[0] == 0  # Failure/refusal is immediate, never a deadline wait.
 
 
 @pytest.mark.parametrize(

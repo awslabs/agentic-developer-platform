@@ -23,21 +23,40 @@ finally:
 """
 
 
-def completion_marker(operation):
+def completion_marker(operation, *, failed=False):
     lease = operation.grant.lease
     public = {
         "version": 1,
-        "status": "complete",
+        "status": "failed" if failed else "complete",
         "org_id": lease.org_id,
         "workspace_id": lease.workspace_id,
         "operation_id": lease.operation_id,
         "allocation_id": operation.request.parameters["allocation_id"],
     }
+    writer = SETUP_WRITER
+    if failed:
+        public.update(stage="setup", reason="prerequisite_failed")
+        writer = writer.replace(
+            SETUP_MARKER, SETUP_MARKER.replace("complete", "failed")
+        )
     return (
         "printf %s "
         + shlex.quote(json.dumps(public, sort_keys=True))
         + " | sudo python3 -I -c "
-        + shlex.quote(SETUP_WRITER)
+        + shlex.quote(writer)
+    )
+
+
+def setup_with_marker(hybrid, operation):
+    # A separate shell preserves errexit even when this command is an OR-list.
+    # Record only fixed public failure vocabulary, never shell stderr or inputs.
+    return (
+        "bash -e -o pipefail -c "
+        + shlex.quote(setup(hybrid))
+        + " || { "
+        + completion_marker(operation, failed=True)
+        + "; exit 1; }\n"
+        + completion_marker(operation)
     )
 
 
@@ -82,7 +101,7 @@ def task(plan, operation):
                 "use_spot": data["spot"],
                 "labels": labels,
             },
-            "setup": setup(plan.hybrid) + "\n" + completion_marker(operation),
+            "setup": setup_with_marker(plan.hybrid, operation),
             "run": "remaining=$(("
             + str(deadline)
             + ' - $(date +%s))); if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi',

@@ -472,3 +472,128 @@ Path("""
     ] in runtime_commands
     with pytest.raises(node.Refusal, match="already has an SSM identity"):
         node.join(value)
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "timeout"])
+def test_nodeadm_private_diagnostics_redact_both_streams(
+    tmp_path, monkeypatch, capfd, outcome
+):
+    import os
+    import sys
+
+    monkeypatch.setattr(node, "STATE", tmp_path)
+    value = input_value() | {
+        "activation_code": 'private-code-"-雪',
+        "activation_id": "22222222-2222-4222-8222-222222222222",
+    }
+    secret = value["activation_code"]
+    output = "SSM registration refused\n" + secret + "\n" + json.dumps(secret)[1:-1]
+    if outcome == "timeout":
+        capture = node.nodeadm_capture
+        monkeypatch.setattr(
+            node, "nodeadm_capture", lambda *args: capture(*args, timeout=0.1)
+        )
+    command = [
+        sys.executable,
+        "-c",
+        "import sys,time;print("
+        + repr(output)
+        + ",flush=True);print("
+        + repr(value["activation_id"])
+        + ",file=sys.stderr,flush=True);"
+        + ("time.sleep(1);" if outcome == "timeout" else "")
+        + "sys.exit("
+        + ("0" if outcome == "success" else "2")
+        + ")",
+    ]
+    fd = os.memfd_create("test-private-config")
+    try:
+        if outcome == "success":
+            node.nodeadm_init(command, fd, value)
+        else:
+            with pytest.raises(node.Refusal, match="private operation diagnostic"):
+                node.nodeadm_init(command, fd, value)
+    finally:
+        os.close(fd)
+    path = tmp_path / (value["operation_id"] + ".nodeadm-init.json")
+    diagnostic = json.loads(path.read_text())
+    assert diagnostic["operation_id"] == value["operation_id"]
+    assert (
+        diagnostic["status"]
+        == {
+            "success": "succeeded",
+            "failure": "command_failed",
+            "timeout": "deadline_exceeded",
+        }[outcome]
+    )
+    assert "SSM registration refused" in diagnostic["output"]
+    assert "[REDACTED]" in diagnostic["output"]
+    for private in (secret, json.dumps(secret)[1:-1], value["activation_id"]):
+        assert private not in diagnostic["output"]
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert capfd.readouterr() == ("", "")
+    with pytest.raises(FileExistsError):
+        node.nodeadm_init(command, 0, value)
+
+
+def test_nodeadm_diagnostic_refuses_symlink_before_command(tmp_path, monkeypatch):
+    monkeypatch.setattr(node, "STATE", tmp_path)
+    value = input_value() | {"activation_code": "secret", "activation_id": "private-id"}
+    target = tmp_path / "unrelated"
+    target.write_text("unchanged")
+    (tmp_path / (value["operation_id"] + ".nodeadm-init.json")).symlink_to(target)
+    monkeypatch.setattr(
+        node.subprocess, "Popen", lambda *a, **kw: pytest.fail("must not execute")
+    )
+    with pytest.raises(FileExistsError):
+        node.nodeadm_init([], 0, value)
+    assert target.read_text() == "unchanged"
+
+
+def test_node_script_image_bytes_match_manifest():
+    root = SCRIPTS.parents[3]
+    source = (SCRIPTS / "hybrid_node.py").read_bytes()
+    assert (root / "images/skypilot/hybrid/hybrid_node.py").read_bytes() == source
+    manifest = json.loads((root / "images/skypilot/hybrid/manifest.json").read_text())
+    assert manifest["hybrid_node"] == hashlib.sha256(source).hexdigest()
+
+
+def test_nodeadm_large_output_has_bounded_tail_without_partial_secret(
+    tmp_path, monkeypatch
+):
+    import os
+    import sys
+
+    monkeypatch.setattr(node, "STATE", tmp_path)
+    value = input_value() | {
+        "activation_code": "z" * 200,
+        "activation_id": "private-id",
+    }
+    capture = node.nodeadm_capture
+    observed = []
+
+    def bounded(*args):
+        result = capture(*args)
+        observed.append((len(result[0]), result[1], args[2]))
+        return result
+
+    monkeypatch.setattr(node, "nodeadm_capture", bounded)
+    # The retained buffer starts halfway through the secret: even its suffix must
+    # not be persisted. Enough output also proves draining avoids a full-pipe hang.
+    command = [
+        sys.executable,
+        "-c",
+        "import sys;sys.stdout.write('a'*100000+'z'*200+'b'*65836)",
+    ]
+    fd = os.memfd_create("test-private-config")
+    try:
+        node.nodeadm_init(command, fd, value)
+    finally:
+        os.close(fd)
+    assert observed == [(65936, 166036, 65936)]
+    diagnostic = json.loads(
+        (tmp_path / (value["operation_id"] + ".nodeadm-init.json")).read_text()
+    )
+    assert diagnostic["truncated"] is True
+    assert len(diagnostic["output"].encode()) <= 65536
+    assert "z" not in diagnostic["output"]

@@ -26,7 +26,7 @@ SCOPE_FIELDS = {
 }
 BINDING_FIELDS = {"provider", "credential_id", "tenant_id", "project_id", "region"}
 SCRIPT_DIGESTS = {
-    "hybrid_node": "af6bb3b77641111ddfeaacd3cfc7097b15c08dd55e8a69b1ae602b065063dd01",
+    "hybrid_node": "bbafee3607cfb36a8d3526f4a738559c6e421e92bf0ae0520964591756bc8f7e",
     "hybrid_wireguard": "a5ff89ca21516bb1d47a7e7e1bd3c5e64e2a79363392d4b29b9f8d2c0dca3cf5",
 }
 

@@ -176,3 +176,45 @@ async def test_paused_paid_dispatch_does_not_pause_report_delivery():
     )
     assert await dispatcher.settle_once() == ()
     assert calls == ["report"]
+
+
+@pytest.mark.parametrize(
+    "operation_id", ["11111111-1111-4111-8111-111111111111", "unsafe\nvalue"]
+)
+async def test_deferred_report_log_identifies_operation_without_transport_secrets(
+    monkeypatch, caplog, operation_id
+):
+    row = {
+        "operation_id": operation_id,
+        "org_id": "org",
+        "workspace_id": "workspace",
+        "sha256": "a" * 64,
+    }
+
+    class Connection:
+        async def fetch(self, *args):
+            return [row]
+
+        async def execute(self, *args):
+            pass
+
+    @asynccontextmanager
+    async def connect():
+        yield Connection()
+
+    async def enqueue(self):
+        pass
+
+    class Transport:
+        async def post(self, *args):
+            raise OSError("private-token-and-response-body")
+
+    monkeypatch.setattr(ServingResultDelivery, "enqueue", enqueue)
+    await ServingResultDelivery(
+        connect, Transport(), operation_connect=connect
+    ).drain_once()
+    expected = "unavailable" if "\n" in operation_id else operation_id
+    assert "operation_id=" + expected + " exception_type=OSError" in caplog.text
+    assert "private-token-and-response-body" not in caplog.text
+    assert "unsafe" not in caplog.text
+    assert all(not record.exc_info for record in caplog.records)

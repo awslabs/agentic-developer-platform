@@ -379,3 +379,54 @@ def test_setup_marker_is_atomic_scoped_and_only_after_success(
             ["bash", "-c", script], capture_output=True, text=True
         )
         assert repeated.returncode != 0
+
+
+@pytest.mark.parametrize("prerequisite", ["true", "false", "false | true", "exit 7"])
+def test_generated_setup_records_terminal_outcome_without_running_past_failure(
+    tmp_path, monkeypatch, prerequisite
+):
+    import subprocess
+    from superplane_executor import nebius_task
+
+    operation = SimpleNamespace(
+        grant=SimpleNamespace(
+            lease=SimpleNamespace(
+                org_id="original-org",
+                workspace_id="original-workspace",
+                operation_id="original-operation",
+            )
+        ),
+        request=SimpleNamespace(parameters={"allocation_id": "original-allocation"}),
+    )
+    past_failure = tmp_path / "must-not-run"
+    monkeypatch.setattr(
+        nebius_task, "setup", lambda _: prerequisite + "\ntouch " + str(past_failure)
+    )
+    directory = tmp_path / "private"
+    script = nebius_task.setup_with_marker({}, operation).replace(
+        "/var/lib/adp-superplane", str(directory)
+    )
+    script = 'sudo() { "$@"; }; export -f sudo;\n' + script
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    failed = prerequisite != "true"
+    assert bool(result.returncode) is failed
+    assert past_failure.exists() is not failed
+    success = directory / "nebius-setup-complete.json"
+    failure = directory / "nebius-setup-failed.json"
+    assert success.exists() is not failed
+    assert failure.exists() is failed
+    marker = failure if failed else success
+    assert json.loads(marker.read_text()) == {
+        "version": 1,
+        "status": "failed" if failed else "complete",
+        "org_id": "original-org",
+        "workspace_id": "original-workspace",
+        "operation_id": "original-operation",
+        "allocation_id": "original-allocation",
+        **({"stage": "setup", "reason": "prerequisite_failed"} if failed else {}),
+    }
+    assert marker.stat().st_mode & 0o777 == 0o600
+    assert directory.stat().st_mode & 0o777 == 0o700
+    original = marker.read_bytes()
+    subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert marker.read_bytes() == original  # Terminal evidence is never overwritten.

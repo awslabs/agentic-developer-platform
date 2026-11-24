@@ -795,10 +795,9 @@ class Plan:
             + ' - $(date +%s))); if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi',
         }
         if self.hybrid is not None:
-            from .nebius_hybrid_plan import setup
-            from .nebius_task import completion_marker
+            from .nebius_task import setup_with_marker
 
-            task["setup"] = setup(self.hybrid) + "\n" + completion_marker(operation)
+            task["setup"] = setup_with_marker(self.hybrid, operation)
             task["resources"]["labels"].update(
                 {
                     "superplane-org": operation.grant.lease.org_id,
