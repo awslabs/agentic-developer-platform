@@ -167,6 +167,12 @@ gate would answer the wrong question on an accepted plan's issue.
 
 Before executing any stage work, check the state of THIS issue's intent:
 
+Keep the state's `**Stage**:` value exactly one canonical stage name, such as
+`loop-proposal`. Put Run A/Run B notes on a separate line. A final-stage commit
+is registered by that same run's worker finalization; never describe registration
+as waiting for another AI-DLC approval. The later human engine-plan acceptance
+authorizes execution, while registration creates only an inert draft.
+
 1. If `aidlc/spaces/issue-<N>/aidlc-state.md` shows a stage **Waiting For:
    Human input** (i.e. a gate is open), AND the triggering comment does NOT
    contain a gate answer (`approve`, `feedback:`, or `skip`):
