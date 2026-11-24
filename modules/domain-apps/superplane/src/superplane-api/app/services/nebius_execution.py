@@ -722,7 +722,9 @@ async def reconcile_failed_step(provider, observations):
 
     A successful launch can be followed by failed node or gateway setup. The
     original terminal request remains FAILED; ABSENT describes its cleaned-up
-    effects, never successful execution or an invented provider response.
+    effects, never successful execution or an invented provider response. The
+    original down may itself fail (for example, an already removed cluster),
+    but its failure alone is never evidence that owned resources are absent.
     """
     if (
         not observations
@@ -732,8 +734,12 @@ async def reconcile_failed_step(provider, observations):
     ):
         return False, False
     failed = [item for item in observations if item["status"] == "FAILED"]
-    if not failed or any(
-        not item["action"].startswith(("wireguard-node-", "wireguard-gateway-"))
+    if not any(
+        item["action"].startswith(("wireguard-node-", "wireguard-gateway-"))
+        for item in failed
+    ) or any(
+        item["action"] != "down"
+        and not item["action"].startswith(("wireguard-node-", "wireguard-gateway-"))
         for item in failed
     ):
         return False, False
@@ -749,7 +755,8 @@ async def reconcile_failed_step(provider, observations):
     ):
         return False, False
     if not any(
-        item["action"] == "down" and item["observed"] for item in observations
+        item["action"] == "down" and (item["status"] == "FAILED" or item["observed"])
+        for item in observations
     ) or any(
         item["status"] != "FAILED"
         and (item["status"] != "SUCCEEDED" or not item["observed"])
@@ -761,7 +768,8 @@ async def reconcile_failed_step(provider, observations):
     require(
         len(rows) == len(observations)
         and all(
-            row["request_id"] == item["request_id"]
+            bool(row["request_id"])
+            and row["request_id"] == item["request_id"]
             and row["operation_kind"]
             == ("delete_cluster" if item["action"] == "down" else item["action"])
             for row, item in zip(rows, observations, strict=True)

@@ -525,7 +525,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
             states[rid] = (
                 getattr(c, "launch_status", "SUCCEEDED")
                 if path == "/launch"
-                else "SUCCEEDED"
+                else getattr(c, "down_status", "SUCCEEDED")
             )
             cloud.exists = path == "/launch" and not getattr(c, "empty_launch", False)
             if cloud.exists:
@@ -922,12 +922,16 @@ async def test_failed_gateway_action_can_remove_owned_effects(nebius_run):
 
 
 @pytest.mark.parametrize("nebius_run", ["nebius", "aws"], indirect=True)
-async def test_failed_node_setup_settles_only_after_original_down(nebius_run):
+@pytest.mark.parametrize("down_status", ["SUCCEEDED", "FAILED"])
+async def test_failed_node_setup_settles_only_after_original_down(
+    nebius_run, down_status
+):
     from harness_jobs.execution_plan import PlanProgress, confirmed_plan_progress
 
     c = nebius_run
     await c.invoke("launch")
     c.hybrid_status = "FAILED"
+    c.down_status = down_status
     failed = await c.invoke("wireguard-node-0")
     assert failed["requests"][-1]["status"] == "FAILED"
     assert not failed["requests"][-1]["observed"]
@@ -943,6 +947,8 @@ async def test_failed_node_setup_settles_only_after_original_down(nebius_run):
     ]
     assert final["requests"][1]["status"] == "FAILED"
     assert final["requests"][1]["observed"] is False
+    assert final["requests"][2]["status"] == down_status
+    assert final["requests"][2]["observed"] is (down_status == "SUCCEEDED")
     assert c.cloud.actions.count("create_activation") == 0
     assert c.provider_calls.count("/down") == 1
     async with c.connections.connect() as connection:
@@ -956,7 +962,9 @@ async def test_failed_node_setup_settles_only_after_original_down(nebius_run):
         assert len(calls) == 3
         assert calls[0]["outcome"].startswith("succeeded:")
         assert calls[1]["outcome"].startswith("absent:")
-        assert calls[2]["outcome"].startswith("succeeded:")
+        assert calls[2]["outcome"].startswith(
+            "succeeded:" if down_status == "SUCCEEDED" else "absent:"
+        )
         assert await connection.fetchval(
             "SELECT closed_at IS NOT NULL FROM harness_operation_leases WHERE operation_id=$1",
             c.operation_id,
@@ -966,10 +974,12 @@ async def test_failed_node_setup_settles_only_after_original_down(nebius_run):
 @pytest.mark.parametrize(
     "barrier", ["present", "unknown", "active", "request", "actor"]
 )
+@pytest.mark.parametrize("down_status", ["SUCCEEDED", "FAILED"])
 async def test_failed_node_setup_does_not_release_uncertain_cleanup(
-    nebius_run, barrier
+    nebius_run, barrier, down_status
 ):
     c = nebius_run
+    c.down_status = down_status
     await c.invoke("launch")
     c.hybrid_status = "FAILED"
     failed = await c.invoke("wireguard-node-0")
@@ -1018,12 +1028,14 @@ async def test_failed_node_setup_does_not_release_uncertain_cleanup(
 @pytest.mark.parametrize(
     "coverage", ["empty", "partial", "duplicate", "foreign", "wrong-query"]
 )
+@pytest.mark.parametrize("down_status", ["SUCCEEDED", "FAILED"])
 async def test_failed_step_requires_complete_original_resource_observations(
-    nebius_run, monkeypatch, coverage
+    nebius_run, monkeypatch, coverage, down_status
 ):
     from dataclasses import replace
 
     c = nebius_run
+    c.down_status = down_status
     await c.invoke("launch")
     c.hybrid_status = "FAILED"
     await c.invoke("wireguard-node-0")
@@ -1061,6 +1073,79 @@ async def test_failed_step_requires_complete_original_resource_observations(
         assert (
             await connection.fetchval("SELECT count(*) FROM harness_allocation_seal")
             == 0
+        )
+
+
+async def test_failed_prejoin_finalizer_rechecks_absence_before_release(
+    nebius_run, monkeypatch
+):
+    c = nebius_run
+    await c.invoke("launch")
+    c.hybrid_status = "FAILED"
+    c.down_status = "FAILED"
+    await c.invoke("wireguard-node-0")
+    original = neo.NebiusFinalizer.observe_resources
+    reads = 0
+
+    async def reappeared(self, *args):
+        nonlocal reads
+        reads += 1
+        observed = await original(self, *args)
+        if reads == 1:
+            # First proof can settle effects, but final publication must query again.
+            c.cloud.exists = True
+        return observed
+
+    monkeypatch.setattr(neo.NebiusFinalizer, "observe_resources", reappeared)
+    await c.invoke("down")
+    final = await c.invoke()
+    assert reads >= 2
+    assert final["operation_state"] == "running"
+    assert not final["cleanup_confirmed"] and not final["budget_released"]
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval("SELECT state FROM operation_budget_reservations")
+            == "confirmed"
+        )
+        assert not await connection.fetchval(
+            "SELECT closed_at IS NOT NULL FROM harness_operation_leases WHERE operation_id=$1",
+            c.operation_id,
+        )
+
+
+@pytest.mark.parametrize("down_status", ["RUNNING", "UNKNOWN", "CANCELLED"])
+async def test_failed_prejoin_requires_terminal_original_down(nebius_run, down_status):
+    c = nebius_run
+    await c.invoke("launch")
+    c.hybrid_status = "FAILED"
+    await c.invoke("wireguard-node-0")
+    c.down_status = down_status
+    if down_status == "UNKNOWN":
+        # The Sky adapter rejects unknown values before settlement sees them.
+        with pytest.raises(
+            OperationRefused, match="SkyPilot request status unavailable"
+        ):
+            await c.invoke("down")
+        with pytest.raises(
+            OperationRefused, match="SkyPilot request status unavailable"
+        ):
+            await c.invoke()
+    else:
+        await c.invoke("down")
+        final = await c.invoke()
+        assert final["requests"][-1]["status"] == down_status
+        assert final["operation_state"] == "running"
+        assert not final["cleanup_confirmed"] and not final["budget_released"]
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent WHERE outcome IS NOT NULL"
+            )
+            == 1
+        )
+        assert (
+            await connection.fetchval("SELECT state FROM operation_budget_reservations")
+            == "confirmed"
         )
 
 
