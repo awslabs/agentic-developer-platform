@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.adapters.harness_connection import HarnessConnections
 from app.adapters.operation_budget_ledger import OperationBudgetLedger
 from app.adapters.operation_dispatch import OperationDispatcher
+from app.models.operation_approval import OperationSettlementReceipt
 from app.operation_activation import expected_lifecycle_binding
 from app.services import provisioning
 from tests.test_controller_deployment_postgres import workload as workload
@@ -36,6 +37,8 @@ async def split_registered(registered, installation_postgres_url):  # noqa: F811
     """
     context = registered
     original_engine = context.sessions.kw["bind"]
+    async with original_engine.begin() as connection:
+        await connection.run_sync(OperationSettlementReceipt.__table__.create)
     suffix = uuid.uuid4().hex
     operation_schema = "controller_operations_" + suffix
     domain_role, operation_role = "controller_d_" + suffix, "controller_o_" + suffix
@@ -444,7 +447,9 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
             assert await operations.fetchval("SELECT count(*) FROM harness_execution_audit WHERE event='recovery.retry' AND allowed") == 1
             assert await operations.fetchval("SELECT holder IS NULL AND closed_at IS NULL FROM harness_operation_leases")
     answers = []
-    for _ in range(2):
+    # Native unheld closure initially retains budget. A later authenticated
+    # replay proves the recovered operation unused and releases its exact hold.
+    for attempt in range(3 if retry_before_cancel else 2):
         with context.actor(workspace_id=context.workload_id):
             async with context.sessions() as db:
                 answers.append(
@@ -457,12 +462,24 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
                         db,
                     )
                 )
-    assert answers[0] == answers[1]
+        if retry_before_cancel and attempt == 0:
+            async with context.operation_connections.connect() as operations:
+                closed_lease = dict(await operations.fetchrow("SELECT * FROM harness_operation_leases"))
+                assert await operations.fetchval("SELECT reservation_state FROM harness_approval_consumption") == "retained"
+            async with context.domain_connections.connect() as domain:
+                assert await domain.fetchval("SELECT state FROM operation_budget_reservations") == "retained"
+                assert await domain.fetchval("SELECT count(*) FROM operation_settlement_receipts") == 0
     if retry_before_cancel:
         assert answers[0]["operation_state"] == "cancelled"
         assert answers[0]["status"] == "Failed"
         assert answers[0]["cleanup_status"] == "unconfirmed"
         assert answers[0]["observed_cost_micros"] is None
+        assert answers[0]["budget_released"] is False
+        assert answers[1] == answers[2]
+        assert answers[1]["status"] == "Failed"
+        assert answers[1]["cleanup_status"] == "not-required"
+        assert answers[1]["observed_cost_micros"] is None
+        assert answers[1]["budget_released"] is True
         async with context.sessions() as db:
             assert await count_workspace_deployment_gpus(context.workload_id, db) == 0
         async with context.operation_connections.connect() as operations:
@@ -470,10 +487,22 @@ async def test_registered_batch_cancellation_preserves_separate_budget_authority
             assert await operations.fetchval("SELECT request_payload FROM harness_operations") == original_payload
             assert await operations.fetchval("SELECT count(*) FROM harness_provider_call_intent") == 0
             assert await operations.fetchval("SELECT count(*) FROM harness_allocation_resource") == 0
-            assert await operations.fetchval("SELECT reservation_state FROM harness_approval_consumption") == "retained"
+            assert await operations.fetchval("SELECT reservation_state FROM harness_approval_consumption") == "released"
+            assert dict(await operations.fetchrow("SELECT * FROM harness_operation_leases")) == closed_lease
+            with pytest.raises(UndefinedTableError):
+                await operations.fetchval("SELECT count(*) FROM operation_settlement_receipts")
+            with pytest.raises(InsufficientPrivilegeError):
+                await operations.fetchval(f'SELECT count(*) FROM "{context.store_names[0]}".operation_settlement_receipts')
         async with context.domain_connections.connect() as domain:
-            assert await domain.fetchval("SELECT state FROM operation_budget_reservations") == "retained"
+            assert await domain.fetchval("SELECT state FROM operation_budget_reservations") == "released"
+            receipt = await domain.fetchrow("SELECT * FROM operation_settlement_receipts")
+            assert await domain.fetchval("SELECT count(*) FROM operation_settlement_receipts") == 1
+            assert receipt["operation_id"] == created["operation_id"]
+            assert receipt["claim_fence_token"] == closed_lease["fence_token"]
+            assert receipt["reservation_id"] == await domain.fetchval("SELECT reservation_id FROM operation_budget_reservations")
+            assert receipt["disposition"] == "released"
         return
+    assert answers[0] == answers[1]
     assert answers[0]["cancellation_requested"] is True
     assert answers[0]["operation_state"] == (
         "running" if held else "cancelled"
