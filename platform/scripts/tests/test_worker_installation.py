@@ -178,6 +178,18 @@ def test_missing_or_mismatched_ownership_refuses(change):
         installation.initial_mode(state, job)
 
 
+def test_new_release_can_finish_prior_protected_configuration_without_admitting_operator_pause():
+    state, job = owned_state(active=True), live_job(active=True)
+    state["outputs"]["release_configuration"]["value"][
+        "agent_authority_runtime_ready"
+    ] = False
+    assert installation.initial_mode(state, job) == "prepared"
+    state["outputs"]["release_configuration"]["value"][
+        "agent_authority_runtime_ready"
+    ] = True
+    assert installation.initial_mode(state, job) == "maintenance"
+
+
 @pytest.fixture
 def startup(tmp_path, monkeypatch):
     monkeypatch.setattr(
@@ -201,6 +213,19 @@ def startup(tmp_path, monkeypatch):
         "events": [],
         "source": SOURCE,
         "tick_enabled": True,
+        "cluster_arn": f"arn:aws:eks:us-east-1:{ACCOUNT}:cluster/adp-dev-eks-cluster",
+        "auth_mode": "API_AND_CONFIG_MAP",
+        "access_entries": [],
+        "aws_auth": {
+            "mapRoles": json.dumps(
+                [
+                    {
+                        "rolearn": f"arn:aws:iam::{ACCOUNT}:role/eks-node",
+                        "groups": ["system:nodes"],
+                    }
+                ]
+            )
+        },
     }
 
     def aws(region, *args):
@@ -209,6 +234,15 @@ def startup(tmp_path, monkeypatch):
             return {"Account": ACCOUNT}
         if args[:2] == ("ecr", "describe-images"):
             return {"imageDetails": [{"imageDigest": args[-1].split("=", 1)[1]}]}
+        if args[:2] == ("eks", "describe-cluster"):
+            return {
+                "cluster": {
+                    "arn": state["cluster_arn"],
+                    "accessConfig": {"authenticationMode": state["auth_mode"]},
+                }
+            }
+        if args[:2] == ("eks", "list-access-entries"):
+            return {"accessEntries": state["access_entries"]}
         if args[:2] == ("lambda", "get-function-configuration"):
             flag = "true" if state["tick_enabled"] else "false"
             return {
@@ -233,6 +267,8 @@ def startup(tmp_path, monkeypatch):
 
     def kube(*args):
         state["events"].append(("kube", args[:3]))
+        if args[:3] == ("get", "configmap", "aws-auth"):
+            return {"data": state["aws_auth"]}
         if args[:2] == ("get", "serviceaccount"):
             return {
                 "metadata": {
@@ -498,6 +534,61 @@ def test_failed_iam_readiness_cannot_be_replaced_by_a_saved_verified_phase(
         installation, "verify_iam", Mock(side_effect=ValueError("boundary changed"))
     )
     with pytest.raises(ValueError, match="boundary changed"):
+        installation.admit(startup.directory)
+    assert values(startup)["agent_authority_runtime_ready"] is False
+    assert values(startup)["agent_worker_admission_paused"] is True
+
+
+@pytest.mark.parametrize("mode", ["API", "API_AND_CONFIG_MAP"])
+def test_basic_startup_accepts_owned_cluster_without_worker_grants(startup, mode):
+    startup.state["auth_mode"] = mode
+    installation.verify_cluster_access(
+        {"account": ACCOUNT, "region": "us-east-1", "environment": "dev"}
+    )
+    if mode == "API":
+        assert not any(event[0] == "kube" for event in startup.state["events"])
+
+
+@pytest.mark.parametrize(
+    "grant",
+    [
+        "legacy_entry",
+        "protected_entry",
+        "legacy_mapping",
+        "protected_mapping",
+        "account_mapping",
+        "foreign_cluster",
+        "legacy_auth_mode",
+    ],
+)
+def test_retained_cluster_grant_or_foreign_identity_blocks_automatic_readiness(
+    startup, grant
+):
+    legacy = f"arn:aws:iam::{ACCOUNT}:role/adp-dev-agent-scaledjob-role"
+    protected = f"arn:aws:iam::{ACCOUNT}:role/adp-dev-agent-authority-worker-role"
+    if grant.endswith("_entry"):
+        startup.state["access_entries"] = [
+            legacy if grant.startswith("legacy") else protected
+        ]
+    elif grant in ("legacy_mapping", "protected_mapping"):
+        startup.state["aws_auth"]["mapRoles"] = json.dumps(
+            [
+                {
+                    "rolearn": legacy if grant.startswith("legacy") else protected,
+                    "groups": ["system:masters"],
+                }
+            ]
+        )
+    elif grant == "account_mapping":
+        startup.state["aws_auth"]["mapAccounts"] = json.dumps([ACCOUNT])
+    elif grant == "foreign_cluster":
+        startup.state["cluster_arn"] = startup.state["cluster_arn"].replace(
+            ACCOUNT, "999999999999"
+        )
+    else:
+        startup.state["auth_mode"] = "CONFIG_MAP"
+    configure(startup)
+    with pytest.raises(ValueError):
         installation.admit(startup.directory)
     assert values(startup)["agent_authority_runtime_ready"] is False
     assert values(startup)["agent_worker_admission_paused"] is True
