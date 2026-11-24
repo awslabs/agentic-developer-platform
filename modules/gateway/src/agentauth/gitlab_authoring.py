@@ -14,11 +14,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
+from src.agentauth.adapter import CREDENTIAL_HEADER
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.gitlab_execution import project_credential, resolve_product, validate_execution
 from src.agentauth.grants import AUTHORITY_GITLAB_EVENT
 from src.agentauth.root_bindings import root_bindings
 from src.agentauth.routes import AgentRuntime, get_agent_runtime
+from src.agentauth.workload import WORKLOAD_HEADER
 from src.shared.database import get_session_factory
 
 router = APIRouter()
@@ -171,7 +173,7 @@ def link_reference(context, target, request):
 
 @router.post("/gitlab/authoring")
 async def authoring(body: AuthoringRequest, request: Request, runtime: AgentRuntime = Depends(get_agent_runtime)):
-    from src.agentauth.run_services import live_context
+    from src.agentauth.run_services import _REFUSALS, live_context
 
     if len(await request.body()) > 16384:
         raise HTTPException(413, "Planning request exceeds limit")
@@ -200,7 +202,13 @@ async def authoring(body: AuthoringRequest, request: Request, runtime: AgentRunt
             if selected is None:
                 raise BootstrapRefusedError("Planning target is outside the current Product")
             await resolve_product(db, selected, context["subject"])
-            if (await live_context(request, runtime))[1:] != initial[1:]:
+            # validate_execution already holds the Product lock in this transaction.
+            # live_context would open a second session and wait on our own lock.
+            # Recheck run/workload authority without reopening Product validation.
+            current = await run_in_threadpool(
+                runtime.authenticate, request.headers.get(CREDENTIAL_HEADER, ""), request.headers.get(WORKLOAD_HEADER, "")
+            )
+            if current[1:] != initial[1:]:
                 raise BootstrapRefusedError("Authoring authority changed")
             target = {**context, **selected.model_dump(mode="json")}
             result = (
@@ -226,5 +234,5 @@ async def authoring(body: AuthoringRequest, request: Request, runtime: AgentRunt
         if len(response.body) > 512 * 1024:
             raise HTTPException(503, "Planning context exceeds limit")
         return response
-    except (BootstrapRefusedError, httpx.HTTPError):
+    except (*_REFUSALS, httpx.HTTPError):
         raise HTTPException(409, "GitLab AI-DLC operation unavailable; verify current Product bindings and publication state") from None
