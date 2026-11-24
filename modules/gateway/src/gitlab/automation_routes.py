@@ -55,7 +55,8 @@ def view(row):
         "credential_preparation_project_id": row.credential_preparation_project_id,
         "repositories": (
             [{key: item[key] for key in ("project_id", "agent_user_id", "status") if key in item} for item in row.repositories]
-            if row.credential_preparation_project_id is not None else row.repositories
+            if row.credential_preparation_project_id is not None
+            else row.repositories
         ),
         "checked_at": row.checked_at.isoformat() if row.checked_at else None,
         "error_code": row.error_code,
@@ -102,8 +103,12 @@ async def prepare_credentials(product_id: str, request: CredentialPreparationReq
         raise HTTPException(409, detail={"code": "active_base_project_required"})
     if row is None:
         row = ProductGitlabAutomation(
-            tenant_id=product.tenant_id, product_id=product.id, default_project_id=base,
-            enabled=False, personas=sorted(DEFAULT_PERSONAS), revision=0,
+            tenant_id=product.tenant_id,
+            product_id=product.id,
+            default_project_id=base,
+            enabled=False,
+            personas=sorted(DEFAULT_PERSONAS),
+            revision=0,
         )
         db.add(row)
     row.credential_preparation_project_id = request.native_project_id

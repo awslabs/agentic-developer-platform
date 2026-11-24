@@ -234,9 +234,7 @@ async def test_existing_repository_ci_settings_do_not_prevent_link_or_verificati
     expected = dict(source["repository"])
     created = await test_client.post(source["root"] + "/bindings", json=source["selection"], headers=mutation(1, "existing_ci_bind_1234"))
     assert created.status_code == 201, created.text
-    verified = await test_client.post(
-        source["root"] + f"/bindings/{created.json()['id']}/verify", headers=mutation(2, "existing_ci_verify_1234")
-    )
+    verified = await test_client.post(source["root"] + f"/bindings/{created.json()['id']}/verify", headers=mutation(2, "existing_ci_verify_1234"))
     assert verified.status_code == 202 and verified.json()["status"] == "succeeded", verified.text
     listed = await test_client.get(source["root"] + "/bindings")
     assert listed.status_code == 200 and listed.json()["items"][0]["status"] == "healthy"

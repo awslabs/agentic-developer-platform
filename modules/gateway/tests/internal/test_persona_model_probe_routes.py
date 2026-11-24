@@ -784,13 +784,19 @@ async def test_native_model_selector_only_narrows_server_allowlist(db_session, m
 async def test_unknown_native_model_is_rejected_by_http_without_reserving(db_session):
     app = FastAPI()
     app.include_router(router)
+
     async def database():
         yield db_session
+
     app.dependency_overrides[get_db] = database
     app.dependency_overrides[verify_model_probe_irsa] = lambda: None
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.post("/internal/v1/persona-model-probes/claim", json={
-            "native_persona": "agent-codex-developer", "native_model": "unregistered-model",
-        })
+        response = await client.post(
+            "/internal/v1/persona-model-probes/claim",
+            json={
+                "native_persona": "agent-codex-developer",
+                "native_model": "unregistered-model",
+            },
+        )
     assert response.status_code == 422
     assert await db_session.scalar(select(ModelProbeSlot.id)) is None

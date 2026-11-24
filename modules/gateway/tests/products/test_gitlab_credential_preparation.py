@@ -121,9 +121,16 @@ async def test_prepare_once_retain_bot_with_fixture_hook_then_normal_enable_reus
         assert len(fixture.hooks[900]) == 1 and row.status == "ready" and row.enabled
 
 
-@pytest.mark.parametrize("conflict", [
-    "foreign_repository", "ordinary_hook", "pending_registration", "foreign_product_registration", "malformed_registry",
-])
+@pytest.mark.parametrize(
+    "conflict",
+    [
+        "foreign_repository",
+        "ordinary_hook",
+        "pending_registration",
+        "foreign_product_registration",
+        "malformed_registry",
+    ],
+)
 async def test_conflicts_refuse_before_credential_effect(home_setup, automation_env, test_client, db_session, monkeypatch, conflict):
     product, _, _ = home_setup
     fixture, store = RetainedBotGitlab(), MemoryCredentials()
@@ -315,20 +322,27 @@ async def test_canonical_preparation_drives_startup_without_enrolling_other_prod
     installer = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(installer)
     roles = {key: f"arn:aws:iam::123456789012:role/{key}" for key in installer.POLICIES.values()}
-    manifest = installer.preparation_manifest({"environment": "test", "role_arns": roles,
-        "gitlab_instance": URL, "webhook_url": "https://fixture.example.test/gitlab"}, "original-automation-lineage")
+    manifest = installer.preparation_manifest(
+        {"environment": "test", "role_arns": roles, "gitlab_instance": URL, "webhook_url": "https://fixture.example.test/gitlab"},
+        "original-automation-lineage",
+    )
     assert set(manifest["data"]) == set(installer.PREPARATION_KEYS)
     for key in manifest["data"]:
         monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(home_worker.boto3, "client", lambda name, **kwargs: SimpleNamespace(
-        get_parameter=lambda **kwargs: {"Parameter": {"Value": "[]"}},
-        get_secret_value=lambda **kwargs: {"SecretString": "fixture-admin-token"},
-    ))
+    monkeypatch.setattr(
+        home_worker.boto3,
+        "client",
+        lambda name, **kwargs: SimpleNamespace(
+            get_parameter=lambda **kwargs: {"Parameter": {"Value": "[]"}},
+            get_secret_value=lambda **kwargs: {"SecretString": "fixture-admin-token"},
+        ),
+    )
     monkeypatch.setattr(home_worker, "GitlabAdmin", lambda url, token: GitlabAdmin(url, token, transport=httpx.MockTransport(fixture.handle)))
     async with GitlabAdmin(URL, "fixture-admin-token", transport=httpx.MockTransport(fixture.handle)) as admin:
         _, path = await prepare_fixture(product, admin, fixture, db_session, test_client)
-    response = await test_client.post("/v1/products", json={**REQUEST, "name": "Unrelated Product"},
-        headers={**HEADERS, "Idempotency-Key": "unrelated-preparation-product"})
+    response = await test_client.post(
+        "/v1/products", json={**REQUEST, "name": "Unrelated Product"}, headers={**HEADERS, "Idempotency-Key": "unrelated-preparation-product"}
+    )
     assert response.status_code == 201, response.text
     other = await db_session.get(Product, (product.tenant_id, response.json()["product_id"]))
     await db_session.commit()
@@ -365,14 +379,17 @@ async def test_canonical_preparation_drives_startup_without_enrolling_other_prod
     assert fixture.users[bot]["state"] == "blocked" and not fixture.tokens
 
 
-@pytest.mark.parametrize("readers,writer", [
-    (None, None),
-    (None, "arn:aws:iam::123456789012:role/writer"),
-    ('["arn:aws:iam::123456789012:role/writer"]', None),
-    ("not-json", "arn:aws:iam::123456789012:role/writer"),
-    ('["*"]', "arn:aws:iam::123456789012:role/writer"),
-    ('["arn:aws:iam::123456789012:role/writer","arn:aws:iam::000000000999:role/foreign"]', "arn:aws:iam::123456789012:role/writer"),
-])
+@pytest.mark.parametrize(
+    "readers,writer",
+    [
+        (None, None),
+        (None, "arn:aws:iam::123456789012:role/writer"),
+        ('["arn:aws:iam::123456789012:role/writer"]', None),
+        ("not-json", "arn:aws:iam::123456789012:role/writer"),
+        ('["*"]', "arn:aws:iam::123456789012:role/writer"),
+        ('["arn:aws:iam::123456789012:role/writer","arn:aws:iam::000000000999:role/foreign"]', "arn:aws:iam::123456789012:role/writer"),
+    ],
+)
 async def test_malformed_preparation_fails_before_startup_native_effects(monkeypatch, readers, writer):
     from src.gitlab import home_worker
 

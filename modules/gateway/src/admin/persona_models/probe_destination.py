@@ -23,11 +23,7 @@ def destination_identity(account: str, region: str, environment: str) -> tuple[s
 
 def is_dedicated_probe_destination(destination) -> bool:
     """Match the server-owned identity independently of its qualification status."""
-    if (
-        not destination.is_platform_registered
-        or destination.owner_org_id is not None
-        or destination.credential_id is not None
-    ):
+    if not destination.is_platform_registered or destination.owner_org_id is not None or destination.credential_id is not None:
         return False
     try:
         identifier, role = destination_identity(destination.account_id, destination.region, destination.label)

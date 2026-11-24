@@ -41,11 +41,7 @@ class RepositoryAutomation:
         config = await db.get(ProductGitlabAutomation, (product.tenant_id, product.id), populate_existing=True)
         configured = bool(os.getenv("ADP_GITLAB_AUTOMATION_TABLE"))
         registrations = await asyncio.to_thread(registry.bindings, include_pending=True, refresh=True) if configured else []
-        old = [
-            b
-            for b in registrations
-            if b.product_id == product.id and b.tenant_id == product.tenant_id
-        ]
+        old = [b for b in registrations if b.product_id == product.id and b.tenant_id == product.tenant_id]
         self.managed_ids = {(binding.instance, binding.project_id) for binding in old}
         inactive = product.archived_at or product.lifecycle_status == "retired"
         if config is not None and config.credential_preparation_project_id is not None and not inactive:
@@ -194,12 +190,14 @@ class RepositoryAutomation:
             # including pending/expired ones. It owns only its prepared bot.
             raise ProvisioningError("registered_product_conflict")
         relation = await db.scalar(
-            select(ProductProjectBinding).join(
-                Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id)
-            ).where(
-                ProductProjectBinding.tenant_id == product.tenant_id, ProductProjectBinding.product_id == product.id,
+            select(ProductProjectBinding)
+            .join(Project, (Project.tenant_id == ProductProjectBinding.tenant_id) & (Project.id == ProductProjectBinding.project_id))
+            .where(
+                ProductProjectBinding.tenant_id == product.tenant_id,
+                ProductProjectBinding.product_id == product.id,
                 ProductProjectBinding.project_id == config.default_project_id,
-                ProductProjectBinding.valid_to.is_(None), Project.archived_at.is_(None),
+                ProductProjectBinding.valid_to.is_(None),
+                Project.archived_at.is_(None),
             )
         )
         if relation is None:
@@ -208,8 +206,10 @@ class RepositoryAutomation:
         async def verify_native(*, require_no_hooks):
             details = await admin.request("GET", f"projects/{project_id}")
             if (
-                details.get("id") != project_id or details.get("path_with_namespace") != project["path_with_namespace"]
-                or details.get("archived") or details.get("visibility") != "private"
+                details.get("id") != project_id
+                or details.get("path_with_namespace") != project["path_with_namespace"]
+                or details.get("archived")
+                or details.get("visibility") != "private"
             ):
                 raise ProvisioningError("repository_identity_changed")
             if require_no_hooks:
@@ -220,8 +220,10 @@ class RepositoryAutomation:
 
         def binding_for(summary):
             if (
-                summary.get("project_id") != project_id or summary.get("repository") != project["path_with_namespace"]
-                or type(summary.get("agent_user_id")) is not int or summary["agent_user_id"] < 1
+                summary.get("project_id") != project_id
+                or summary.get("repository") != project["path_with_namespace"]
+                or type(summary.get("agent_user_id")) is not int
+                or summary["agent_user_id"] < 1
                 or not isinstance(summary.get("credential_secret_arn"), str)
                 or not summary["credential_secret_arn"].startswith("arn:aws:secretsmanager:")
             ):
@@ -231,8 +233,10 @@ class RepositoryAutomation:
         async def verify_bot(binding):
             user = await admin.request("GET", f"users/{binding.agent_user_id}")
             if (
-                user.get("id") != binding.agent_user_id or user.get("is_admin") is not False
-                or not (user.get("bot") is True or user.get("user_type") == "project_bot") or user.get("state") != "active"
+                user.get("id") != binding.agent_user_id
+                or user.get("is_admin") is not False
+                or not (user.get("bot") is True or user.get("user_type") == "project_bot")
+                or user.get("state") != "active"
             ):
                 raise ProvisioningError("developer_bot_identity_not_verified")
             await admin.project_bot_scope(binding.agent_user_id, project_id)
@@ -261,9 +265,12 @@ class RepositoryAutomation:
         arn, credential = await repository_credential(admin, self.store, product, project)
         # Construct this whitelist; never persist the credential/token dictionary.
         summary = {
-            "project_id": project_id, "repository": project["path_with_namespace"],
-            "agent_user_id": credential["user_id"], "credential_secret_arn": arn,
-            "credential_expires_at": credential["expires_at"], "status": "credentials_ready",
+            "project_id": project_id,
+            "repository": project["path_with_namespace"],
+            "agent_user_id": credential["user_id"],
+            "credential_secret_arn": arn,
+            "credential_expires_at": credential["expires_at"],
+            "status": "credentials_ready",
         }
         binding = binding_for(summary)
         await verify_bot(binding)
