@@ -11,7 +11,9 @@ from botocore.exceptions import EndpointConnectionError
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
+from src.activity import project_routes
 from src.activity.control_service import ControlError
+from src.activity.service import ActivityService
 from src.agentauth.bootstrap import BootstrapRefusedError, envelope_digest
 from src.agentauth.external_roots import provision_root
 from src.agentauth.gitlab_pending_cancellation import GitlabPendingCancellation, authorize_scope
@@ -79,6 +81,7 @@ def test_atomic_terminal_receipt_idempotency_and_late_bootstrap_refused(pending)
     assert after["execution"]["status"] == {"S": "cancelled"}
     assert after["event"]["status"] == {"S": "aborted"}
     assert after["event"]["completed_at"] == {"S": receipt["completed_at"]}
+    assert after["event"]["status_updated_at"] == {"S": receipt["completed_at"]}
     assert receipt["status"] == "cancelled_before_bootstrap" and receipt["bootstrap_fenced"] is True
     assert receipt["runtime_authority_issued"] is receipt["queue_settled"] is receipt["workload_absence_verified"] is False
     assert cancel(pending) == receipt
@@ -271,10 +274,12 @@ async def owner_http(pending, db_session_factory, monkeypatch):
 
     app = FastAPI()
     app.include_router(routes.router)
+    app.include_router(project_routes.router)
     app.dependency_overrides[get_current_user] = lambda: user
     app.dependency_overrides[get_db] = database
     table = boto3.resource("dynamodb", region_name="us-east-1").Table("events-test")
     app.dependency_overrides[routes.get_control_service] = lambda: ControlService(table=table, authority_store=pending.store)
+    app.dependency_overrides[project_routes.get_service] = lambda: ActivityService(table_name="events-test")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://gateway.example.test") as client:
         yield SimpleNamespace(client=client, user=user, table=table, app=app)
 
@@ -296,6 +301,44 @@ async def test_http_real_identity_project_and_durable_readback(owner_http, pendi
     assert (await owner_http.client.get(PATH.removesuffix("abort") + "state")).json()["state"] == "terminal"
     owner_http.user.user_id = "sub-other"
     assert (await owner_http.client.get(path)).status_code == 404
+
+
+@pytest.mark.parametrize("legacy_timestamp", [None, "missing", "stale"])
+async def test_cancelled_project_activity_preserves_receipt_timestamp_without_replay(owner_http, pending, monkeypatch, legacy_timestamp):
+    response = await owner_http.client.post(PATH, json=BODY)
+    assert response.status_code == 200, response.text
+    receipt = response.json()["cancellation"]
+    row = owner_http.table.scan()["Items"][0]
+    if legacy_timestamp == "missing":
+        row.pop("status_updated_at", None)
+    elif legacy_timestamp == "stale":
+        row["status_updated_at"] = row["arrived_at"]
+    owner_http.table.put_item(Item=row)
+    before = pending.capture()
+    # A retained cancellation must become readable after an upgrade without
+    # replaying the POST, rewriting storage, or enabling worker admission.
+    monkeypatch.setenv("FEATURE_AGENT_CONTROL_ENABLED", "false")
+    monkeypatch.setenv("AGENT_AUTHORITY_ENABLED", "false")
+    write = Mock(side_effect=AssertionError("reading cancellation must not rewrite it"))
+    monkeypatch.setattr(pending.store.client, "transact_write_items", write)
+    path = "/v1/products/product/projects/project/agent-invocations/native-run"
+    result = await owner_http.client.get(path)
+    assert result.status_code == 200, result.text
+    item = result.json()
+    assert item["status"] == "aborted" and item["liveness"] == "exited"
+    assert item["completed_at"] == receipt["completed_at"]
+    assert item["invoked_at"] == receipt["arrived_at"]
+    assert item["viewer_is_run_owner"] is True and item["root_human_id"] == receipt["human_id"]
+    assert (item["product_id"], item["project_id"], item["correlation_id"]) == ("product", "project", receipt["run_id"])
+    assert result.headers["cache-control"] == "no-store"
+    read = await owner_http.client.get(PATH.removesuffix("abort") + "cancellation/" + BODY["command_id"])
+    assert read.status_code == 200 and read.json() == receipt
+    assert pending.capture() == before
+    assert owner_http.table.scan()["Items"] == [row]
+    write.assert_not_called()
+    assert (await owner_http.client.get(path.replace("projects/project/", "projects/other/"))).status_code == 404
+    owner_http.user.org_id = "foreign"
+    assert (await owner_http.client.get(path)).status_code == 403
 
 
 @pytest.mark.parametrize(

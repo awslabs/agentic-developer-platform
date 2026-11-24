@@ -295,6 +295,7 @@ class GitlabPendingCancellation:
             captured["event"],
             absent=(
                 "completed_at",
+                "status_updated_at",
                 "gitlab_pending_cancellation",
                 "control_address",
                 "control_port",
@@ -308,7 +309,7 @@ class GitlabPendingCancellation:
             ),
             keys=("event_id", "arrived_at"),
         )
-        event["UpdateExpression"] = "SET #ended = :ended, completed_at = :now, gitlab_pending_cancellation = :receipt"
+        event["UpdateExpression"] = "SET #ended = :ended, completed_at = :now, status_updated_at = :now, gitlab_pending_cancellation = :receipt"
         event["ExpressionAttributeNames"]["#ended"] = "status"
         event["ExpressionAttributeValues"].update({":ended": {"S": "aborted"}, ":now": {"S": now}, ":receipt": encoded})
         transactions = [
