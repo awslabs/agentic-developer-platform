@@ -36,7 +36,7 @@ jobs:
         with:
           ref: ${{ inputs.source_revision }}
           fetch-depth: 0
-      - name: Verify reviewed workflow and source
+      - name: Verify source belongs to reviewed main history
         env:
           SOURCE: ${{ inputs.source_revision }}
           WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -45,7 +45,9 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          git fetch --no-tags origin "$GITHUB_SHA" "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
           git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
           git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
           git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
@@ -94,7 +96,7 @@ jobs:
         with:
           ref: ${{ inputs.source_revision }}
           fetch-depth: 0
-      - name: Verify reviewed workflow and source
+      - name: Verify source belongs to reviewed main history
         env:
           SOURCE: ${{ inputs.source_revision }}
           WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -103,7 +105,9 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          git fetch --no-tags origin "$GITHUB_SHA" "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
           git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
           git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
           git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
@@ -151,7 +155,7 @@ jobs:
         with:
           ref: ${{ inputs.source_revision }}
           fetch-depth: 0
-      - name: Verify reviewed workflow and source
+      - name: Verify source belongs to reviewed main history
         env:
           SOURCE: ${{ inputs.source_revision }}
           WORKFLOW_REVISION: ${{ github.workflow_sha }}
@@ -160,7 +164,9 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          git fetch --no-tags origin "$GITHUB_SHA" "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
+          git fetch --no-tags origin "$GITHUB_SHA"
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          git fetch --no-tags origin "$DEFAULT_BRANCH" "$WORKFLOW_REVISION"
           git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
           git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
           git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
