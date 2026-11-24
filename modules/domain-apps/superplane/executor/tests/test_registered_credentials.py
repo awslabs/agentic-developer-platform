@@ -1,6 +1,7 @@
 """Product sessions reach only the immutable registered EKS incarnation."""
 
 import base64
+import json
 import ssl
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -13,8 +14,8 @@ from superplane_executor.provider import Provider
 from superplane_executor.workspace import Workspace
 
 
-@pytest.fixture
-def inputs():
+@pytest.fixture(params=[True, False], ids=["spot", "on-demand"])
+def inputs(request):
     account = "123456789012"
     binding = {
         "aws_account_id": account,
@@ -31,7 +32,16 @@ def inputs():
     }
     target = {**binding, "registered_binding": dict(binding)}
     operation = SimpleNamespace(
-        request=SimpleNamespace(parameters={"registered_spot": "true"})
+        request=SimpleNamespace(parameters={
+            "registered_spot": "true" if request.param else "false",
+            "provider": "aws",
+            "registered_execution_mode": "issue-agent",
+            "registered_bootstrap": "skypilot-hybrid",
+            "controller_plan": json.dumps({
+                "version": 4,
+                "aws_native_placement": {"version": 1, "spot": request.param},
+            }),
+        })
     )
     certificate = ssl.DER_cert_to_PEM_cert(
         ssl.create_default_context().get_ca_certs(binary_form=True)[0]

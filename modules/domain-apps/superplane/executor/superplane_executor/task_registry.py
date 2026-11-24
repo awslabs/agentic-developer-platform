@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from harness_jobs.execution_plan import admitted_steps
 from harness_jobs.identity import OperationRefused
 from harness_jobs.store import OperationStore
+from superplane_contracts.registered_request import is_registered_aws_request
 
 from .registry import AssignmentRegistry
 
@@ -49,7 +50,7 @@ class TaskRegistry(AssignmentRegistry):
                 connection, operation, operation_connection=operation_connection
             )
             registered_binding = None
-            if operation.request.parameters.get("registered_spot") == "true":
+            if is_registered_aws_request(operation.request.parameters):
                 from .registered_target import require_current
 
                 registered_binding = await require_current(
@@ -72,7 +73,7 @@ class TaskRegistry(AssignmentRegistry):
                 lease.workspace_id,
                 lease.org_id,
                 operation.request.action,
-                operation.request.parameters.get("registered_spot") == "true",
+                is_registered_aws_request(operation.request.parameters),
             )
         if row is None:
             raise OperationRefused("canonical workspace registration unavailable")

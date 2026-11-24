@@ -127,7 +127,8 @@ async def test_registered_target_requires_database_receipt(monkeypatch, change, 
 
 
 @pytest.mark.parametrize("change", [None, "unapproved-region", "digest", "bindings", "spot"])
-async def test_compute_region_requires_immutable_approved_region_bindings(monkeypatch, change):
+@pytest.mark.parametrize("purchase_mode", [True, False], ids=["spot", "on-demand"])
+async def test_compute_region_requires_immutable_approved_region_bindings(monkeypatch, change, purchase_mode):
     identity = selector.harness("identity")
     bindings = [{"region": "us-west-2"}]
 
@@ -135,11 +136,16 @@ async def test_compute_region_requires_immutable_approved_region_bindings(monkey
         return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
     parameters = {
-        "registered_spot": "true",
+        "registered_spot": "true" if purchase_mode else "false",
+        "provider": "aws",
+        "registered_execution_mode": "issue-agent",
+        "registered_bootstrap": "skypilot-hybrid",
         "registered_regions": canonical(["us-west-2"]),
         "controller_regions": canonical(bindings),
         "controller_plan": canonical(
             {
+                "version": 4,
+                "aws_native_placement": {"version": 1, "spot": purchase_mode},
                 "cluster_arn": receipt()["cluster_arn"],
                 "provider_account_id": receipt()["aws_account_id"],
                 "regions_sha256": hashlib.sha256(canonical(bindings).encode()).hexdigest(),
@@ -149,7 +155,7 @@ async def test_compute_region_requires_immutable_approved_region_bindings(monkey
     if change == "bindings":
         parameters["controller_regions"] = canonical([{"region": "eu-west-1"}])
     elif change == "spot":
-        parameters["registered_spot"] = "false"
+        parameters["registered_spot"] = "false" if purchase_mode else "true"
     request = identity.OperationRequest("provision", "approved-request", parameters)
     operation = {
         "workspace_id": "workspace-a",

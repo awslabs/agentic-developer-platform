@@ -11,6 +11,7 @@ from urllib.parse import quote
 import httpx
 import yaml
 from harness_jobs.identity import OperationRefused
+from superplane_contracts.registered_request import is_registered_aws_request
 
 
 class Workspace:
@@ -95,7 +96,7 @@ class Workspace:
     async def request(
         self, operation, target, method, path, *, body=None, headers=None
     ):
-        if operation.request.parameters.get("registered_spot") == "true":
+        if is_registered_aws_request(operation.request.parameters):
             from .registered_credentials import credentials
 
             token, tls = await credentials(
@@ -806,7 +807,7 @@ class Workspace:
             await unchanged()
         if admitted.status_code != 200:
             return False
-        if governed and operation.request.parameters.get("registered_spot") == "true":
+        if governed and is_registered_aws_request(operation.request.parameters):
             from .workload_observation import serving_pod
 
             return await serving_pod(
