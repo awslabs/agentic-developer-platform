@@ -22,6 +22,7 @@ from starlette.responses import JSONResponse
 from src.agentauth.adapter import CREDENTIAL_HEADER
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
+from src.agentauth.gitlab_authoring import router as gitlab_authoring_router
 from src.agentauth.grants import AUTHORITY_GATE_DECISION, AUTHORITY_GITLAB_EVENT, AUTHORITY_SERVICE_POLICY
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_credential import CredentialError
@@ -33,6 +34,7 @@ router = APIRouter(
     tags=["agent-authority"],
     dependencies=[Depends(require_agent_transport)],
 )
+router.include_router(gitlab_authoring_router)
 
 MARKER_KEY_ENV = "ADP_MARKER_SIGNING_KEY"
 _REFUSALS = (BootstrapRefusedError, ExecutionStateError, CredentialError, WorkloadRefusedError)
