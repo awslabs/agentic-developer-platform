@@ -90,7 +90,10 @@ class IssueNebiusProvider(Provider):
         }
 
     async def reconcile_failure(self, observations):
-        return await reconcile_failed_launch(self, observations)
+        resolved, changed = await reconcile_failed_launch(self, observations)
+        if resolved:
+            return resolved, changed
+        return await reconcile_failed_step(self, observations)
 
     def finalizer(self):
         return NebiusFinalizer(self, self.context)
@@ -714,6 +717,106 @@ async def reconcile_failed_launch(provider, observations):
     return True, True
 
 
+async def reconcile_failed_step(provider, observations):
+    """Resolve failed pre-join setup only after its entire allocation is gone.
+
+    A successful launch can be followed by failed node or gateway setup. The
+    original terminal request remains FAILED; ABSENT describes its cleaned-up
+    effects, never successful execution or an invented provider response. The
+    original down may itself fail (for example, an already removed cluster),
+    but its failure alone is never evidence that owned resources are absent.
+    """
+    if (
+        not observations
+        or observations[0]["action"] != "launch"
+        or observations[0]["status"] != "SUCCEEDED"
+        or not observations[0]["observed"]
+    ):
+        return False, False
+    failed = [item for item in observations if item["status"] == "FAILED"]
+    if not any(
+        item["action"].startswith(("wireguard-node-", "wireguard-gateway-"))
+        for item in failed
+    ) or any(
+        item["action"] != "down"
+        and not item["action"].startswith(("wireguard-node-", "wireguard-gateway-"))
+        for item in failed
+    ):
+        return False, False
+    # A failed join can register a node before its UID has been observed. Do not
+    # infer node absence from empty cached metadata after removing SSM identity.
+    if (
+        any(
+            item["action"].startswith(("join-node-", "finalize-node-"))
+            for item in observations
+        )
+        or provider.meta.get("activations")
+        or provider.meta.get("nodes")
+    ):
+        return False, False
+    if not any(
+        item["action"] == "down" and (item["status"] == "FAILED" or item["observed"])
+        for item in observations
+    ) or any(
+        item["status"] != "FAILED"
+        and (item["status"] != "SUCCEEDED" or not item["observed"])
+        for item in observations
+    ):
+        return False, False
+    context, plan = provider.context, provider.plan
+    rows = await context.journal()
+    require(
+        len(rows) == len(observations)
+        and all(
+            bool(row["request_id"])
+            and row["request_id"] == item["request_id"]
+            and row["operation_kind"]
+            == ("delete_cluster" if item["action"] == "down" else item["action"])
+            for row, item in zip(rows, observations, strict=True)
+        ),
+        "Original failed bootstrap requests changed",
+    )
+    finalizer = provider.finalizer()
+    # discover includes retained provider IDs, activations, nodes and gateway
+    # bindings. Empty listings alone must not manufacture historical ownership.
+    resources = await finalizer.discover(context.operation, context.target, plan, rows)
+    if not resources:
+        return False, False
+    observed = await finalizer.observe_resources(
+        context.operation, context.target, plan, resources.values()
+    )
+    if (
+        len(observed) != len(resources)
+        or {resource.resource_id for resource, _ in observed} != set(resources)
+        or any(
+            resource != resources.get(resource.resource_id)
+            or value.queried_by != resource.provider_reference
+            or value.presence is not ResourcePresence.ABSENT
+            for resource, value in observed
+        )
+    ):
+        return False, False
+    await context.verify()
+    changed = False
+    for row, item in zip(rows, observations, strict=True):
+        if item["status"] != "FAILED":
+            continue
+        async with context.owner.operation_connect() as connection:
+            call = await read_call(connection, idempotency_key=row["idempotency_key"])
+        require(call is not None, "Original failed bootstrap intent is unavailable")
+        if call.outcome is CallOutcome.ABSENT:
+            continue
+        require(call.outcome is None, "Original failed bootstrap outcome changed")
+        await context.runtime.observe(
+            idempotency_key=row["idempotency_key"],
+            outcome=CallOutcome.ABSENT,
+            detail="Terminal failed bootstrap; original owned allocation observed absent",
+            provider_ref=None,
+        )
+        changed = True
+    return True, changed
+
+
 async def execute(context, action, *, provider_type=None):
     if action is not None:
         require(allowed_action(action))
@@ -786,7 +889,7 @@ async def execute(context, action, *, provider_type=None):
                             state=OperationState.FAILED
                             if failed_cleaned
                             else OperationState.SUCCEEDED,
-                            detail="Failed hybrid launch; original owned allocation observed absent"
+                            detail="Failed hybrid execution; original owned allocation observed absent"
                             if failed_cleaned
                             else "Compute allocation and hybrid dependencies observed absent",
                         )
