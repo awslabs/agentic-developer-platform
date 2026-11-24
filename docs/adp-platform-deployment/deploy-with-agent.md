@@ -82,14 +82,14 @@ replaces these overlays with `config/release-defaults` automatically; source
 deployment requires the preparation above. Rewriting account IDs alone does
 not create the referenced resources or establish runtime qualification.
 
-For a new account, use the reusable modules' documented portable defaults and
-the [worker preparation stage](../security/terraform-worker-rollout.md#stages)
-until account-local dependencies and acceptance checks exist. Do not copy
-activation or readiness attestations from another environment to make a plan
-pass. Record which Task API/protected-worker features remain inactive; a core
-install does not establish their live acceptance. For an upgrade, preserve the
-observed live configuration through the documented update path instead of
-resetting an existing installation to fresh-account defaults.
+For a new account, use the reusable modules' documented portable defaults.
+The full installer prepares, checks and starts the selected hosted workers in
+the same run. Do not copy activation or readiness attestations from another
+environment to make a plan pass. A full installation must not report success
+with its default hosted workers left in preparation. Optional Task API and
+customer-account credential capabilities retain their own configuration.
+For an upgrade, use the documented update path to preserve existing settings,
+including a deliberate maintenance pause.
 
 ### Reinstall after teardown
 
@@ -257,10 +257,15 @@ Use `platform/scripts/undeploy.sh` for teardown, as described below.
 
 Worker security prerequisites are Terraform-managed across environments. See
 [the worker rollout procedure](../security/terraform-worker-rollout.md) for
-preparation, activation, admission pause and legacy-role retirement settings.
-Preparation defaults on; activation requires compatible runtimes and live
-acceptance. The standard deploy includes the tick's preparation pass after
-webhook-owned resource identifiers become available.
+the internal ordering and legacy-role handling. A normal full installation
+automatically prepares protected identities, configures compatible runtimes,
+checks their live configuration and enables worker startup before reporting
+success. Customers do not supply a worker qualification record or perform a
+separate activation step. The tick's preparation pass follows discovery of the
+webhook-owned resources. A failed check leaves a failed, resumable deployment;
+it must not be described as a successful installation with activation remaining.
+Explicit gateway-only scope and an existing operator maintenance pause remain
+visible exceptions to the normal full-install result.
 
 ## Silent-failure gotchas — read these before the agent path
 

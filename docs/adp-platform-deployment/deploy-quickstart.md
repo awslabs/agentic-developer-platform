@@ -77,6 +77,15 @@ Fresh installs use an [operator-selected administrator](bootstrap-administrator.
 and a Cognito temporary-password invitation. Portable releases do not create
 shared test accounts. Updates preserve existing administrator configuration.
 
+A successful full installation leaves the hosted agent workers ready to start
+jobs. Worker preparation, runtime checks and startup are automatic parts of the
+installer; there is no separate worker activation procedure. The installer also
+initializes missing Developer and Reviewer model defaults while preserving
+existing administrator and personal selections. Connect the GitHub App and
+repository after deployment as described below. If worker startup cannot
+complete, the installation fails with a resumable checkpoint instead of reporting
+success. `--skip-agents` explicitly selects a partial deployment.
+
 Release upgrades also retain the target's chat and assistant UI enablement and
 model-root bindings. For older releases that omitted these inputs from their
 saved configuration, the upgrader recovers the target's Terraform-managed
@@ -190,8 +199,8 @@ Malformed values or unreadable settings stop the installer before applying.
 The installer keeps the new backend's Product admissions closed until the
 `product-profile` checkpoint verifies the selected source/image, database schema,
 and served frontend and CLI artifacts. Enabled profiles require the frontend
-stage. Product onboarding, chat and worker activation retain their independent
-gates; enabling profiles does not enable them.
+stage. Product onboarding and chat retain their separate selections. Hosted
+workers start automatically when agents are included in the installation.
 
 If this checkpoint fails, retain the release checkout and its private
 `.adp-deploy-checkpoints/` receipts. Diagnose the mismatch, then use the same
@@ -278,9 +287,10 @@ rerun through the same entrypoint; existing repositories and credentials are
 preserved, and a fresh saved plan is checked before any apply. Full-install
 recovery also has a `gitlab` checkpoint after frontend/Product activation.
 
-The GitLab hosting option does not select CI runners or issue-driven agent
-execution. Those retain their separate module configuration and qualification
-requirements. GitLab Product homes depend on Product profiles: a fresh
+GitLab hosting does not select CI runners. Hosted agent workers start
+automatically in a full installation with agents selected; repository connection,
+Product membership and event configuration determine which GitLab events can
+start them. GitLab Product homes depend on Product profiles: a fresh
 `--gitlab on` installation automatically selects Product profiles when their
 mode is omitted, and rejects an explicit `--product-profile off`. Guided Product
 Onboarding remains independent. Existing installations retain their Product
@@ -307,7 +317,8 @@ repository access through `gh` is separate from this runtime App connection.
 Check the deployment's exit status and receipt. Verify the dashboard loads and
 its `/api/health` response contains `{"status":"healthy"}`; an HTTP 200 alone
 can be the frontend fallback page. Full deployment also requires ready factory
-workers. Use the [phase reference](deployment-reference.md) and
+and hosted coding workers, with new-job startup enabled. The installer checks
+this before reporting success. Use the [phase reference](deployment-reference.md) and
 [resource manifest](deployment-manifest.md) for detailed checks.
 
 A real GitHub issue-to-agent round trip is a separate smoke test after App setup;
