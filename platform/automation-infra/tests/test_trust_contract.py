@@ -194,6 +194,10 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
                 assert steps[matching[0]]["with"]["role_arn"] == "${{ vars.ADP_FRONTEND_DEPLOY_ROLE_ARN }}"
             elif kind == "deployment" and name == "superplane-k8s-deploy.yml":
                 assert job["environment"].startswith("adp-skypilot-deploy-"), name
+            elif kind == "deployment" and name == "agent-context-declaration-recovery.yml":
+                expected = "adp-context-deploy-" if job_name == "reserve" else "adp-gateway-deploy-"
+                assert job["environment"].startswith(expected), name
+                assert "github.run_attempt == 1" in job["if"]
             elif kind == "deployment" and name == "agent-context-deploy.yml":
                 expected = "adp-gateway-deploy-" if job_name in {"activate-gateway-engines", "verify-ingestion-gateway"} else "adp-context-deploy-"
                 assert job["environment"].startswith(expected), name
