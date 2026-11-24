@@ -15,6 +15,10 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: arc-runner-org
+    environment: adp-build-${{ inputs.environment || 'dev' }}
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -26,6 +30,9 @@ jobs:
           region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Load deployment config
         uses: ./.github/actions/load-deploy-config
+        with:
+          environment: ${{ inputs.environment }}
+          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
       - name: Build isolated parser using the existing ingestion builder
         uses: ./.github/actions/codebuild-run
         with:
