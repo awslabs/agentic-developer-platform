@@ -20,6 +20,22 @@ REQUIRED_TRACE = {
     "SCN-03": "test_revocation",
     "SCN-04": "test_limits_and_recovery",
 }
+REQUIRED_REFRESH = {
+    "SCN-CONT-01": {"test_ci_10_01_wake_publishes_every_page_and_preserves_history"},
+    "SCN-CONT-02": {
+        "test_ci_10_02_uncommitted_and_lost_index_write_repair",
+        "test_ci_10_02_indexed_replay_and_bounded_pages",
+        "test_ci_10_02_admitted_state_repairs_before_manifest_write",
+        "test_ci_10_02_dataset_write_before_pointer_recovers_on_restart",
+        "test_ci_10_02_pointer_write_before_ack_reconciles_on_restart",
+    },
+    "SCN-CONT-03": {
+        "test_ci_10_03_revoked_source_cannot_publish_or_read_pending_counts",
+        "test_ci_10_03_denied_tenant_and_disabled_consumer_release_no_records",
+        "test_ci_10_03_competing_generation_wins_then_pending_work_recovers",
+        "test_ci_10_03_byte_page_and_time_limits_preserve_pointer",
+    },
+}
 
 
 def check(report):
@@ -27,6 +43,8 @@ def check(report):
     expected = {prefix + name for name in REQUIRED}
     expected.update("test_story_trace_integration.StoryTraceIntegrationTest." + name
                     for name in REQUIRED_TRACE.values())
+    expected.update("test_publication_refresh.CommittedIndexTest." + name
+                    for names in REQUIRED_REFRESH.values() for name in names)
     selection = set(report["selection"])
     passed = {item["test_id"] for item in report["results"] if item["outcome"] == "passed"}
     if not expected <= selection & passed:

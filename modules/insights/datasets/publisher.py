@@ -8,7 +8,7 @@ from pathlib import Path
 import pyarrow.parquet as parquet
 from jsonschema import Draft202012Validator
 
-from .catalog import digest, encoded
+from .catalog import MAX_ADMISSIONS, digest, encoded
 
 
 MANIFEST_SCHEMA = Draft202012Validator(json.loads(
@@ -81,7 +81,7 @@ def verified_manifest(storage, bucket, sink, tenant_id, project_id, product_id, 
             (manifest["tenant_id"], manifest["project_id"], manifest["product_id"]) !=
             (tenant_id, project_id, product_id)):
         raise ValueError("pinned dataset scope or schema mismatch")
-    if max_input_bytes is not None and (len(manifest["inputs"]) > 100 or
+    if max_input_bytes is not None and (len(manifest["inputs"]) > MAX_ADMISSIONS or
             sum(source["size"] for admitted in manifest["inputs"] for source in admitted["objects"]) > max_input_bytes):
         raise CapacityError("pinned input exceeds trace limit")
     expected = [("evidence.parquet", manifest["row_count"])]
@@ -164,9 +164,24 @@ def publish(storage, bucket, sink, *, manifest, authorize):
     if not authorize(manifest):
         raise PermissionError("dataset authority changed")
     verified_manifest(storage, bucket, sink, tenant_id, project_id, product_id, version)
-    storage.put_object(Bucket=bucket, Key=pointer_key, Body=encoded(pointer),
-                       ContentType="application/json",
-                       **({"IfMatch": current_etag} if current_etag else {"IfNoneMatch": "*"}))
+    try:
+        storage.put_object(Bucket=bucket, Key=pointer_key, Body=encoded(pointer),
+                           ContentType="application/json",
+                           **({"IfMatch": current_etag} if current_etag else {"IfNoneMatch": "*"}))
+    except Exception as error:
+        if getattr(error, "response", {}).get("Error", {}).get("Code") not in (
+                "PreconditionFailed", "412", "ConditionalRequestConflict", "409"):
+            raise
+        winner, _ = document(storage, bucket, pointer_key)
+        if winner is None or winner["generation"] < pointer["generation"]:
+            raise
+        winner_manifest = verified_manifest(storage, bucket, sink, tenant_id, project_id,
+                                            product_id, winner["dataset_version"])
+        if winner_manifest["generation"] != winner["generation"]:
+            raise ValueError("current dataset generation mismatch") from error
+        if not authorize(winner_manifest):
+            raise PermissionError("current dataset authority required") from error
+        return winner
     visible, _ = document(storage, bucket, pointer_key)
     if visible != pointer:
         raise ValueError("dataset pointer readback mismatch")
@@ -190,6 +205,17 @@ def reconcile(storage, bucket, sink, *, tenant_id, project_id, product_id, autho
     manifest = verified_manifest(storage, bucket, sink, tenant_id, project_id, product_id, version)
     if manifest["generation"] != pointer.get("generation"):
         raise ValueError("pending dataset generation mismatch")
+    current, _ = document(storage, bucket, base + "published.json")
+    if (current and current["generation"] >= pointer["generation"]
+            and current["dataset_version"] != version):
+        winner = verified_manifest(storage, bucket, sink, tenant_id, project_id,
+                                   product_id, current["dataset_version"])
+        if winner["generation"] != current["generation"]:
+            raise ValueError("current dataset generation mismatch")
+        if not authorize(winner):
+            raise PermissionError("current dataset authority required")
+        _finish(storage, bucket, pending_key, pending)
+        return current
     result = publish(storage, bucket, sink, manifest=manifest, authorize=authorize)
     _finish(storage, bucket, pending_key, pending)
     return result

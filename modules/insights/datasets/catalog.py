@@ -11,6 +11,7 @@ from jsonschema import Draft202012Validator
 
 
 MAX_INPUT_BYTES = 64 * 1024 * 1024
+MAX_ADMISSIONS = 1000
 RECORD_SCHEMA = Draft202012Validator(json.loads(
     (Path(__file__).resolve().parents[1] / "schemas/admission-v2.json").read_text()))
 REPORT_SCHEMA = Draft202012Validator(json.loads(
@@ -50,7 +51,7 @@ def record_sources(value, tenant_id, project_id):
 def build(storage, bucket, sink, *, tenant_id, project_id, product_id, admission_ids, generation):
     """Verify committed inputs and project their latest source revisions."""
     if (type(generation) is not int or generation < 1 or not admission_ids
-            or len(admission_ids) > 100 or len(set(admission_ids)) != len(admission_ids)):
+            or len(admission_ids) > MAX_ADMISSIONS or len(set(admission_ids)) != len(admission_ids)):
         raise ValueError("invalid dataset generation or admissions")
     selected = {}
     inputs = []
