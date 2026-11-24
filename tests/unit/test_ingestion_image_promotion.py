@@ -31,15 +31,21 @@ def document(target, image=OLD):
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
+    monkeypatch.delenv('INGESTION_EXPECTED_IMAGES', raising=False)
     for key, value in {'INGESTION_IMAGE': NEW, 'INGESTION_EXPECTED_IMAGE': OLD, 'ECR_REGISTRY': PREFIX.split('/')[0],
                        'ENVIRONMENT': 'dev', 'AWS_REGION': 'us-east-1', 'TRIGGER_SOURCE_SHA': 'c' * 40}.items():
         monkeypatch.setenv(key, value)
 
 
 @pytest.mark.parametrize('failure', [None, 'preflight', 'second-write', 'ambiguous-write'])
-def test_all_targets_preflight_and_partial_failure_rollback(monkeypatch, tmp_path, failure):
+@pytest.mark.parametrize('mixed', [False, True])
+def test_all_targets_preflight_and_partial_failure_rollback(monkeypatch, tmp_path, failure, mixed):
     monkeypatch.chdir(tmp_path)
-    live = {t[1]: document(t) for t in promotion.TARGETS}
+    expected = {t[1]: PREFIX + 'sha256:' + (str(index + 1) if mixed else 'a') * 64 for index, t in enumerate(promotion.TARGETS)}
+    if mixed:
+        monkeypatch.setenv('INGESTION_EXPECTED_IMAGE', '')
+        monkeypatch.setenv('INGESTION_EXPECTED_IMAGES', json.dumps(expected))
+    live = {t[1]: document(t, expected[t[1]]) for t in promotion.TARGETS}
     calls = []
     monkeypatch.setattr(promotion, 'get', lambda kind, name: copy.deepcopy(live[name]))
     def apply(t, d, expected, candidate, dry_run=False):
@@ -60,13 +66,42 @@ def test_all_targets_preflight_and_partial_failure_rollback(monkeypatch, tmp_pat
     if failure:
         with pytest.raises(RuntimeError, match=failure):
             promotion.main()
-        assert all(promotion.value_at(live[t[1]], t[2]) == OLD for t in promotion.TARGETS)
+        assert all(promotion.value_at(live[t[1]], t[2]) == expected[t[1]] for t in promotion.TARGETS)
         assert not Path('ingestion-promotion-receipt.json').exists()
     else:
         promotion.main()
         assert all(c[1] for c in calls[:3])
         assert live['ingestion-worker']['spec']['rollout']['strategy'] == 'gradual'
         assert Path('ingestion-promotion-receipt.json').exists()
+        receipt = json.loads(Path('ingestion-promotion-receipt.json').read_text())
+        assert receipt['previous_by_target'] == expected
+        assert receipt['running_jobs_modified'] is False
+
+
+@pytest.mark.parametrize('common, mapping', [
+    ('', ''), (OLD, '{}'), ('', '[]'), ('', '{}'), ('', '{"unexpected":"value"}'),
+    ('', json.dumps({t[1]: 'other/repository:latest' for t in promotion.TARGETS})),
+    ('', '{"ingestion-refresh":"first","ingestion-refresh":"second"}'),
+])
+def test_invalid_expected_snapshot_never_reads_or_mutates_cluster(monkeypatch, common, mapping):
+    monkeypatch.setenv('INGESTION_EXPECTED_IMAGE', common)
+    monkeypatch.setenv('INGESTION_EXPECTED_IMAGES', mapping)
+    monkeypatch.setattr(promotion, 'get', lambda *a: pytest.fail('invalid expectation reached Kubernetes'))
+    with pytest.raises(ValueError):
+        promotion.main()
+
+
+def test_stale_mixed_snapshot_refuses_before_any_write(monkeypatch):
+    expected = {t[1]: OLD for t in promotion.TARGETS}
+    monkeypatch.setenv('INGESTION_EXPECTED_IMAGE', '')
+    monkeypatch.setenv('INGESTION_EXPECTED_IMAGES', json.dumps(expected))
+    monkeypatch.setattr(promotion, 'get', lambda kind, name: document(next(t for t in promotion.TARGETS if t[1] == name), NEW))
+    def apply(t, d, expected, candidate, dry_run=False):
+        assert dry_run
+        promotion.image_patch(d, t[2], t[3], expected, candidate)
+    monkeypatch.setattr(promotion, 'apply', apply)
+    with pytest.raises(ValueError, match='stale promotion'):
+        promotion.main()
 
 
 def test_stale_image_or_container_fails():

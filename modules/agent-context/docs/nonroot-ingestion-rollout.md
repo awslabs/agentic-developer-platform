@@ -79,6 +79,14 @@ digest and the exact live `ingestion_expected_image` reference. Leave manual
 source and engine correlation inputs empty. This protected promotion validates
 all three existing ingestion controllers before changing their images, preserves
 other specification fields and running Jobs, and records a promotion receipt.
+If these three templates have different installed images, provide
+`ingestion_expected_images` instead of the common expected image: a JSON object
+with exactly `ingestion-refresh`, `vuln-scan`, and `ingestion-worker`, each naming
+its independently read full repository digest reference. Both inputs together
+are refused. Every target must still match before any write; a failed promotion
+restores each target's own original image and records `previous_by_target` on
+success. The promotion never discovers an expected image on the operator's
+behalf or replaces running Jobs.
 Mixed builds containing service images retain the existing full rollout behavior.
 
 On canary failure, stop new attempts and restore only the recorded changed fields

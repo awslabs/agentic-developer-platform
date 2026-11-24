@@ -97,7 +97,11 @@ on:
         type: boolean
         default: false
       ingestion_expected_image:
-        description: 'Required for ingestion_only: exact current full ingestion digest reference'
+        description: 'For ingestion_only: common current digest; mutually exclusive with ingestion_expected_images'
+        type: string
+        default: ''
+      ingestion_expected_images:
+        description: 'For drift reconciliation only: exact JSON map of ingestion-refresh, vuln-scan, ingestion-worker to their current digest references'
         type: string
         default: ''
       deepwiki_only:
@@ -1118,6 +1122,7 @@ jobs:
         env:
           ADP_INPUT_INGESTION_IMAGE_TAG: ${{ inputs.ingestion_image_tag }}
           INGESTION_EXPECTED_IMAGE: ${{ inputs.ingestion_expected_image }}
+          INGESTION_EXPECTED_IMAGES: ${{ inputs.ingestion_expected_images }}
         run: |
           set -euo pipefail
           test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
