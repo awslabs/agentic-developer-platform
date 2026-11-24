@@ -166,6 +166,139 @@ def test_state_serial_change_before_transition_refuses_without_removal(target, m
     assert not mutations(target)
 
 
+def checked_state(target):
+    state = target.data['state']
+    state.update(terraform_version='1.14.6', outputs={'guarded': {'value': 'original', 'type': 'string'}}, check_results=[
+        {'object_kind': 'resource', 'config_addr': 'terraform_data.fixture', 'status': 'fail', 'objects': [
+            {'object_addr': 'terraform_data.fixture["first"]', 'status': 'fail', 'failure_messages': ['first', 'second']},
+            {'object_addr': 'terraform_data.fixture["second"]', 'status': 'pass'}]},
+        {'object_kind': 'var', 'config_addr': 'var.agent_image', 'status': 'pass', 'objects': [
+            {'object_addr': 'var.agent_image', 'status': 'pass'}]},
+    ])
+    state['resources'][-1]['instances'][0]['attributes'].update(ordered_values=['first', 'second'], enabled=True)
+    return state
+
+
+@pytest.mark.parametrize('reordered', ['checks', 'objects', 'both'])
+def test_repeated_state_pull_order_does_not_block_complete_reconciliation(target, monkeypatch, reordered):
+    original = copy.deepcopy(checked_state(target))
+    real_command = app.command
+    pulls = []
+
+    def reordered_pull(args, directory):
+        output = real_command(args, directory)
+        if args[1:3] != ['state', 'pull']:
+            return output
+        state = json.loads(output)
+        if len(pulls) % 2:
+            if reordered in ('checks', 'both'):
+                state['check_results'].reverse()
+            if reordered in ('objects', 'both'):
+                for check in state['check_results']:
+                    check['objects'].reverse()
+        pulls.append(copy.deepcopy(state))
+        return json.dumps(state)
+
+    monkeypatch.setattr(app, 'command', reordered_pull)
+    receipt = target.run()
+    assert receipt['status'] == 'verified'
+    assert len(pulls) > 2 and pulls[0] != pulls[1]
+    assert [c[1] for c in mutations(target)] == ['state', 'import', 'state', 'import']
+    assert receipt['retained_metadata_before'] == receipt['retained_metadata_after']
+    assert target.data['state']['check_results'] == original['check_results']
+    assert target.data['state']['resources'][-3] == original['resources'][-1]
+    assert 'state_comparison_failure' not in receipt
+    for state in pulls:
+        before_comparison = copy.deepcopy(state)
+        app.comparison_state(state)
+        assert state == before_comparison, 'Comparison must not rewrite pulled state evidence'
+
+
+@pytest.mark.parametrize('change,field', [
+    ('check-status', 'check_results'), ('check-field', 'check_results'), ('object-status', 'check_results'),
+    ('object-value', 'check_results'), ('check-add-duplicate', 'check_results'), ('check-remove', 'check_results'),
+    ('object-add-duplicate', 'check_results'), ('object-remove', 'check_results'), ('failure-order', 'check_results'),
+    ('serial', 'serial'), ('lineage', 'lineage'), ('terraform-version', 'terraform_version'), ('format-version', 'version'),
+    ('resource-order', 'resources'), ('resource-value', 'resources'), ('resource-list-order', 'resources'),
+    ('resource-value-type', 'resources'), ('output-value', 'outputs'),
+])
+def test_actual_state_changes_still_refuse_before_mutation_with_safe_diagnosis(target, monkeypatch, change, field):
+    checked_state(target)
+    real_pull = app.pull
+    pulls = []
+    private_value = 'synthetic-private-value-must-not-appear-in-diagnostics'
+
+    def changed_pull(*args):
+        pulls.append(True)
+        if len(pulls) == 2:
+            state = target.data['state']
+            check = state['check_results'][0]
+            attributes = state['resources'][-1]['instances'][0]['attributes']
+            if change == 'check-status':
+                check['status'] = 'pass'
+            elif change == 'check-field':
+                check['additional_field'] = private_value
+            elif change == 'object-status':
+                check['objects'][0]['status'] = 'pass'
+            elif change == 'object-value':
+                check['objects'][0]['failure_messages'][0] = private_value
+            elif change == 'check-add-duplicate':
+                state['check_results'].append(copy.deepcopy(check))
+            elif change == 'check-remove':
+                state['check_results'].pop()
+            elif change == 'object-add-duplicate':
+                check['objects'].append(copy.deepcopy(check['objects'][0]))
+            elif change == 'object-remove':
+                check['objects'].pop()
+            elif change == 'failure-order':
+                check['objects'][0]['failure_messages'].reverse()
+            elif change == 'serial':
+                state['serial'] += 1
+            elif change == 'lineage':
+                state['lineage'] = 'another-state'
+            elif change == 'terraform-version':
+                state['terraform_version'] = '1.15.0'
+            elif change == 'format-version':
+                state['version'] = 5
+            elif change == 'resource-order':
+                state['resources'].reverse()
+            elif change == 'resource-value':
+                attributes['id'] = private_value
+            elif change == 'resource-list-order':
+                attributes['ordered_values'].reverse()
+            elif change == 'resource-value-type':
+                attributes['enabled'] = 1
+            elif change == 'output-value':
+                state['outputs']['guarded']['value'] = private_value
+        return real_pull(*args)
+
+    monkeypatch.setattr(app, 'pull', changed_pull)
+    with pytest.raises(ValueError, match='state changed') as error:
+        target.run()
+    assert not mutations(target)
+    assert not list(target.evidence.glob('before-*.tfstate'))
+    receipt = json.loads(next(target.evidence.glob('reconciliation-*.json')).read_text())
+    assert receipt['status'] == 'incomplete'
+    diagnosis = receipt['state_comparison_failure']
+    assert diagnosis['changed_top_level_fields'] == [field]
+    assert diagnosis['expected_comparison_sha256'] != diagnosis['actual_comparison_sha256']
+    assert private_value not in json.dumps(receipt) + str(error.value)
+
+
+@pytest.mark.parametrize('field', ['check_results', 'objects'])
+@pytest.mark.parametrize('before,after', [('missing', None), ('missing', []), (None, [])])
+def test_comparison_preserves_missing_null_and_empty_collections(field, before, after):
+    def state(value):
+        result = {'check_results': [{}]} if field == 'objects' else {}
+        owner = result['check_results'][0] if field == 'objects' else result
+        if value != 'missing':
+            owner[field] = value
+        return result
+
+    with pytest.raises(ValueError, match='state changed'):
+        app.same_state(state(before), state(after))
+
+
 def test_matching_ownership_is_noop(target):
     for suffix in ('id', 'key'):
         target.data['state']['resources'][0 if suffix == 'id' else 1] = resource(suffix, secret(suffix)['ARN'])

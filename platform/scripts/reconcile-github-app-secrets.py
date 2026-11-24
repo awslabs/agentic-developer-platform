@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reconcile only canonical App container ownership; never read or change credentials."""
 import argparse
+import copy
 import datetime
 import hashlib
 import json
@@ -104,8 +105,47 @@ def pull(s3, binding, directory):
     return state
 
 
-def same_state(expected, actual):
-    require(expected == actual, 'Original Terraform state changed during App reconciliation; retry from fresh ownership')
+def comparison_state(state):
+    """Terraform serializes its check-result maps in an unspecified order.
+
+    Only these two map-backed collections are unordered. Keep all their fields
+    and entries, and preserve resource order and every other list verbatim.
+    """
+    result = copy.deepcopy(state)
+    if result is None:
+        return result
+    require(isinstance(result, dict), 'Original App state is not an object')
+    checks = result.get('check_results')
+    if checks is not None:
+        require(isinstance(checks, list) and all(isinstance(check, dict) for check in checks),
+                'Original App state has invalid check results')
+        for check in checks:
+            objects = check.get('objects')
+            if objects is not None:
+                require(isinstance(objects, list) and all(isinstance(obj, dict) for obj in objects),
+                        'Original App state has invalid check objects')
+                objects.sort(key=lambda obj: json.dumps(obj, sort_keys=True))
+        checks.sort(key=lambda check: json.dumps(check, sort_keys=True))
+    return result
+
+
+def same_state(expected, actual, *, receipt=None):
+    before, after = comparison_state(expected), comparison_state(actual)
+    before_json, after_json = (json.dumps(state, sort_keys=True) for state in (before, after))
+    if before_json != after_json and receipt is not None:
+        # Retain a useful diagnosis without copying state values into the receipt.
+        receipt['state_comparison_failure'] = {
+            'changed_top_level_fields': sorted(
+                key for key in set(before or {}) | set(after or {})
+                if key not in (before or {}) or key not in (after or {})
+                or json.dumps(before[key], sort_keys=True) != json.dumps(after[key], sort_keys=True)),
+            'expected_comparison_sha256': hashlib.sha256(before_json.encode()).hexdigest(),
+            'actual_comparison_sha256': hashlib.sha256(after_json.encode()).hexdigest(),
+            'expected_serial': (before or {}).get('serial'),
+            'actual_serial': (after or {}).get('serial'),
+        }
+    require(before_json == after_json,
+            'Original Terraform state changed during App reconciliation; retry from fresh ownership')
 
 
 def unique_owner(state, address, arn):
@@ -200,7 +240,7 @@ def reconcile(account, region, environment, directory, variables):
             require(describe(secrets, name) == current, 'App container metadata changed before ownership transition')
             if previous:
                 require(describe(secrets, previous['arn']) is None, 'Old App ARN reappeared before state reconciliation')
-            same_state(state, pull(s3, binding, directory))
+            same_state(state, pull(s3, binding, directory), receipt=receipt)
             backup = directory / f'before-{run_id}-{ADDRESSES[address]}.tfstate'
             private_write(backup, json.dumps(state, indent=2) + '\n')
             entry.update(backup=str(backup), backup_sha256=hashlib.sha256(backup.read_bytes()).hexdigest(), status='backed_up')
@@ -215,7 +255,7 @@ def reconcile(account, region, environment, directory, variables):
                 save()
             # Imports are idempotently rediscovered after any uncertain response.
             require(describe(secrets, name) == current, 'App container changed before import')
-            same_state(state, pull(s3, binding, directory))
+            same_state(state, pull(s3, binding, directory), receipt=receipt)
             command(['terraform', 'import', '-input=false', '-lock-timeout=60s', *variables, address, current['ARN']], directory)
             refreshed = pull(s3, binding, directory)
             state_transition(state, refreshed, address)
