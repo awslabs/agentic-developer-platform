@@ -27,6 +27,7 @@ import { loadHumanCommunication } from './human-communication';
 import { loadCodingGuidelines } from './coding-guidelines';
 import { assistantText } from './reporting-text';
 import { captureRuntimeAppAuth, configureRuntimeGitHubAdapters, initializeRuntimeGitHubToken, spawnSdkWithoutAppKey } from './github-runtime-auth';
+import { superplaneForegroundOptions } from './superplane-foreground';
 import { ClaudeProgress, claudeTaskChecklist } from './claude-progress';
 import { resilientQuery } from './utils/resilientQuery';
 import { wrapUntrusted } from './utils/trust-boundary';
@@ -1632,6 +1633,7 @@ Now, complete the assigned task.`;
           prompt,
           options: {
             spawnClaudeCodeProcess: spawnSdkWithoutAppKey,
+            ...superplaneForegroundOptions(AGENT_TYPE),
             includePartialMessages: true,
             model: MODEL,
             cwd: CWD,

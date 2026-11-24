@@ -66,6 +66,19 @@ Start cleanup when the reserve begins, even if the workload has not completed.
 The reserve does not extend the approved deadline or spending limit; if the
 authorized window cannot cover it, resolve that constraint before launching.
 
+Keep the original issue agent alive while approval, provisioning, node joining,
+the workload or cleanup is pending. This worker ends when you return a final
+answer; scheduled wakeups and detached tasks cannot continue it. Use foreground
+Bash calls with explicit timeouts and short, bounded status-polling batches
+(at most 60 seconds per call), then inspect the response and continue the same
+deployment. Do not use `run_in_background`, `&`, `nohup`, `ScheduleWakeup`,
+`CronCreate` or `Monitor` to wait. Publish progress between batches. A pending
+status is not completion: continue to the next approved step when ready, start
+cleanup at the reserved time, and end only after the required final observation
+or a concrete authorization/deadline failure. Never resubmit launch to poll it.
+Answer live status requests briefly, then continue the original task and its
+cleanup obligations unless the user explicitly stops or changes that task.
+
 For workspace discovery use the maintained `adp superplane` commands described in
 the sibling `superplane` skill. Do not use the old standalone `superplane` CLI or
 bootstrap a new SkyPilot server on the worker. Use the installed runtime and

@@ -89,6 +89,21 @@ inside the operational workflow, not in the user's request format.
 
 Follow this conversation in the originating issue:
 
+Create a `TodoWrite` task board at the start and keep the same board current:
+workspace/capacity discovery, concrete plan and approval, provisioning, hybrid
+networking and node join, GPU readiness, workload verification, cleanup, and
+final report. Adapt these stages to the request; retained services need
+an explicit health/access handoff instead of teardown. Use only `pending`,
+`in_progress` and `completed`; keep one current step in progress before acting
+and complete it only after observing its result. Update the board at each stage
+transition so the issue, live progress and retained run record show the same
+progress. A failure or blocker stays incomplete, with its observed evidence,
+next bounded action and time remaining. Do not complete workload validation
+because capacity was allocated, or cleanup because a teardown request was
+accepted. Answer status questions briefly without closing unfinished workload
+or cleanup tasks; then continue them unless
+the user explicitly stops or changes the request.
+
 1. **Acknowledge and investigate.** Briefly restate the requested outcome and
    inspect the available workspace, capacity and existing resources.
 2. **Post a plan before provisioning.** Explain the selected GPU capacity and
