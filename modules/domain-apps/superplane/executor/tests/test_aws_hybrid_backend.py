@@ -141,7 +141,7 @@ class Provider:
             "describe_network_interfaces": [
                 {
                     "NetworkInterfaceId": ENI,
-                    "Tags": tags,
+                    "TagSet": tags,
                     "Status": "in-use",
                     "OwnerId": ACCOUNT,
                     "VpcId": region["vpc_id"],
@@ -194,6 +194,82 @@ async def test_real_client_retains_spot_and_eni_absence(plugins, monkeypatch):
     assert gone["observation"]["absent_instance_ids"] == [INSTANCE]
     assert gone["observation"]["absent_spot_request_ids"] == [SIR]
     assert gone["observation"]["absent_network_interface_ids"] == [ENI]
+
+
+def test_eni_inventory_uses_actual_ec2_response_tag_field(plugins, monkeypatch):
+    from botocore.session import get_session
+
+    _, aws = plugins
+    provider = Provider(aws)
+    monkeypatch.setattr(aws, "handle_for", lambda name: None)
+    shape = (
+        get_session()
+        .get_service_model("ec2")
+        .operation_model("DescribeNetworkInterfaces")
+        .output_shape.members["NetworkInterfaces"]
+        .member
+    )
+    assert "TagSet" in shape.members and "Tags" not in shape.members
+    assert "Tags" not in provider.rows["describe_network_interfaces"][0]
+    result = read_inventory(aws, provider)
+    assert result["complete"] is True
+    assert [row["id"] for row in result["network_interfaces"]] == [ENI]
+
+
+@pytest.mark.parametrize("case", ["missing", "wrong_field", "foreign", "duplicate"])
+def test_eni_real_tagset_keeps_exact_ownership_checks(plugins, monkeypatch, case):
+    _, aws = plugins
+    provider = Provider(aws)
+    monkeypatch.setattr(aws, "handle_for", lambda name: None)
+    row = provider.rows["describe_network_interfaces"][0]
+    if case == "missing":
+        row.pop("TagSet")
+    elif case == "wrong_field":
+        row["Tags"] = row.pop("TagSet")
+    elif case == "foreign":
+        row["TagSet"] = [
+            {**tag, "Value": "foreign-operation"}
+            if tag["Key"] == "superplane-operation"
+            else tag
+            for tag in row["TagSet"]
+        ]
+    else:
+        row["TagSet"] = [*row["TagSet"], row["TagSet"][0]]
+    with pytest.raises(aws.Refusal):
+        read_inventory(aws, provider)
+
+
+def test_retained_retagged_eni_is_refused_instead_of_reported_absent(
+    plugins, monkeypatch
+):
+    _, aws = plugins
+    provider = Provider(aws)
+    monkeypatch.setattr(aws, "handle_for", lambda name: None)
+    row = provider.rows["describe_network_interfaces"][0]
+    row["TagSet"] = [{"Key": "superplane-capacity", "Value": "another-allocation"}]
+    calls = []
+
+    def pages(method, key, **kwargs):
+        calls.append((method, kwargs["Filters"][0]["Name"]))
+        if (
+            method == "describe_network_interfaces"
+            and kwargs["Filters"][0]["Name"] == "network-interface-id"
+        ):
+            return [row]
+        return []
+
+    provider.pages = pages
+    with pytest.raises(aws.Refusal):
+        aws.inventory(
+            {
+                **selection(),
+                "binding": selected(),
+                "cloud_cluster_name": selection()["cluster_name"],
+                "network_interface_ids": [ENI],
+            },
+            provider=provider,
+        )
+    assert ("describe_network_interfaces", "network-interface-id") in calls
 
 
 @pytest.mark.parametrize(
