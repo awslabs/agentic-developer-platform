@@ -24,6 +24,13 @@ full manual/engine deployment requires a reviewed immutable source revision.
 Existing target authorization and protected deployment environments still apply.
 Providing a source revision does not itself prove compatibility of every image.
 
+Pinned GitHub Knowledge sources keep the Product binding's exact commit, as
+GitLab sources do. Deploy the Gateway bootstrap protocol before promoting the
+ingestion image that advertises `revision_pins`. Older workers are refused for
+pinned sources unless they already carry a native indexing plan for that exact
+commit. Repository and installation checks still apply; a missing or different
+commit never falls back to the default branch.
+
 For a full dispatch while the hold is active, provide the reviewed source and
 `release_receipt_sha256` (the SHA-256 of the exact private release JSON bytes).
 The selected protected deployment environment supplies

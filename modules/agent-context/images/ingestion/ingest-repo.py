@@ -1724,6 +1724,12 @@ def _ingest_registered_repo(
             import job_client
 
             gitlab = job_client.enabled() and job_client.job().get("source_provider") == "gitlab"
+            pinned = job_client.job().get("source_revision") if scope.is_product and job_client.enabled() else None
+            if pinned and (not isinstance(pinned, str) or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", pinned)):
+                raise ValueError("Invalid admitted source revision")
+            if pinned and plan and pinned != plan["source_revision"]:
+                raise ValueError("Source pin differs from Product Context admission")
+            selected_revision = plan["source_revision"] if plan else pinned
             if gitlab:
                 from gitlab_snapshot import fetch_snapshot
 
@@ -1733,7 +1739,7 @@ def _ingest_registered_repo(
                 cloned = git_clone(
                     f"https://github.com/{org_repo}",
                     clone_path,
-                    **({"revision": plan["source_revision"]} if plan else {}),
+                    **({"revision": selected_revision} if selected_revision else {}),
                 )
             if not cloned:
                 ctx.fail("Repository clone failed")
@@ -1742,7 +1748,7 @@ def _ingest_registered_repo(
                 result["source_commit_sha"] = (
                     snapshot_revision if gitlab else _get_commit_sha(clone_path)
                 )
-                if plan and result["source_commit_sha"] != plan["source_revision"]:
+                if selected_revision and result["source_commit_sha"] != selected_revision:
                     ctx.fail("Source changed since Product Context admission")
                     stages["clone"] = "failed"
                 else:
@@ -1754,9 +1760,9 @@ def _ingest_registered_repo(
                     )
                     stages["clone"] = "verified" if verified else "failed"
         if (
-            plan
+            selected_revision
             and result.get("source_commit_sha")
-            and result["source_commit_sha"] != plan["source_revision"]
+            and result["source_commit_sha"] != selected_revision
         ):
             raise ValueError("Source changed since Product Context admission")
         if stages["clone"] == "verified":

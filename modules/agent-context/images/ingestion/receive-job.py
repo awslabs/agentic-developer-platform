@@ -28,7 +28,7 @@ def receive():
             control_url(),
             envelope.get("callback_grant", ""),
             "bootstrap",
-            {"receipt_handle": message["ReceiptHandle"]},
+            {"receipt_handle": message["ReceiptHandle"], "revision_pins": True},
         )
     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
     with os.fdopen(fd, "w") as stream:

@@ -161,6 +161,38 @@ async def test_selected_connection_owns_grant_and_worker_gets_only_one_repo_toke
         assert row.refresh_enabled is True
 
 
+async def test_pinned_source_requires_worker_support_and_keeps_grant_pin(connected, monkeypatch):
+    r = connected
+    async with r.sessions() as db:
+        await db.execute(
+            update(ProductSourceBinding)
+            .where(ProductSourceBinding.id == BINDING)
+            .values(desired={"source_revision": "a" * 40}, observed={"source_revision": "b" * 40})
+        )
+        await db.commit()
+    await add(r)
+    mint = AsyncMock(return_value=("synthetic-one-repo-token", "2099-01-01T00:00:00Z"))
+    monkeypatch.setattr(sources, "mint_installation_token_with_expiry", mint)
+    async with r.sessions() as db, r.sessions() as gateway:
+        command = dict(callback_grant=r.messages[0]["callback_grant"], operation="bootstrap")
+        with pytest.raises(HTTPException) as rejected:
+            await control.ingestion_control(control.IngestionCommand(**command, arguments={"receipt_handle": "receipt"}), db, gateway)
+        assert rejected.value.detail["code"] == "pinned_source_worker_upgrade_required"
+        mint.assert_not_awaited()
+        result = await control.ingestion_control(
+            control.IngestionCommand(**command, arguments={"receipt_handle": "receipt", "revision_pins": True}), db, gateway
+        )
+        assert result["result"]["source_revision"] == "a" * 40
+        source = await sources.resolve_source(gateway, "org-a", A, BINDING)
+        grant = {**sources.source_identity(source), "app_id": "505"}
+        assert grant["pinned_revision"] == "a" * 40
+        for desired in ({"source_revision": "c" * 40}, {}):
+            source.binding.desired = desired
+            await gateway.flush()
+            with pytest.raises(HTTPException):
+                await sources.current_grant(gateway, "org-a", A, grant)
+
+
 async def test_refresh_is_explicit_and_survives_importer_membership_removal(connected):
     r = connected
     asset = await add(r)

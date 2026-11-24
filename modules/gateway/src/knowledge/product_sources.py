@@ -27,6 +27,13 @@ from src.shared.models.vault import ChannelTenantMap
 SERVICE_ID = "knowledge-ingestion"
 
 
+def pinned_revision(source):
+    revision = (getattr(source.binding, "desired", None) or {}).get("source_revision")
+    if revision is not None and (not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision)):
+        raise unavailable("The GitHub source must identify an exact commit.")
+    return revision
+
+
 def unavailable(message="This Product source is no longer available. Check the Product connection."):
     return HTTPException(409, detail={"code": "knowledge_source_unavailable", "message": message})
 
@@ -86,10 +93,7 @@ async def resolve_source(db, tenant_id, product_id, binding_id, *, lock=False, a
         raise unavailable() from None
     if not github_account_id(source.binding.native_id) or not github_account_id(source.binding.namespace):
         raise unavailable()
-    # Knowledge follows the repository's current default branch. A pinned
-    # assessment input is intentionally not widened into a moving source.
-    if (source.binding.desired or {}).get("source_revision"):
-        raise unavailable("This source is pinned to a commit. Select a repository that follows its default branch for automatic Context ingestion.")
+    pinned_revision(source)
     return source
 
 
@@ -104,6 +108,7 @@ def source_identity(source: ProductSource) -> dict:
         "installation_id": int(source.connection.installation_id),
         "repository_id": int(source.binding.native_id),
         "namespace": source.binding.namespace,
+        "pinned_revision": pinned_revision(source),
     }
 
 
@@ -161,7 +166,18 @@ async def describe_source(source: ProductSource, *, client=None):
             or name.split("/")[1] in {".", ".."}
         ):
             raise unavailable()
-        return {"name": name, "source_ref": "https://github.com/" + name, "connection_name": str(account["login"]), "app_id": app_id}
+        pinned = pinned_revision(source)
+        if pinned:
+            commit = await client.installation_request(installation_id, "GET", f"/repositories/{source.binding.native_id}/commits/{pinned}")
+            if commit.get("sha") != pinned:
+                raise unavailable("The selected GitHub commit could not be verified.")
+        return {
+            "name": name,
+            "source_ref": "https://github.com/" + name,
+            "connection_name": str(account["login"]),
+            "app_id": app_id,
+            **({"source_revision": pinned, "tracks_default_branch": False} if pinned else {}),
+        }
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (401, 403, 404):
             raise unavailable() from None
@@ -206,8 +222,10 @@ async def source_token(db, authority):
 
 
 async def indexing_revision(source):
-    """Pin GitLab content to a commit, never a profile observation digest."""
+    """Preserve explicit commit pins; GitLab observations may be profile digests."""
     if getattr(source.binding, "provider", "github") == "gitlab":
         details = await describe_source(source)
         return details["source_revision"]
+    if pinned_revision(source):
+        return (await describe_source(source))["source_revision"]
     return (source.binding.observed or {}).get("source_revision")
