@@ -4,7 +4,7 @@ import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -106,8 +106,9 @@ async def test_route_requires_current_root_product_membership(product_root, root
     assert (await post(root_client, document)).status_code == 200
     grant = store.live_grant(invocation_id="root-a", tenant_id="tenant", attempt=1, now=datetime.now(UTC))
     record = SimpleNamespace(tenant_id="tenant", invocation_id="root-a")
-    runtime = SimpleNamespace(store=store)
-    monkeypatch.setattr("src.agentauth.run_services.live_context", AsyncMock(return_value=(None, record, record, grant)))
+    runtime = SimpleNamespace(store=store, authenticate=Mock(return_value=(None, record, record, grant)))
+    live = AsyncMock(return_value=(None, record, record, grant))
+    monkeypatch.setattr("src.agentauth.run_services.live_context", live)
 
     @asynccontextmanager
     async def session():
@@ -127,6 +128,10 @@ async def test_route_requires_current_root_product_membership(product_root, root
     app.dependency_overrides[get_agent_runtime] = lambda: runtime
     async with AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://gateway.test") as client:
         assert (await client.post("/gitlab/authoring", json={"operation": "context"})).status_code == 200
+        # A second live_context call opens a separate Product-locking session:
+        # PostgreSQL would block on this request's own publication transaction.
+        assert live.await_count == 1
+        runtime.authenticate.assert_called_once()
         assert (await client.post("/gitlab/authoring", json={"operation": "publish", "project_id": 999})).status_code == 409
         await db_session.execute(delete(TeamMembership).where(TeamMembership.user_id == "human"))
         await db_session.commit()
@@ -191,3 +196,80 @@ def test_closed_publication_is_not_reused_for_a_new_flow(native):
     with pytest.raises(BootstrapRefusedError, match="closed"):
         authoring.provider(context, "publish", context, request)
     assert len(issues[7]) == 1
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+async def test_live_authority_recheck_does_not_reenter_locked_product(monkeypatch, revoked):
+    """Exercise real live_context with two sessions contending for one row lock."""
+    import asyncio
+
+    lock = asyncio.Lock()
+    record = SimpleNamespace(tenant_id="tenant", invocation_id="run")
+    grant = SimpleNamespace(authority=SimpleNamespace(kind="gitlab_event"))
+    result = (None, record, record, grant)
+    auth_calls = 0
+
+    def authenticate(*_):
+        nonlocal auth_calls
+        auth_calls += 1
+        if revoked and auth_calls == 3:
+            raise BootstrapRefusedError("revoked before publication")
+        return result
+
+    async def validate_flow(*_):
+        async with lock:
+            pass
+
+    runtime = SimpleNamespace(
+        authenticate=authenticate, validate_flow=validate_flow, store=SimpleNamespace(_read=lambda *_: {"persona": {"S": "aidlc"}})
+    )
+    context = {
+        "tenant_id": "tenant",
+        "instance": "https://gitlab.example",
+        "product_id": "product",
+        "adp_project_id": "project",
+        "project_id": 7,
+        "subject": "42",
+    }
+    binding = SimpleNamespace(
+        source="gitlab",
+        tenant_id="tenant",
+        instance=context["instance"],
+        product_id="product",
+        adp_project_id="project",
+        project_id=7,
+        personas={"aidlc"},
+        model_dump=lambda **_: {},
+    )
+
+    @asynccontextmanager
+    async def session():
+        try:
+            yield SimpleNamespace(commit=AsyncMock())
+        finally:
+            if lock.locked():
+                lock.release()
+
+    async def validate_execution(*_):
+        await lock.acquire()
+        return context
+
+    monkeypatch.setattr(authoring, "get_session_factory", lambda: session)
+    monkeypatch.setattr(authoring, "validate_execution", validate_execution)
+    monkeypatch.setattr(authoring, "resolve_product", AsyncMock())
+    monkeypatch.setattr(authoring, "root_bindings", lambda: [binding])
+    publish = Mock(return_value={"url": "https://gitlab.example/note"})
+    monkeypatch.setattr(authoring, "provider", publish)
+    app = FastAPI()
+    app.include_router(authoring.router)
+    app.dependency_overrides[get_agent_runtime] = lambda: runtime
+    async with AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://gateway.test") as client:
+        response = await asyncio.wait_for(
+            client.post(
+                "/gitlab/authoring", json={"operation": "note"}, headers={"X-Adp-Run-Credential": "credential", "X-Adp-Workload-Token": "pod"}
+            ),
+            timeout=2,
+        )
+    assert response.status_code == (409 if revoked else 200)
+    assert publish.call_count == (0 if revoked else 1)
+    assert not lock.locked()
