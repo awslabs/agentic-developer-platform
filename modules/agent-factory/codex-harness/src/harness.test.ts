@@ -145,10 +145,14 @@ test("all shipped persona candidates load through the same declarative parser", 
   const { readdir, readFile } = await import("node:fs/promises");
   const folder = new URL("../personas/", import.meta.url);
   const files = (await readdir(folder)).filter(file => file.endsWith(".json"));
-  assert.equal(files.length, 9);
+  assert.equal(files.length, 10);
   const names = new Set<string>();
   for (const file of files) {
-    const snapshot = snapshotPersona(await readFile(new URL(file, folder), "utf8"), new Map());
+    const raw = await readFile(new URL(file, folder), "utf8");
+    const skills = new Map<string, string>();
+    for (const skill of JSON.parse(raw).skills) skills.set(skill.id, await readFile(
+      new URL(`../../task-agents/investigator/skills/${skill.id}/SKILL.md`, import.meta.url), 'utf8'));
+    const snapshot = snapshotPersona(raw, skills);
     const parsed = JSON.parse(snapshot.definition) as Persona;
     assert.equal(names.has(parsed.key), false);
     names.add(parsed.key);

@@ -9,6 +9,7 @@ import { planningPersona, planningContract, parsePlanning, planningReport, plann
 import { taskHarness, parseTaskReport, TaskReportError } from './task-adapter.js';
 import { runAdmittedSession } from './session.js';
 import { TaskTools } from './task-tools.js';
+import { SetupTask } from './task-setup.mjs';
 import { ResponsesBridgeError } from './responses-proxy.js';
 import { ToolOutcomeError } from './tool-server.js';
 import { startTelemetry, activeTraceparent, observeOperation } from './telemetry.js';
@@ -40,6 +41,7 @@ async function run() {
   bridge.progress('Validated the task and persona bindings.', 'evidence_inventory');
   const amendments = [];
   const planner = planningPersona(start.persona);
+  const setup = start.persona === 'agent-task-gpt-l5-service-setup' ? new SetupTask(start, tools) : undefined;
   let previousArtifact;
   let clarifications = 0;
   let operations = 0;
@@ -47,7 +49,8 @@ async function run() {
   const definition = JSON.parse(snapshot.definition);
   const personaTurns = modelInputTransport ? (definition.taskBoardMaxTurns ?? definition.limits.maxTurns) : definition.limits.maxTurns;
   const maxOperations = Math.min(start.limits.max_turns, policy.limits.maxTurns, personaTurns);
-  const taskTools = tools.length ? new TaskTools(tools, bridge, maxOperations, repository?.capabilities ?? [], modelInputTransport ? 256 : 64) : undefined;
+  const taskTools = tools.length ? new TaskTools(tools, bridge, maxOperations, repository?.capabilities ?? [], modelInputTransport ? 256 : 64,
+    setup ? (permission, args, content) => setup.observe(permission, args, content) : undefined) : undefined;
   let repair = false;
   let previous;
   let reportFailure;
@@ -65,8 +68,8 @@ async function run() {
     const evidence = await runAdmittedSession({
       ...(repository ? { repository: repository.binding } : {}),
       runId: start.invocation_id, snapshot, policy, source: { kind: 'task-api', taskId: start.task_id, generation: start.generation },
-      prompt: JSON.stringify({ task: input, amendments, evidence_refs: [...bridge.evidence.values()], output_contract: planner ? planningContract(planner) : outputContract, previous_artifact: previousArtifact,
-        ...(repair ? { correction: planner ? reportFailure : 'Previous output failed the report schema or cited unsupported evidence. Produce a corrected grounded report. Use the current evidence list and exact report shape.', failure_code: reportFailure, previous_output: previous } : {}) }),
+      prompt: JSON.stringify({ task: input, amendments, evidence_refs: [...bridge.evidence.values()], output_contract: setup ? setup.contract() : planner ? planningContract(planner) : outputContract, previous_artifact: previousArtifact,
+        ...(repair ? { correction: setup ? 'Complete the required discovery and authorized execution using tools, then return the typed setup document with exact evidence IDs.' : planner ? reportFailure : 'Previous output failed the report schema or cited unsupported evidence. Produce a corrected grounded report. Use the current evidence list and exact report shape.', failure_code: reportFailure, previous_output: previous } : {}) }),
       modelInputTransport,
       maxOutputTokens: start.limits.max_output_tokens_per_turn, maxResponseBytes: 48000, signal: bridge.controller.signal,
     }, {
@@ -101,7 +104,10 @@ async function run() {
     }
     let report;
     try {
-      if (planner) {
+      if (setup) {
+        report = setup.report(evidence.response);
+        parseTaskReport(JSON.stringify(report), bridge.evidence, assertInvestigatorReport);
+      } else if (planner) {
         const planned = parsePlanning(evidence.response, planner, new Set(bridge.evidence.keys()), previousArtifact);
         previousArtifact = planned.artifact;
         if (planned.clarification && clarifications < 3 && operations < maxOperations) {

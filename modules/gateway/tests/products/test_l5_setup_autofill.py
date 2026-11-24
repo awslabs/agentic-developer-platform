@@ -100,7 +100,7 @@ async def test_prepared_request_replay_and_accepted_task_reconnect(test_client, 
     assert task["status"] == "prepared"
     context = task["request"]["inputs"]["l5_setup"]
     assert [v["binding_id"] for v in context["evidence"][0]["value"]["pipelines"]] == ["pipeline"]
-    assert task["request"]["persona"] == "agent-task-l5-setup"
+    assert task["request"]["persona"] == "agent-task-gpt-l5-service-setup"
     replay = await test_client.post(form.path + "/release_readiness/prepare", json=form.body, headers={"Idempotency-Key": "setup_prepare_test_1"})
     assert replay.status_code == 200
     assert replay.json()["task"] == task
@@ -111,7 +111,7 @@ async def test_prepared_request_replay_and_accepted_task_reconnect(test_client, 
         status="running",
         tenant_id=form.caller.tenant_id,
         owner_principal_id=form.caller.principal_id,
-        persona="agent-task-l5-setup",
+        persona="agent-task-gpt-l5-service-setup",
     )
     read = await test_client.get(form.path + "/release_readiness")
     assert read.status_code == 200, read.text

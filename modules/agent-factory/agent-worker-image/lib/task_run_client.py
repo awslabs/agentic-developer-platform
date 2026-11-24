@@ -515,7 +515,12 @@ class TaskRunClient:
         if name in {"l5_setup.inspect", "l5_setup.execute"}:
             from lib.task_tool_artifacts import publish_tool_result
 
-            result = self._post("l5-setup-read" if name == "l5_setup.inspect" else "l5-setup-operation", body, run_bound=True)
+            if name == "l5_setup.execute" and body["payload"].get("action") == "run":
+                from lib.task_setup_execution import run_setup
+
+                result = run_setup(self, body, clock=self._clock)
+            else:
+                result = self._post("l5-setup-read" if name == "l5_setup.inspect" else "l5-setup-operation", body, run_bound=True)
             return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
                     "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
                     "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}

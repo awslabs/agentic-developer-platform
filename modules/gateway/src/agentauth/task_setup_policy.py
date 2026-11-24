@@ -1,5 +1,7 @@
 """Recognize frozen setup tools without loading the optional L5 integration."""
 
+SETUP_PERSONAS = frozenset({"agent-task-l5-setup", "agent-task-gpt-l5-service-setup"})
+
 SETUP_TOOLS = frozenset({"l5_setup.inspect"})
 
 
@@ -8,7 +10,7 @@ def admitted_setup_tools(task):
     discovery = context.get("discovery") if isinstance(context, dict) else None
     return (
         prepared_tools(context)
-        if task.get("persona") == "agent-task-l5-setup" and isinstance(discovery, dict) and discovery.get("version") in {1, 2}
+        if task.get("persona") in SETUP_PERSONAS and isinstance(discovery, dict) and discovery.get("version") in {1, 2}
         else frozenset()
     )
 

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Roll out a built worker digest, preserving existing jobs and image trust.
 
-No Terraform apply: only worker images and the gateway image-trust configuration
-are changed. The persisted release supplies subsequent webhook CI Terraform inputs.
+No Terraform apply: worker images, gateway image trust and explicitly selected
+Task personas are released independently of infrastructure. Persisted release
+settings supply subsequent webhook CI Terraform inputs.
 """
 import argparse
 import importlib.util
@@ -17,6 +18,22 @@ from pathlib import Path
 
 KEYS = ('AGENT_WORKER_IMAGE_DIGESTS', 'ADP_TASK_WORKER_IMAGE_DIGESTS')
 PROBE_NAME = 'persona-model-invocability-probe'
+TASK_PERSONAS_ENV = 'ADP_CODEX_TASK_PERSONAS'
+
+
+def task_personas(worker):
+    containers = worker['spec']['jobTargetRef']['template']['spec']['containers']
+    container = next(c for c in containers if c['name'] == 'agent-worker')
+    entries = [e for e in container.get('env', []) if e['name'] == TASK_PERSONAS_ENV]
+    if len(entries) != 1 or set(entries[0]) != {'name', 'value'}:
+        raise RuntimeError('Ambiguous worker Task persona setting')
+    value = entries[0]['value']
+    if not isinstance(value, str):
+        raise RuntimeError('Invalid worker Task persona setting')
+    values = value.split(',') if value else []
+    if len(set(values)) != len(values) or any(not re.fullmatch(r'agent-task-gpt-[a-z0-9-]+', v) for v in values):
+        raise RuntimeError('Invalid worker Task persona setting')
+    return sorted(values)
 
 
 def pod_template(kind, obj):
@@ -159,7 +176,61 @@ class Rollout:
         trust = self.aws('ssm', 'get-parameter', '--name', self.prefix + '/gateway/agent-authority-worker-images', '--with-decryption')['Parameter']['Value'].split(',')
         if image.split('@')[1] not in trust:
             raise RuntimeError('Persisted worker image is missing from gateway trust')
-        return {'agent_image': image, 'agent_authority_worker_image_digests': trust}
+        values = {'agent_image': image, 'agent_authority_worker_image_digests': trust}
+        if 'codex_task_personas' in release:
+            worker = self.get('adp-agents', 'scaledjob', 'agent-scaledjob')
+            if worker is None or task_personas(worker) != release['codex_task_personas']:
+                raise RuntimeError('Persisted Task persona settings differ from the live worker')
+            values['codex_task_personas'] = release['codex_task_personas']
+        return values
+
+    def enable_task_personas(self, revision, requested):
+        """Enable installed personas only; retain every other setting and live Job."""
+        if not requested or not re.fullmatch(r'[0-9a-f]{40}', revision):
+            raise ValueError('Explicit personas and full deployed source revision required')
+        root = Path(__file__).resolve().parents[2]
+        if command('git', '-C', str(root), 'rev-parse', 'HEAD') != revision:
+            raise RuntimeError('Persona activation requires the deployed source checkout')
+        known = set()
+        for path in (root / 'modules/agent-factory/codex-harness/personas').glob('*.json'):
+            definition = json.loads(path.read_text())
+            if 'task-api' in definition['surfaces']:
+                known.add('agent-task-' + definition['key'])
+        if set(requested) - known:
+            raise ValueError('Task persona is not installed in this source revision')
+        release = self.release()
+        if not release or release.get('revision') != revision:
+            raise RuntimeError('Deploy the selected worker revision before enabling its personas')
+        details = self.aws('ecr', 'describe-images', '--repository-name', 'adp-agent-runtime', '--image-ids', f'imageTag={revision}')['imageDetails']
+        expected = f'{self.account}.dkr.ecr.{self.region}.amazonaws.com/adp-agent-runtime@'
+        if len(details) != 1 or release['image'] != expected + details[0]['imageDigest']:
+            raise RuntimeError('Deployed worker pin differs from the reviewed source image')
+        worker = self.get('adp-agents', 'scaledjob', 'agent-scaledjob')
+        if worker is None:
+            raise RuntimeError('Worker ScaledJob is missing')
+        base, spec = pod_template('scaledjob', worker)
+        index = next(i for i, c in enumerate(spec['containers']) if c['name'] == 'agent-worker')
+        container = spec['containers'][index]
+        if container['image'] != release['image']:
+            raise RuntimeError('Live worker image differs from the retained release')
+        current = task_personas(worker)
+        selected = sorted(set(current) | set(requested))
+        if current != selected:
+            env = container.get('env', [])
+            entry = next(i for i, e in enumerate(env) if e['name'] == TASK_PERSONAS_ENV)
+            changes = [{'op': 'test', 'path': base + f'/containers/{index}/image', 'value': release['image']}]
+            changes.append({'op': 'replace', 'path': base + f'/containers/{index}/env/{entry}/value', 'value': ','.join(selected)})
+            # Preserve existing Jobs when KEDA observes the changed template.
+            changes.append({'op': 'add', 'path': '/spec/rollout', 'value': {**worker['spec'].get('rollout', {}), 'strategy': 'gradual'}})
+            self.patch('adp-agents', 'scaledjob', worker, changes)
+        after = self.get('adp-agents', 'scaledjob', 'agent-scaledjob')
+        if (after is None or task_personas(after) != selected or self.release() != release
+                or next(c['image'] for c in after['spec']['jobTargetRef']['template']['spec']['containers'] if c['name'] == 'agent-worker') != release['image']):
+            raise RuntimeError('Concurrent rollout or unconfirmed persona setting; reconcile before retry')
+        self.put(self.release_name, json.dumps({**release, 'codex_task_personas': selected}))
+        if self.release() != {**release, 'codex_task_personas': selected}:
+            raise RuntimeError('Task persona release receipt unconfirmed')
+        print('Worker Task personas enabled and retained for Terraform: ' + ','.join(selected))
 
     def gateway_writers(self, gateway):
         module = writer_module()
@@ -237,7 +308,10 @@ class Rollout:
         # The probe embeds the same model contracts as the worker. Keep its
         # future Jobs aligned, without resuming it or modifying existing Jobs.
         self.image('cronjob', PROBE_NAME, 'persona-model-probe', image)
-        self.put(self.release_name, json.dumps({'revision': revision, 'image': image}))
+        settings = {}
+        if previous and 'codex_task_personas' in previous:
+            settings['codex_task_personas'] = task_personas(self.get('adp-agents', 'scaledjob', 'agent-scaledjob'))
+        self.put(self.release_name, json.dumps({'revision': revision, 'image': image, **settings}))
         print(f'Worker rollout complete: {image}. Existing jobs retain their images.')
 
 
@@ -248,11 +322,16 @@ def main():
     parser.add_argument('--environment', required=True)
     parser.add_argument('--revision')
     parser.add_argument('--terraform-vars', help='Write the deployed pin as Terraform JSON variables; read-only')
+    parser.add_argument('--enable-task-persona', action='append', default=[], help='Enable a Task persona after its exact source image is deployed; preserves existing personas and Jobs')
     args = parser.parse_args()
     rollout = Rollout(args.account, args.region, args.environment)
     if rollout.aws('sts', 'get-caller-identity')['Account'] != args.account:
         raise RuntimeError('AWS identity does not match deployment target')
-    if args.terraform_vars:
+    if args.terraform_vars and args.enable_task_persona:
+        parser.error('--terraform-vars is read-only; cannot enable personas')
+    if args.enable_task_persona:
+        rollout.enable_task_personas(args.revision or '', args.enable_task_persona)
+    elif args.terraform_vars:
         with open(args.terraform_vars, 'w') as stream:
             json.dump(rollout.terraform_vars(), stream)
     else:

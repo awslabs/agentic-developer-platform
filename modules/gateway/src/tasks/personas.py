@@ -72,6 +72,9 @@ TASK_PERSONAS = MappingProxyType(
         "agent-task-gpt-developer": TaskPersonaProfile(
             "codex-sdk", TASK_RESPONSES_TOOLS_REVISION, json.dumps(TASK_RESPONSES_TOOLS_PROBE_BODY, sort_keys=True, separators=(",", ":"))
         ),
+        "agent-task-gpt-l5-service-setup": TaskPersonaProfile(
+            "codex-sdk", TASK_RESPONSES_TOOLS_REVISION, json.dumps(TASK_RESPONSES_TOOLS_PROBE_BODY, sort_keys=True, separators=(",", ":"))
+        ),
         "agent-task-investigator": _profile("task-messages-v1", _TEXT_PROBE),
         "agent-task-l5-setup": _profile("task-messages-v1", _TEXT_PROBE),
         "agent-task-cyber": _profile("task-cyber-sdk-messages-v1", _TOOL_PROBE),

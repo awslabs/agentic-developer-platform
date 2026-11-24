@@ -143,11 +143,37 @@ async def no_active_runs(scope):
         refuse("setup_wait_for_active_investigation")
 
 
-async def plan(scope, document):
+def plan_document(scope, document):
     context = deepcopy(scope.context)
     context["evidence"] += [e for read in scope.draft.task.get("inspections", []) for e in read["evidence"]]
+    return validate_document(document, context), context
+
+
+def document_correction(scope, document):
+    """A native tool argument error must not freeze a failed execution journal."""
     try:
-        document = validate_document(document, context)
+        plan_document(scope, document)
+    except ValueError:
+        return {
+            "evidence": [
+                {
+                    "id": "setup_document_validation",
+                    "kind": "setup_document_validation",
+                    "value": {
+                        "valid": False,
+                        "code": "setup_execution_values_invalid",
+                        "changes_made": False,
+                        "message": "Correct the typed values and evidence sources for the selected capability before requesting execution.",
+                    },
+                }
+            ]
+        }
+    return None
+
+
+async def plan(scope, document):
+    try:
+        document, context = plan_document(scope, document)
     except ValueError:
         refuse("setup_execution_values_invalid", 422)
     selected, values = context["execution"], document["values"]
@@ -432,6 +458,10 @@ async def execute_setup(body: ExecutionBody, request: Request, db=Depends(get_db
     journal = deepcopy(scope.draft.task["execution"])
     if body.payload.action == "status" or journal["phase"] == "ready" or journal.get("stopped"):
         return {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": journal}]}
+    if body.payload.action == "plan" and scope.draft.task["request"]["persona"] == "agent-task-gpt-l5-service-setup":
+        correction = document_correction(scope, body.payload.document)
+        if correction is not None:
+            return correction
     lease = journal.get("lease")
     if lease and aware(lease["expires_at"]) > datetime.now(UTC):
         return {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": {"phase": journal["phase"], "pending": True}}]}

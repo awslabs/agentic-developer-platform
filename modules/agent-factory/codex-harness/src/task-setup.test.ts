@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const modulePath = './task-setup.mjs';
+const values = { binding_id: 'space', workload_kind: 'lambda', resource_arn: 'workload', telemetry_arn: 'logs', reader_mode: 'managed' };
+const context = { schema_version: 'l5.setup-autofill.v1', context_id: 'prepared', capability: 'investigation', current_values: {},
+  discovery: { version: 2 }, evidence: [{ id: 'selected', kind: 'investigation_target', value: values }] };
+const document = { schema_version: context.schema_version, context_id: context.context_id, capability: context.capability,
+  values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'selected'])), notes: [] };
+const receipt = (kind: string, value: unknown) => JSON.stringify({ result: { evidence: [{ id: kind, kind, value }] }, artifact: { artifact_id: 'art-fixture' } });
+
+test('native setup output requires actual selected workload reads and cannot invent typed values', async () => {
+  const { SetupTask } = await import(modulePath);
+  const setup = new SetupTask({ inputs: { l5_setup: context } }, [{ permission: 'l5_setup.inspect' }]);
+  assert.throws(() => setup.report(JSON.stringify(document)), /Inspect/);
+  for (const kind of ['deployment', 'alarms', 'reader']) setup.observe('l5_setup.inspect', { kind, target_id: 'other' }, receipt(kind, {}));
+  assert.throws(() => setup.report(JSON.stringify(document)), /Inspect/);
+  for (const kind of ['deployment', 'alarms', 'reader']) setup.observe('l5_setup.inspect', { kind, target_id: 'selected' }, receipt(kind, {}));
+  const report = setup.report(JSON.stringify(document));
+  assert.deepEqual(JSON.parse(report.documents[0].content), document);
+  assert.ok(!report.summary.includes('is ready'));
+  assert.throws(() => setup.report(JSON.stringify({ ...document, values: { ...values, resource_arn: 'invented' } })), /evidence-backed/);
+  assert.equal(context.evidence.length, 1);
+});
+
+test('execution completion uses the host journal and retains native gates without a fabricated ready claim', async () => {
+  const { SetupTask } = await import(modulePath);
+  const setup = new SetupTask({ inputs: { l5_setup: { ...context, execution: { mode: 'configure_and_test' } } } },
+    [{ permission: 'l5_setup.inspect' }, { permission: 'l5_setup.execute' }]);
+  for (const kind of ['deployment', 'alarms', 'reader']) setup.observe('l5_setup.inspect', { kind, target_id: 'selected' }, receipt(kind, {}));
+  assert.throws(() => setup.report(JSON.stringify(document)), /Continue/);
+  setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'verifying', pending: true, plan: { document } }));
+  assert.throws(() => setup.report(JSON.stringify(document)), /Continue/);
+  setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'testing', error: { code: 'investigation_paused', retryable: false }, plan: { document } }));
+  const blocked = setup.report(JSON.stringify(document));
+  assert.match(blocked.summary, /investigation_paused/);
+  assert.ok(blocked.uncertainties.length);
+  setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'ready', plan: { document }, result_id: 'verified' }));
+  assert.match(setup.report(JSON.stringify(document)).summary, /is ready/);
+  assert.throws(() => setup.report(JSON.stringify({ ...document, notes: ['changed after execution'] })), /plan differs/);
+});

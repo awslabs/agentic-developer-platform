@@ -53,5 +53,11 @@
     "revision": "task-messages-v1",
     "body": "{\"anthropic_version\":\"bedrock-2023-05-31\",\"max_tokens\":16,\"messages\":[{\"content\":[{\"text\":\"Reply OK.\",\"type\":\"text\"}],\"role\":\"user\"}],\"system\":\"Reply briefly.\"}",
     "digest": "46e891f50d92e8e113b6017ae643bc668d748eb5dd50fea815613e78ae7b20ae"
+  },
+  "agent-task-gpt-l5-service-setup": {
+    "revision": "task-codex-sdk-serial-tools-v3",
+    "body": "{\"input\":\"Call task_probe with value OK.\",\"max_output_tokens\":128,\"parallel_tool_calls\":false,\"reasoning\":{\"effort\":\"medium\"},\"tools\":[{\"description\":\"Authorized ADP tools.\",\"name\":\"mcp__adp\",\"tools\":[{\"description\":\"Return probe evidence.\",\"name\":\"task_probe\",\"parameters\":{\"additionalProperties\":false,\"properties\":{\"value\":{\"type\":\"string\"}},\"required\":[\"value\"],\"type\":\"object\"},\"strict\":false,\"type\":\"function\"}],\"type\":\"namespace\"}]}",
+    "digest": "cd32df8e1b174afa890ee5c95a94ef8db03301af336acdf1cd27f5bfd1c2246d",
+    "transport": "openai_responses"
   }
 }

@@ -4,7 +4,22 @@ import { createHash } from 'node:crypto';
 const string = { type: 'string' };
 const path = { type: 'string', minLength: 1, maxLength: 4096 };
 const sha = { type: 'string', pattern: '^[a-f0-9]{40}$' };
+const setupDocument = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    schema_version: { const: 'l5.setup-autofill.v1' }, context_id: { type: 'string', minLength: 1, maxLength: 64 },
+    capability: { enum: ['investigation', 'release_readiness', 'release_verification'] },
+    values: { type: 'object' }, sources: { type: 'object', additionalProperties: { type: 'string' } },
+    notes: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 1000 } },
+  }, required: ['schema_version', 'context_id', 'capability', 'values', 'sources', 'notes'],
+};
 const definitions = [
+  ['l5_setup.inspect', 'setup.inspect', 'Inspect the owner-selected Product and pinned repository. Supply kind plus path/offset for repository reads (query for path search), or target_id from investigation_target evidence for deployment, alarms or reader. Follow next_offset for relevant files. Credentials remain in the host.',
+    { kind: { enum: ['repository_tree', 'repository_file', 'repository_search', 'deployment', 'alarms', 'reader'] },
+      path: { type: 'string', maxLength: 512 }, offset: { type: 'integer', minimum: 0, maximum: 262144 },
+      query: { type: 'string', maxLength: 100 }, target_id: { type: 'string', maxLength: 64 } }, ['path', 'offset', 'query', 'target_id']],
+  ['l5_setup.execute', 'setup.execute', 'Run the evidenced setup document under the exact prepared owner scope. The host validates and continues the retained configuration/alarm/investigation journal, streaming progress without model polling. Repeat run with the identical document only when pending; stopped or non-retryable errors are native gates. Status reads the journal; stop prevents further setup. No new budgets, IAM or workload faults.',
+    { action: { enum: ['run', 'status', 'stop'] }, document: setupDocument }, ['document']],
   ['repository.read', 'repository.read', 'Read a UTF-8 workspace file and its full SHA-256 before editing. For large files (up to 256 KiB), set offset=0 and limit=8192, then follow next_offset (character offsets) with expected_sha256 to detect changes between pages. Each page is at most 8 KiB.',
     { path, offset: { type: 'integer', minimum: 0 }, limit: { type: 'integer', minimum: 1, maximum: 8192 },
       expected_sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' } }, ['offset', 'limit', 'expected_sha256']],

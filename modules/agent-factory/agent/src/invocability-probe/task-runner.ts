@@ -26,6 +26,7 @@ export async function runTaskProbe(persona: string, gateway: ProbeGateway = new 
   const profile = inputTransport ? taskInputProfile : ordinary;
   if (!profile) throw new Error('Unknown Task probe persona');
   const responses = 'transport' in profile && profile.transport === 'openai_responses';
+  const responseTools = responses && Array.isArray(JSON.parse(profile.body).tools);
   const transport = call ?? (responses ? invokeTaskResponses : invoke);
   const claim = inputTransport ? await gateway.claim('scheduled', persona, undefined, inputTransport) : await gateway.claim('scheduled', persona);
   if (!claim.claimed) return claim;
@@ -53,7 +54,7 @@ export async function runTaskProbe(persona: string, gateway: ProbeGateway = new 
     if (receipt.body.length > 65536) throw new Error('oversize_response');
     const response = JSON.parse(Buffer.from(receipt.body).toString('utf8'));
     const content = Array.isArray(response.content) ? response.content : [];
-    const valid = responses ? validResponsesProbe(response, inputTransport !== undefined || persona === 'agent-task-gpt-developer')
+    const valid = responses ? validResponsesProbe(response, responseTools)
       : persona === 'agent-task-investigator' || persona === 'agent-task-l5-setup'
       ? response.type === 'message' && response.role === 'assistant' && response.stop_reason === 'end_turn' &&
         content.length === 1 && content[0]?.type === 'text' && typeof content[0].text === 'string' &&

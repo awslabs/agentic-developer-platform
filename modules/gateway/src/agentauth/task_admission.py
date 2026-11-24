@@ -99,8 +99,11 @@ class TaskAdmission:
             if task is None:
                 raise TaskStoreError("accepted task unavailable")
             return self.receipt(task, replayed=True)
+        from src.agentauth.task_setup_policy import SETUP_PERSONAS
+
+        setup_tools = frozenset()
         setup_context = submit.get("inputs", {}).get("l5_setup")
-        if submit["persona"] == "agent-task-l5-setup" and isinstance(setup_context, dict) and setup_context.get("discovery"):
+        if submit["persona"] in SETUP_PERSONAS and isinstance(setup_context, dict) and setup_context.get("discovery"):
             from fastapi import HTTPException
 
             from src.l5_setup_task_scope import prepared_scope
@@ -111,7 +114,8 @@ class TaskAdmission:
                 raise TaskAdmissionError("setup_task_scope_unavailable", error.status_code) from None
             from src.agentauth.task_setup_policy import prepared_tools
 
-            tool_grants = tuple(sorted(set(tool_grants) | prepared_tools(setup_context)))
+            setup_tools = prepared_tools(setup_context)
+            tool_grants = tuple(sorted(set(tool_grants) | setup_tools))
         if submit["persona"] in CODING_PERSONAS:
             await require_coding_snapshot(caller=caller, submit=submit, policy=policy, db=db)
         now = self.clock()
@@ -267,6 +271,7 @@ class TaskAdmission:
                 limits=limits,
                 service_policy=policy,
                 tool_grants=tool_grants,
+                setup_tools=setup_tools,
                 **({"repository_binding": repository_binding} if repository_binding is not None else {}),
                 **({"task_board": True} if task_board is not None else {}),
             )

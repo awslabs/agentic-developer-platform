@@ -21,6 +21,7 @@ const toolStages: Readonly<Record<string, string>> = {
   "repository.list": "evidence_inventory", "repository.read": "evidence_inventory",
   "repository.write": "implementation", "repository.commit": "implementation",
   "validation.run": "validation", "change.create": "publication",
+  "l5_setup.inspect": "evidence_inventory", "l5_setup.execute": "validation",
 };
 
 /** Compile frozen schemas without coercion, defaults, remote fetches or stripping. */
@@ -44,7 +45,8 @@ export class TaskTools {
   private readonly completed: ToolHistory[] = [];
   constructor(descriptors: readonly Descriptor[], private readonly bridge: TaskBridge, private readonly maxCalls: number,
     private readonly repositoryCapabilities: NonNullable<SessionHost["toolBroker"]>["repositoryCapabilities"] = [],
-    private readonly maxInputItems: 64 | 256 = 64) {
+    private readonly maxInputItems: 64 | 256 = 64,
+    private readonly observe?: (permission: string, args: Record<string, unknown>, content: string) => void) {
     this.descriptors = descriptors.map(value => taskRuntimeToolSchema.parse(structuredClone(value)));
     this.definitions = this.descriptors.map(compileTool);
     if (!Number.isSafeInteger(maxCalls) || maxCalls < 1 || maxCalls > 128) throw new Error("Invalid Task tool limit");
@@ -85,6 +87,7 @@ export class TaskTools {
           this.completed.push(binding.call, { type: "function_call_output", call_id: binding.call.call_id, output: [
             { type: "input_text", text: "Wall time: 0 seconds\nOutput:" }, { type: "input_text", text: result.content },
           ] });
+          if (!result.is_error) this.observe?.(tool.permission, args, result.content);
           this.bridge.progress?.(`Tool ${result.is_error ? "failed" : "completed"}: ${tool.permission}`, stage);
           pending = undefined;
           return { status: "confirmed", content: result.content, isError: result.is_error };

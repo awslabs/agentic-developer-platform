@@ -18,8 +18,9 @@ function fixture(persona: keyof typeof profiles = 'agent-task-investigator') {
 it.each(Object.keys(profiles) as (keyof typeof profiles)[])('qualifies exact bounded %s profile only with provider receipt', async persona => {
   const { gateway } = fixture(persona);
   const native = persona.startsWith('agent-task-gpt-');
+  const nativeTools = ['agent-task-gpt-developer', 'agent-task-gpt-l5-service-setup'].includes(persona);
   const text = persona === 'agent-task-investigator' || persona === 'agent-task-l5-setup';
-  const body = native ? { object: 'response', id: 'resp_fixture', status: 'completed', output: persona === 'agent-task-gpt-developer'
+  const body = native ? { object: 'response', id: 'resp_fixture', status: 'completed', output: nativeTools
     ? [{ type: 'function_call', namespace: 'mcp__adp', name: 'task_probe', call_id: 'call_fixture', arguments: '{"value":"OK"}' }]
     : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'OK' }] }] }
     : text ? { type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: 'OK' }] }
@@ -29,8 +30,19 @@ it.each(Object.keys(profiles) as (keyof typeof profiles)[])('qualifies exact bou
   expect(gateway.claim).toHaveBeenCalledWith('scheduled', persona);
   expect(call).toHaveBeenCalledTimes(1);
   const emitted = JSON.parse(call.mock.calls[0][1]);
-  expect(emitted.max_tokens ?? emitted.max_output_tokens).toBe(text ? 16 : persona === 'agent-task-gpt-developer' ? 128 : 64);
+  expect(emitted.max_tokens ?? emitted.max_output_tokens).toBe(text ? 16 : nativeTools ? 128 : 64);
   expect(gateway.complete.mock.calls[0][2]).toMatchObject({ outcome: 'proven', provider_request_id: 'provider-receipt' });
+});
+
+it.each(['agent-task-gpt-developer', 'agent-task-gpt-l5-service-setup'] as const)('requires actual tool evidence for %s', async persona => {
+  const { gateway } = fixture(persona);
+  const body = { object: 'response', id: 'resp_fixture', status: 'completed', output: [
+    { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'OK' }] },
+  ] };
+  const call = jest.fn().mockResolvedValue({ status: 200, requestId: 'receipt', body: Buffer.from(JSON.stringify(body)) });
+  await runTaskProbe(persona, gateway, call);
+  expect(call).toHaveBeenCalledTimes(1);
+  expect(gateway.complete.mock.calls[0][2].outcome).toBe('error');
 });
 
 it.each([

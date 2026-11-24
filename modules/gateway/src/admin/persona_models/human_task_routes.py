@@ -92,6 +92,7 @@ async def put_policy(
     if set(body.allowed_personas) - {
         "agent-task-investigator",
         "agent-task-l5-setup",
+        "agent-task-gpt-l5-service-setup",
         "agent-task-cyber",
         "agent-task-gpt-developer",
         *CODING_PERSONAS,

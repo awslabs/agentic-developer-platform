@@ -60,6 +60,7 @@ def _optional_command(persona: str) -> tuple[str, ...] | None:
 CODEX_TASK_COMMANDS: dict[str, tuple[str, ...]] = {
     key: ("node", "/app/codex-harness/dist/task-entry.mjs", "--embedded")
     for key in (
+        "agent-task-gpt-l5-service-setup",
         "agent-task-gpt-developer", "agent-task-gpt-intent-refinement",
         "agent-task-gpt-architect", "agent-task-gpt-product", "agent-task-gpt-pm",
     )

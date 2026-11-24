@@ -10665,6 +10665,7 @@
       "operation": "superplane.workspace.read",
       "flags": [
         "--json",
+        "--workload-kind",
         "--workspace"
       ],
       "arguments": [],
@@ -10674,7 +10675,8 @@
           "GET"
         ],
         "paths": [
-          "/superplane/v1/workspaces/{workspace_id}/deployment-profiles"
+          "/superplane/v1/workspaces/{workspace_id}/deployment-profiles",
+          "/superplane/v1/workspaces/{workspace_id}/batch-profiles"
         ],
         "schema": "Superplane canonical lifecycle APIs and reviewed revision"
       },

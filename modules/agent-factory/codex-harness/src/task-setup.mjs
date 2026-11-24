@@ -1,0 +1,70 @@
+/** Domain output adapter for the shared SDK session; no model loop or credentials. */
+import { fields, validateSetupDocument } from './task-contracts/setup-contract.js';
+import { isDeepStrictEqual } from 'node:util';
+
+export class SetupTask {
+  constructor(start, tools) {
+    this.context = structuredClone(start.inputs?.l5_setup);
+    const c = this.context;
+    if (!c || c.schema_version !== 'l5.setup-autofill.v1' || !fields[c.capability]
+      || typeof c.context_id !== 'string' || !Array.isArray(c.evidence) || c.evidence.length > 32
+      || c.evidence.some(e => !e || typeof e.id !== 'string' || typeof e.kind !== 'string')) throw new Error('Invalid setup context');
+    if (c.discovery && !tools.some(t => t.permission === 'l5_setup.inspect')) throw new Error('Prepared setup inspection missing');
+    if (c.execution && (c.execution.mode !== 'configure_and_test' || !tools.some(t => t.permission === 'l5_setup.execute'))) throw new Error('Prepared setup execution missing');
+    this.reads = new Set();
+    this.artifacts = new Set();
+    this.journal = undefined;
+  }
+  contract() {
+    const c = this.context;
+    return {
+      instruction: 'Return only this typed setup document, without fences. Use native functions for inspection and authorized execution. Each source is an exact setup evidence ID. Omit unknown values; describe concrete gaps in notes. Do not return an investigator report or legacy inspect JSON.',
+      shape: { schema_version: c.schema_version, context_id: c.context_id, capability: c.capability, values: {}, sources: {}, notes: [] },
+      fields: fields[c.capability],
+      types: 'Values are strings except alarm_arns and scenario_paths, which are string arrays. Revisions are full lowercase 40-character Git SHAs.',
+      execution: c.execution ? 'After discovery, call l5_setup.execute action=run with the document. Continue the same document if pending. Return final values only after ready, a stopped/non-retryable native gate, or deadline. Do not change the frozen plan or retry a non-retryable gate.' : 'Populate editable fields only.',
+    };
+  }
+  observe(permission, args, content) {
+    if (!permission.startsWith('l5_setup.')) return;
+    const receipt = JSON.parse(content);
+    if (!Array.isArray(receipt.result?.evidence) || !receipt.artifact?.artifact_id) throw new Error('Setup evidence receipt missing');
+    this.artifacts.add(receipt.artifact.artifact_id);
+    for (const item of receipt.result.evidence) {
+      if (!item || typeof item.id !== 'string' || typeof item.kind !== 'string') throw new Error('Invalid observed setup evidence');
+      if (permission === 'l5_setup.execute') {
+        if (item.kind === 'setup_execution') {
+          if (typeof item.value?.phase !== 'string') throw new Error('Invalid setup execution phase');
+          this.journal = structuredClone(item.value);
+        }
+      } else if (!this.context.evidence.some(e => e.id === item.id)) this.context.evidence.push(structuredClone(item));
+    }
+    if (permission === 'l5_setup.inspect') this.reads.add(`${args.kind}:${args.target_id ?? ''}`);
+  }
+  report(raw) {
+    const c = this.context;
+    const document = validateSetupDocument(JSON.parse(raw), c);
+    if (c.discovery) {
+      if (c.evidence.some(e => e.kind === 'repository') && !this.reads.has('repository_file:')) throw new Error('Read relevant repository code first');
+      const target = document.sources.resource_arn;
+      const candidates = target ? [target] : c.evidence.filter(e => e.kind === 'investigation_target').map(e => e.id);
+      if (candidates.length && !candidates.some(id => ['deployment', 'alarms', ...(c.discovery.version === 2 ? ['reader'] : [])]
+        .every(kind => this.reads.has(`${kind}:${id}`)))) throw new Error('Inspect deployment, alarms and reader for the returned workload');
+    }
+    if (c.execution) {
+      if (!this.journal || this.journal.pending || this.journal.error?.retryable) throw new Error('Continue the retained setup operation before completing');
+      if (this.journal.plan?.document && !isDeepStrictEqual(this.journal.plan.document, document)) throw new Error('Setup plan differs');
+      if (!['ready'].includes(this.journal.phase) && !this.journal.stopped && !this.journal.error) throw new Error('Setup verification incomplete');
+    }
+    const ready = this.journal?.phase === 'ready' && !this.journal.error && !this.journal.stopped;
+    const summary = ready ? 'Automatic investigation setup is ready. The controlled alarm, native report and registered findings were verified.'
+      : c.execution ? `Setup needs attention at ${this.journal.phase}: ${this.journal.error?.code || 'stopped'}. Completed steps are retained.`
+      : 'Setup values are available to edit. Activation and execution remain subject to the selected capability’s existing checks.';
+    return { summary, findings: [], uncertainties: [...document.notes, ...(c.execution && !ready ? [summary] : [])],
+      recommendations: c.execution ? [] : ['Review the populated form and save the desired setup values.'],
+      evidence_refs: [{ ref: 'inputs.l5_setup', source: 'inputs' }, ...[...this.artifacts].map(id => ({ ref: id, source: 'artifact', artifact_id: id }))],
+      documents: [{ name: 'setup-autofill.json', media_type: 'application/json', content: JSON.stringify(document) },
+        ...(this.journal ? [{ name: 'setup-execution.json', media_type: 'application/json', content: JSON.stringify(this.journal) }] : [])],
+    };
+  }
+}

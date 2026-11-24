@@ -33,6 +33,8 @@ CAPABILITIES = Literal[
     "tests.run",
     "artifacts.publish",
     "agents.delegate",
+    "setup.inspect",
+    "setup.execute",
     "aws.assume",
     "aws.mutate",
     "actions.read",
@@ -296,7 +298,9 @@ def validate_harness(value, *, persona, model_binding, limits):
         raise TaskHarnessError("invalid protected task harness") from error
 
 
-def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grants=(), env=None, task_board=False, repository_binding=None):
+def freeze_harness(
+    *, persona, model_binding, limits, service_policy, tool_grants=(), env=None, task_board=False, repository_binding=None, setup_tools=()
+):
     """Called before reservations/admission; authority comes only from server config."""
     if model_binding["transport"] != "openai_responses":
         return None
@@ -361,6 +365,13 @@ def freeze_harness(*, persona, model_binding, limits, service_policy, tool_grant
         if set(tool_grants) != {tool.permission for tool in tools}:
             raise TaskHarnessError("admitted tool lacks reviewed implementation schema")
         permitted = set(service_policy.get("allowed_tools", [])) | (set(TASK_BOARD_TOOLS) if task_board else set())
+        # Setup authority was verified against the exact owner-prepared draft
+        # before admission; neither catalogue nor caller text grants these tools.
+        from src.agentauth.task_setup_policy import SETUP_PERSONAS
+
+        if set(setup_tools) - {"l5_setup.inspect", "l5_setup.execute"} or setup_tools and persona not in SETUP_PERSONAS:
+            raise TaskHarnessError("invalid prepared setup authority")
+        permitted |= set(setup_tools)
         if not set(tool_grants).issubset(permitted):
             raise TaskHarnessError("tool lacks principal authority")
         for layer in layers.values():

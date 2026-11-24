@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 CAPABILITIES = ("investigation", "release_readiness", "release_verification")
 SCHEMA_VERSION = "l5.setup-autofill.v1"
-PERSONA = "agent-task-l5-setup"
+PERSONA = "agent-task-gpt-l5-service-setup"
+SETUP_PERSONAS = frozenset({PERSONA, "agent-task-l5-setup"})
 
 
 class SetupValues(BaseModel):

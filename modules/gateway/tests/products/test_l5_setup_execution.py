@@ -42,6 +42,27 @@ def test_execution_tool_requires_explicit_new_prepared_mode():
     assert not admitted_setup_tools(task)
 
 
+def test_setup_argument_correction_uses_context_and_never_rewrites_native_journal():
+    from src.l5_setup_task_execution import document_correction
+
+    context = {
+        "schema_version": "l5.setup-autofill.v1",
+        "context_id": "prepared",
+        "capability": "release_readiness",
+        "current_values": {},
+        "evidence": [{"id": "repository", "kind": "repository", "value": {"branch": "main", "head_revision": "a" * 40}}],
+    }
+    journal = {"phase": "discovering", "effects": {}}
+    scope = SimpleNamespace(context=context, draft=SimpleNamespace(task={"execution": deepcopy(journal), "inspections": []}))
+    document = {key: context[key] for key in ("schema_version", "context_id", "capability")}
+    document.update(values={"head_revision": "invented"}, sources={"head_revision": "repository"}, notes=[])
+    result = document_correction(scope, document)
+    assert result["evidence"][0]["value"]["changes_made"] is False
+    document["values"]["head_revision"] = "a" * 40
+    assert document_correction(scope, document) is None
+    assert scope.draft.task["execution"] == journal
+
+
 async def test_read_actor_or_forged_properties_do_not_gain_write_authority():
     backend = SimpleNamespace(actor=SetupReadOwner("tenant", "owner"), check_setup=AsyncMock(return_value=True))
     assert not await task_owner(backend, "p", "j", "devops")

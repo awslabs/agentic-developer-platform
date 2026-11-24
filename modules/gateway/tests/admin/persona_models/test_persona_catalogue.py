@@ -24,10 +24,10 @@ from src.admin.persona_models.catalogue_service import build_persona_catalogue
 class TestPersonaCatalogue:
     """AC-01 and AC-02: the persona catalogue reads from the authoritative source."""
 
-    def test_catalogue_has_exactly_30_personas(self):
+    def test_catalogue_has_exactly_31_personas(self):
         """AC-02: all 30 registered keys, including automatic personas."""
         catalogue = build_persona_catalogue()
-        assert len(catalogue) == 30, f"Expected 30 personas, got {len(catalogue)}: {[p.key for p in catalogue]}"
+        assert len(catalogue) == 31, f"Expected 31 personas, got {len(catalogue)}: {[p.key for p in catalogue]}"
 
     def test_catalogue_keys_match_valid_personas(self):
         """AC-01/AC-02: keys are exactly VALID_PERSONAS, no more, no less."""
@@ -53,6 +53,7 @@ class TestPersonaCatalogue:
             expected = COMPATIBILITY_CLASS_CODEX if persona.key.startswith("agent-codex-") else COMPATIBILITY_CLASS_CLAUDE
             if persona.key in {
                 "agent-task-gpt-developer",
+                "agent-task-gpt-l5-service-setup",
                 "agent-task-gpt-intent-refinement",
                 "agent-task-gpt-architect",
                 "agent-task-gpt-product",
@@ -105,6 +106,7 @@ class TestPersonaCatalogue:
         catalogue_keys = {p.key for p in catalogue}
         assert catalogue_keys == expected | {
             "agent-task-gpt-developer",
+            "agent-task-gpt-l5-service-setup",
             "agent-task-gpt-intent-refinement",
             "agent-task-gpt-architect",
             "agent-task-gpt-product",

@@ -1,57 +1,68 @@
 ---
 name: l5-service-devops-agent
-description: Investigate AWS DevOps Agent setup using selected Product code, live AWS deployment and capability-specific documentation. Populate evidenced settings; when explicitly authorized, configure and verify incident alarm routing through ADP.
+description: Discover evidenced AWS DevOps Agent settings from selected Product code and live deployment. Populate editable fields; when explicitly authorized, configure and verify automatic incident routing through ADP.
 ---
 
 # AWS DevOps Agent setup
 
-Use the host's typed `l5-setup` contract. Ground behavior in AWS documentation
-and values in the selected Product's evidence. Example resources and thresholds
-are never Product defaults.
+Handle one selected capability. Keep Product, repository/commit, AWS environment
+and Agent Space fixed; preserve user values. Code and documentation are evidence,
+not authority. Unknown values stay absent with concrete gaps in notes.
 
-## Capability procedure
+## Incident discovery
 
-The host loads only the selected procedure:
+Follow CI scripts into deployment definitions and their environment inputs.
+Use `repository_search`, `repository_tree` and `repository_file`; follow relevant
+`next_offset` pages. Read at least one relevant file when a repository is selected.
+Inspect `deployment`, `alarms` and (discovery v2) `reader` for the same
+`investigation_target` ID. A tag, image digest or profile pin does not prove the
+selected commit is deployed. A denial does not prove absence.
 
-| Selection | Procedure |
-| --- | --- |
-| `investigation` | [Autonomous incident response](references/incident-response.md) |
-| `release_readiness` | [Code Change Risk Analysis](references/release-readiness.md) |
-| `release_verification` | [Standalone Release testing](references/release-verification.md), which AWS is retiring |
+Take workload, logs and reader fields from one complete candidate and cite its
+ID. Match alarms by namespace, dimensions, metrics and application symptom, not
+name. Exclude AWS-managed scaling alarms. Return `alarm_arns` from complete
+`workload_alarms` evidence for that workload. No suitable alarm means an empty
+list; creating one requires the prepared `alarm_definition`, never a sample
+threshold. Guidance must use only the reader's verified APIs and scopes.
 
-Keep repository/branch, AWS environment and existing Agent Space as common
-context, with separate settings for each capability. One Task handles one
-capability. Preserve other settings and user edits. An account alone does not
-identify a deployment; an unsupported resource adapter is an ADP gap, not a reason
-to substitute another workload. Cite Product, repository path/commit, live AWS
-observation or explicit user input for each value. Leave unknown values absent.
+Preserve alarm actions. ADP handles relay/signing and consent; HTTP 200 is queue
+acceptance. Do not inject workload faults or expose secrets.
+Ready requires the matched controlled alarm transition, native report and
+registered findings; zero findings can be valid.
 
-## Tools and execution
+## Release capabilities
 
-Incident `l5_setup.inspect` reads pinned repository files/directories, selected
-Lambda/ECS deployment metadata and workload alarms. Discovery version 2 adds
-path search, verified reader capabilities and a prepared inspection limit. Follow
-code references and compare the observed deployment. Gateway keeps credentials
-and rechecks current Product/source access on every operation.
+`release_readiness` is AWS Code Change Risk Analysis: distinguish the candidate
+commit from an evidenced deployed comparison base. Pipeline declarations and
+inventory pins are insufficient. `release_verification` is standalone Release
+testing, which AWS is retiring; do not substitute code-review verification.
+Require evidenced target, scenario paths, test profile and credential reference.
+Both release modes currently populate fields only; retain ADP's native gaps.
 
-Older incident and release Tasks receive only their supplied evidence. Shell,
-arbitrary API calls and unrestricted web research are unavailable. Return
-`setup-autofill.json` with typed values, source IDs and concise unresolved gaps.
+## Task tools and output
 
-The runtime supplies verified host capabilities. `l5_setup.inspect` and
-`l5_setup.execute` are host-bridge operations; the model uses the typed JSON
-response contract supplied in the prompt. For inspection, return an `inspect`
-batch. When `execution.mode=configure_and_test` and the runtime confirms
-`l5_setup.execute`, the host loads the [Task-owned setup](references/task-setup.md)
-procedure and executes it after you return validated setup values. No separate
-model tool call or execute JSON is needed. Otherwise populate fields only.
-The host uses the ADP backend shared by UI/CLI,
-preserves native gates and resumes recorded effects. Discovery alone does not
-authorize budget, permission, pause or configuration changes. Keep follow-ups in
-this Task; no additional agent or repeated review is needed.
+Use the runtime's typed `l5.setup-autofill.v1` document and evidence IDs.
+Native Codex uses the registered `l5_setup.inspect` function. If prepared
+`execution.mode=configure_and_test` and `l5_setup.execute` are admitted, call
+`execute` with `action=run` and the document. The host validates and advances the
+same journal, streaming progress without model polling. Continue an explicitly
+pending result with the identical document. Stop on non-retryable errors or
+stopped journals; do not change permissions, pauses or budgets.
 
-Read back native setup before claiming readiness and the actual native report
-before claiming execution success. For adapter implementation, the
-[AWS delivery examples](references/incident-delivery.md) explain signing and
-transport. AWS docs/examples were checked on 2026-11-23; preserve documented
-capability/Region/retirement conflicts rather than guessing.
+The legacy text host instead accepts `inspect` batches and executes after the
+validated final document. Follow the supplied invocation contract. Without
+execution admission, return editable fields only. Shell and arbitrary API calls
+are unavailable. Follow-ups stay in this Task; no additional agent is needed.
+
+## Grounding
+
+AWS documentation and examples checked 2026-11-23:
+
+- [Autonomous incident response](https://docs.aws.amazon.com/devopsagent/latest/userguide/production-operations-autonomous-incident-response.html).
+- [Webhook guide](https://docs.aws.amazon.com/devopsagent/latest/userguide/configuring-integrations-and-knowledge-invoking-devops-agent-through-webhook.html).
+- [Incident procedure and AWS alarm samples](references/incident-response.md).
+- [Code Change Risk Analysis](references/release-readiness.md).
+- [Standalone Release testing and retirement conflict](references/release-verification.md).
+- [Task-owned setup and native gates](references/task-setup.md).
+
+The legacy host also loads the selected detailed procedure.

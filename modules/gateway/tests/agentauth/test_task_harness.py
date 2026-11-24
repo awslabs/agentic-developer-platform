@@ -183,6 +183,54 @@ def test_exported_codex_schemas_match_gateway_models():
         assert (ROOT / "docs/task-api/contracts/v1/schemas" / name).read_text() == content
 
 
+def test_setup_persona_freezes_pinned_skill_and_only_prepared_tools():
+    from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+
+    persona = "agent-task-gpt-l5-service-setup"
+    catalogue = ROOT / "modules/gateway/src/agentauth/codex-task-catalogue.json"
+    arguments = {
+        "persona": persona,
+        "model_binding": {
+            **_request().model_binding,
+            "model_id": "openai.gpt-6-astra",
+            "transport": "openai_responses",
+            "request_shape_version": TASK_RESPONSES_TOOLS_REQUEST_SHAPE,
+        },
+        "limits": _request().run_limits,
+        "service_policy": {"allowed_personas": [persona], "allowed_tools": [], "limits": {"max_duration_minutes": 30}},
+        "tool_grants": ["l5_setup.inspect"],
+        "env": {"ADP_CODEX_PERSONA_CATALOG_FILE": str(catalogue)},
+    }
+    with pytest.raises(harness.TaskHarnessError):
+        harness.freeze_harness(**arguments)
+    value = harness.freeze_harness(**arguments, setup_tools={"l5_setup.inspect"})
+    assert [tool["permission"] for tool in value["tools"]] == ["l5_setup.inspect"]
+    definition = json.loads(value["snapshot"]["definition"])
+    assert definition["key"] == "gpt-l5-service-setup"
+    assert definition["skills"][0]["id"] == "l5-service-devops-agent"
+    for layer in value["policy"]["capabilityLayers"].values():
+        assert "setup.inspect" in layer and "setup.execute" not in layer and "aws.mutate" not in layer
+    harness.assert_bootstrap_size(
+        value, immutable_input={"instructions": "Discover the selected Product"}, model_binding=arguments["model_binding"], limits=arguments["limits"]
+    )
+    changed = copy.deepcopy(value)
+    changed["snapshot"]["skillSources"] = "[]"
+    with pytest.raises(harness.TaskHarnessError):
+        harness.validate_harness(changed, **{key: arguments[key] for key in ("persona", "model_binding", "limits")})
+
+
+def test_historical_and_native_setup_requests_keep_their_own_scoped_tools():
+    from src.agentauth.task_setup_policy import admitted_setup_tools
+
+    for persona in ["agent-task-l5-setup", "agent-task-gpt-l5-service-setup"]:
+        task = {"persona": persona, "input_payload": {"inputs": {"l5_setup": {"discovery": {"version": 2}}}}}
+        assert admitted_setup_tools(task) == {"l5_setup.inspect"}
+        task["input_payload"]["inputs"]["l5_setup"]["execution"] = {"mode": "configure_and_test"}
+        assert admitted_setup_tools(task) == {"l5_setup.inspect", "l5_setup.execute"}
+        task["persona"] = "agent-task-gpt-developer"
+        assert not admitted_setup_tools(task)
+
+
 @pytest.mark.asyncio
 async def test_admission_freezes_before_reservation_and_replay_ignores_changed_catalogue(client, store, frozen, monkeypatch):
     from src.agentauth.task_admission import TaskAdmission, TaskAdmissionError

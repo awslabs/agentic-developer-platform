@@ -1,0 +1,110 @@
+"""Packaged native SDK uses the pinned DevOps skill and typed setup functions."""
+
+# ruff: noqa: F401, F811
+import json
+import os
+import shutil
+import uuid
+from dataclasses import replace
+
+import pytest
+
+from test_task_codex_host import ROOT, ENTRY, CodexClient, FakeHeartbeat, TaskHost, harness, assignment_and_bootstrap
+from tests.test_task_board_milestones import Client as ToolJournal
+
+
+@pytest.mark.parametrize("mode", ["success", "tampered_skill", "unknown"])
+def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatch, assignment_and_bootstrap, mode):
+    node = os.environ.get("ADP_CODEX_TEST_NODE") or shutil.which("node")
+    catalogue = json.loads((ROOT / "modules/gateway/src/agentauth/codex-task-catalogue.json").read_text())
+    snapshot = next(s for s in catalogue["snapshots"] if json.loads(s["definition"])["key"] == "gpt-l5-service-setup")
+    tools = [t for t in catalogue["tools"] if t["permission"].startswith("l5_setup.")]
+    assignment, envelope, bootstrap = assignment_and_bootstrap
+    persona = "agent-task-gpt-l5-service-setup"
+    assignment = replace(assignment, persona=persona)
+    envelope["persona"] = bootstrap["persona"] = persona
+    bootstrap["model_binding"].update(model_id="openai.gpt-6-astra", transport="openai_responses")
+    bootstrap["harness"] = harness(bootstrap["deadline_at"])
+    bootstrap["harness"].update(snapshot=snapshot, tools=tools)
+    bootstrap["harness"]["policy"].update(personaKey="gpt-l5-service-setup", personaDigest=snapshot["digest"], canonicalModel="openai.gpt-6-astra")
+    for layer in bootstrap["harness"]["policy"]["capabilityLayers"].values():
+        layer.extend(["setup.inspect", "setup.execute"])
+    bootstrap["harness"]["policy"]["limits"].update(maxTurns=8, maxDurationMs=120000)
+    bootstrap["tool_grants"] = [t["permission"] for t in tools]
+    values = {"binding_id": "space", "workload_kind": "lambda", "resource_arn": "workload", "telemetry_arn": "logs", "reader_mode": "managed"}
+    context = {"schema_version": "l5.setup-autofill.v1", "context_id": "prepared", "capability": "investigation", "current_values": {},
+               "evidence": [{"id": "repository", "kind": "repository", "value": {"branch": "main", "head_revision": "a" * 40}},
+                            {"id": "selected", "kind": "investigation_target", "value": values}],
+               "discovery": {"version": 2}, "execution": {"mode": "configure_and_test", "expires_at": bootstrap["deadline_at"]}}
+    bootstrap["input"]["inputs"] = {"l5_setup": context}
+    document = {key: context[key] for key in ("schema_version", "context_id", "capability")}
+    document.update(values=values, sources={k: "selected" for k in values}, notes=[])
+    calls = [("l5_setup.inspect", {"kind": "repository_file", "path": "infra/workload.tf"}),
+             *[("l5_setup.inspect", {"kind": kind, "target_id": "selected"}) for kind in ("deployment", "alarms", "reader")],
+             ("l5_setup.execute", {"action": "run", "document": document})]
+
+    class SetupClient(CodexClient):
+        tool_operation = ToolJournal.tool_operation
+
+        def __init__(self):
+            super().__init__(bootstrap, [], mode)
+            self.rows, self.invoked = {}, []
+
+        def attempt(self, body):
+            self.attempt = {"run": {key: body[key] for key in ("task_id", "invocation_id", "generation")}, "runtime_attempt_id": body["runtime_attempt_id"]}
+            return super().attempt(body)
+
+        def model(self, body):
+            response = super().model(body)
+            if mode == "unknown":
+                return response
+            output = response["responses_response"]["output"]
+            index = len(self.requests) - 1
+            if index < len(calls):
+                permission, arguments = calls[index]
+                name = next(t["definition"]["name"] for t in tools if t["permission"] == permission)
+                output[:] = [{"id": "fc_" + str(index), "type": "function_call", "call_id": "call_" + str(index), "namespace": "mcp__adp",
+                              "name": name, "arguments": json.dumps(arguments), "status": "completed"}]
+            else:
+                output[0]["content"][0]["text"] = json.dumps(document)
+            return response
+
+        def tool(self, name, body):
+            self.invoked.append((name, body["payload"]))
+            assert (name, body["payload"]) == calls[len(self.invoked) - 1]
+            result = {"evidence": [{"id": "observed-" + str(len(self.invoked)), "kind": body["payload"].get("kind"), "value": {"complete": True}}]}
+            if name == "l5_setup.execute":
+                result = {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": {
+                    "phase": "ready", "plan": {"document": document}, "run_id": "same-run", "result_id": "verified-result"}}]}
+            from lib.task_tool_artifacts import publish_tool_result
+            return {"schema_version": "1.0", "task_id": bootstrap["task_id"], "operation_id": body["operation_id"],
+                    "operation_status": "confirmed", "result": result, "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
+
+    if mode == "tampered_skill":
+        bootstrap["harness"]["snapshot"] = {**snapshot, "skillSources": "[]"}
+    client = SetupClient()
+    monkeypatch.setattr("lib.task_host.workload_identity", lambda: {"pod_uid": str(uuid.uuid4()), "namespace": "test"})
+    packaged = tmp_path / "app/codex-harness"
+    shutil.copytree(ENTRY.parent, packaged / "dist")
+    shutil.copytree(ROOT / "modules/agent-factory/rules", packaged / "rules")
+    shutil.copyfile(ENTRY.parent.parent / "package.json", packaged / "package.json")
+    (packaged / "node_modules").symlink_to(ENTRY.parent.parent / "node_modules", target_is_directory=True)
+    host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: [node, str(packaged / "dist/task-entry.mjs"), "--embedded"])
+    result = host.run(assignment, envelope, heartbeat=FakeHeartbeat(client.events), acknowledge=lambda: client.events.append("ack"))
+    assert client.finalize_body is not None, (result, client.events)
+    if mode != "success":
+        assert client.finalize_body["outcome"] == "failed"
+        assert len(client.requests) == (1 if mode == "unknown" else 0)
+        assert not client.invoked
+        return
+    assert result == 0, (client.events, client.finalize_body)
+    assert client.invoked == calls
+    assert len(client.requests) == 6
+    report = client.finalize_body["result"]["report"]
+    assert json.loads(report["documents"][0]["content"]) == document
+    assert json.loads(report["documents"][1]["content"])["result_id"] == "verified-result"
+    assert "ready" in report["summary"]
+    request = json.dumps(client.requests[0])
+    assert "AWS DevOps Agent setup" in request and "personas/l5-service-setup.md" in request
+    assert all(row["operation_status"] == "confirmed" for row in client.rows.values())
+    assert not list((tmp_path / "work").iterdir())

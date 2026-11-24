@@ -8,7 +8,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.setup_draft import SetupDraft
-from l5_services.setup_autofill import PERSONA, digest
+from l5_services.setup_autofill import SETUP_PERSONAS, digest
 from sqlalchemy import select
 
 from src.agentauth.task_setup_policy import SETUP_TOOLS
@@ -50,7 +50,7 @@ async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None)
         raise refuse()
     if (
         kind != "human"
-        or submit.get("persona") != PERSONA
+        or submit.get("persona") not in SETUP_PERSONAS
         or context.get("capability") != "investigation"
         or context.get("discovery", {}).get("version") not in {1, 2}
         or context.get("product_id") != submit.get("product_id")

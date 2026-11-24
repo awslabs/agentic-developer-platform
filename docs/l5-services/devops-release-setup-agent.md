@@ -47,10 +47,14 @@ Repository files are read at an exact commit and checked against their Git blob
 hash. The packet explicitly describes its limited coverage; it does not prove
 what is deployed, resolve external configuration includes or inspect AWS state.
 
-The registered persona, `agent-task-l5-setup`, uses the credential-free Task
-host, the packaged `l5-setup` contract, and the
+New requests use `agent-task-gpt-l5-service-setup`, the generic **Codex L5 Service
+Setup** persona. It runs through the same native `@openai/codex-sdk` Task harness
+as the Codex developer persona, with the
 [L5 DevOps Agent skill](../../modules/agent-factory/task-agents/investigator/skills/l5-service-devops-agent/SKILL.md).
-The host loads only the selected capability's AWS-grounded procedure. It returns `setup-autofill.json` in the
+The admission snapshot pins the persona and skill digest. The skill contains
+AWS-grounded guidance for each capability; the Task handles the selected one.
+Discovery uses native typed `l5_setup.inspect` calls, with source and AWS access
+mediated by the host. It returns `setup-autofill.json` in the
 ordinary JSON report artifact, using schema `l5.setup-autofill.v1`. Values and
 source identifiers are typed and tied to the prepared context and capability.
 Unknown values remain absent, with explanatory notes. The browser downloads the
@@ -123,10 +127,31 @@ source, using the standard platform upgrade procedure. The L5 migration
 `l5_setup_autofill` adds `l5_service_setup_drafts`; it preserves existing native
 configuration and run tables. The Task worker image includes the skill.
 
-An administrator must enroll the new persona and explicitly select a compatible
+Enable `agent-task-gpt-l5-service-setup` in the deployment's `codex_task_personas`
+setting. For an installed stack, the worker rollout helper can add the persona
+after the exact reviewed worker revision is deployed, independently of unrelated
+infrastructure changes:
+
+```bash
+python3 platform/scripts/rollout-worker-image.py \
+  --account "$ADP_TARGET_ACCOUNT" --region "$AWS_REGION" \
+  --environment "$ADP_ENV" --revision "$ADP_DEPLOYED_REVISION" \
+  --enable-task-persona agent-task-gpt-l5-service-setup
+```
+
+Run from that deployed source checkout. The helper verifies the source image,
+preserves existing personas, Jobs and pause settings, and records the selection
+in the existing worker release receipt. Subsequent `--terraform-vars` reads retain
+it and refuse a mismatch with the live worker. This changes no IAM policies and
+does not apply an infrastructure plan.
+
+An administrator must enroll it and explicitly select a compatible
 Task model through the normal Task policy/model APIs. Existing policy limits,
 model evidence and budget checks still apply. Installing code alone does not
-establish live Task acceptance.
+establish live Task acceptance. The model must pass the normal Responses tools
+readiness probe. There is no fallback to Claude or a custom model loop. Existing
+`agent-task-l5-setup` Tasks retain their original runtime identity and stopped
+state; installing the new persona does not retry them.
 
 For each test Product and capability, verify the selected repository/environment,
 submit once, observe authored progress, verify the completed artifact, and save
@@ -153,7 +178,12 @@ investigation allowance must have room; this operation never writes a budget.
 
 Version 2 inspection supports pinned repository path search and verified reader
 capabilities. The separately admitted `l5_setup.execute` tool accepts typed plans
-and advances retained backend operations. The prepared scope binds account,
+and advances retained backend operations. Native Codex calls `action=run` with
+the typed document; the trusted host validates and advances the same journal,
+streaming phase updates while it waits for AWS. A pending result continues with
+the identical document; stopped or non-retryable native gates cannot restart it.
+The final report is built from validated values and actual host receipts.
+The prepared scope binds account,
 workload, source revisions, current configuration and expiry. Retried or interrupted
 operations preserve completed effects, and a controlled alarm transition is never
 reissued to resolve an unknown response. A missing native workspace or unverified
