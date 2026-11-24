@@ -160,14 +160,14 @@ def allocation_tags(value):
     }
 
 
-def tags_of(row):
-    tags = row.get("Tags", [])
+def tags_of(row, field="Tags"):
+    tags = row.get(field, [])
     require(len({t["Key"] for t in tags}) == len(tags))
     return {t["Key"]: t["Value"] for t in tags}
 
 
-def owned(row, value):
-    tags = tags_of(row)
+def owned(row, value, tag_field="Tags"):
+    tags = tags_of(row, tag_field)
     require(all(tags.get(k) == v for k, v in allocation_tags(value).items()))
     return tags
 
@@ -307,7 +307,10 @@ def inventory(value, provider=None, handle=None):
     for collection, method, result_key, id_key, state_key, retained in specs:
         rows = provider.pages(method, result_key, Filters=filters)
         for item in rows:
-            owned(item, value)
+            # DescribeNetworkInterfaces uses TagSet; other EC2 inventories use Tags.
+            owned(
+                item, value, "TagSet" if collection == "network_interfaces" else "Tags"
+            )
             status = item[state_key]
             if collection == "spot_requests" and status in {
                 "closed",
@@ -386,7 +389,11 @@ def inventory(value, provider=None, handle=None):
             if collection == "instances":
                 rows = [i for r in rows for i in r["Instances"]]
             for row in rows:
-                owned(row, value)
+                owned(
+                    row,
+                    value,
+                    "TagSet" if collection == "network_interfaces" else "Tags",
+                )
                 require(
                     collection == "instances"
                     and row["State"]["Name"] == "terminated"
