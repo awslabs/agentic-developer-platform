@@ -78,6 +78,8 @@ on:
       - 'modules/agent-factory/infra/chat-agent-infra.tf'
       - 'platform/scripts/upgrade-*.py'
       - 'platform/scripts/worker_installation.py'
+      - 'platform/scripts/reconcile-github-app-secrets.py'
+      - 'platform/scripts/tests/test_github_app_secret_reconciliation.py'
       - 'platform/scripts/worker_marker.py'
       - 'platform/scripts/bootstrap-model-defaults.py'
       - 'platform/scripts/tests/test_worker_installation.py'
@@ -203,6 +205,8 @@ on:
       - 'modules/agent-factory/infra/chat-agent-infra.tf'
       - 'platform/scripts/upgrade-*.py'
       - 'platform/scripts/worker_installation.py'
+      - 'platform/scripts/reconcile-github-app-secrets.py'
+      - 'platform/scripts/tests/test_github_app_secret_reconciliation.py'
       - 'platform/scripts/worker_marker.py'
       - 'platform/scripts/bootstrap-model-defaults.py'
       - 'platform/scripts/tests/test_worker_installation.py'
@@ -401,6 +405,7 @@ jobs:
           platform/scripts/tests/test_worker_installation_policy.py
           platform/scripts/tests/test_worker_marker.py
           platform/scripts/tests/test_bootstrap_model_defaults.py
+          platform/scripts/tests/test_github_app_secret_reconciliation.py
       - run: python -m unittest discover -s platform/scripts/tests -p test_rds_bootstrap.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_bootstrap_admin_cli.py -v
       - run: terraform init -backend=false -input=false

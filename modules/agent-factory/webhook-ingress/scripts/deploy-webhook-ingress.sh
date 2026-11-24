@@ -308,6 +308,21 @@ import_bootstrap_log_group() {
   ok "Imported aws_cloudwatch_log_group.agent_bootstrap"
 }
 
+# The setup UI can create the current App containers after an old installation's
+# containers have disappeared. Reconcile only their original state addresses,
+# preserving current credentials, before any plan could propose replacements.
+reconcile_github_app_secrets() {
+  local evidence_root="${UPGRADE_RUN_DIR:-${ADP_WORKER_INSTALLATION_DIR:-}}"
+  if [ -z "$evidence_root" ]; then
+    evidence_root=$(mktemp -d "${TMPDIR:-/tmp}/adp-app-ownership.XXXXXX")
+  fi
+  local args=(--account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT"
+              --directory "$evidence_root/github-app-secrets")
+  local value
+  for value in "$@"; do args+=("--import-arg=$value"); done
+  python3 "$REPO_ROOT/platform/scripts/reconcile-github-app-secrets.py" "${args[@]}"
+}
+
 if [ "$SKIP_TF" = true ]; then
   warn "Skipping terraform apply (--skip-terraform)."
 elif [ "$DRY_RUN" = true ]; then
@@ -351,11 +366,25 @@ with open(sys.argv[1], "w") as output:
 PY
       OVERLAY_ARGS+=("-var-file=$WIRING_DEFAULTS")
       [ -z "$WEBHOOK_UPDATE_VAR_FILE" ] || OVERLAY_ARGS+=("-var-file=$WEBHOOK_UPDATE_VAR_FILE")
+      # Exactly the saved-plan helper's precedence: defaults, operator overlays,
+      # retained live inputs, internal worker preparation, explicit selections.
+      APP_IMPORT_ARGS=(-var-file=terraform.tfvars "${OVERLAY_ARGS[@]}" -var-file="$UPGRADE_RUN_DIR/webhook-ingress.tfvars.json")
+      if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ] && [ -f "$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json" ]; then
+        APP_IMPORT_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json")
+      fi
+      reconcile_github_app_secrets "${APP_IMPORT_ARGS[@]}" "${TF_ARGS[@]}"
       terraform_update_apply webhook-ingress terraform.tfvars ${OVERLAY_ARGS[@]+"${OVERLAY_ARGS[@]}"} "${TF_ARGS[@]}"
     else
       if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
         TF_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json")
       fi
+      APP_IMPORT_ARGS=(-var-file=terraform.tfvars)
+      for suffix in tfvars tfvars.json; do
+        candidate="$REPO_ROOT/environments/$ENVIRONMENT/modules/webhook-ingress.$suffix"
+        [ ! -f "$candidate" ] || APP_IMPORT_ARGS+=("-var-file=$candidate")
+      done
+      APP_IMPORT_ARGS+=(-var="environment=$ENVIRONMENT" -var="aws_region=$AWS_REGION")
+      reconcile_github_app_secrets "${APP_IMPORT_ARGS[@]}" "${TF_ARGS[@]}"
       bash "$TF_WEBHOOK" apply "${TF_ARGS[@]}" -input=false -auto-approve
     fi
   )
