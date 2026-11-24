@@ -435,6 +435,12 @@ worker_migration() {
   python3 "$SCRIPT_DIR/upgrade-workers.py" "$1" --directory "$UPGRADE_RUN_DIR" \
     || fail "Worker migration stopped; retain the upgrade directory and retry with the same evidence"
 }
+worker_installation() {
+  local stage="$1"
+  shift
+  python3 "$SCRIPT_DIR/worker_installation.py" "$stage" --directory "$ADP_WORKER_INSTALLATION_DIR" "$@" \
+    || fail "Worker startup is incomplete; resume the same deployment after resolving the reported finding"
+}
 
 # Prepared releases only enter through release/upgrade.py, which checks the
 # source, account, manifest and every artifact before any infrastructure apply.
@@ -602,6 +608,9 @@ if [ "$UPDATE_MODE" = true ]; then
   [ "$DEPLOY_GATEWAY" = true ] || COMPATIBILITY_ARGS+=(--skip-gateway)
   [ "$DEPLOY_WEBHOOK" = true ] || COMPATIBILITY_ARGS+=(--skip-webhook)
   [ "$WORKER_MIGRATION" = false ] || COMPATIBILITY_ARGS+=(--worker-migration)
+  if [ "$WORKER_MIGRATION" = false ] && [ "$DEPLOY_GATEWAY" = true ] && [ "$DEPLOY_WEBHOOK" = true ]; then
+    COMPATIBILITY_ARGS+=(--automatic-workers)
+  fi
   python3 "$SCRIPT_DIR/upgrade-preflight.py" --directory "$UPGRADE_RUN_DIR" \
     --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" \
     "${COMPATIBILITY_ARGS[@]}" || fail "Resolve upgrade compatibility findings before changing this account"
@@ -621,7 +630,7 @@ if [ "$UPDATE_MODE" = true ]; then
       || fail "Cannot reach the existing gateway namespace. Verify network reachability and operator EKS access; see platform_upgrades.md (operator access)."
   fi
 
-  if [ "$DEPLOY_WEBHOOK" = true ]; then
+  if [ "$DEPLOY_WEBHOOK" = true ] && { [ "$DEPLOY_GATEWAY" = false ] || [ "$WORKER_MIGRATION" = true ]; }; then
     python3 "$SCRIPT_DIR/upgrade-preflight.py" --directory "$UPGRADE_RUN_DIR" \
       --account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT" --verify-live-workers \
       || fail "Live worker identity differs from the preserved upgrade configuration"
@@ -655,6 +664,27 @@ fi
 SOURCE_SHA=$(git -C "$ROOT_DIR" rev-parse HEAD) || fail "Cannot pin deployment to a source commit"
 export IMAGE_TAG="$SOURCE_SHA"
 ok "Image tag for this deployment: $IMAGE_TAG"
+# Agent selection includes its complete startup. Explicit scope exclusions and
+# the maintainer certification path retain their existing behavior.
+if [ "$WORKER_MIGRATION" = false ] && [ "$DEPLOY_GATEWAY" = true ] && [ "$DEPLOY_WEBHOOK" = true ] && \
+   [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
+  WORKER_PREPARE_ARGS=(--account "$ACCOUNT_ID" --region "$AWS_REGION" --environment "$ENVIRONMENT")
+  if [ "$UPDATE_MODE" = true ]; then
+    ADP_WORKER_INSTALLATION_DIR="$UPGRADE_RUN_DIR"
+  else
+    if [ "$RESUME" = true ] && [ -f "$DEPLOY_CHECKPOINT_FILE.worker-path" ]; then
+      ADP_WORKER_INSTALLATION_DIR=$(cat "$DEPLOY_CHECKPOINT_FILE.worker-path")
+    else
+      ADP_WORKER_INSTALLATION_DIR=$(mktemp -d "$ROOT_DIR/.adp-deploy-checkpoints/workers-${ACCOUNT_ID}.XXXXXX")
+      printf '%s\n' "$ADP_WORKER_INSTALLATION_DIR" > "$DEPLOY_CHECKPOINT_FILE.worker-path"
+    fi
+    WORKER_PREPARE_ARGS+=(--fresh)
+  fi
+  export ADP_WORKER_INSTALLATION_DIR
+  worker_installation prepare "${WORKER_PREPARE_ARGS[@]}"
+fi
+GATEWAY_WORKER_HOLD_ARGS=()
+[ -z "${ADP_WORKER_INSTALLATION_DIR:-}" ] || GATEWAY_WORKER_HOLD_ARGS+=(-var orchestration_tick_upgrade_hold=true)
 GATEWAY_IMAGE="${ADP_RELEASE_GATEWAY_IMAGE:-${REGISTRY}/adp-gateway:${IMAGE_TAG}}"
 GATEWAY_UPDATE_VAR_FILE="$ROOT_DIR/environments/$ENVIRONMENT/modules/gateway.tfvars"
 if [ "$UPDATE_MODE" = true ] && [ "$DEPLOY_GATEWAY" = true ]; then
@@ -1268,7 +1298,9 @@ if [ "$UPDATE_MODE" = true ]; then
   fi
   terraform_update_apply "platform" "../../environments/$ENVIRONMENT/platform.tfvars" ${PLATFORM_FIRST_ARGS[@]+"${PLATFORM_FIRST_ARGS[@]}"}
 else
-  terraform apply -var-file="../../environments/$ENVIRONMENT/platform.tfvars" -auto-approve
+  PLATFORM_WORKER_ARGS=()
+  [ -z "${ADP_WORKER_INSTALLATION_DIR:-}" ] || PLATFORM_WORKER_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-platform.tfvars.json")
+  terraform apply -var-file="../../environments/$ENVIRONMENT/platform.tfvars" ${PLATFORM_WORKER_ARGS[@]+"${PLATFORM_WORKER_ARGS[@]}"} -auto-approve
   ok "Platform deployed"
 fi
 
@@ -1400,6 +1432,7 @@ PYENGINE
     gateway_alb_vars true
     terraform apply -var-file="../../../environments/$ENVIRONMENT/modules/gateway.tfvars" \
       ${GATEWAY_PRODUCT_ARGS[@]+"${GATEWAY_PRODUCT_ARGS[@]}"} \
+      ${GATEWAY_WORKER_HOLD_ARGS[@]+"${GATEWAY_WORKER_HOLD_ARGS[@]}"} \
       "${GATEWAY_ALB_ARGS[@]+"${GATEWAY_ALB_ARGS[@]}"}" \
       -var "orchestration_tick_image_digest=$GATEWAY_INITIAL_ENGINE_DIGEST" \
       -auto-approve
@@ -2262,6 +2295,7 @@ if [ "$DEPLOY_GATEWAY" = true ]; then
       terraform apply \
         -var-file="../../../environments/$ENVIRONMENT/modules/gateway.tfvars" \
         ${GATEWAY_PRODUCT_ARGS[@]+"${GATEWAY_PRODUCT_ARGS[@]}"} \
+        ${GATEWAY_WORKER_HOLD_ARGS[@]+"${GATEWAY_WORKER_HOLD_ARGS[@]}"} \
         -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" \
         -var "orchestration_tick_image_tag=$IMAGE_TAG" \
         -var "internal_alb_arn=$ALB_ARN" \
@@ -2408,6 +2442,23 @@ refresh_credentials
 # Runs after webhook-ingress which installs KEDA (CRD + operator role).
 # GitHub App secrets (ARC runner) are optional — enable_github_apps=false on
 # fresh deploys where Apps haven't been registered yet.
+if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  step "Configure protected workers and their engine"
+  WORKER_IMAGE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["worker_image"])' \
+    "$ADP_WORKER_INSTALLATION_DIR/worker-installation.json")
+  worker_installation configure --worker-image "$WORKER_IMAGE" --gateway-image "$GATEWAY_IMAGE"
+  WORKER_WEBHOOK_ARGS=(--skip-image --skip-lambda)
+  [ "$UPDATE_MODE" = false ] || WORKER_WEBHOOK_ARGS+=(--update)
+  bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
+    --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
+  worker_installation tick
+  (
+    cd "$ROOT_DIR/modules/gateway/infra"
+    gateway_alb_vars
+    terraform_update_apply gateway-worker-authority "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
+      -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" -var "orchestration_tick_image_tag=$IMAGE_TAG"
+  )
+fi
 if [ "$WORKER_MIGRATION" = true ]; then
   worker_migration tick
   (
@@ -2986,6 +3037,26 @@ if deploy_phase_begin gitlab; then
   deploy_phase_complete
 fi
 
+if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  step "Verify and start protected agents"
+  MODEL_DEFAULT_ARGS=(--expected-account "$ACCOUNT_ID" --region "$AWS_REGION")
+  [ -z "${ADP_INSTALL_AGENT_MODEL:-}" ] || MODEL_DEFAULT_ARGS+=(--model "$ADP_INSTALL_AGENT_MODEL")
+  python3 "$SCRIPT_DIR/bootstrap-model-defaults.py" "${MODEL_DEFAULT_ARGS[@]}" \
+    || fail "Default agent model configuration is incomplete"
+  worker_installation admit
+  bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \
+    --env "$ENVIRONMENT" --region "$AWS_REGION" "${WORKER_WEBHOOK_ARGS[@]}"
+  worker_installation complete
+  (
+    cd "$ROOT_DIR/modules/gateway/infra"
+    gateway_alb_vars
+    # Release only the installer hold. The canonical gateway inputs retain a
+    # genuinely operator-disabled engine schedule.
+    ADP_WORKER_INSTALLATION_DIR= terraform_update_apply gateway-final "$GATEWAY_UPDATE_VAR_FILE" "${GATEWAY_ALB_ARGS[@]}" \
+      -var orchestration_agent_authority_enabled=true \
+      -var "orchestration_tick_image_digest=${GATEWAY_IMAGE##*@}" -var "orchestration_tick_image_tag=$IMAGE_TAG"
+  )
+fi
 if [ "$WORKER_MIGRATION" = true ]; then
   worker_migration admit
   bash "$ROOT_DIR/modules/agent-factory/webhook-ingress/scripts/deploy-webhook-ingress.sh" \

@@ -102,7 +102,7 @@ def check_operator(state, identity, region, cluster, read=aws):
                                  ' before upgrading; see platform_upgrades.md.')
 
 
-def check_worker_security(state, release=False):
+def check_worker_security(state, release=False, automatic=False):
     """Do not turn an ordinary upgrade into an implicit worker cutover.
 
     These are current Terraform observations, not runtime qualification proof.
@@ -117,10 +117,17 @@ def check_worker_security(state, release=False):
     paused = rollout.get('admission_paused') is True
     migrated = (rollout.get('active') is True
                 and rollout.get('legacy_admin_retired') is True
-                and saved.get('agent_task_source_isolation_confirmed') is True
+                and type(saved.get('agent_task_source_isolation_confirmed', False)) is bool
                 and saved.get('agent_authority_runtime_ready') is True
                 and saved.get('agent_authority_legacy_workers_drained') is True)
     legacy = state_tools.legacy_worker_settings(state)
+    if automatic:
+        # The canonical full installer checks ownership/live pause and drains
+        # before any apply, then computes readiness before declaring success.
+        # A paused incomplete installation is an input, not release acceptance.
+        if type(rollout.get('active')) is not bool or type(rollout.get('admission_paused')) is not bool:
+            raise ValueError('Automatic worker startup requires known canonical admission state')
+        return
     if not migrated and not legacy and not (paused and not release):
         raise ValueError(
             'Worker security migration required before upgrading gateway or webhook code. '
@@ -133,7 +140,7 @@ def check_worker_security(state, release=False):
                          'a paused deployment is maintenance, not release acceptance')
 
 
-def prepare(directory, account, region, environment, gateway=True, webhook=True, worker_migration=False):
+def prepare(directory, account, region, environment, gateway=True, webhook=True, worker_migration=False, automatic_workers=False):
     directory = Path(directory)
     identity = aws(region, 'sts', 'get-caller-identity')
     if identity['Account'] != account:
@@ -163,7 +170,8 @@ def prepare(directory, account, region, environment, gateway=True, webhook=True,
                 migration = load(Path(__file__).with_name('upgrade-workers.py'), 'worker_migration_preflight')
                 migration.validate(directory, os.environ['ADP_WORKER_MIGRATION_EVIDENCE'], account, region, environment)
             else:
-                check_worker_security(installed_workers, release=bool(os.environ.get('ADP_RELEASE_DIR')))
+                check_worker_security(installed_workers, release=bool(os.environ.get('ADP_RELEASE_DIR')),
+                                      automatic=automatic_workers and gateway and webhook)
                 legacy = state_tools.legacy_worker_settings(installed_workers)
                 target = directory / 'webhook-ingress.tfvars.json'
                 preserved = json.loads(target.read_text())
@@ -269,6 +277,7 @@ if __name__ == '__main__':
     parser.add_argument('--skip-gateway', action='store_true')
     parser.add_argument('--skip-webhook', action='store_true')
     parser.add_argument('--worker-migration', action='store_true')
+    parser.add_argument('--automatic-workers', action='store_true')
     parser.add_argument('--verify-live-workers', action='store_true')
     args = vars(parser.parse_args())
     args['gateway'] = not args.pop('skip_gateway')

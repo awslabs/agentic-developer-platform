@@ -159,6 +159,10 @@ if [ "$DRY_RUN" = false ] && [ "$SKIP_TF" = false ]; then
   VERIFIED_AGENT_IMAGE=$(python3 "$REPO_ROOT/platform/scripts/resolve-ecr-image.py" \
     "${ADP_RELEASE_AGENT_RUNTIME_IMAGE:-${REGISTRY}/adp-agent-runtime:${IMAGE_TAG}}")
   export TF_VAR_agent_image="$VERIFIED_AGENT_IMAGE"
+  if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+    python3 "$REPO_ROOT/platform/scripts/worker_installation.py" pin-image \
+      --directory "$ADP_WORKER_INSTALLATION_DIR" --worker-image "$VERIFIED_AGENT_IMAGE"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -349,6 +353,9 @@ PY
       [ -z "$WEBHOOK_UPDATE_VAR_FILE" ] || OVERLAY_ARGS+=("-var-file=$WEBHOOK_UPDATE_VAR_FILE")
       terraform_update_apply webhook-ingress terraform.tfvars ${OVERLAY_ARGS[@]+"${OVERLAY_ARGS[@]}"} "${TF_ARGS[@]}"
     else
+      if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+        TF_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json")
+      fi
       bash "$TF_WEBHOOK" apply "${TF_ARGS[@]}" -input=false -auto-approve
     fi
   )

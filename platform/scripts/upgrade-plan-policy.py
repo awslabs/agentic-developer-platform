@@ -1059,6 +1059,33 @@ def worker_migration_plan(plan, module, account, migration):
             and values.get('agent_worker_admission_paused') is (migration['phase'] != 'admitting'))
 
 
+def worker_installation_plan(plan, module, account, installation):
+    """Only the target-bound installer's drained startup may change admission."""
+    if not installation or module != 'webhook-ingress':
+        return False
+    values = {k: v.get('value') for k, v in plan.get('variables', {}).items()}
+    if not (installation.get('schema') == 1 and installation.get('mode') == 'automatic-installation'
+            and installation.get('account') == account
+            and installation.get('region') == values.get('aws_region')
+            and installation.get('environment') == values.get('environment')
+            and installation.get('phase') in ('prepared', 'configured', 'verified', 'admitting')
+            and (installation.get('pause_started') is True or installation.get('fresh') is True)
+            and values.get('eks_cluster_name') == f"adp-{installation['environment']}-eks-cluster"
+            and values.get('gateway_namespace') == 'adp-gateway'
+            and values.get('agent_image') == installation.get('worker_image')
+            and isinstance(installation.get('worker_image'), str) and '@sha256:' in installation['worker_image']
+            and values.get('agent_authority_worker_image_digests') == [installation['worker_image'].split('@')[1]]):
+        return False
+    if installation['phase'] == 'prepared':
+        return values.get('agent_worker_admission_paused') is True
+    expected_pause = installation['phase'] != 'admitting' or installation.get('initial_mode') == 'maintenance'
+    return (all(values.get(k) is True for k in ('agent_authority_prepared', 'agent_authority_enabled',
+                'agent_authority_legacy_workers_drained', 'agent_legacy_worker_admin_retired'))
+            and values.get('agent_task_source_isolation_confirmed') is installation.get('customer_source_enabled', False)
+            and values.get('agent_authority_runtime_ready') is (installation['phase'] == 'admitting')
+            and values.get('agent_worker_admission_paused') is expected_pause)
+
+
 def migration_rollout(resource, authorized):
     if not authorized or resource.get('address') != 'terraform_data.worker_gateway_rollout[0]':
         return False
@@ -1076,10 +1103,12 @@ def migration_rollout(resource, authorized):
             and bool(re.fullmatch('[0-9a-f]{64}', after.get('configuration', ''))))
 
 
-def evaluate(plan, module, account, migration=None, chat_retirement=None, platform_state=None):
+def evaluate(plan, module, account, migration=None, chat_retirement=None, platform_state=None, installation=None):
     actions.deletions(plan)
     allowed, blocked, protected = [], [], []
-    cutover = worker_migration_plan(plan, module, account, migration)
+    cutover = worker_migration_plan(plan, module, account, migration) or worker_installation_plan(plan, module, account, installation)
+    if installation is not None and module == 'webhook-ingress' and not worker_installation_plan(plan, module, account, installation):
+        protected.append('automatic worker installation bindings')
     if (module == 'webhook-ingress' and plan.get('variables', {}).get('agent_legacy_upgrade_role_arn', {}).get('value')
             and not legacy_worker_upgrade(plan, account)):
         protected.append('legacy worker identity preservation')
@@ -1098,7 +1127,7 @@ def evaluate(plan, module, account, migration=None, chat_retirement=None, platfo
             after = (change.get('after') or {}).get('input') or {}
             # No destructive override can silently pause a serving deployment
             # or downgrade active protected identities as part of a code update.
-            authorized_pause = cutover and after.get('active') is True and after.get('paused') is True
+            authorized_pause = cutover and after.get('paused') is True
             if (before.get('paused') is False and after.get('paused') is not False and not authorized_pause
                     or before.get('active') is True and after.get('active') is not True):
                 protected.append(resource['address'])
@@ -1116,17 +1145,23 @@ def evaluate(plan, module, account, migration=None, chat_retirement=None, platfo
 if __name__ == "__main__":
     try:
         migration = None
+        installation = None
         chat_retirement = None
         if os.environ.get('ADP_CHAT_RETIREMENT_DIR'):
             chat_retirement = json.loads((Path(os.environ['ADP_CHAT_RETIREMENT_DIR']) / 'chat-retirement.json').read_text())
         if os.environ.get('ADP_WORKER_MIGRATION_EVIDENCE') and os.environ.get('UPGRADE_RUN_DIR'):
             migration = json.loads((Path(os.environ['UPGRADE_RUN_DIR']) / 'worker-migration.json').read_text())
+        if os.environ.get('ADP_WORKER_INSTALLATION_DIR'):
+            installation = json.loads((Path(os.environ['ADP_WORKER_INSTALLATION_DIR']) / 'worker-installation.json').read_text())
+            source = subprocess.check_output(['git', '-C', str(Path(__file__).resolve().parents[2]), 'rev-parse', 'HEAD'], text=True).strip()
+            if installation.get('source_sha') != source:
+                raise ValueError('Worker installation source changed')
         plan = json.loads(Path(sys.argv[1]).read_text())
         actions.deletions(plan)
         platform_state = None
         if sys.argv[2] == "agent-factory" and any(evals_namespace_forget(r) for r in plan["resource_changes"]):
             platform_state = read_namespace_owner(plan, sys.argv[3])
-        result = evaluate(plan, sys.argv[2], sys.argv[3], migration, chat_retirement, platform_state)
+        result = evaluate(plan, sys.argv[2], sys.argv[3], migration, chat_retirement, platform_state, installation)
         if result["protected"]:
             sys.exit("Upgrade would change protected infrastructure, account settings, credentials, worker admission or installation mappings: " + ", ".join(result["protected"]))
         for address in result["routine"]:
