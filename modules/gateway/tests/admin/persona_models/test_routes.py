@@ -146,3 +146,15 @@ class TestModelCatalogueEndpoint:
             resp = await client.get("/me/persona-models/resolve-alias", params={"alias": "opus46"})
             # Should be 404 or 405 since the route does not exist
             assert resp.status_code in (404, 405)
+
+
+@pytest.mark.asyncio
+async def test_protected_catalogue_opt_in_requires_evidence_even_when_basic_mapping_is_enabled(session, monkeypatch):
+    monkeypatch.setattr("src.admin.persona_models.dispatch_selection.mapping_enabled", lambda: True)
+    async with client_for(session, member_context()) as client:
+        basic = await client.get("/me/persona-models/catalog?persona_key=agent-codex-developer")
+        protected = await client.get("/me/persona-models/catalog?persona_key=agent-codex-developer&require_evidence=true")
+        assert basic.status_code == protected.status_code == 200
+        assert any(row["selectable"] for row in basic.json()["models"])
+        assert all(row["selectable"] is False for row in protected.json()["models"])
+        assert all(row["reason"] == "probing_disabled" for row in protected.json()["models"])

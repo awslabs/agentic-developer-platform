@@ -73,6 +73,7 @@ UNIT_MODULES = [
     "src.internal.ingestion_refresh_routes",
     "src.internal.admin_routes",  # Issue #3462: admin read endpoints for adversarial E2E
     "src.internal.persona_model_probe_routes",  # PMM-03: bounded harness probe worker API
+    "src.admin.persona_models.probe_destination_routes",  # Inert platform probe setup; real native evidence still required.
     "src.internal.persona_model_selection",
     "src.agentauth.routes",  # #5028: IAM transport and verified pod-bound agent identity
     "src.agentauth.codex_github_session",

@@ -14,6 +14,30 @@ reviewed worker rollout report. Use a release containing this producer **and**
 the credential-preparation API, with matching reviewed gateway/worker images.
 Do not relabel older artifacts as a new RC.
 
+## Prepare the initiating human's model
+
+Complete [first-time native Codex setup](../../../../docs/adp-platform-deployment/persona-model-mapping.md#first-time-native-codex-setup)
+before creating the fixture producer or posting its note. The required order is:
+an inert platform-admin destination registration, the exact dedicated Terraform
+role/trust, bounded one-model native qualification, then the ordinary initiating
+human's saved model selection. Product credentials alone do not satisfy this
+dependency. Qualification never promotes a platform default automatically.
+
+`check_native` reads the ordinary human's effective selection and the protected
+catalogue (`require_evidence=true`) for every allowed persona. A missing model,
+candidate default, unavailable model, stale evidence or mismatched SDK revision
+stops setup before native publication. Cleanup does not depend on model readiness.
+The gateway independently repeats model readiness during root admission before
+it creates Activity or work, so a later configuration change also refuses.
+The Product UI's **Your GitLab agent models** guidance points to the same
+**Settings → Agent Models** selection; repository readiness is shown separately.
+
+Use the existing campaign allowance for any paid setup probe. Preserve its
+history and reserve a conservative maximum before lowering the same Project's
+ceiling; platform probe receipts are not Project usage settlements. Keep the
+one-model Job's real outcome and provider request ID. A probe result or saved
+selection does not establish that the GitLab agent completed its task.
+
 ## Prepare the Product through its owning API
 
 Use an existing, active Product, active base ADP Project, private native

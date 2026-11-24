@@ -121,6 +121,23 @@ async def post(client, document, token=None):
     )
 
 
+async def test_gitlab_missing_model_stops_before_activity_and_root_creation(root_client, store, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    monkeypatch.setattr("src.agentauth.gitlab_execution.admit_product", AsyncMock(return_value=("human", {"issue": 1})))
+    provision = Mock()
+    monkeypatch.setattr(external_roots, "provision_root", provision)
+    admission = AsyncMock()
+    monkeypatch.setattr("src.orchestration.work_admission.admit_pending", admission)
+    response = await post(root_client, body("gitlab"))
+    assert response.status_code == 409
+    assert response.json()["detail"]["reason"] == "class_default_unavailable"
+    assert response.json()["detail"]["setup_path"] == "/settings/agent-models"
+    provision.assert_not_called()
+    admission.assert_not_awaited()
+    assert store._read("INVOCATION#root-a", "DISPATCH") is None
+
+
 @pytest.mark.parametrize("source", ["chat"])
 async def test_root_is_canonical_protected_and_immutable_before_publication(root_client, store, db_session, source):
     document = body(source)

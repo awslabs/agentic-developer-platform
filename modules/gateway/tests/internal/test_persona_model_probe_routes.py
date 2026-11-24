@@ -754,3 +754,43 @@ async def test_native_claim_is_separate_from_task_registration(db_session, monke
     assert claim["compatibility_class"] == "codex-sdk"
     assert claim["harness_contract_revision"] == NATIVE_PROBE_REVISION
     assert claim["expected_request_shape_sha256"] == native_request_shape(persona, claim["model_id"])
+
+
+@pytest.fixture(autouse=True)
+def sqlite_routing_lock(monkeypatch):
+    # These tests use SQLite; PostgreSQL owns the real transaction advisory lock.
+    # Keep all callers on the same canonical lock seam.
+    lock = AsyncMock()
+    monkeypatch.setattr("src.admin.bedrock_routing.revisions.serialize_writes", lock)
+    return lock
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("allowed,claimed", [([], True), (["openai.gpt-6-sol"], False)])
+async def test_native_model_selector_only_narrows_server_allowlist(db_session, monkeypatch, allowed, claimed):
+    _enable(monkeypatch, slots=1)
+    monkeypatch.setenv("BG_MODEL_PROBE_MODEL_ALLOWLIST", json.dumps(allowed))
+    db_session.add(_destination())
+    await db_session.commit()
+    result = await claim_probe(db_session, native_persona="agent-codex-developer", native_model="openai.gpt-6-luna")
+    assert result.claimed is claimed
+    if claimed:
+        assert result.slot.canonical_model_id == "openai.gpt-6-luna"
+    else:
+        assert await db_session.scalar(select(ModelProbeSlot.id)) is None
+
+
+@pytest.mark.asyncio
+async def test_unknown_native_model_is_rejected_by_http_without_reserving(db_session):
+    app = FastAPI()
+    app.include_router(router)
+    async def database():
+        yield db_session
+    app.dependency_overrides[get_db] = database
+    app.dependency_overrides[verify_model_probe_irsa] = lambda: None
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/internal/v1/persona-model-probes/claim", json={
+            "native_persona": "agent-codex-developer", "native_model": "unregistered-model",
+        })
+    assert response.status_code == 422
+    assert await db_session.scalar(select(ModelProbeSlot.id)) is None

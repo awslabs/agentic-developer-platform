@@ -271,6 +271,13 @@ async def admit_root(
             from src.agentauth.gitlab_execution import admit_product
 
             human_id, gitlab_context = await admit_product(session, binding, body.subject, envelope)
+            from src.agentauth.gitlab_model_readiness import require_gitlab_model_ready
+
+            try:
+                await require_gitlab_model_ready(session, tenant_id=binding.tenant_id, human_id=human_id, persona=persona)
+            except ModelPolicyError as exc:
+                raise HTTPException(409, {"error": "gitlab_agent_model_unavailable", "reason": exc.reason,
+                                          "setup_path": "/settings/agent-models"}) from None
         else:
             human_id = await canonical_human(session, binding, body.subject)
         team_id = await canonical_team(session, binding, human_id) if body.source == "chat" else ""

@@ -19,7 +19,7 @@ function fixture() {
   const gateway: any = { claim: jest.fn().mockResolvedValue(claim),
     start: jest.fn().mockResolvedValue({ slot_id: 'slot', model_id: claim.model_id, account_id: '111111111111', region: 'us-east-1',
       access_key_id: 'access', secret_access_key: 'secret', session_token: 'token', credentials_expires_at: new Date(Date.now() + 60000).toISOString() }),
-    complete: jest.fn().mockResolvedValue({ evidence_recorded: true }) };
+    complete: jest.fn().mockResolvedValue({ slot_id: 'slot', status: 'completed', evidence_recorded: true }) };
   const capture = jest.fn().mockResolvedValue({ body: '{}', digest });
   const invoke = jest.fn().mockResolvedValue({ status: 200, requestId: 'provider-id', body: Buffer.from(JSON.stringify(response('OK'))) });
   return { claim, gateway, capture, invoke };
@@ -27,7 +27,7 @@ function fixture() {
 it('captures before paid start and accepts one confirmed provider response', async () => {
   const { gateway, capture, invoke } = fixture();
   await runNativeProbe('agent-codex-developer', gateway, capture, invoke);
-  expect(gateway.claim).toHaveBeenCalledWith('scheduled', undefined, 'agent-codex-developer');
+  expect(gateway.claim).toHaveBeenCalledWith('scheduled', undefined, 'agent-codex-developer', undefined, undefined);
   expect(capture.mock.invocationCallOrder[0]).toBeLessThan(gateway.start.mock.invocationCallOrder[0]);
   expect(gateway.start.mock.invocationCallOrder[0]).toBeLessThan(invoke.mock.invocationCallOrder[0]);
   expect(invoke).toHaveBeenCalledTimes(1);
@@ -74,4 +74,15 @@ it('qualifies report SDK profiles through their own exact capture', async () => 
   await runNativeProbe('agent-codex-architect', gateway, capture, invoke);
   expect(capture).toHaveBeenCalledWith('agent-codex-architect', 'openai.gpt-6-sol');
   expect(gateway.complete.mock.calls[0][2]).toMatchObject({ outcome: 'proven', provider_request_id: 'provider-id' });
+});
+
+it('returns only the confirmed native outcome and refuses a different requested model before start', async () => {
+  const { gateway, capture, invoke } = fixture();
+  await expect(runNativeProbe('agent-codex-developer', gateway, capture, invoke, 'openai.gpt-6-luna')).rejects.toThrow('one-model scope');
+  expect(gateway.start).not.toHaveBeenCalled();
+  expect(invoke).not.toHaveBeenCalled();
+  const result = await runNativeProbe('agent-codex-developer', gateway, capture, invoke, 'openai.gpt-6-sol');
+  expect(result).toMatchObject({ persona: 'agent-codex-developer', model_id: 'openai.gpt-6-sol',
+    outcome: 'proven', provider_request_id: 'provider-id', reserved_budget_usd: '0.1' });
+  expect(JSON.stringify(result)).not.toContain('secret');
 });

@@ -55,6 +55,13 @@ class Adp:
                      "/v1/products/product/gitlab/automation": {"enabled": False, "credential_preparation_project_id": 8, "default_project_id": "adp-project",
                                                                "status": "credentials_ready", "repositories": [{"project_id": 8, "agent_user_id": 44, "status": "credentials_ready"}]}}
 
+        self.data["/me/persona-models/explain/agent-codex-developer"] = {
+            "persona_key": "agent-codex-developer", "effective_model_id": "openai.gpt-6-luna", "effective_is_candidate": False,
+            "harness_contract_revision": "0.155.1"}
+        self.data["/me/persona-models/catalog?persona_key=agent-codex-developer&require_evidence=true"] = {
+            "persona_key": "agent-codex-developer", "models": [{"canonical_model_id": "openai.gpt-6-luna", "selectable": True,
+            "invocable": True, "evidence": {"stale": False}, "harness_contract_revision": "0.155.1"}]}
+
     def call(self, method, path):
         assert method == "GET"
         return self.data[path]
@@ -1321,3 +1328,19 @@ def test_cleanup_apply_requires_fresh_plan_operator_and_artifact_provenance(tmp_
         life.apply("cleanup", producer.digest(path))
     life.tf.assert_not_called()
     assert life.ledger_path.read_bytes() == original_ledger
+
+
+@pytest.mark.parametrize("change", ["no_model", "candidate", "no_evidence", "stale", "different_model", "wrong_revision"])
+def test_model_setup_refuses_before_native_qualification(change):
+    adp = Adp()
+    explanation = adp.data["/me/persona-models/explain/agent-codex-developer"]
+    row = adp.data["/me/persona-models/catalog?persona_key=agent-codex-developer&require_evidence=true"]["models"][0]
+    if change == "no_model": explanation["effective_model_id"] = None
+    if change == "candidate": explanation["effective_is_candidate"] = True
+    if change == "no_evidence": row["invocable"] = None
+    if change == "stale": row["evidence"]["stale"] = True
+    if change == "different_model": row["canonical_model_id"] = "other"
+    if change == "wrong_revision": row["harness_contract_revision"] = "old"
+    with pytest.raises(producer.Refused): producer.check_native(binding(), Gitlab(), adp)
+    # A setup problem must never prevent owned cleanup.
+    producer.check_native(binding(), Gitlab(), adp, cleanup=True)

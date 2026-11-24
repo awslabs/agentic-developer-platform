@@ -226,6 +226,27 @@ class Native:
         raise Refused("native list exceeds bounded pagination")
 
 
+def check_model_readiness(binding, adp):
+    """Check the ordinary owner's exact persona model before creating a producer."""
+    for persona in binding["personas"]:
+        explanation = adp.call("GET", "/me/persona-models/explain/" + urllib.parse.quote(persona, safe=""))
+        model = explanation.get("effective_model_id")
+        require(explanation.get("persona_key") == persona and isinstance(model, str) and model
+                and explanation.get("effective_is_candidate") is False,
+                "choose a qualified model for each allowed agent in Settings > Agent Models before GitLab qualification")
+        catalogue = adp.call("GET", "/me/persona-models/catalog?" + urllib.parse.urlencode({
+            "persona_key": persona, "require_evidence": "true",
+        }))
+        matches = [row for row in catalogue.get("models", []) if row.get("canonical_model_id") == model]
+        require(catalogue.get("persona_key") == persona and len(matches) == 1,
+                "selected agent model is absent from its protected catalogue")
+        row = matches[0]
+        evidence = row.get("evidence") or {}
+        require(row.get("selectable") is True and row.get("invocable") is True and evidence.get("stale") is False
+                and row.get("harness_contract_revision") == explanation.get("harness_contract_revision"),
+                "selected agent model needs a fresh SDK availability check for this destination; contact the ADP administrator")
+
+
 def check_native(binding, gitlab, adp, *, cleanup=False):
     user = gitlab.call("GET", "/api/v4/user")
     # Ordinary GitLab current-user responses omit is_admin. An explicitly
@@ -261,6 +282,7 @@ def check_native(binding, gitlab, adp, *, cleanup=False):
     require(any(m.get("id") == binding["agent_user_id"] and m.get("access_level") == 30 for m in members), "prepared bot must remain Developer")
     require(any(type(m.get("id")) is int and m["id"] == binding["human_id"]
                 and type(m.get("access_level")) is int and m["access_level"] >= 40 for m in members), "exact human must already be a project Maintainer")
+    check_model_readiness(binding, adp)
 
 
 def check_hooks(hooks, owned=None):

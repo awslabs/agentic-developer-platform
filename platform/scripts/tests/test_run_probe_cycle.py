@@ -70,7 +70,7 @@ def job_status(state):
 
 
 class RunProbeCycleTests(unittest.TestCase):
-    def run_script(self, *, suspend=False, local_switch="true", state="complete", log="", timeout="20"):
+    def run_script(self, *, suspend=False, local_switch="true", state="complete", log="", timeout="20", native=None):
         with tempfile.TemporaryDirectory() as temp:
             stub_dir = Path(temp)
             (stub_dir / "bin").mkdir()
@@ -82,6 +82,8 @@ class RunProbeCycleTests(unittest.TestCase):
             (stub_dir / "job-log.txt").write_text(log)
             env = dict(os.environ, PATH=f"{stub_dir / 'bin'}:{os.environ['PATH']}", STUB_DIR=str(stub_dir),
                        ENVIRONMENT="test", TIMEOUT_SECONDS=timeout, POLL_SECONDS="1")
+            if native:
+                env.update(NATIVE_PROBE_PERSONA=native[0], NATIVE_PROBE_MODEL=native[1])
             result = subprocess.run(["/bin/bash", str(SCRIPT)], env=env, text=True, capture_output=True)
             applied = json.loads((stub_dir / "applied.json").read_text()) if (stub_dir / "applied.json").exists() else None
             calls = (stub_dir / "calls").read_text() if (stub_dir / "calls").exists() else ""
@@ -162,3 +164,24 @@ class RunProbeCycleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NativeProbeTests(RunProbeCycleTests):
+    def test_explicit_native_probe_leaves_scheduler_off_and_arms_one_exact_model(self):
+        result, applied, calls = self.run_script(suspend=True, local_switch="false",
+            native=("agent-codex-developer", "openai.gpt-6-luna"), log=json.dumps({"persona":"agent-codex-developer",
+            "model_id":"openai.gpt-6-luna","status":"completed","outcome":"proven","evidence_recorded":True,"provider_request_id":"provider-1"}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        env = {v["name"]:v["value"] for v in applied["spec"]["template"]["spec"]["containers"][0]["env"]}
+        self.assertEqual(env["ADP_NATIVE_PROBE_MODEL"], "openai.gpt-6-luna")
+        self.assertEqual(env["ADP_NATIVE_PROBE_PERSONA"], "agent-codex-developer")
+        self.assertEqual(applied["spec"]["parallelism"], 1)
+        self.assertEqual(applied["spec"]["completions"], 1)
+        self.assertEqual(calls.count("apply"), 1)
+
+    def test_native_recorded_error_does_not_claim_qualification(self):
+        result, _, _ = self.run_script(native=("agent-codex-developer", "openai.gpt-6-luna"),
+            log=json.dumps({"persona":"agent-codex-developer","model_id":"openai.gpt-6-luna","status":"completed",
+                "outcome":"error","evidence_recorded":True,"provider_request_id":"provider-1"}))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("not proven",result.stdout)
