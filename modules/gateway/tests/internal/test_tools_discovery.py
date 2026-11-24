@@ -72,7 +72,7 @@ async def test_failed_refresh_preserves_static_tools_without_redirect_or_retry(m
     transport(monkeypatch, handler)
     loader = Mock(return_value=STALE)
     assert await tools_discovery.refreshed_tool_catalogue(request(), loader) == STALE
-    assert len(calls) == loader.call_count == 1
+    assert len(calls) == 1 and loader.call_count == 2
 
 
 @pytest.mark.parametrize(
@@ -93,3 +93,60 @@ async def test_fresh_static_or_missing_bearer_never_contacts_facade(monkeypatch,
     loader = Mock(return_value=catalogue)
     assert await tools_discovery.refreshed_tool_catalogue(request(headers), loader) == catalogue
     loader.assert_called_once_with()
+
+
+async def test_expired_knowledge_refresh_is_independent_of_failed_connector(monkeypatch):
+    from src.internal import tools_knowledge
+
+    monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED", "true")
+    initial = {**STALE, "connectors": [*STALE["connectors"], {"name": "atlassian", "dynamic": True, "discovery_status": "unavailable"}]}
+    observed = {**FRESH, "connectors": [*FRESH["connectors"], initial["connectors"][1]]}
+    loader = Mock(return_value=observed)
+    binding = {"target_name": "knowledge", "target_status": "READY"}
+    monkeypatch.setattr(tools_knowledge, "current_binding", lambda: binding)
+    calls = []
+    runtime = object()
+
+    async def discover(selected, exact_binding, request_id):
+        assert selected is runtime and exact_binding == binding
+        calls.append(request_id)
+        # This returned value must never become the trusted catalogue.
+        return [{"name": "untrusted.schema"}]
+
+    monkeypatch.setattr(tools_knowledge, "discover_catalogue", discover)
+    assert await tools_discovery.refresh_knowledge_metadata(initial, loader, runtime=runtime) == observed
+    assert len(calls) == 1 and loader.call_count == 1
+
+
+@pytest.mark.parametrize("fault", ["binding", "door", "publication", "timeout"])
+async def test_independent_refresh_failure_never_advertises_unverified_schema(monkeypatch, fault):
+    from src.internal import tools_knowledge
+
+    monkeypatch.setenv("ADP_TOOLS_KNOWLEDGE_MEDIATOR_ENABLED", "true")
+    calls = []
+
+    def binding():
+        if fault == "binding":
+            raise ValueError("changed binding")
+        return {"target_name": "knowledge", "target_status": "READY"}
+
+    async def discover(*args):
+        calls.append(True)
+        if fault == "door":
+            raise httpx.ConnectError("Door unavailable")
+        if fault == "timeout":
+            raise TimeoutError("metadata deadline")
+        raise ValueError("publication rejected")
+
+    monkeypatch.setattr(tools_knowledge, "current_binding", binding)
+    monkeypatch.setattr(tools_knowledge, "discover_catalogue", discover)
+    loader = Mock()
+    assert await tools_discovery.refresh_knowledge_metadata(STALE, loader, runtime=object()) == STALE
+    assert len(calls) == (0 if fault == "binding" else 1)
+    loader.assert_not_called()
+
+
+async def test_failed_aggregate_refresh_can_retain_independently_verified_knowledge(monkeypatch):
+    transport(monkeypatch, lambda request: httpx.Response(503))
+    loader = Mock(side_effect=[STALE, FRESH])
+    assert await tools_discovery.refreshed_tool_catalogue(request(), loader) == FRESH

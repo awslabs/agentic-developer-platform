@@ -602,6 +602,10 @@ async def tools_authorize(
     ):
         raise HTTPException(503, "tool policy unavailable")
     catalogue = await run_in_threadpool(gateway_catalogue)
+    if native is None and (body.action == "list" or (body.tool or "").startswith("knowledge___")):
+        from src.internal.tools_discovery import refresh_knowledge_metadata
+
+        catalogue = await refresh_knowledge_metadata(catalogue, gateway_catalogue, runtime=runtime)
     deployed = {entry["name"] for entry in catalogue["tools"]}
     entitlements = {}
     current_connection_scopes = {}
