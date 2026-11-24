@@ -501,7 +501,7 @@ class ControlService:
             generation=_optional_int(row.get("control_generation")),
             token_expires_at=_optional_str(row.get("control_token_expires_at")),
             channel=_optional_str(row.get("channel")),
-            pending_cancellation="gitlab_pending_cancellation" in row,
+            pending_cancellation="gitlab_pending_cancellation" in row or "gitlab_exited_cancellation" in row,
         )
 
     def require_enabled(self) -> None:

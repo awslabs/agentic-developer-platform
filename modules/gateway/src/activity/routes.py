@@ -1009,8 +1009,9 @@ async def command_invocation_agent(
             ):
                 from src.agentauth.gitlab_pending_cancellation import pending_cancellation_request
 
-                # Stop only an already-admitted, protected pending root. This
-                # branch cannot enable admission or forward to a live worker.
+                # Stop an already-admitted protected root before registration:
+                # either still pending, or bound to an exact retained exited Pod.
+                # This cannot enable admission or forward to a live worker.
                 receipt = await pending_cancellation_request(invocation_id, current_user, db, body=await request.json())
                 return JSONResponse(
                     {

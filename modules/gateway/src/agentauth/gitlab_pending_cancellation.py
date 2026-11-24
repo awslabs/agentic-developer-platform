@@ -1,8 +1,9 @@
-"""Owner cancellation of an immutable GitLab root before successful bootstrap.
+"""Owner cancellation of an immutable GitLab root before control registration.
 
-The transaction competes with BootstrapStore.bind on the same pending EXEC.
-It never asserts Pod absence, queue settlement, or budget settlement. Those are
-separate observations. No worker credential or replacement authority is minted.
+Pending cancellation competes with BootstrapStore.bind on the pending EXEC.
+Bound cancellation requires positive exit evidence and competes with live
+registration on the active EXEC. Neither asserts Pod absence, queue settlement,
+or budget settlement. No worker credential or replacement authority is minted.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import lru_cache
 
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 from botocore.exceptions import BotoCoreError, ClientError
@@ -49,6 +51,7 @@ CANCELLATION_FIELDS = frozenset(
         "abort_requested_at",
         "abort_requested_attempt",
         "gitlab_pending_cancellation",
+        "gitlab_exited_cancellation",
     }
 )
 
@@ -80,6 +83,11 @@ def unchanged(table, row, *, absent=(), keys=("pk", "sk")):
 
 
 class GitlabPendingCancellation:
+    initial_status = "pending"
+    receipt_name = "gitlab_pending_cancellation"
+    forbidden = FORBIDDEN
+    extra_checks = ()
+
     def __init__(self, store, events_table):
         self.store, self.events_table = store, events_table
 
@@ -99,11 +107,11 @@ class GitlabPendingCancellation:
                 execution["invocation_id"] == {"S": invocation}
                 and execution["tenant_id"] == {"S": tenant}
                 and execution["provider"] == {"S": "gitlab"}
-                and execution["status"]["S"] in {"pending", "cancelled"}
+                and execution["status"]["S"] in {self.initial_status, "cancelled"}
                 and execution["current_attempt"] == {"N": "1"}
                 and execution["current_credential_epoch"] == {"N": "1"}
                 and execution["min_acceptable_credential_epoch"] == {"N": "1"}
-                and not (FORBIDDEN & execution.keys())
+                and not (self.forbidden & execution.keys())
                 and registration is None
                 and context["source"] == "gitlab"
                 and context["tenant_id"] == tenant
@@ -175,16 +183,16 @@ class GitlabPendingCancellation:
             )
             receipt = None
             if execution["status"] == {"S": "cancelled"}:
-                receipt = TypeDeserializer().deserialize(execution["gitlab_pending_cancellation"])
+                receipt = TypeDeserializer().deserialize(execution[self.receipt_name])
                 receipt = {key: int(value) if isinstance(value, Decimal) else value for key, value in receipt.items()}
                 require(event.get("status") == {"S": "aborted"} and event.get("completed_at") == {"S": receipt["completed_at"]})
-                require(event.get("gitlab_pending_cancellation") == execution["gitlab_pending_cancellation"])
+                require(event.get(self.receipt_name) == execution[self.receipt_name])
                 self.verify_receipt(execution, context, receipt)
             else:
                 require(
                     event.get("status") == {"S": "queued"}
                     and not (CANCELLATION_FIELDS & execution.keys())
-                    and "gitlab_pending_cancellation" not in event
+                    and not ({"gitlab_pending_cancellation", "gitlab_exited_cancellation"} & event.keys())
                     and "completed_at" not in event
                 )
             return {
@@ -195,14 +203,29 @@ class GitlabPendingCancellation:
                 "context": context,
                 "event": event,
                 "receipt": receipt,
+                **self.capture_binding(execution, receipt),
             }
         except (KeyError, TypeError, ValueError, AttributeError):
             raise BootstrapRefusedError("pending GitLab cancellation binding unavailable") from None
         except (ClientError, BotoCoreError):
             raise AuthorityStoreError("pending GitLab cancellation storage unavailable") from None
 
-    @staticmethod
-    def verify_receipt(execution, context, receipt):
+    def capture_binding(self, execution, receipt):
+        return {}
+
+    def verify_exit(self, execution):
+        pass
+
+    def outcome_fields(self, execution):
+        return {
+            "status": "cancelled_before_bootstrap",
+            "bootstrap_fenced": True,
+            "runtime_authority_issued": False,
+            "queue_settled": False,
+            "workload_absence_verified": False,
+        }
+
+    def verify_receipt(self, execution, context, receipt):
         expected = {
             "schema_version": "1.0",
             "run_id": execution["invocation_id"]["S"],
@@ -219,11 +242,7 @@ class GitlabPendingCancellation:
             "attempt": 1,
             "envelope_digest": execution["envelope_digest"]["S"],
             "arrived_at": execution["arrived_at"]["S"],
-            "status": "cancelled_before_bootstrap",
-            "bootstrap_fenced": True,
-            "runtime_authority_issued": False,
-            "queue_settled": False,
-            "workload_absence_verified": False,
+            **self.outcome_fields(execution),
             "command_id": execution["abort_command_id"]["S"],
             "body_digest": execution["abort_body_digest"]["S"],
             "completed_at": execution["abort_requested_at"]["S"],
@@ -263,21 +282,17 @@ class GitlabPendingCancellation:
             "attempt": 1,
             "envelope_digest": execution["envelope_digest"]["S"],
             "arrived_at": execution["arrived_at"]["S"],
-            "status": "cancelled_before_bootstrap",
-            "bootstrap_fenced": True,
-            "runtime_authority_issued": False,
-            "queue_settled": False,
-            "workload_absence_verified": False,
+            **self.outcome_fields(execution),
             "command_id": body["command_id"],
             "body_digest": digest,
             "completed_at": now,
         }
         self.verify_receipt(ended, context, receipt)
         encoded = TypeSerializer().serialize(receipt)
-        update = unchanged(self.store.table, execution, absent=FORBIDDEN | CANCELLATION_FIELDS)
+        update = unchanged(self.store.table, execution, absent=self.forbidden | CANCELLATION_FIELDS)
         update["UpdateExpression"] = (
             "SET #ended = :ended, abort_command_id = :command, abort_body_digest = :digest, "
-            "abort_requested_at = :now, abort_requested_attempt = :attempt, gitlab_pending_cancellation = :receipt"
+            f"abort_requested_at = :now, abort_requested_attempt = :attempt, {self.receipt_name} = :receipt"
         )
         update["ExpressionAttributeNames"]["#ended"] = "status"
         update["ExpressionAttributeValues"].update(
@@ -297,6 +312,7 @@ class GitlabPendingCancellation:
                 "completed_at",
                 "status_updated_at",
                 "gitlab_pending_cancellation",
+                "gitlab_exited_cancellation",
                 "control_address",
                 "control_port",
                 "control_generation",
@@ -309,13 +325,13 @@ class GitlabPendingCancellation:
             ),
             keys=("event_id", "arrived_at"),
         )
-        event["UpdateExpression"] = "SET #ended = :ended, completed_at = :now, status_updated_at = :now, gitlab_pending_cancellation = :receipt"
+        event["UpdateExpression"] = f"SET #ended = :ended, completed_at = :now, status_updated_at = :now, {self.receipt_name} = :receipt"
         event["ExpressionAttributeNames"]["#ended"] = "status"
         event["ExpressionAttributeValues"].update({":ended": {"S": "aborted"}, ":now": {"S": now}, ":receipt": encoded})
         transactions = [
             {"Update": update},
             {"Update": event},
-            *[{"ConditionCheck": unchanged(self.store.table, captured[k])} for k in ("dispatch", "grant", "authority")],
+            *[{"ConditionCheck": unchanged(self.store.table, captured[k])} for k in ("dispatch", "grant", "authority", *self.extra_checks)],
             {
                 "ConditionCheck": {
                     "TableName": self.store.table,
@@ -325,6 +341,7 @@ class GitlabPendingCancellation:
             },
         ]
         before_commit()
+        self.verify_exit(execution)
         try:
             self.store.client.transact_write_items(TransactItems=transactions)
         except (ClientError, BotoCoreError):
@@ -335,6 +352,72 @@ class GitlabPendingCancellation:
             require(current["receipt"]["command_id"] == body["command_id"] and current["receipt"]["body_digest"] == digest)
             return current["receipt"]
         return receipt
+
+
+class GitlabExitedCancellation(GitlabPendingCancellation):
+    """Stop an owned bound root only after its exact retained Pod has exited.
+
+    Bootstrap can bind a Pod before withholding its response. Neither the
+    missing registration nor a missing issuance marker proves that credentials
+    were never issued. This is an owner cancellation of a stopped execution,
+    preserving its binding and history, not a rollback to pending admission.
+    """
+
+    initial_status = "active"
+    receipt_name = "gitlab_exited_cancellation"
+    forbidden = FORBIDDEN - {"workload_binding", "pod_name", "pod_ip", "bootstrap_authority_issued_at"}
+    extra_checks = ("pod_binding",)
+
+    def __init__(self, store, events_table, workloads=None):
+        super().__init__(store, events_table)
+        self.workloads = workloads
+
+    def capture_binding(self, execution, receipt):
+        uid, name = execution.get("workload_binding", {}).get("S"), execution.get("pod_name", {}).get("S")
+        require(isinstance(uid, str) and bool(uid) and isinstance(name, str) and bool(name))
+        binding = self.store._read(f"POD#{uid}", "BINDING")
+        require(
+            binding
+            == {
+                "pk": {"S": f"POD#{uid}"},
+                "sk": {"S": "BINDING"},
+                "invocation_id": execution["invocation_id"],
+                "tenant_id": execution["tenant_id"],
+                "attempt": {"N": "1"},
+            }
+        )
+        if receipt is None:
+            self.verify_exit(execution)
+        return {"pod_binding": binding}
+
+    def verify_exit(self, execution):
+        workloads = self.workloads if self.workloads is not None else exited_workload_verifier()
+        require(workloads.has_exited(name=execution["pod_name"]["S"], uid=execution["workload_binding"]["S"]) is True)
+
+    def outcome_fields(self, execution):
+        return {
+            "status": "cancelled_after_workload_exit_before_registration",
+            "bootstrap_fenced": True,
+            "runtime_authority_issued": None,
+            "queue_settled": False,
+            "workload_absence_verified": False,
+            "workload_exit_verified": True,
+            "workload_binding": execution["workload_binding"]["S"],
+            "pod_name": execution["pod_name"]["S"],
+        }
+
+
+@lru_cache(maxsize=1)
+def exited_workload_verifier():
+    from src.agentauth.workload import RetainedWorkerExitObserver
+
+    return RetainedWorkerExitObserver.in_cluster()
+
+
+def exited_cancellation_service(pending):
+    # Only stop/read operations use this verifier; no admission flag, credential
+    # key, replacement authority or caller-supplied Pod identity is accepted.
+    return GitlabExitedCancellation(pending.store, pending.events_table)
 
 
 async def authorize_scope(db, actor, session, captured):
@@ -389,11 +472,19 @@ async def pending_cancellation_request(invocation, actor, db, *, body=None, comm
         try:
             captured = await run_in_threadpool(service.capture, session.tenant_id, invocation, session.user_id)
         except BootstrapRefusedError:
-            # Unsupported/claimed/raced executions gain no exception to the
-            # ordinary activation gates, and are never auto-forwarded.
-            if any(os.environ.get(flag, "").lower() != "true" for flag in ("FEATURE_AGENT_CONTROL_ENABLED", "AGENT_AUTHORITY_ENABLED")):
-                raise ControlError(503, "execution is not eligible for retained pending cancellation") from None
-            raise
+            from src.agentauth.workload import WorkloadRefusedError
+
+            try:
+                # A distinct path, with a real retained-Pod exit check. Keep the
+                # original pending service's unbound-only contract unchanged.
+                service = exited_cancellation_service(service)
+                captured = await run_in_threadpool(service.capture, session.tenant_id, invocation, session.user_id)
+            except (BootstrapRefusedError, WorkloadRefusedError, OSError):
+                # Unsupported/claimed/raced executions gain no exception to
+                # activation gates and are never auto-forwarded to a worker.
+                if any(os.environ.get(flag, "").lower() != "true" for flag in ("FEATURE_AGENT_CONTROL_ENABLED", "AGENT_AUTHORITY_ENABLED")):
+                    raise ControlError(503, "execution is not eligible for retained pending cancellation") from None
+                raise BootstrapRefusedError("GitLab cancellation binding unavailable") from None
         await authorize_scope(db, actor, session, captured)
 
         async def reauthorize():
