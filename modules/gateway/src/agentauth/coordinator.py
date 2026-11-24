@@ -28,6 +28,7 @@ class CoordinatorAssignment:
     genesis: EngineGenesis
     repo: str
     intent_issue: int
+    repository_scope: frozenset[str] = frozenset()
 
 
 async def resolve_repository_fan_out(*, session, execution, grant, target_repo: str, target_issue: int) -> bool:
@@ -179,7 +180,28 @@ async def resolve_coordinator_assignment(*, session, execution, grant) -> Coordi
     genesis = await resolve_engine_genesis(session, org_id=grant.tenant_id, decision_id=decision)
     if genesis.flow_id != flow.id:
         raise BootstrapRefusedError("coordinator approval does not name this flow")
-    return CoordinatorAssignment(genesis=genesis, repo=repo, intent_issue=issue)
+    # GitHub token visibility is not dispatch authority. Derive the latter only
+    # from repository-qualified nodes in this specifically approved plan.
+    from src.orchestration.accepted_node import contract_from_plan
+
+    repositories = {repo}
+    nodes = await session.scalars(select(OrchestrationNode).where(OrchestrationNode.org_id == grant.tenant_id, OrchestrationNode.flow_id == flow.id))
+    for node in nodes:
+        contract = contract_from_plan(flow, node, plan)
+        if contract is None or not contract.node.repository_identity or contract.node.repository_identity == repo:
+            continue
+        accepted = contract.node
+        if (
+            not accepted.provider_repository_id
+            or accepted.repository_connection is None
+            or accepted.repository_identity != node.repository_identity
+            or accepted.provider_repository_id != node.provider_repository_id
+            or accepted.repository_connection.model_dump(mode="json") != node.repository_connection
+            or accepted.issue_ref != node.issue_ref
+        ):
+            raise BootstrapRefusedError("coordinator repository binding differs from the accepted plan")
+        repositories.add(accepted.repository_identity)
+    return CoordinatorAssignment(genesis=genesis, repo=repo, intent_issue=issue, repository_scope=frozenset(repositories))
 
 
 def bind_coordinator(*, store: BootstrapStore, record, grant, assignment: CoordinatorAssignment, now=None) -> None:
@@ -201,6 +223,7 @@ def bind_coordinator(*, store: BootstrapStore, record, grant, assignment: Coordi
         grant,
         authority=AuthorityReference("gate_decision", assignment.genesis.decision_id, assignment.genesis.root_human_id, grant.tenant_id),
         flow_id=assignment.genesis.flow_id,
+        repo_scope=assignment.repository_scope or grant.repo_scope,
         target_relationships=grant.target_relationships | {TargetRelationship.FLOW_NODE},
         expires_at=expiry,
         revocation_epoch=grant.revocation_epoch + 1,

@@ -200,6 +200,15 @@ workflow or creating a duplicate intent.
   `product_id` and `project_id` from the verified context. Exclude this full
   context file from git through `.git/info/exclude`; refresh it on each run.
   Commit the resolved proposal and relevant selected-default provenance.
+- Treat `TARGET_REPO` as the planning repository, not the default destination
+  for every implementation story. During reverse-engineering and delivery-planning,
+  inspect the affected repositories in `TARGET_REPOS` and use Product component
+  mappings and code evidence to recommend each unit's destination. Record the
+  repository, verified identity and reason in the delivery plan; ask only about
+  ambiguous ownership or unavailable access. Keep planning artifacts and the epic
+  in the launch repository. Separate stories by target repository and express
+  cross-repository dependencies in the single delivery graph. The emission skill's
+  repository preflight must pass for every destination before any issue is created.
 - Use `/aidlc` when that workflow is installed locally. In the hosted worker,
   execute the stage protocol in this persona directly, using the packaged
   `/app/rules/templates/aidlc-state-template.md`. Do not search the filesystem
@@ -523,7 +532,7 @@ When the loop-proposal gate receives an "approve" answer:
    orchestrator issues, link all as sub-issues of the EPIC
    - **Idempotency**: skip creation if an issue titled for that wave already
      exists under the EPIC (prevents duplicates on re-run)
-4. Kick off execution using `adp-trigger --persona operations --issue
+4. Kick off execution using `adp-trigger --repo <PLANNING_REPO> --persona operations --issue
    <WAVE_1_ORCH_NUMBER> --reason "kick off delivery loop"`. This is your ONLY
    dispatch action — story dispatch belongs to the orchestrator-driving
    agent, per wave, in dependency order

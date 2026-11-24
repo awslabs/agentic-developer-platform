@@ -23,19 +23,20 @@ waves start.
 
 ## Checks (all must pass — no judgment calls)
 1. [COMMAND or API call] returns [EXPECTED_OUTPUT].
-   Source: #[STORY]'s Validation, check [N].
+   Source: [STORY_URL]'s Validation, check [N].
 2. [COMMAND or API call] returns [EXPECTED_OUTPUT].
-   Source: #[STORY]'s Validation, check [N].
+   Source: [STORY_URL]'s Validation, check [N].
 3. [Cumulative constraint assertion — e.g. zero diff on path X].
    Source: intent acceptance criterion [N].
 
 ## Defect protocol
 If any check fails:
-1. File a NEW five-section defect issue (use the defect template) quoting:
+1. File a NEW five-section defect issue in the owning story's repository
+   (use the defect template and explicit `gh issue create --repo <STORY_REPO>`) quoting:
    - The failing check's command + actual output
    - The owning story reference
 2. Attach the defect as a native sub-issue of [PHASE_EPIC_REF].
-3. Dispatch the developer persona on the DEFECT issue using `adp-trigger`
+3. Dispatch the developer persona on the DEFECT issue using `adp-trigger --repo <DEFECT_REPO>`
    (see core-workflow); do not dispatch on the merged story or evaluation.
 4. Re-run this evaluation after the defect PR merges + deploys.
 5. This issue closes ONLY when ALL checks pass in a single run.

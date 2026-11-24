@@ -361,7 +361,9 @@ class DispatchService:
             allowed_actions=frozenset(actions),
             target_relationships=frozenset({TargetRelationship.SELF, TargetRelationship.DESCENDANT}),
             flow_id=parent.flow_id,
-            repo_scope=frozenset({body.target.repo}),
+            # Wave coordinators dispatch graph-checked stories and successor
+            # waves. Keep the approved flow scope; ordinary workers stay local.
+            repo_scope=parent.repo_scope if graph and graph.wave_coordinator else frozenset({body.target.repo}),
             expires_at=parent.expires_at,
             max_dispatch_concurrency=parent.max_dispatch_concurrency if graph and graph.wave_coordinator else min(parent.max_dispatch_concurrency, 1),
             max_chain_depth=parent.max_chain_depth,

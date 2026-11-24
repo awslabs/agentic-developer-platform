@@ -57,6 +57,33 @@ Read all inception artifacts listed above. Build a mental model of:
 - The dependency order (which units block which)
 - The per-unit test strategy (test files, coverage targets, CI checks)
 
+#### Repository destinations (before publishing any issue)
+
+The launch repository is the planning repository; implementation stories may live
+in other repositories. Read the Product context and its verified source bindings,
+then record a destination for every unit in the delivery plan: repository full
+name, numeric repository ID, installation ID, and the reason that component owns
+the change. Default from the Product's component/repository mappings and inspected
+code. Ask only about genuinely ambiguous ownership or missing access. Split work
+across repositories into separate story nodes with explicit dependency edges.
+
+For hosted runs, set `PLANNING_REPO="$TARGET_REPO"`. Before Step 5, check the
+planning repository and EVERY selected story repository against `TARGET_REPOS`
+(falling back to `TARGET_REPO` when the list is absent), and read each using
+`gh api "repos/<owner>/<repo>"`. Verify its numeric ID, full name, and that issues
+are enabled and the repository is not archived. Use broker permission evidence
+where available; read access alone does not prove issue-write permission. If a
+write is refused, report the exact target and missing permission before continuing.
+If any target is unavailable, stop before publishing and name the missing Product
+source binding or GitHub App repository access. Never redirect its stories into
+the planning repository. One installation token cannot span installations.
+
+Keep plans, the epic, orchestrators and evaluations in `PLANNING_REPO`; set
+`STORY_REPO` separately for each unit from the reviewed destination map. Persist
+each created issue's repository, numeric issue ID, number and URL in the emission
+mapping. On retries, verify and reuse that qualified mapping. A bare issue number
+or a title match in a different repository is never an issue identity.
+
 ### Step 2: Compose the EPIC issue body
 
 Create ONE EPIC issue per intent using the canonical
@@ -179,6 +206,7 @@ Write the reviewed epic body to `/tmp/aidlc-epic.md` before executing.
 
 ```bash
 EPIC_NUMBER=$(gh issue create \
+  --repo "$PLANNING_REPO" \
   --title "[EPIC] <intent-summary>" \
   --body-file /tmp/aidlc-epic.md --label "epic" | grep -oP '\d+$')
 ```
@@ -193,18 +221,19 @@ For each unit, in delivery-plan dependency order, write its composed body to
 ```bash
 # Create the child issue
 CHILD_URL=$(gh issue create \
+  --repo "$STORY_REPO" \
   --title "<unit-name>: <one-line summary>" \
   --body-file /tmp/aidlc-child.md)
 
 CHILD_NUMBER=$(echo "$CHILD_URL" | grep -oP '\d+$')
 
 # Get the child's node ID for sub-issue linking
-CHILD_ID=$(gh api "repos/{owner}/{repo}/issues/$CHILD_NUMBER" --jq '.node_id')
+CHILD_ID=$(gh api "repos/$STORY_REPO/issues/$CHILD_NUMBER" --jq '.node_id')
 
 # Link as native sub-issue of the EPIC
 gh api graphql -f query='
   mutation {
-    addSubIssue(input: {issueId: "'$(gh api "repos/{owner}/{repo}/issues/$EPIC_NUMBER" --jq '.node_id')'", subIssueId: "'"$CHILD_ID"'"}) {
+    addSubIssue(input: {issueId: "'$(gh api "repos/$PLANNING_REPO/issues/$EPIC_NUMBER" --jq '.node_id')'", subIssueId: "'"$CHILD_ID"'"}) {
       issue { number }
       subIssue { number }
     }
@@ -216,7 +245,9 @@ gh api graphql -f query='
 shown above. Create children in dependency order so the EPIC's sub-issue list
 reflects the implementation sequence.
 
-After linking each child, verify the native parent from GitHub. Update the epic's
+After linking each child, read its parent from `repos/$STORY_REPO/issues/$CHILD_NUMBER/parent`
+and verify BOTH the epic number and the planning repository's `repository_url`.
+Use full issue URLs in cross-repository references and dependency tables. Update the epic's
 child index and EC references with actual child URLs and stable AC keys. Record
 the source-artifact-to-issue mapping at the emitted revision. Incomplete links or
 unresolved mappings remain explicit blockers; do not claim complete emission.
@@ -270,13 +301,14 @@ Record the wave assignment in a `wave-map.md` file:
 
 | Wave ref | Display name | Description | Story Issues | Depends on |
 |----------|--------------|-------------|--------------|------------|
-| wave-1 | Contracts and design | Freeze the contracts and verify the baseline. | #<s1>, #<s2> | — |
-| wave-2 | API and persistence | Build durable storage and APIs; qualify authorization and storage. | #<s3>, #<s4> | wave-1 |
+| wave-1 | Contracts and design | Freeze the contracts and verify the baseline. | <story-1-url>, <story-2-url> | — |
+| wave-2 | API and persistence | Build durable storage and APIs; qualify authorization and storage. | <story-3-url>, <story-4-url> | wave-1 |
 | ... | ... | ... | ... | ... |
 
 **Account ID**: <12-digit>
 **Credential label**: <adp-cred label>
-**EPIC**: #<epic-number>
+**Planning repository**: <owner/planning-repo>
+**EPIC**: <epic-url>
 ```
 
 Commit to: `aidlc/spaces/issue-<N>/construction/loop-proposal/wave-map.md`
@@ -577,7 +609,10 @@ path uses its preflight repository and installation facts instead. A PAT-backed 
 does not export `GH_APP_INSTALLATION_ID`: stop and request a verified installation
 binding rather than silently producing an unbound Product plan. Never infer a
 Product, repository id, or installation id from the issue number or examples.
-The policy's `repository_ids` must contain the bound repository identity.
+The policy's `repository_ids` must contain the planning repository and every
+bound story repository. Keep `origin_ref` in the planning repository and put each
+story's own identity on its node. GitHub token visibility does not grant engine
+dispatch permission: the accepted graph and policy still govern every target.
 
 Validate using the command bundled into every hosted worker. It loads the shared
 Product defaults and prerequisite checker, then calls the authenticated Gateway
@@ -984,11 +1019,12 @@ tail -n +2 "$DRAFT" | sed '/./,$!d' > "$BODY_FILE"
 
 # Check for existing issue with this title before creating (any state)
 EXISTING=$(gh issue list --search "in:title \"$TITLE\"" --state all \
-  --repo {owner}/{repo} --json number --jq '.[0].number // empty')
+  --repo "$PLANNING_REPO" --json number --jq '.[0].number // empty')
 if [ -n "$EXISTING" ]; then
   echo "Skipping: \"$TITLE\" already exists as #$EXISTING"
 else
   EVAL_URL=$(gh issue create \
+    --repo "$PLANNING_REPO" \
     --title "$TITLE" \
     --label "evaluation" \
     --body-file "$BODY_FILE")
@@ -1003,14 +1039,14 @@ fi
 3. Link ALL as native sub-issues of the EPIC
 4. When `ADP_AGENT_AUTHORITY_ENABLED=true`, bind EACH wave's materialized
    issues to the approved engine graph before kickoff:
-   `adp-trigger bind-wave --repo <OWNER/REPO> --epic epic-<EPIC_NUMBER> --wave wave-<K> --orchestrator <ORCH_NUMBER> --evaluation <EVAL_NUMBER>`.
+   `adp-trigger bind-wave --repo "$PLANNING_REPO" --epic epic-<EPIC_NUMBER> --wave wave-<K> --orchestrator <ORCH_NUMBER> --evaluation <EVAL_NUMBER>`.
    Use the exact epic/wave addresses from the accepted proposal. The gateway
    verifies the existing human approval and native parent links. A refusal means
    execution must wait for the missing approved assignment; issue creation or
    a GitHub comment cannot substitute for engine approval. Identical binding
    retries are safe. This command does not launch a run.
 5. Kick off execution LAST: dispatch the **wave-1 ORCHESTRATOR issue** via
-   `adp-trigger --persona operations --issue <WAVE_1_ORCH_NUMBER> --reason "kick off delivery loop"`.
+   `adp-trigger --repo "$PLANNING_REPO" --persona operations --issue <WAVE_1_ORCH_NUMBER> --reason "kick off delivery loop"`.
    Do NOT post an `@agent-operations` comment — a bot-authored mention does not
    reliably dispatch and breaks correlation lineage. `adp-trigger` stamps lineage
    at ingress so the entire loop stays under the originating chain.
@@ -1038,6 +1074,7 @@ BODY_FILE=$(mktemp)
 tail -n +2 "$DRAFT" | sed '/./,$!d' | sed "s/#\[EVAL_WAVE_<K>\]/#${EVAL_NUMBER}/g" > "$BODY_FILE"
 
 ORCH_URL=$(gh issue create \
+  --repo "$PLANNING_REPO" \
   --title "$TITLE" \
   --label "orchestrator" \
   --body-file "$BODY_FILE")
