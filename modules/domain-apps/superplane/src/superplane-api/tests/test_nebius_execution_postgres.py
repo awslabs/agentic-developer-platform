@@ -1076,6 +1076,130 @@ async def test_failed_step_requires_complete_original_resource_observations(
         )
 
 
+@pytest.mark.parametrize("nebius_run", ["nebius", "aws"], indirect=True)
+@pytest.mark.parametrize("presence", ["absent", "present", "unknown"])
+async def test_sealed_interrupted_listing_resumes_with_fresh_proof(
+    nebius_run, monkeypatch, presence, caplog
+):
+    import asyncio
+    from dataclasses import replace
+    from harness_jobs.inventory import InventoryAuthority, ResourcePresence
+
+    c = nebius_run
+    await c.invoke("launch")
+    c.hybrid_status = "FAILED"
+    c.down_status = "FAILED"
+    await c.invoke("wireguard-node-0")
+    await c.invoke("down")
+
+    # Interrupt after the real seal commits, before its report is published.
+    original_report = InventoryAuthority.observe_report
+
+    async def interrupted_report(*args, **kwargs):
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(InventoryAuthority, "observe_report", interrupted_report)
+    with pytest.raises(asyncio.CancelledError):
+        await c.invoke()
+    monkeypatch.setattr(InventoryAuthority, "observe_report", original_report)
+    async with c.connections.connect() as connection:
+        seal = await connection.fetchval(
+            "SELECT sealed_revision FROM harness_allocation_seal"
+        )
+        assert seal
+
+    # Its next retry starts a fresh native listing against the existing seal.
+    # Cancellation during that listing leaves the exact in-progress token.
+    original_discover = neo.NebiusFinalizer.discover
+    discoveries = 0
+
+    async def interrupted_listing(self, *args):
+        nonlocal discoveries
+        discoveries += 1
+        if discoveries == 2:
+            raise asyncio.CancelledError()
+        return await original_discover(self, *args)
+
+    monkeypatch.setattr(neo.NebiusFinalizer, "discover", interrupted_listing)
+    with pytest.raises(asyncio.CancelledError):
+        await c.invoke()
+    monkeypatch.setattr(neo.NebiusFinalizer, "discover", original_discover)
+    async with c.connections.connect() as connection:
+        old_query = await connection.fetchval(
+            "SELECT query_id FROM harness_provider_listing WHERE state='in_progress'"
+        )
+        assert old_query
+        assert (
+            await connection.fetchval(
+                "SELECT sealed_revision FROM harness_allocation_seal"
+            )
+            == seal
+        )
+
+    c.cloud.exists = presence == "present"
+    if presence == "unknown":
+        original_observe = neo.NebiusFinalizer.observe_resources
+
+        async def unknown(self, *args):
+            observed = await original_observe(self, *args)
+            resource, value = observed[0]
+            return [
+                (
+                    resource,
+                    replace(
+                        value,
+                        presence=ResourcePresence.UNKNOWN,
+                        provider_state=None,
+                        detail="provider unavailable",
+                    ),
+                ),
+                *observed[1:],
+            ]
+
+        monkeypatch.setattr(neo.NebiusFinalizer, "observe_resources", unknown)
+        with pytest.raises(
+            OperationRefused, match="allocation reconciliation requires recovery"
+        ):
+            await c.invoke()
+        assert "phase=validate_listing" in caplog.text
+    else:
+        final = await c.invoke()
+        assert final["operation_state"] == (
+            "failed" if presence == "absent" else "running"
+        )
+        assert final["cleanup_confirmed"] is (presence == "absent")
+        assert final["budget_released"] is (presence == "absent")
+        assert all(item["status"] == "FAILED" for item in final["requests"][1:])
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_execution_audit WHERE operation_id=$1 "
+                "AND event='inventory.listing_failed' AND detail LIKE $2",
+                c.operation_id,
+                "%" + old_query,
+            )
+            == 1
+        )
+        # A new query replaces the provider row. Its old failure remains audited.
+        current = await connection.fetch(
+            "SELECT query_id,state FROM harness_provider_listing"
+        )
+        assert current and all(row["query_id"] != old_query for row in current)
+        assert all(
+            row["state"] == ("failed" if presence == "unknown" else "completed")
+            for row in current
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT sealed_revision FROM harness_allocation_seal"
+            )
+            == seal
+        )
+        assert await connection.fetchval(
+            "SELECT state FROM operation_budget_reservations"
+        ) == ("released" if presence == "absent" else "confirmed")
+
+
 @pytest.mark.parametrize("reappeared", [False, True])
 async def test_settled_prejoin_effects_use_fresh_finalizer_proof(
     nebius_run, monkeypatch, reappeared

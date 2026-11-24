@@ -591,13 +591,6 @@ async def fail_interrupted_listings(finalizer, context):
         )
         if not rows:
             return
-        sealed = await connection.fetchval(
-            "SELECT EXISTS(SELECT 1 FROM harness_allocation_seal "
-            "WHERE org_id=$1 AND workspace_id=$2 AND allocation_id=$3)",
-            lease.org_id,
-            lease.workspace_id,
-            allocation,
-        )
         generation = await connection.fetchval(
             "SELECT generation FROM harness_allocation_epoch "
             "WHERE org_id=$1 AND workspace_id=$2 AND allocation_id=$3",
@@ -605,7 +598,9 @@ async def fail_interrupted_listings(finalizer, context):
             lease.workspace_id,
             allocation,
         )
-        require(not sealed, "Interrupted listing allocation is already sealed")
+        # A seal closes membership, not provider observations. Finalizer retries
+        # can start a new listing after sealing; an interrupted one still needs
+        # its exact native failure transition before another fresh listing.
         # Check every token before failing any; never adopt another operation
         # or an earlier grant, even when it targets this same allocation.
         for row in rows:

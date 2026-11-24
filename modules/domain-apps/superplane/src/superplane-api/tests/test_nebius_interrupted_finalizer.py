@@ -32,7 +32,7 @@ def interrupted():
     )
     connection = SimpleNamespace(
         fetch=AsyncMock(return_value=[row]),
-        fetchval=AsyncMock(side_effect=[False, 3]),
+        fetchval=AsyncMock(return_value=3),
     )
 
     @asynccontextmanager
@@ -85,11 +85,9 @@ async def test_refuses_foreign_or_stale_before_any_failure(interrupted, field, v
     finalizer.authority.fail_provider_enumeration.assert_not_awaited()
 
 
-@pytest.mark.parametrize("terminal,sealed", [(True, False), (False, True)])
-async def test_refuses_terminal_or_sealed(interrupted, terminal, sealed):
+async def test_refuses_terminal_operation(interrupted):
     context, finalizer, connection, _ = interrupted
-    context.record.is_terminal = terminal
-    connection.fetchval.side_effect = [sealed, 3]
+    context.record.is_terminal = True
     with pytest.raises(OperationRefused):
         await neo.fail_interrupted_listings(finalizer, context)
     finalizer.authority.fail_provider_enumeration.assert_not_awaited()
