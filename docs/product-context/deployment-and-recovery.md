@@ -128,3 +128,27 @@ sidecars and unsuccessful closes remain failed cleanup, not successful qualifica
 No deployment, migration or AWS change is performed by these preparation tests.
 Use the canonical [agent deployment guide](../adp-platform-deployment/deploy-with-agent.md)
 for the applicable operational authorization and verification procedures.
+
+## Recovering a queued Product source that never started
+
+A queue delivery can fail before the worker creates its index run. The source
+then remains queued, and a new native indexing request waits for it. The latest
+completed run displayed on a source card may belong to an earlier attempt.
+
+The contributor or Product owner can inspect the exact current attempt with
+`GET /agent-context/assets/{asset_id}/indexing-recovery`. If
+`can_cancel_unstarted` is true, explicitly cancel that attempt with
+`POST /agent-context/assets/{asset_id}/cancel-unstarted`, supplying a stable UUID
+`request_id`, the returned `attempt_id` as `expected_attempt_id`, and a `reason`
+between 10 and 500 characters. These paths use the normal authenticated Gateway
+API prefix. Keep the same request and arguments after an uncertain response.
+
+The server locks the asset using the ingestion authority lock, rechecks Product
+access and refuses if any index run exists for this attempt or it belongs to a
+current native indexing operation. Native operations retain their own recovery
+gates; this path only fences a legacy queue delivery. A successful
+cancellation invalidates its callback grant and retains a signed audit receipt
+alongside the previous source data. It does not replay a message, change costs,
+claim worker cleanup, or cancel a started run. Inspect any old worker cleanup
+separately. The source becomes failed and can then receive an explicit native
+indexing request under the current configuration and admission gates.

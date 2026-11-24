@@ -44,6 +44,7 @@ from src.knowledge.dispatch import (
     extract_source_identifier,
 )
 from src.knowledge.guide_routes import router as guide_router
+from src.knowledge.index_recovery_routes import router as index_recovery_router
 from src.knowledge.index_request_routes import router as index_request_router
 from src.knowledge.product_access import ProductAccess, require_product_access
 from src.knowledge.product_explain import router as product_explain_router
@@ -1373,6 +1374,7 @@ _router.include_router(product_source_router)
 _router.include_router(product_storage_router)
 _router.include_router(capability_router)
 _router.include_router(index_request_router)
+_router.include_router(index_recovery_router)
 _router.include_router(product_explain_router)
 _router.include_router(product_prepare_router)
 _router.include_router(product_impact_router)
