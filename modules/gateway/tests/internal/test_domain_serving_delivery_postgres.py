@@ -31,10 +31,18 @@ async def test_authenticated_report_retry_reuses_retained_output_and_receipt(pai
     context = source_context
     identity = domain_serving_results.harness("identity")
     original = identity.decode_payload(context.operation["request_payload"])
-    approved = replace(original, parameters={**original.parameters, "registered_retention": retention, "registered_spot": "true" if spot else "false",
-        "provider": "aws", "registered_execution_mode": "issue-agent",
-        "registered_bootstrap": "skypilot-hybrid",
-        "controller_plan": json.dumps({"version": 4, "aws_native_placement": {"version": 1, "spot": spot}})})
+    approved = replace(
+        original,
+        parameters={
+            **original.parameters,
+            "registered_retention": retention,
+            "registered_spot": "true" if spot else "false",
+            "provider": "aws",
+            "registered_execution_mode": "issue-agent",
+            "registered_bootstrap": "skypilot-hybrid",
+            "controller_plan": json.dumps({"version": 4, "aws_native_placement": {"version": 1, "spot": spot}}),
+        },
+    )
     context.operation.update(request_payload=identity.encode_payload(approved), plan_digest=identity.payload_digest(approved))
     operation_id = "original-operation"
     digest = hashlib.sha256(b"Verified fixture answer.").hexdigest()
