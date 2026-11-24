@@ -21,7 +21,8 @@ async def test_no_selected_model_refuses_before_destination_or_evidence_lookup(m
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("invocable,selectable", [(None, True), (False, False), (True, False), (True, True)])
-async def test_only_current_selected_model_with_protected_evidence_is_ready(monkeypatch, invocable, selectable):
+@pytest.mark.parametrize("persona", ["agent-codex-developer", "agent-codex-reviewer", "agent-task-gpt-developer"])
+async def test_current_selection_policy_applies_without_native_probe_prerequisite(monkeypatch, invocable, selectable, persona):
     monkeypatch.setattr(readiness.service, "build_explain", AsyncMock(return_value={"effective_model_id": "model", "effective_is_candidate": False}))
     monkeypatch.setattr(
         readiness,
@@ -41,10 +42,11 @@ async def test_only_current_selected_model_with_protected_evidence_is_ready(monk
         return_value=[SimpleNamespace(canonical_model_id="model", selectable=selectable, invocable=invocable, reason="probing_disabled")]
     )
     monkeypatch.setattr(readiness.catalogue_service, "build_model_catalogue", catalogue)
-    if invocable is True and selectable:
-        await readiness.require_gitlab_model_ready(None, tenant_id="tenant", human_id="human", persona="agent-codex-developer")
+    require_evidence = persona == "agent-task-gpt-developer"
+    if selectable and (not require_evidence or invocable is True):
+        await readiness.require_gitlab_model_ready(None, tenant_id="tenant", human_id="human", persona=persona)
     else:
         with pytest.raises(ModelPolicyError):
-            await readiness.require_gitlab_model_ready(None, tenant_id="tenant", human_id="human", persona="agent-codex-developer")
-    assert catalogue.await_args.kwargs["require_evidence"] is True
+            await readiness.require_gitlab_model_ready(None, tenant_id="tenant", human_id="human", persona=persona)
+    assert catalogue.await_args.kwargs["require_evidence"] is require_evidence
     assert catalogue.await_args.kwargs["tenant_allowed_patterns"] == ["allowed"]

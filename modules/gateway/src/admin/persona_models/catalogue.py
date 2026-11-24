@@ -117,6 +117,15 @@ def persona_not_configurable_reason(persona_key: str) -> str | None:
     return _NOT_CONFIGURABLE.get(persona_key)
 
 
+def recommended_model_id(persona_key: str) -> str | None:
+    """The shipped recommendation shared by setup and the defaults UI."""
+    base = persona_key.removeprefix("agent-task-").removeprefix("gpt-").removeprefix("agent-codex-")
+    suggested = {"architect": "astra", "developer": "sol", "reviewer": "astra", "operations": "sol", "aidlc": "astra"}.get(base)
+    if suggested and persona_compatibility_class(persona_key) == COMPATIBILITY_CLASS_CODEX:
+        return f"openai.gpt-6-{suggested}"
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Platform-supported model catalogue (§3.3)
 # ---------------------------------------------------------------------------
