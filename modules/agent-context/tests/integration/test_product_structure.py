@@ -195,7 +195,7 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
     monkeypatch.setenv("INGESTION_SCOPE_VISIBILITY", "product")
     monkeypatch.setenv("INGESTION_SCOPE_TENANT_ID", "tenant-one")
     monkeypatch.setenv("INGESTION_SCOPE_PRODUCT_ID", "product-one")
-    monkeypatch.setattr(producer, "decode_scip_file", lambda path: fixture_index(tmp_path))
+    monkeypatch.setattr(producer, "StructuralSCIPReader", lambda path: fixture_index(tmp_path))
     manifest = ParseOutputManifest(invocation_id="attempt-one", asset_id="asset-one", attempt_id="attempt-one",
                                    languages=[LanguageResult(language="python", success=True, scip_path="python.scip")])
     parsed = IsolatedParseResult(status="complete", scip_files={"python": "validated.scip"}, output_manifest=manifest)
@@ -611,3 +611,25 @@ async def test_product_structure_rest_and_mcp_transport(tmp_path, monkeypatch, i
         assert response.status_code == 200
         assert response.json() == {"target": "org/repo::f", "summary": "Found 1 definition(s) for 'org/repo::f'",
                                    "definitions": [{"symbol": "f", "file": "src/a.py"}]}
+
+
+def test_cached_publication_retains_its_original_versioned_evidence(tmp_path):
+    from door.acl import CallerPrincipal
+    from door.structural_backend import read_product_structure
+
+    product, asset, pool, acl, objects = _understand_fixture(tmp_path)
+    current_attempt = "00000000-0000-0000-0000-000000000099"
+    for row in pool.publications:
+        row["attempt"] = current_attempt
+    acl.get_allowed_product_assets = lambda principal, assets: {asset: current_attempt}
+    principal = CallerPrincipal(owner_sub="member", tenant_id="tenant-one", product_id=product, run_bound=True)
+    result = read_product_structure(
+        pool, acl, principal, product, asset, s3_client=objects, bucket="fixture-bucket"
+    )
+    assert result["records"]
+    assert all(
+        "/attempts/00000000-0000-0000-0000-000000000012/" in ref["object_key"]
+        for row in result["records"]
+        for ref in row["evidence_refs"]
+    )
+    assert objects.requests

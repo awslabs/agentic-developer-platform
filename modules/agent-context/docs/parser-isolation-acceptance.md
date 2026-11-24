@@ -23,8 +23,9 @@ configuration/indexing admission and budget gates still apply. Full publication
 requires successful outputs for every detected supported language family;
 a crashed language indexer cannot be hidden by another language's success.
 Source-only external references and dynamic calls retain explicit uncertainty.
-The inline publication limit is 2,048 records; larger repositories need bounded
-partitioning and paged publication before full-repository acceptance.
+The inline publication limit is 2,048 records; larger repositories use bounded
+partitioning and [paged publication](paged-structure-publication.md). A successful
+full publication is still required for repository acceptance.
 
 ## Product structural runtime
 
@@ -44,15 +45,15 @@ also covers an interrupted worker. Cleanup can finish after source revocation
 without authorizing another parse or releasing any source/result bytes.
 
 This backend indexes Python and TypeScript/JavaScript source without downloading
-dependencies. Unresolved external and dynamic calls remain unknown. Existing
-publication limits remain enforced: 4 MiB of source evidence, 2,048 records and
-an 8 MiB callback request. Admission, architecture and MCP readers use the same
-record cap. Map display remains bounded to 200 components and reports truncation.
+dependencies. Unresolved external and dynamic calls remain unknown. Inline
+publication retains its 4 MiB evidence and 2,048-record limits. Larger results
+use the bounded page protocol; callback requests and displayed neighborhoods
+remain bounded independently of the complete publication. Map display remains bounded to 200 components and reports truncation.
 The connected Coach revision measured 1,307 records, 354 known calls, 261,751
 source-evidence bytes and approximately 1.94 MB of qualified record JSON.
 These offline measurements establish sizing only, not live acceptance.
-A repository exceeding those limits requires a separately reviewed publication
-scaling change; it must not be reported as fully indexed.
+A repository exceeding the paged protocol bounds must fail explicitly; it must
+not be reported as fully indexed.
 
 Preparation uses `product_structure_parser_prepared`, which defaults to false.
 Jobs select dedicated `adp.io/product-parser=isolated-v1` capacity. For EKS,

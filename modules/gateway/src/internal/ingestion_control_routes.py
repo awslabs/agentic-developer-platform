@@ -156,7 +156,10 @@ async def prepare_source(db, authority, gateway_db=None, *, source_revision=None
 @router.post("/ingestion-control")
 async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(get_agent_context_db), gateway_db: AsyncSession = Depends(get_db)):
     authority = await authorize_ingestion(
-        body.callback_grant, db, terminal=body.operation in {"ack", "understanding.admit", "bootstrap", "parser.cancel"}
+        body.callback_grant,
+        db,
+        terminal=body.operation
+        in {"ack", "understanding.admit", "understanding.begin", "understanding.page", "understanding.commit", "bootstrap", "parser.cancel"},
     )
     if authority.product_source and body.operation not in {"ack", "parser.cancel"}:
         from src.knowledge.product_sources import current_grant
@@ -302,7 +305,7 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
             from src.knowledge.structural_parser_commands import command
 
             result = await command(db, gateway_db, authority, op.removeprefix("parser."), args)
-        elif op == "understanding.admit":
+        elif op in {"understanding.admit", "understanding.begin", "understanding.page", "understanding.commit"}:
             from src.knowledge.understanding_admission import admit
 
             plan = await db.scalar(
@@ -327,7 +330,14 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
                     or args.get("producer_version") != configuration["engines"][producer]
                 ):
                     raise deny()
-            result = await admit(db, authority, args)
+            if op == "understanding.admit":
+                result = await admit(db, authority, args)
+            else:
+                if not plan:
+                    raise deny()
+                from src.knowledge.understanding_pages import command
+
+                result = await command(db, authority, op.removeprefix("understanding."), args)
         elif op.startswith("object."):
             if authority.product_id and product_storage.configured():
                 storage = await product_storage.load_storage(db, authority.tenant_id, authority.product_id)

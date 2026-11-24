@@ -26,19 +26,55 @@ def publication(path, content, revision):
     ]}
 
 
-@pytest.mark.parametrize("path,old,new,hunk", [
-    ("src/service.py", "def serve():\n    return 1\n", "def serve():\n    return 2\n",
-     "@@ -1,2 +1,2 @@\n def serve():\n-    return 1\n+    return 2\n"),
-    ("src/service.ts", "export function serve() { return 1; }\n",
-     "export function serve() { return 2; }\n",
-     "@@ -1 +1 @@\n-export function serve() { return 1; }\n+export function serve() { return 2; }\n"),
-])
-def test_known_diff_dependents_and_tests(path, old, new, hunk):
+@pytest.mark.parametrize(
+    "path,old,new,hunk",
+    [
+        (
+            "src/service.py",
+            "def serve():\n    return 1\n",
+            "def serve():\n    return 2\n",
+            "@@ -1,2 +1,2 @@\n def serve():\n-    return 1\n+    return 2\n",
+        ),
+        (
+            "src/service.ts",
+            "export function serve() { return 1; }\n",
+            "export function serve() { return 2; }\n",
+            "@@ -1 +1 @@\n-export function serve() { return 1; }\n+export function serve() { return 2; }\n",
+        ),
+    ],
+)
+@pytest.mark.parametrize("paged", [False, True])
+def test_known_diff_dependents_and_tests(path, old, new, hunk, paged):
     base = publication(path, old, "base-commit")
     head = publication(path, new, "head-commit")
+    for snapshot in (base, head):
+        for row in snapshot['records']:
+            row['native_ref'] = {'tenant_id': 'tenant-one', 'product_id': 'product-one',
+                                 'source_id': 'asset-one', 'native_id': row['record_id'],
+                                 'native_revision': snapshot['source_revision']}
+    if paged:
+        import hashlib
+
+        for snapshot in (base, head):
+            content = snapshot["source_bytes"]
+            key = (
+                "bucket",
+                "source/" + snapshot["source_revision"],
+                snapshot["source_revision"],
+                hashlib.sha256(content).hexdigest(),
+            )
+            snapshot["source_bytes"] = {
+                ("bucket", "unrelated", "v0", "a" * 64): b"unrelated bytes",
+                key: content,
+            }
+            snapshot["source_window_truncated"] = True
+            for row in snapshot["records"]:
+                for ref in row["evidence_refs"]:
+                    ref.update(dict(zip(("bucket", "object_key", "version_id", "sha256"), key)))
     diff = f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n{hunk}"
     changes = resolve_diff_changes(diff, base, head)
     assert len(changes) == 1
+    assert recommend_impact(changes, base, head)["truncated"] is paged
     assert [record["record_id"] for record in changes[0]["base_symbols"]] == ["function-id"]
     assert [record["record_id"] for record in changes[0]["head_symbols"]] == ["function-id"]
     assert changes[0]["base_lines"] == changes[0]["head_lines"] == ([2] if path.endswith(".py") else [1])

@@ -585,19 +585,18 @@ def _pyright_interpreter_override(clone_path: str) -> str | None:
     # harmless top-level config must not delegate interpreter choice elsewhere.
     dangerous = ("pythonPath", "venvPath", "venv", "extraPaths", "executionEnvironments", "extends")
 
-    cfg = os.path.join(clone_path, "pyrightconfig.json")
-    if os.path.isfile(cfg):
-        try:
-            with open(cfg, "r", encoding="utf-8", errors="replace") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                for key in dangerous:
-                    if key in data:
-                        return f"pyrightconfig.json sets {key}"
-        except (OSError, ValueError):
-            # Unparseable config: we cannot establish what it asks pyright to
-            # load, so treat it as unsafe rather than guessing.
-            return "pyrightconfig.json is unreadable/malformed"
+    for name in ("scip-pyrightconfig.json", "pyrightconfig.json"):
+        cfg = os.path.join(clone_path, name)
+        if os.path.isfile(cfg):
+            try:
+                with open(cfg, "r", encoding="utf-8", errors="replace") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    for key in dangerous:
+                        if key in data:
+                            return f"{name} sets {key}"
+            except (OSError, ValueError):
+                return f"{name} is unreadable/malformed"
 
     pyproject = os.path.join(clone_path, "pyproject.toml")
     if os.path.isfile(pyproject):
@@ -670,12 +669,22 @@ def _index_python(clone_path: str) -> tuple[str | None, str | None]:
     # via pod env. (#3149)
     proc_env.setdefault("NODE_OPTIONS", "--max-old-space-size=4096")
 
-    cmd = [scip_python, "index", "--project-name", os.path.basename(clone_path)]
+    source_only = os.environ.get("SCIP_SOURCE_ONLY") == "1"
+    project_name = "product-source" if source_only else os.path.basename(clone_path)
+    cmd = [scip_python, "index", "--project-name", project_name]
     # Isolated snapshots have no Git metadata; use their admitted digest.
     project_version = os.environ.get("SCIP_PROJECT_VERSION", "")
     if re.fullmatch(r"[a-f0-9]{64}", project_version):
         cmd.extend(["--project-version", project_version])
     cmd.extend(["--output", scip_output, clone_path])
+    if source_only:
+        files = []
+        for directory, dirs, names in os.walk(clone_path):
+            dirs[:] = sorted(name for name in dirs if name not in SKIP_DIRS)
+            files.extend(os.path.relpath(os.path.join(directory, name), clone_path)
+                         for name in sorted(names) if name.endswith((".py", ".pyi")))
+        if files:
+            return _index_python_partitions(clone_path, sorted(files), cmd, proc_env, scip_output)
 
     try:
         result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
@@ -693,6 +702,125 @@ def _index_python(clone_path: str) -> tuple[str | None, str | None]:
         return None, "scip-python not found in PATH"
     except subprocess.TimeoutExpired:
         return None, "scip-python timed out (1800s)"
+
+
+PYTHON_PARTITION_FILES = 200
+PYTHON_PARTITION_OUTPUT_LIMIT = 512 * 1024 * 1024
+
+
+def _index_python_partitions(clone_path, files, command, env, destination):
+    """Bound each source-only program while retaining one repository symbol root.
+
+    --target-only changes SCIP's project root and can collide across partitions.
+    Explicit file includes preserve the common root and symbol identities. Only
+    the private scratch configuration changes; dependency downloads remain off.
+    """
+    if len(files) > PYTHON_PARTITION_FILES * 256:
+        return None, "Python source exceeds the bounded partition inventory"
+    configuration = Path(clone_path) / "scip-pyrightconfig.json"
+    original = configuration.read_bytes() if configuration.exists() else None
+    merged = Path(destination + ".partitions")
+    seen, inventory = set(), set(files)
+    project_root = None
+    try:
+        with merged.open("wb") as output:
+            for offset in range(0, len(files), PYTHON_PARTITION_FILES):
+                selected = set(files[offset:offset + PYTHON_PARTITION_FILES])
+                # A nonempty explicit exclusion list prevents Pyright from adding
+                # **/.* and silently dropping admitted .github Python sources.
+                configuration.write_text(json.dumps({"include": sorted(selected),
+                                                     "exclude": [f"**/{name}" for name in sorted(SKIP_DIRS)]}))
+                Path(destination).unlink(missing_ok=True)
+                result = subprocess.run(command, capture_output=True, timeout=600, cwd=clone_path,
+                                        env={**env, "NODE_OPTIONS": "--max-old-space-size=2560"})
+                if result.returncode != 0 or not Path(destination).is_file():
+                    return None, f"scip-python partition {offset // PYTHON_PARTITION_FILES} failed: exited {result.returncode}"
+                if Path(destination).stat().st_size > PYTHON_PARTITION_OUTPUT_LIMIT:
+                    return None, "Python partition output exceeds the bounded output limit"
+                data = Path(destination).read_bytes()
+                metadata_seen = False
+                for field, raw, value in _scip_fields(data):
+                    if field == 1:
+                        roots = [part for number, _, part in _scip_fields(value) if number == 3]
+                        if metadata_seen or len(roots) != 1:
+                            return None, "Python partition metadata is invalid"
+                        metadata_seen = True
+                        if offset == 0:
+                            project_root = roots[0]
+                            output.write(raw)
+                        elif roots[0] != project_root:
+                            return None, "Python partition changed the repository root"
+                    elif field == 2:
+                        paths = [part for number, _, part in _scip_fields(value) if number == 1]
+                        if len(paths) != 1:
+                            return None, "Python partition source path is invalid"
+                        path = paths[0].decode("utf-8")
+                        if path not in inventory:
+                            return None, "Python partition emitted an unexpected source"
+                        # Imported repository files may recur. Retain their own
+                        # partition's document once, including unknown SCIP fields.
+                        if path not in selected:
+                            continue
+                        if path in seen:
+                            return None, "Python partition emitted a duplicate source"
+                        seen.add(path)
+                        output.write(raw)
+                    if output.tell() > PYTHON_PARTITION_OUTPUT_LIMIT:
+                        return None, "Merged Python output exceeds the bounded output limit"
+                if not selected <= seen:
+                    return None, "Python partition did not index every selected source"
+                if not metadata_seen:
+                    return None, "Python partition metadata is absent"
+        os.replace(merged, destination)
+        return destination, None
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        return None, "Python partition indexing failed: " + type(error).__name__
+    finally:
+        merged.unlink(missing_ok=True)
+        if original is None:
+            configuration.unlink(missing_ok=True)
+        else:
+            configuration.write_bytes(original)
+
+
+def _scip_fields(data):
+    """Bounded protobuf field slicing; preserve original document bytes."""
+    def varint(position):
+        result = 0
+        for shift in range(0, 70, 7):
+            if position >= len(data):
+                raise ValueError("Truncated SCIP varint")
+            byte = data[position]
+            position += 1
+            result |= (byte & 127) << shift
+            if not byte & 128:
+                return result, position
+        raise ValueError("Oversized SCIP varint")
+
+    position = 0
+    while position < len(data):
+        start = position
+        tag, position = varint(position)
+        number, wire = tag >> 3, tag & 7
+        if not number:
+            raise ValueError("Invalid SCIP field")
+        value = b""
+        if wire == 2:
+            size, position = varint(position)
+            end = position + size
+            if end > len(data):
+                raise ValueError("Truncated SCIP field")
+            value = data[position:end]
+            position = end
+        elif wire == 0:
+            _, position = varint(position)
+        elif wire in {1, 5}:
+            position += 8 if wire == 1 else 4
+        else:
+            raise ValueError("Unsupported SCIP wire type")
+        if position > len(data):
+            raise ValueError("Truncated SCIP field")
+        yield number, data[start:position], value
 
 
 def _index_typescript(clone_path: str) -> tuple[str | None, str | None]:

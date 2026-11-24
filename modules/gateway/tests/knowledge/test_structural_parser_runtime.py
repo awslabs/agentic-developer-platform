@@ -219,3 +219,66 @@ def test_runtime_readback_refuses_changed_isolation(monkeypatch, mutation):
     monkeypatch.setattr(kube, "request", lambda *a, **kw: (200, {"items": [pod]}))
     with pytest.raises(HTTPException):
         kube.pod(authority, value, job)
+
+
+@pytest.mark.parametrize("configured,requested,allowed", [(300, 900, False), (1200, 900, True), (3600, 3600, True), (3600, 3601, False)])
+def test_long_parser_deadline_requires_product_budget(configured, requested, allowed):
+    authority, plan, args = selected()
+    plan["configuration"]["limits"]["compute_seconds"] = configured
+    args["deadline_seconds"] = requested
+    if allowed:
+        descriptor = runtime.descriptor(authority, plan, args, IMAGE)
+        assert runtime.job_manifest(authority, descriptor)["spec"]["activeDeadlineSeconds"] == requested
+    else:
+        with pytest.raises(HTTPException):
+            runtime.descriptor(authority, plan, args, IMAGE)
+
+
+@pytest.mark.parametrize("changed_uid,permanent", [(False, False), (True, False), (False, True)])
+def test_uncertain_stage_retries_only_same_job_and_exact_bytes(changed_uid, permanent):
+    authority, plan, args = selected()
+    value = runtime.descriptor(authority, plan, args, IMAGE)
+    source = b"immutable source bytes"
+
+    class Transport(FakeRuntime):
+        def job(self, *args):
+            return {"metadata": {"uid": "replacement" if changed_uid and self.calls else "job-uid"}}
+
+        def execute(self, pod, container, command, payload=b""):
+            super().execute(pod, container, command, payload)
+            if len(self.calls) == 1 or permanent:
+                raise TimeoutError("lost handshake or reply")
+            return {"offset": len(payload)}
+
+    fake = Transport({"status": {}})
+    arguments = {"offset": 0, "data": base64.b64encode(source).decode()}
+    if changed_uid:
+        with pytest.raises(HTTPException, match="replaced"):
+            runtime.transfer(fake, authority, value, "stage", arguments, expected_uid="job-uid")
+        assert len(fake.calls) == 1
+    elif permanent:
+        with pytest.raises(TimeoutError):
+            runtime.transfer(fake, authority, value, "stage", arguments, expected_uid="job-uid")
+        assert len(fake.calls) == 2
+    else:
+        assert runtime.transfer(fake, authority, value, "stage", arguments, expected_uid="job-uid") == {"offset": len(source)}
+        assert fake.calls == [("stage", ["receive", "0", str(len(source))], source)] * 2
+
+
+@pytest.mark.parametrize(
+    "operation,error", [("finalize", TimeoutError()), ("stage", HTTPException(403, "refused")), ("stage", ValueError("malformed"))]
+)
+def test_finalization_and_refusals_are_never_replayed(operation, error):
+    authority, plan, args = selected()
+    value = runtime.descriptor(authority, plan, args, IMAGE)
+
+    class Transport(FakeRuntime):
+        def execute(self, *args):
+            super().execute(*args)
+            raise error
+
+    fake = Transport({"status": {}})
+    arguments = {"offset": 0, "data": base64.b64encode(b"source").decode()} if operation == "stage" else {}
+    with pytest.raises(type(error)):
+        runtime.transfer(fake, authority, value, operation, arguments, expected_uid="job-uid")
+    assert len(fake.calls) == 1

@@ -47,7 +47,9 @@ def test_documentation_requires_publication_storage(monkeypatch, missing):
 async def test_alembic_upgrade_records_configuration_revision(pg_url):  # noqa: F811
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    for arguments in (("stamp", "019_product_understanding"), ("upgrade", "head")):
+    # This fixture isolates migration 020 without installing the schema before
+    # its stamped parent. Later migrations require that real preceding schema.
+    for arguments in (("stamp", "019_product_understanding"), ("upgrade", "020_product_context_config")):
         result = subprocess.run(
             [sys.executable, "-m", "alembic", "-c", "alembic.ini", *arguments],
             cwd=MIGRATIONS.parent,

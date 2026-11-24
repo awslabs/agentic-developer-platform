@@ -253,12 +253,17 @@ def run_parser(
             try:
                 # Copy rather than move — source may be read-only
 
-                shutil.copy2(idx_result.scip_path, dest_path)
+                if os.environ.get("SCIP_SOURCE_ONLY") == "1":
+                    from scip_structure_wire import compact_structure_scip
+                    compact_structure_scip(idx_result.scip_path, dest_path,
+                                           limit=manifest.resource_limits.output_bytes_max)
+                else:
+                    shutil.copy2(idx_result.scip_path, dest_path)
                 output_bytes = os.path.getsize(dest_path)
                 total_bytes += output_bytes
                 digest = compute_file_digest(dest_path)
                 scip_rel_path = scip_filename
-            except (OSError, shutil.Error) as e:
+            except (OSError, shutil.Error, ValueError) as e:
                 log.warning("Failed to copy .scip for %s: %s", idx_result.language, e)
 
         lang_results.append(

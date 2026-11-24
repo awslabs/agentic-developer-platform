@@ -1,6 +1,7 @@
 """Offline parser Jobs accessed only through the current Product callback grant."""
 
 import base64
+import gzip
 import hashlib
 import os
 import stat
@@ -36,7 +37,10 @@ class ProductParserBackend(ParserBackend):
 
         with tempfile.TemporaryFile() as source_archive:
             total = 0
-            with tarfile.open(fileobj=source_archive, mode="w") as archive:
+            with (
+                gzip.GzipFile(filename="", fileobj=source_archive, mode="wb", compresslevel=1, mtime=0) as compressed,
+                tarfile.open(fileobj=compressed, mode="w|") as archive,
+            ):
                 for root, dirs, files in os.walk(source_dir):
                     dirs.sort()
                     for filename in sorted(files):

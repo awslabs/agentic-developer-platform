@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import HTTPException
+from websockets.exceptions import ConnectionClosed
 from websockets.sync.client import connect
 
 NAMESPACE = "agent-context-parser"
@@ -66,7 +67,7 @@ def descriptor(authority, plan, args, image):
         and len(set(languages)) == len(languages)
     )
     deadline = args["deadline_seconds"]
-    require(type(deadline) is int and 1 <= deadline <= min(600, config["limits"]["compute_seconds"]))
+    require(type(deadline) is int and 1 <= deadline <= min(3600, config["limits"]["compute_seconds"]))
     manifest = {
         "invocation_id": authority.attempt_id,
         "asset_id": authority.asset_id,
@@ -259,6 +260,20 @@ class KubernetesParser:
 
 
 def transfer(runtime, authority, selected, operation, args, *, expected_uid):
+    # Reads and exact source chunks can repeat after an uncertain transport
+    # result. receive() verifies stored bytes at the original offset. Every
+    # attempt rechecks the original Job UID and Pod isolation; never recreate a
+    # Job, repeat finalization, or retry a validation/admission refusal.
+    attempts = 2 if operation in {"status", "stage", "receipt", "read"} else 1
+    for attempt in range(attempts):
+        try:
+            return _transfer(runtime, authority, selected, operation, args, expected_uid=expected_uid)
+        except (OSError, ConnectionClosed, httpx.TransportError):
+            if attempt + 1 == attempts:
+                raise
+
+
+def _transfer(runtime, authority, selected, operation, args, *, expected_uid):
     job = runtime.job(authority, selected)
     require(job["metadata"]["uid"] == expected_uid, "Structural parser Job was replaced")
     pod = runtime.pod(authority, selected, job)

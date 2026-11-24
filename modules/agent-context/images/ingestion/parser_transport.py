@@ -8,6 +8,7 @@ has terminated, so no parser process can change the exported bytes.
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import json
 import os
@@ -45,7 +46,7 @@ def receive(root: Path, offset: int, payload: bytes) -> dict:
 
 def unpack(stream, destination: Path, *, budget: int = MAX_BYTES, flat: bool = False):
     total, seen = 0, set()
-    with tarfile.open(fileobj=stream, mode="r|") as archive:
+    with tarfile.open(fileobj=stream, mode="r|*") as archive:
         for member in archive:
             path = PurePosixPath(member.name)
             if (
@@ -93,7 +94,11 @@ def finalize(root: Path, source: Path, inputs: Path, descriptor: dict):
 
 def export(output: Path, archive: Path, budget: int):
     total = 0
-    with tarfile.open(archive, "x") as target:
+    with (
+        archive.open("xb") as raw,
+        gzip.GzipFile(filename="", fileobj=raw, mode="wb", compresslevel=1, mtime=0) as compressed,
+        tarfile.open(fileobj=compressed, mode="w|") as target,
+    ):
         for count, entry in enumerate(sorted(output.iterdir())):
             if count >= 256:
                 raise ValueError("Too many parser outputs")

@@ -108,3 +108,69 @@ def test_output_archive_is_flat_and_bounded(tmp_path):
         unpack(archive("directory/inside"), tmp_path, flat=True)
     with pytest.raises(ValueError):
         unpack(archive(), tmp_path, budget=1)
+
+
+def test_compressed_transfer_round_trip_preserves_bytes_and_decompressed_bounds(tmp_path):
+    output = tmp_path / 'output'
+    output.mkdir()
+    source = b'repeated-symbol-identity\n' * 10000
+    (output / 'data.scip').write_bytes(source)
+    archive_path = tmp_path / 'transfer.tar'
+    receipt = export(output, archive_path, len(source))
+    assert receipt['bytes'] < len(source) // 10
+    assert archive_path.read_bytes().startswith(b'\x1f\x8b')
+    decoded = tmp_path / 'decoded'
+    decoded.mkdir()
+    with archive_path.open('rb') as stream:
+        unpack(stream, decoded, flat=True, budget=len(source))
+    assert (decoded / 'data.scip').read_bytes() == source
+    rejected = tmp_path / 'rejected'
+    rejected.mkdir()
+    with archive_path.open('rb') as stream, pytest.raises(ValueError, match='byte limit'):
+        unpack(stream, rejected, flat=True, budget=len(source) - 1)
+    assert not (rejected / 'data.scip').exists()
+    second = tmp_path / 'second.tar'
+    assert export(output, second, len(source)) == receipt
+
+
+def test_product_backend_transfers_compressed_source_and_result(tmp_path):
+    from types import SimpleNamespace
+    from product_parser_backend import ProductParserBackend
+    from parser_manifest import compute_tree_digest
+
+    source, stage, inputs, parsed, result = [tmp_path / name for name in ('source', 'stage', 'inputs', 'parsed', 'result')]
+    for directory in (source, stage, inputs, parsed, result):
+        directory.mkdir()
+    admitted = tmp_path / 'admitted'
+    admitted.mkdir()
+    (source / 'main.py').write_bytes(b'value = 1\n' * 10000)
+    (parsed / 'fixture.scip').write_bytes(b'fixture-result' * 10000)
+    manifest = SimpleNamespace(asset_id='asset', attempt_id='attempt', invocation_id='attempt',
+                               source_digest=compute_tree_digest(str(source)), allowed_languages=['python'],
+                               resource_limits=SimpleNamespace(deadline_seconds=30, output_bytes_max=512 * 1024 * 1024))
+    state = {}
+
+    def call(name, arguments):
+        if name == 'parser.start':
+            state['descriptor'] = {**arguments, 'manifest': {key: getattr(manifest, key) for key in ('asset_id', 'attempt_id', 'invocation_id', 'source_digest')}}
+            return {'manifest': state['descriptor']['manifest']}
+        if name == 'parser.status':
+            return {'status': 'complete' if (stage / 'ready').exists() else 'staging'}
+        if name == 'parser.stage':
+            import base64
+            return receive(stage, arguments['offset'], base64.b64decode(arguments['data']))
+        if name == 'parser.finalize':
+            assert (stage / 'source.tar').read_bytes().startswith(b'\x1f\x8b')
+            finalize(stage, admitted, inputs, state['descriptor'])
+            state['receipt'] = export(parsed, tmp_path / 'result.tar', 512 * 1024 * 1024)
+            return {'staged': True}
+        if name == 'parser.receipt':
+            return state['receipt']
+        if name == 'parser.read':
+            import base64
+            return {'offset': arguments['offset'], 'data': base64.b64encode((tmp_path / 'result.tar').read_bytes()[arguments['offset']:]).decode()}
+        raise AssertionError(name)
+
+    assert ProductParserBackend(timeout=30, call=call).run(manifest, str(source), str(result)) == 0
+    assert (admitted / 'main.py').read_bytes() == (source / 'main.py').read_bytes()
+    assert (result / 'fixture.scip').read_bytes() == (parsed / 'fixture.scip').read_bytes()

@@ -52,9 +52,9 @@ async def test_map_exposes_publication_date_with_qualified_revision(monkeypatch,
     value = await product_map.read_product_map(context, object(), actor, "product")
     assert context.execute.call_args.args[1]["record_limit"] == MAX_UNDERSTANDING_RECORDS + 1
     if count > MAX_UNDERSTANDING_RECORDS:
-        assert not value["groups"] and not value["components"]
-        assert "unavailable_sources" in value["coverage"]["omissions"]
-        return
+        assert value["coverage"]["truncated"]
+        assert "truncated" in value["coverage"]["omissions"]
+        assert "unavailable_sources" not in value["coverage"]["omissions"]
     assert value["groups"][0]["name"] == "example/repository"
     assert value["groups"][0]["indexed_at"] == "2026-01-02T00:00:00+00:00"
     assert value["groups"][0]["analyzed_revision"] == "revision"
