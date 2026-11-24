@@ -7,6 +7,7 @@ so an interrupted launch still leaves discoverable volumes and interfaces.
 
 import json
 import os
+from pathlib import Path
 import re
 import time
 
@@ -44,6 +45,82 @@ def install_process_scan_retry():
 
     ppid_map._superplane_scan_retry = True
     _pslinux.ppid_map = ppid_map
+
+
+def linux_process_children(parent, recursive=False):
+    """Read the selected process tree without inspecting unrelated processes.
+
+    Linux exposes children per thread, so reading only the main thread can miss
+    subprocesses launched by SkyPilot's SSH thread pool. Actual descendant
+    access failures remain fatal; only processes/threads that exited are skipped.
+    """
+    import psutil
+    from psutil import _pslinux
+
+    parent._raise_if_pid_reused()
+    root_created = psutil.Process(parent.pid).create_time()
+    root = Path(_pslinux.get_procfs_path())
+    result = []
+    seen = {parent.pid}
+    stack = [parent]
+    while stack:
+        process = stack.pop()
+        try:
+            process._raise_if_pid_reused()
+            task_dir = root / str(process.pid) / "task"
+            tids = list(task_dir.iterdir())
+            child_pids = set()
+            for task in tids:
+                if not task.name.isdecimal():
+                    continue
+                try:
+                    child_pids.update(
+                        int(pid) for pid in (task / "children").read_text().split()
+                    )
+                except (FileNotFoundError, ProcessLookupError):
+                    continue
+            process._raise_if_pid_reused()
+        except (FileNotFoundError, ProcessLookupError, psutil.NoSuchProcess):
+            if process is parent:
+                raise psutil.NoSuchProcess(parent.pid) from None
+            continue
+        for pid in sorted(child_pids):
+            if pid in seen:
+                continue
+            try:
+                child = psutil.Process(pid)
+                # Revalidate the edge and age after the procfs snapshot. Never
+                # signal an unrelated replacement PID or a reparented process.
+                if child.ppid() != process.pid or child.create_time() < root_created:
+                    continue
+                process._raise_if_pid_reused()
+                child._raise_if_pid_reused()
+            except psutil.NoSuchProcess:
+                continue
+            seen.add(pid)
+            result.append(child)
+            if recursive:
+                stack.append(child)
+    parent._raise_if_pid_reused()
+    return result
+
+
+def install_process_children_fallback():
+    """Keep psutil's normal path, but isolate procfs denial to the requested tree."""
+    import psutil
+
+    original = psutil.Process.children
+    if getattr(original, "_superplane_children_fallback", False):
+        return
+
+    def children(self, recursive=False):
+        try:
+            return original(self, recursive=recursive)
+        except (PermissionError, psutil.AccessDenied):
+            return linux_process_children(self, recursive=recursive)
+
+    children._superplane_children_fallback = True
+    psutil.Process.children = children
 
 
 def prepare_native_file_transfer(client, parameters):
@@ -377,6 +454,7 @@ def install():
     from botocore.client import BaseClient
 
     install_process_scan_retry()
+    install_process_children_fallback()
     original = BaseClient._make_api_call
     if getattr(original, "_superplane_guard", False):
         return
