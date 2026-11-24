@@ -41,18 +41,20 @@ Both release modes currently populate fields only; retain ADP's native gaps.
 
 ## Task tools and output
 
-Use the runtime's typed `l5.setup-autofill.v1` document and evidence IDs.
-Native Codex uses the registered `l5_setup.inspect` function. If prepared
-`execution.mode=configure_and_test` and `l5_setup.execute` are admitted, call
-`execute` with `action=run` and the document. The host validates and advances the
-same journal, streaming progress without model polling. Continue an explicitly
-pending result with the identical document. Stop on non-retryable errors or
-stopped journals; do not change permissions, pauses or budgets.
+Return `l5.setup-autofill.v1`. Each `sources` value is one evidence ID string,
+never an array; extra citations go in `notes`. Omit `role_arn` absent from the
+selected workload candidate.
+Native Codex: use `l5_setup.inspect`; with admitted `execution.mode=configure_and_test`,
+call `l5_setup.execute` with `action=run` and the document. The host validates,
+advances one journal and streams progress. Before planning, a `setup_document_validation`
+receipt (`valid=false`, `changes_made=false`) permits correction in this Task.
+Pending execution keeps the identical document. Stop on non-retryable errors or
+stopped journals; preserve permissions, pauses and budgets.
 
-The legacy text host instead accepts `inspect` batches and executes after the
-validated final document. Follow the supplied invocation contract. Without
-execution admission, return editable fields only. Shell and arbitrary API calls
-are unavailable. Follow-ups stay in this Task; no additional agent is needed.
+The legacy text host accepts `inspect` batches and executes after a validated
+final document. Follow its supplied contract. Without execution admission,
+return editable fields only. No shell, arbitrary APIs or additional agents.
+Follow-ups stay in this Task.
 
 ## Grounding
 

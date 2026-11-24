@@ -1,7 +1,8 @@
 # AWS incident delivery implementation
 
-Read this when implementing the ADP alarm-delivery adapter. The setup Task
-currently performs reads only. Sources and examples checked 2026-11-23.
+Read this when implementing the ADP alarm-delivery adapter. The setup Task uses
+the admitted host tools for owner-prepared configuration and testing; it does
+not call AWS directly. Sources and examples checked 2026-11-23.
 
 ## Configure authenticated alarm delivery
 

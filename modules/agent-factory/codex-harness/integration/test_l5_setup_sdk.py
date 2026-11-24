@@ -8,6 +8,7 @@ import os
 import shutil
 import uuid
 from dataclasses import replace
+from copy import deepcopy
 
 import pytest
 
@@ -15,7 +16,7 @@ from test_task_codex_host import ROOT, ENTRY, CodexClient, FakeHeartbeat, TaskHo
 from tests.test_task_board_milestones import Client as ToolJournal
 
 
-@pytest.mark.parametrize("mode", ["success", "large_history", "tampered_skill", "unknown"])
+@pytest.mark.parametrize("mode", ["success", "large_history", "document_correction", "tampered_skill", "unknown"])
 def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatch, assignment_and_bootstrap, mode):
     node = os.environ.get("ADP_CODEX_TEST_NODE") or shutil.which("node")
     catalogue = json.loads((ROOT / "modules/gateway/src/agentauth/codex-task-catalogue.json").read_text())
@@ -44,6 +45,10 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     calls = [("l5_setup.inspect", {"kind": "repository_file", "path": "infra/workload.tf"}),
              *[("l5_setup.inspect", {"kind": kind, "target_id": "selected"}) for kind in ("deployment", "alarms", "reader")],
              ("l5_setup.execute", {"action": "run", "document": document})]
+    if mode == "document_correction":
+        invalid = deepcopy(document)
+        invalid["sources"] = {key: [value] for key, value in document["sources"].items()}
+        calls.insert(-1, ("l5_setup.execute", {"action": "run", "document": invalid}))
     supplied = b"Keep this supplied setup evidence inline."
     if mode == "large_history":
         from lib.task_model_input import POLICY
@@ -61,7 +66,7 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
 
         def __init__(self):
             super().__init__(bootstrap, [], mode)
-            self.rows, self.invoked, self.evidence = {}, [], []
+            self.rows, self.invoked, self.evidence, self.applied = {}, [], [], 0
 
         def attempt(self, body):
             self.attempt = {"run": {key: body[key] for key in ("task_id", "invocation_id", "generation")}, "runtime_attempt_id": body["runtime_attempt_id"]}
@@ -98,8 +103,14 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
                 self.evidence.append(content)
                 result["evidence"][0]["value"]["content"] = content
             if name == "l5_setup.execute":
-                result = {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": {
-                    "phase": "ready", "plan": {"document": document}, "run_id": "same-run", "result_id": "verified-result"}}]}
+                if body["payload"]["document"] != document:
+                    assert mode == "document_correction" and self.applied == 0
+                    result = {"evidence": [{"id": "setup_document_validation", "kind": "setup_document_validation", "value": {
+                        "valid": False, "code": "setup_execution_values_invalid", "changes_made": False}}]}
+                else:
+                    self.applied += 1
+                    result = {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": {
+                        "phase": "ready", "plan": {"document": document}, "run_id": "same-run", "result_id": "verified-result"}}]}
             from lib.task_tool_artifacts import publish_tool_result
             return {"schema_version": "1.0", "task_id": bootstrap["task_id"], "operation_id": body["operation_id"],
                     "operation_status": "confirmed", "result": result, "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
@@ -116,13 +127,14 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: [node, str(packaged / "dist/task-entry.mjs"), "--embedded"])
     result = host.run(assignment, envelope, heartbeat=FakeHeartbeat(client.events), acknowledge=lambda: client.events.append("ack"))
     assert client.finalize_body is not None, (result, client.events)
-    if mode not in {"success", "large_history"}:
+    if mode not in {"success", "large_history", "document_correction"}:
         assert client.finalize_body["outcome"] == "failed"
         assert len(client.requests) == (1 if mode == "unknown" else 0)
         assert not client.invoked
         return
     assert result == 0, (client.events, client.finalize_body)
     assert client.invoked == calls
+    assert client.applied == 1
     assert len(client.requests) == len(calls) + 1
     report = client.finalize_body["result"]["report"]
     assert json.loads(report["documents"][0]["content"]) == document
@@ -131,6 +143,13 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     request = json.dumps(client.requests[0])
     assert "AWS DevOps Agent setup" in request and "personas/l5-service-setup.md" in request
     assert "Begin by reading the admitted Task board" not in request
+    if mode == "document_correction":
+        # The same SDK run receives the original invalid call and its confirmed
+        # no-effect correction before requesting the corrected candidate.
+        corrected_request = json.dumps(client.requests[-2])
+        assert "setup_document_validation" in corrected_request
+        assert "changes_made" in corrected_request
+        assert client.requests[-2]["attempt"]["run"]["task_id"] == bootstrap["task_id"]
     if mode == "large_history":
         import rfc8785
 

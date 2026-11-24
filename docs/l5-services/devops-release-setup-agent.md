@@ -188,6 +188,13 @@ the typed document; the trusted host validates and advances the same journal,
 streaming phase updates while it waits for AWS. A pending result continues with
 the identical document; stopped or non-retryable native gates cannot restart it.
 The final report is built from validated values and actual host receipts.
+The tool transports a candidate JSON document to the prepared scope's validator.
+Each `sources` entry must be one evidence ID string, such as
+`{"resource_arn":"saved_workload"}`. Before a plan exists, invalid values return
+a `setup_document_validation` receipt with `valid=false` and `changes_made=false`.
+The same Task can correct that candidate. The backend still rejects wrong
+context, unsupported fields and unevidenced values before configuration changes;
+once a plan exists, a correction cannot replace it.
 The prepared scope binds account,
 workload, source revisions, current configuration and expiry. Retried or interrupted
 operations preserve completed effects, and a controlled alarm transition is never

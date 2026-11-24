@@ -5,13 +5,12 @@ const string = { type: 'string' };
 const path = { type: 'string', minLength: 1, maxLength: 4096 };
 const sha = { type: 'string', pattern: '^[a-f0-9]{40}$' };
 const setupDocument = {
-  type: 'object', additionalProperties: false,
-  properties: {
-    schema_version: { const: 'l5.setup-autofill.v1' }, context_id: { type: 'string', minLength: 1, maxLength: 64 },
-    capability: { enum: ['investigation', 'release_readiness', 'release_verification'] },
-    values: { type: 'object' }, sources: { type: 'object', additionalProperties: { type: 'string' } },
-    notes: { type: 'array', maxItems: 20, items: { type: 'string', maxLength: 1000 } },
-  }, required: ['schema_version', 'context_id', 'capability', 'values', 'sources', 'notes'],
+  // This is a candidate document, matching ExecutionPayload.document: dict.
+  // The scoped gateway validates its full domain schema before freezing a plan
+  // or making changes. Rejecting domain errors in the Responses bridge prevents
+  // its existing no-effect correction receipt from reaching the same Task.
+  type: 'object',
+  description: 'Candidate l5.setup-autofill.v1 document with schema_version, context_id, capability, values, sources and notes. sources maps each returned field to ONE evidence ID string, never an array. The gateway validates the complete document and evidence bindings before any setup changes. A setup_document_validation receipt with valid=false and changes_made=false requires a corrected candidate; it is not a stopped execution journal. Once a plan exists, keep its document identical.',
 };
 const definitions = [
   ['l5_setup.inspect', 'setup.inspect', 'Inspect the owner-selected Product and pinned repository. Supply kind plus path/offset for repository reads (query for path search), or target_id from investigation_target evidence for deployment, alarms or reader. Follow next_offset for relevant files. Credentials remain in the host.',

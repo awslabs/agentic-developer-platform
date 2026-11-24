@@ -63,6 +63,37 @@ def test_setup_argument_correction_uses_context_and_never_rewrites_native_journa
     assert scope.draft.task["execution"] == journal
 
 
+@pytest.mark.parametrize("change", ["source_list", "extra_field", "wrong_context", "unbound_value"])
+def test_candidate_document_transport_does_not_weaken_native_validation(change):
+    from src.l5_setup_task_execution import document_correction
+
+    values = {"binding_id": "space", "workload_kind": "ecs", "resource_arn": "workload", "telemetry_arn": "logs", "reader_mode": "managed"}
+    context = {
+        "schema_version": "l5.setup-autofill.v1",
+        "context_id": "prepared",
+        "capability": "investigation",
+        "current_values": {},
+        "evidence": [{"id": "selected", "kind": "investigation_target", "value": values}],
+    }
+    journal = {"phase": "discovering", "effects": {}}
+    scope = SimpleNamespace(context=context, draft=SimpleNamespace(task={"execution": deepcopy(journal), "inspections": []}))
+    valid = {key: context[key] for key in ("schema_version", "context_id", "capability")}
+    valid.update(values=deepcopy(values), sources={key: "selected" for key in values}, notes=[])
+    invalid = deepcopy(valid)
+    if change == "source_list":
+        invalid["sources"]["resource_arn"] = ["selected"]
+    elif change == "extra_field":
+        invalid["unexpected"] = "not accepted"
+    elif change == "wrong_context":
+        invalid["context_id"] = "another-preparation"
+    else:
+        invalid["values"]["resource_arn"] = "another-workload"
+    assert document_correction(scope, invalid)["evidence"][0]["value"]["changes_made"] is False
+    assert scope.draft.task["execution"] == journal
+    assert document_correction(scope, valid) is None
+    assert scope.draft.task["execution"] == journal
+
+
 async def test_read_actor_or_forged_properties_do_not_gain_write_authority():
     backend = SimpleNamespace(actor=SetupReadOwner("tenant", "owner"), check_setup=AsyncMock(return_value=True))
     assert not await task_owner(backend, "p", "j", "devops")

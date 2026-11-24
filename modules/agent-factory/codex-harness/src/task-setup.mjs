@@ -22,7 +22,8 @@ export class SetupTask {
       shape: { schema_version: c.schema_version, context_id: c.context_id, capability: c.capability, values: {}, sources: {}, notes: [] },
       fields: fields[c.capability],
       types: 'Values are strings except alarm_arns and scenario_paths, which are string arrays. Revisions are full lowercase 40-character Git SHAs.',
-      execution: c.execution ? 'After discovery, call l5_setup.execute action=run with the document. Continue the same document if pending. Return final values only after ready, a stopped/non-retryable native gate, or deadline. Do not change the frozen plan or retry a non-retryable gate.' : 'Populate editable fields only.',
+      sources: 'Map every returned value field to ONE exact evidence ID string, for example {"resource_arn":"saved_workload"}. Use the same complete investigation_target candidate ID for binding_id, workload_kind, resource_arn, telemetry_arn, reader_mode and any role_arn. Omit role_arn if absent from that candidate. Cite alarm_arns with its complete workload_alarms evidence ID. Put supporting citations and explanation in notes, not arrays in sources.',
+      execution: c.execution ? 'After discovery, call l5_setup.execute action=run with the document. A setup_document_validation receipt with valid=false and changes_made=false means no plan was created: correct the candidate and call run again in this Task. Continue the identical document if pending or a plan exists. Return final values only after ready, a stopped/non-retryable native gate, or deadline. Do not change the frozen plan or retry a non-retryable gate.' : 'Populate editable fields only.',
     };
   }
   observe(permission, args, content) {
