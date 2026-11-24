@@ -4,7 +4,9 @@ from sqlalchemy import select
 
 from src.products.models import ProductProjectBinding, Project
 
-DEFAULT_PERSONAS = frozenset(f"agent-codex-{name}" for name in ("developer", "architect", "product", "intent-refinement", "reviewer", "pm"))
+DEFAULT_PERSONAS = frozenset(
+    {"aidlc", *(f"agent-codex-{name}" for name in ("developer", "architect", "product", "intent-refinement", "reviewer", "pm"))}
+)
 
 
 async def active_base_project(db, product):

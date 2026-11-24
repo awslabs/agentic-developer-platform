@@ -623,3 +623,10 @@ approval or imply that skipping can authorize construction.
 At emission completion, report whether work was merely created, submitted
 for execution, or observed running. A dispatch accepted by the API is not
 proof that a worker has started. Identify the next owner/action accurately.
+
+## GitLab hosting
+
+Protected GitLab runs use the dedicated AI-DLC stage host and the
+`aidlc-emit-issues/references/gitlab.md` contract. Follow its exact artifact
+approval commands and host-owned publication lifecycle. GitHub CLI and pull
+request procedures in this persona apply to GitHub runs only.

@@ -12,6 +12,11 @@ description: >-
   policy and engine acceptance.
 ---
 
+When the protected repository provider is GitLab, use
+[the hosted GitLab contract](references/gitlab.md). The GitLab host owns durable
+stages, native issue publication and final draft registration. The GitHub `gh`
+procedure below applies only to GitHub runs.
+
 # aidlc-emit-issues
 
 After AIDLC's delivery-planning gate is approved, this skill transforms the

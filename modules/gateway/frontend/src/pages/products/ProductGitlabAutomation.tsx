@@ -6,7 +6,10 @@ import { getModelCatalogue, getPreferences } from '@/services/personaModelsSelf'
 const personas = [
   ['developer', 'Developer'], ['reviewer', 'Reviewer'], ['architect', 'Architect'],
   ['product', 'Product'], ['pm', 'PM'], ['intent-refinement', 'Intent Refinement'],
+  ['aidlc', 'AI-DLC'],
 ] as const;
+
+const personaId = (key: string) => key === 'aidlc' ? key : `agent-codex-${key}`;
 
 interface Automation {
   available?: boolean;
@@ -54,7 +57,7 @@ function YourAgentModels({ allowed }: { allowed: string[] }) {
 
 export default function ProductGitlabAutomation({ productId }: { productId: string }) {
   const [config, setConfig] = useState<Automation | null>(null);
-  const [selected, setSelected] = useState<string[]>(personas.map(([key]) => `agent-codex-${key}`));
+  const [selected, setSelected] = useState<string[]>(personas.map(([key]) => personaId(key)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [generation, setGeneration] = useState(0);
@@ -100,7 +103,7 @@ export default function ProductGitlabAutomation({ productId }: { productId: stri
     <fieldset disabled={busy} className="flex flex-wrap gap-3">
       <legend>Allowed agents</legend>
       {personas.map(([key, label]) => {
-        const id = `agent-codex-${key}`;
+        const id = personaId(key);
         return <label key={id} className="flex items-center gap-2">
           <input type="checkbox" checked={selected.includes(id)} onChange={event => setSelected(current =>
             event.target.checked ? [...current, id] : current.filter(value => value !== id))} />

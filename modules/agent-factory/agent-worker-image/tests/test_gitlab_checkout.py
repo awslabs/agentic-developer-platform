@@ -95,3 +95,22 @@ def test_flow_developer_retains_its_existing_mr(tmp_path, monkeypatch, changed):
         assert prepare(session, envelope, tmp_path / "repo", tmp_path)["ADP_REPOSITORY_PROVIDER"] == "gitlab"
     assert ["git", "checkout", "-B", "agent/codex-issue-3-prior", "origin/agent/codex-issue-3-prior"] in commands
     assert not any("-b" in command for command in commands)
+
+
+def test_aidlc_resumes_same_branch_across_human_approval_invocations(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    envelope = {'product_id': 'product', 'project_id': 'project', 'persona': 'aidlc',
+                'source_ref': {'repo': 'group/planning', 'issue': 7}}
+    session = {'instance': 'https://gitlab.example', 'repository': 'group/planning', 'issue': 7,
+               'product_id': 'product', 'adp_project_id': 'project', 'project_id': 1,
+               'token': 'fixture', 'default_branch': 'main', 'persona': 'aidlc'}
+    commands = []
+    def run(args, **kwargs):
+        commands.append(args)
+        return SimpleNamespace(returncode=0, stdout='origin/agent/aidlc-issue-7' if 'branch' in args else '')
+    monkeypatch.setattr(subprocess, 'run', run)
+    for message_id in ('first', 'human-approval'):
+        prepare(session, {**envelope, 'message_id': message_id}, tmp_path / 'repo', tmp_path)
+    assert commands.count(['git', 'checkout', '-b', 'agent/aidlc-issue-7', 'origin/agent/aidlc-issue-7']) == 2

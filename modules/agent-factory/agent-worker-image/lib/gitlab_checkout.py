@@ -75,7 +75,8 @@ def prepare(session, envelope, workspace, directory):
         # Engine run IDs contain ':'; hash the full identity into a stable Git
         # ref component rather than embedding transport syntax in a branch.
         suffix = hashlib.sha256(envelope["message_id"].encode()).hexdigest()[:12]
-        branch = f"agent/codex-issue-{session['issue']}-{suffix}"
+        branch = (f"agent/aidlc-issue-{session['issue']}" if envelope["persona"] == "aidlc"
+                  else f"agent/codex-issue-{session['issue']}-{suffix}")
         operations = session.get("operations")
         base = f"origin/{session['default_branch']}"
         if operations:
@@ -85,6 +86,8 @@ def prepare(session, envelope, workspace, directory):
             base = f"origin/{operations['ref']}"
             if git("rev-parse", base) != operations["base_sha"]:
                 raise RuntimeError("Approved GitLab recovery source changed")
+        if envelope["persona"] == "aidlc" and git("branch", "-r", "--list", f"origin/{branch}"):
+            base = f"origin/{branch}"
         git("checkout", "-b", branch, base)
     git("config", "user.name", "ADP Developer")
     git("config", "user.email", "adp-developer@noreply.invalid")

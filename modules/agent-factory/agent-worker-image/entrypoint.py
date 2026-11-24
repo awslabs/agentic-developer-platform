@@ -1152,8 +1152,8 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
     from adp_trigger.transport_identity import preserve_worker_identity
 
     persona = envelope.get("persona")
-    if not _protected_worker() or persona not in {"agent-codex-developer", "agent-codex-architect", "agent-codex-product", "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm", "agent-codex-operations"}:
-        raise RuntimeError("GitLab development requires protected Codex developer dispatch")
+    if not _protected_worker() or persona not in {"aidlc", "agent-codex-developer", "agent-codex-architect", "agent-codex-product", "agent-codex-intent-refinement", "agent-codex-reviewer", "agent-codex-pm", "agent-codex-operations"}:
+        raise RuntimeError("GitLab execution requires a protected supported persona dispatch")
     message_id, arrived_at = envelope["message_id"], envelope["arrived_at"]
     tenant = envelope["tenant_id"]
     identity = bootstrap_run_identity(envelope)
@@ -1186,24 +1186,33 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
             session = post_self("/gitlab/session", {})
             env = prepare(session, envelope, WORK_DIR, directory)
             session.pop("token", None)
-            if flow_delivery is not None:
+            if flow_delivery is not None or persona == "aidlc":
                 for name in ("ADP_REPOSITORY_PROVIDER", "ADP_GITLAB_INSTANCE", "ADP_GITLAB_PROJECT_ID", "ADP_GITLAB_TOKEN_FILE", "TARGET_REPO", "ISSUE_NUMBER"):
                     host_environment[name] = os.environ.get(name)
                     os.environ[name] = env[name]
-                run_report.begin_delivery()
+                if flow_delivery is not None:
+                    run_report.begin_delivery()
             preserve_worker_identity(env)
             # The run has no AWS deployment assignment. Retain only the dedicated
             # transport identity used by proxy/status, not AWS shell credentials.
             for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_ROLE_ARN",
                         "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"):
                 env.pop(key, None)
-            _stage_personas_and_skills()
+            if persona != "aidlc":
+                _stage_personas_and_skills()
             if not update_invocation_status(message_id, arrived_at, "in_progress", run_id=os.environ.get("JOB_NAME", os.environ.get("HOSTNAME", ""))):
                 raise RuntimeError("GitLab Activity start was not recorded")
             registered = _setup_agent_control(env, message_id, arrived_at)
             proxy = _start_sigv4_proxy(env, tenant)
             if proxy is None:
                 raise RuntimeError("Model gateway proxy unavailable")
+            if persona == "aidlc":
+                # Match the existing Claude gateway transport; starting the proxy
+                # alone does not configure the SDK's Bedrock client.
+                env.update(CLAUDE_CODE_USE_BEDROCK="1", CLAUDE_CODE_SKIP_BEDROCK_AUTH="1",
+                           CLAUDE_CODE_DISABLE_BEDROCK_CONTENT_TYPE_GUARD="1",
+                           ANTHROPIC_BEDROCK_BASE_URL=f"http://127.0.0.1:{env.get('SIGV4_PROXY_PORT', '9090')}")
+                env.pop("ANTHROPIC_BASE_URL", None)
             env["ADP_REQUIRE_IMPLEMENTATION_PROGRESS"] = "true" if persona == "agent-codex-developer" else "false"
             # Root authority is two hours; reserve time for publication and cleanup.
             env["CODEX_DEVELOPER_TURN_TIMEOUT_MS"] = str(100 * 60 * 1000)
@@ -1212,9 +1221,40 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
             board_file = Path(directory) / "task-board.json"
             env["ADP_TASK_BOARD_SNAPSHOT_FILE"] = str(board_file)
             env["ADP_STORY_CHECKPOINT_FILE"] = str(board_file) + ".checkpoint"
+            aidlc_link = None
             with TaskBoardReporter(board_file, message_id):
-                result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input,
-                                   capture_output=persona == "agent-codex-reviewer")
+                if persona == "aidlc":
+                    from lib.gitlab_aidlc import run as run_aidlc
+                    from types import SimpleNamespace
+
+                    def generate_stage(prompt):
+                        output = Path(directory) / "aidlc-stage.json"
+                        output.unlink(missing_ok=True)
+                        stage_env = {**env, "ADP_AIDLC_STAGE_OUTPUT": str(output), "WORK_DIR": WORK_DIR}
+                        stage_result = run_agent(["node", "/app/dist/gitlab-aidlc-entry.js"], cwd=WORK_DIR,
+                                                 env=stage_env, timeout=100 * 60, input=json.dumps({"prompt": prompt}).encode())
+                        if stage_result.returncode != 0 or not output.is_file() or output.stat().st_size > 256 * 1024:
+                            raise RuntimeError("AI-DLC planning stage incomplete; retry on the intent issue")
+                        return json.loads(output.read_text())
+
+                    try:
+                        aidlc_link = run_aidlc(WORK_DIR, env, generate_stage)
+                    except Exception:
+                        from lib.gitlab_aidlc import broker
+                        try:
+                            broker("note", key="failure:" + message_id, description=(
+                                "AI-DLC could not complete this run. Saved planning artifacts and published issues are retained. "
+                                "Retry the exact approve or revise command from the latest planning gate; "
+                                "if no gate exists, mention `@agent-aidlc` again. See ADP Activity for the failure. "
+                                "A failed run does not confirm delivery-flow registration."
+                            ))
+                        except Exception:
+                            logger.warning("AI-DLC failure note could not be published")
+                        raise
+                    result = SimpleNamespace(returncode=0)
+                else:
+                    result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input,
+                                       capture_output=persona == "agent-codex-reviewer")
             _record_session_id(message_id, arrived_at)
             meta = _read_result_metadata() or {}
             _, transcript = _read_run_reports()
@@ -1223,7 +1263,7 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
                                           message_id, arrived_at, envelope["persona"])
             if key:
                 update_invocation_status(message_id, arrived_at, "in_progress", transcript_key=key)
-            link = published_result(persona, meta, envelope, session["instance"])
+            link = aidlc_link or published_result(persona, meta, envelope, session["instance"])
             if result.returncode == 0 and flow_delivery is not None:
                 output = result.stdout.decode() if isinstance(result.stdout, bytes) else result.stdout or ""
                 summary = gitlab_flow_delivery.finish(envelope, flow_delivery, output=output, link=link, run=run_cmd, cwd=WORK_DIR)
@@ -1248,7 +1288,7 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
         # Keep HTTP/provider bodies and credential values out of worker logs.
         from lib.run_identity import RunIdentityError
         from lib.status_gateway_client import StatusGatewayError
-        detail = str(error) if isinstance(error, (RuntimeError, RunIdentityError, StatusGatewayError)) else type(error).__name__
+        detail = str(error) if isinstance(error, (RuntimeError, RunIdentityError, StatusGatewayError)) or (persona == "aidlc" and isinstance(error, ValueError)) else type(error).__name__
         logger.error("GitLab developer failed: %s", detail)
         summary = f"GitLab developer failed: {detail}"
         if flow_delivery is not None and run_report.enabled():

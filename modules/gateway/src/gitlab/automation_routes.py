@@ -26,7 +26,7 @@ def configured():
 class AutomationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool = True
-    personas: list[str] = Field(default_factory=lambda: sorted(DEFAULT_PERSONAS), min_length=1, max_length=6)
+    personas: list[str] = Field(default_factory=lambda: sorted(DEFAULT_PERSONAS), min_length=1, max_length=7)
     expected_revision: int = Field(default=0, ge=0)
 
     @field_validator("personas")

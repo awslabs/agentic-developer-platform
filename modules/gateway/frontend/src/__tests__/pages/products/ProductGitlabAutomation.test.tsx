@@ -38,6 +38,17 @@ describe('Product GitLab automation', () => {
     expect(screen.getByRole('list')).toHaveTextContent('api');
   });
 
+  it('enables AI-DLC with its canonical persona identity', async () => {
+    vi.mocked(apiClient.get).mockResolvedValue(config);
+    vi.mocked(apiClient.put).mockResolvedValue({});
+    render(<ProductGitlabAutomation productId="product-a" />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'AI-DLC' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save allowed agents' }));
+    await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith('/v1/products/product-a/gitlab/automation', {
+      enabled: true, personas: [...config.personas, 'aidlc'], expected_revision: 0,
+    }));
+  });
+
   it('pauses without applying unsaved persona changes', async () => {
     vi.mocked(apiClient.get).mockResolvedValueOnce(config).mockResolvedValue({ ...config, enabled: false, revision: 1, status: 'disabled' });
     vi.mocked(apiClient.put).mockResolvedValue({});
