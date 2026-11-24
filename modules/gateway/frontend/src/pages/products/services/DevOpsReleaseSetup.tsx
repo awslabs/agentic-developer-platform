@@ -59,6 +59,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const prepared = useRef<{ key: string; body: unknown; continuation?: boolean } | null>(null);
   const pendingCommand = useRef<{ kind: 'message' | 'cancel'; id: string; text: string } | null>(null);
   const applied = useRef<string | null>(null);
+  const [resultErrorTaskId, setResultErrorTaskId] = useState<string | null>(null);
   const [appliedTaskId, setAppliedTaskId] = useState<string | null>(null);
   useEffect(() => {
     mounted.current = true;
@@ -132,10 +133,11 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
           }
           applied.current = taskId!;
           setAppliedTaskId(taskId!);
+          setResultErrorTaskId(null);
         } else if (current.status === 'failed') setError(current.error?.message || current.error?.code || 'The setup Task failed.');
         if (!terminalSetupTask(current.status)) timer = setTimeout(() => void poll(), 5000);
       } catch (err) {
-        if (!controller.signal.aborted) { setError(explain(err)); timer = setTimeout(() => void poll(), 10000); }
+        if (!controller.signal.aborted) { setError(explain(err)); setResultErrorTaskId(taskId!); timer = setTimeout(() => void poll(), 10000); }
       }
     }
     void poll();
@@ -235,7 +237,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   }
 
   const stage = [...events].reverse().find(event => typeof event.data.message === 'string')?.data.message;
-  const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? appliedTaskId === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Ready' : 'Needs attention' : 'Completed' : 'Reading result…'
+  const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? appliedTaskId === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Ready' : 'Needs attention' : 'Completed' : resultErrorTaskId === taskId ? 'Result needs attention' : 'Reading result…'
     : reportOnly ? 'Setup complete · summary needs attention' : status === 'failed' ? 'Needs attention' : status === 'cancelled' ? 'Cancelled' : busy ? 'Reading setup evidence…' : 'Fill missing setup values';
   return <>
     {error && <p role="alert">{error}</p>}

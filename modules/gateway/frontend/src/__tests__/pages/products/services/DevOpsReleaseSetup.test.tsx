@@ -53,6 +53,16 @@ it.each(['ready', 'discovering'])('renders the final %s status after asynchronou
   await waitFor(() => expect(card.querySelector('summary')).toHaveTextContent(phase === 'ready' ? 'Ready' : 'Needs attention'));
   expect(api.downloadSetupDocument).toHaveBeenCalledTimes(1);
 });
+it('shows a result error without applying invalid setup values or leaving a reading indicator', async () => {
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, selection, task: { ...task, status: 'completed' } });
+  vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status: 'completed' });
+  vi.mocked(api.downloadSetupDocument).mockRejectedValue(new Error('The Task output does not match this setup form.'));
+  view();
+  expect(await screen.findByRole('alert')).toHaveTextContent('The Task output does not match this setup form.');
+  const card = screen.getByText('Set up with ADP Agent').closest('details')!;
+  expect(card.querySelector('summary')).toHaveTextContent('Result needs attention');
+  expect(card.querySelector('summary')).not.toHaveTextContent('Reading result…');
+});
 it('continues a failed configuration with its reviewed snapshot and retains the request after a lost response', async () => {
   const failed: api.SetupTask = { ...task, status: 'failed', execution: { phase: 'configuring' },
     request: { inputs: { l5_setup: { ...task.request.inputs.l5_setup, capability: 'investigation' } } } };
