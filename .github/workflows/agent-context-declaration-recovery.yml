@@ -52,6 +52,10 @@ jobs:
           git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
           git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
           git show "$WORKFLOW_REVISION:.github/workflows/agent-context-declaration-recovery.yml" | cmp - .github/workflows/agent-context-declaration-recovery.yml
+      - name: Prepare isolated receipt verifier
+        run: |
+          python3 -m venv "$RUNNER_TEMP/context-recovery-venv"
+          "$RUNNER_TEMP/context-recovery-venv/bin/pip" install 'boto3==1.43.102' 'PyJWT[crypto]==2.14.0'
       - name: Establish protected deployment identity
         uses: ./.github/actions/trusted-deployment
         with:
@@ -75,7 +79,7 @@ jobs:
           set -euo pipefail
           test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
           aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
-          python3 modules/agent-context/scripts/product-context-declaration-recovery.py verify \
+          "$RUNNER_TEMP/context-recovery-venv/bin/python" modules/agent-context/scripts/product-context-declaration-recovery.py verify \
             --sha256 "$RECOVERY_SHA256" --proof "$RUNNER_TEMP/declaration-verify.json"
       - name: Retain exact operation proof
         if: always()
@@ -112,6 +116,10 @@ jobs:
           git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
           git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
           git show "$WORKFLOW_REVISION:.github/workflows/agent-context-declaration-recovery.yml" | cmp - .github/workflows/agent-context-declaration-recovery.yml
+      - name: Prepare isolated receipt verifier
+        run: |
+          python3 -m venv "$RUNNER_TEMP/context-recovery-venv"
+          "$RUNNER_TEMP/context-recovery-venv/bin/pip" install 'boto3==1.43.102' 'PyJWT[crypto]==2.14.0'
       - name: Establish protected deployment identity
         uses: ./.github/actions/trusted-deployment
         with:
@@ -134,7 +142,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
-          python3 modules/agent-context/scripts/product-context-declaration-recovery.py reserve \
+          "$RUNNER_TEMP/context-recovery-venv/bin/python" modules/agent-context/scripts/product-context-declaration-recovery.py reserve \
             --sha256 "$RECOVERY_SHA256" --proof "$RUNNER_TEMP/declaration-reserve.json"
       - name: Retain exact operation proof
         if: always()
@@ -171,6 +179,10 @@ jobs:
           git merge-base --is-ancestor "$SOURCE" "origin/$DEFAULT_BRANCH"
           git merge-base --is-ancestor "$WORKFLOW_REVISION" "$GITHUB_SHA"
           git show "$WORKFLOW_REVISION:.github/workflows/agent-context-declaration-recovery.yml" | cmp - .github/workflows/agent-context-declaration-recovery.yml
+      - name: Prepare isolated receipt verifier
+        run: |
+          python3 -m venv "$RUNNER_TEMP/context-recovery-venv"
+          "$RUNNER_TEMP/context-recovery-venv/bin/pip" install 'boto3==1.43.102' 'PyJWT[crypto]==2.14.0'
       - name: Establish protected deployment identity
         uses: ./.github/actions/trusted-deployment
         with:
@@ -194,7 +206,7 @@ jobs:
           set -euo pipefail
           test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
           aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
-          python3 modules/agent-context/scripts/product-context-declaration-recovery.py declare \
+          "$RUNNER_TEMP/context-recovery-venv/bin/python" modules/agent-context/scripts/product-context-declaration-recovery.py declare \
             --sha256 "$RECOVERY_SHA256" --proof "$RUNNER_TEMP/declaration-declare.json"
       - name: Retain exact operation proof
         if: always()
