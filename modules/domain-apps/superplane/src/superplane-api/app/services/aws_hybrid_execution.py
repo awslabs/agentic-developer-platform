@@ -202,6 +202,22 @@ class IssueNativeAWSProvider(IssueAWSHybridProvider):
                     ),
                     "Original native launch/down requests changed",
                 )
+                await self.context.verify()
+                async with self.context.owner.operation_connect() as connection:
+                    calls = [
+                        await hybrid.read_call(
+                            connection, idempotency_key=row["idempotency_key"]
+                        )
+                        for row in rows
+                    ]
+                if all(
+                    call is not None and call.outcome is hybrid.CallOutcome.ABSENT
+                    for call in calls
+                ):
+                    # The original proof already resolved these exact calls.
+                    # The finalizer still performs fresh fenced discovery; do
+                    # not spend its request deadline repeating this earlier step.
+                    return True, False
                 await self.inventory(fresh=True)
                 if self.backend.selected is None:
                     changed = False

@@ -210,9 +210,14 @@ def prepare_instances(parameters):
         ):
             raise ValueError("complete hybrid allocation tags required")
         ownership.update({key: labels[key] for key in sorted(hybrid_keys)})
-        if parameters.get("InstanceMarketOptions", {}).get("MarketType") != "spot":
-            raise ValueError("AWS hybrid allocation requires Spot")
-        resources.append("spot-instances-request")
+        if parameters.get("InstanceMarketOptions", {}).get("MarketType") == "spot":
+            resources.append("spot-instances-request")
+        elif not (
+            labels.get("superplane-placement") == "native-aws-v1"
+            and labels.get("superplane-spot-only") == "false"
+            and "InstanceMarketOptions" not in parameters
+        ):
+            raise ValueError("AWS hybrid purchase mode differs from its native plan")
     for resource in resources:
         matches = [s for s in specs if s["ResourceType"] == resource]
         if len(matches) > 1:
@@ -319,6 +324,7 @@ def verify_gpu_limit(client, parameters):
 
 
 def verify_spot_only(parameters):
+    """Preserve Spot-only requests; match explicitly sealed native On-Demand."""
     tags = [
         tag["Value"]
         for spec in parameters.get("TagSpecifications", [])
@@ -327,6 +333,21 @@ def verify_spot_only(parameters):
         if tag["Key"] == "superplane-spot-only"
     ]
     market = parameters.get("InstanceMarketOptions")
+    if tags == ["false"]:
+        native = [
+            tag["Value"]
+            for spec in parameters.get("TagSpecifications", [])
+            if spec["ResourceType"] == "instance"
+            for tag in spec.get("Tags", [])
+            if tag["Key"] == "superplane-placement"
+        ]
+        if (
+            native != ["native-aws-v1"]
+            or "InstanceMarketOptions" in parameters
+            or "LaunchTemplate" in parameters
+        ):
+            raise ValueError("native allocation requires On-Demand instances")
+        return
     spot_options = market.get("SpotOptions", {}) if isinstance(market, dict) else None
     if tags and (
         tags != ["true"]
@@ -487,7 +508,7 @@ def verify_native_placement(client, parameters):
         "node-count": r"[1-8]",
         "disk-gb": r"[1-9][0-9]{1,3}",
         "max-gpus-per-node": r"[1-8]",
-        "spot-only": r"true",
+        "spot-only": r"true|false",
     }.items():
         if not isinstance(labels.get("superplane-" + name), str) or not re.fullmatch(
             pattern, labels["superplane-" + name]
@@ -495,6 +516,7 @@ def verify_native_placement(client, parameters):
             raise ValueError("native placement requires complete approved limits")
     if not 20 <= int(labels["superplane-disk-gb"]) <= 2048:
         raise ValueError("native root disk bound invalid")
+    verify_spot_only(parameters)
     region = client.meta.region_name
     instance_type = parameters.get("InstanceType")
     from sky.clouds import AWS

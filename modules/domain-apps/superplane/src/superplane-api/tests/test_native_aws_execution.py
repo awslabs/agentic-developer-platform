@@ -3,6 +3,8 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 from tests.test_aws_hybrid_profile_renderer import renderer
 from tests.test_nebius_deployment_plan import hybrid_fixture
 from tests.test_registered_dispatch import registered_scope
@@ -11,12 +13,12 @@ from app.services.registered_profiles import render_registered_profiles
 from superplane_executor.deployment_plan import validate_request
 
 
-def native_scope(tmp_path):
+def native_scope(tmp_path, *, spot=True):
     _, original, scope, target, _ = registered_scope(tmp_path)
     base = scope["profile"]
     base["plan"]["regions"] = [base["plan"]["regions"][0]]
     profile = renderer().build_native_profile(
-        base, hybrid_fixture(base["plan"]["node_count"]), prefix="workload"
+        base, hybrid_fixture(base["plan"]["node_count"]), prefix="workload", spot=spot
     )["workload-native"]
     scope.update(
         profile=profile, profile_id="workload-native", execution_mode="issue-agent"
@@ -27,10 +29,12 @@ def native_scope(tmp_path):
     return original, scope, target
 
 
+@pytest.mark.parametrize("spot", [True, False])
 def test_native_helper_registration_preview_has_no_preselected_region_or_image(
     tmp_path,
+    spot,
 ):
-    original, scope, target = native_scope(tmp_path)
+    original, scope, target = native_scope(tmp_path, spot=spot)
     plan = scope["profile"]["plan"]
     path = (
         Path(__file__).resolve().parents[3]
@@ -55,7 +59,7 @@ def test_native_helper_registration_preview_has_no_preselected_region_or_image(
         disk_gb=plan["disk_size"],
         hold_seconds=300,
         clouds=["aws"],
-        spot=True,
+        spot=spot,
         model_requirements=requirements,
     )
     original = original["operation"]
@@ -85,6 +89,8 @@ def test_native_helper_registration_preview_has_no_preselected_region_or_image(
         workspace_id=scope["principal"].workspace_id,
     )
     assert parsed.native_aws == plan["aws_native_placement"]
+    assert parsed.spot_only is spot
+    assert preview.request.parameters["registered_spot"] == str(spot).lower()
     assert preview.request.parameters["registered_regions"] == "[]"
     assert parsed.cluster_region == original["eks_region"]
     assert (
@@ -200,9 +206,7 @@ async def test_native_missing_handle_never_becomes_empty_without_exact_request_p
         await p.inventory(fresh=True)
 
 
-async def test_native_empty_cleanup_resolves_only_exact_current_launch_and_down(
-    monkeypatch,
-):
+def native_failure_provider(monkeypatch):
     from contextlib import asynccontextmanager
     from types import SimpleNamespace as NS
     from unittest.mock import AsyncMock
@@ -229,8 +233,22 @@ async def test_native_empty_cleanup_resolves_only_exact_current_launch_and_down(
     p.context.owner = NS(operation_connect=connect)
     p.context.verify = AsyncMock()
     p.context.runtime = NS(observe=AsyncMock())
-    read = AsyncMock(return_value=NS(outcome=None))
+    outcomes = {"launch-step": None, "down-step": None}
+    read = AsyncMock(
+        side_effect=lambda connection, *, idempotency_key: NS(
+            outcome=outcomes[idempotency_key]
+        )
+    )
     monkeypatch.setattr(hybrid, "read_call", read)
+    return p, observations, outcomes
+
+
+async def test_native_empty_cleanup_resolves_only_exact_current_launch_and_down(
+    monkeypatch,
+):
+    from app.services import nebius_execution as hybrid
+
+    p, observations, outcomes = native_failure_provider(monkeypatch)
     assert await p.reconcile_failure(observations) == (True, True)
     assert p.context.runtime.observe.await_count == 2
     assert {
@@ -241,29 +259,85 @@ async def test_native_empty_cleanup_resolves_only_exact_current_launch_and_down(
         for c in p.context.runtime.observe.await_args_list
     )
     assert observations[0]["status"] == observations[1]["status"] == "FAILED"
-    read.return_value.outcome = hybrid.CallOutcome.ABSENT
+    outcomes.update({key: hybrid.CallOutcome.ABSENT for key in outcomes})
+    p.backend.identity.reset_mock()
+    p.backend.placement.reset_mock()
+    p.context.verify.reset_mock()
     assert await p.reconcile_failure(observations) == (True, False)
     assert p.context.runtime.observe.await_count == 2
+    p.backend.identity.assert_not_awaited()
+    p.backend.placement.assert_not_awaited()
+    p.context.verify.assert_awaited_once()
 
 
-async def test_native_empty_cleanup_refuses_extra_or_changed_original_requests():
+@pytest.mark.parametrize("resolved", [(), ("launch-step",), ("down-step",)])
+async def test_native_pending_or_partial_outcomes_still_require_fresh_proof(
+    monkeypatch, resolved
+):
+    from app.services import nebius_execution as hybrid
+    from harness_jobs.identity import OperationRefused
+
+    p, observations, outcomes = native_failure_provider(monkeypatch)
+    outcomes.update({key: hybrid.CallOutcome.ABSENT for key in resolved})
+    p.backend.placement.return_value["proof"] = None
+    with pytest.raises(OperationRefused, match="absence has not been verified"):
+        await p.reconcile_failure(observations)
+    p.backend.identity.assert_awaited_once()
+    p.backend.placement.assert_awaited_once()
+    p.context.runtime.observe.assert_not_awaited()
+
+
+async def test_native_resolved_calls_still_require_current_authority(monkeypatch):
+    from app.services import nebius_execution as hybrid
+    from harness_jobs.identity import OperationRefused
+
+    p, observations, outcomes = native_failure_provider(monkeypatch)
+    outcomes.update({key: hybrid.CallOutcome.ABSENT for key in outcomes})
+    p.context.verify.side_effect = OperationRefused("authority revoked")
+    with pytest.raises(OperationRefused, match="authority revoked"):
+        await p.reconcile_failure(observations)
+    p.context.runtime.observe.assert_not_awaited()
+
+
+async def test_native_resolved_calls_do_not_replace_fresh_finalizer_proof(monkeypatch):
+    from types import SimpleNamespace as NS
+    from unittest.mock import AsyncMock
+    from app.services import nebius_execution as hybrid
+    from harness_jobs.identity import OperationRefused
+
+    p, observations, outcomes = native_failure_provider(monkeypatch)
+    outcomes.update({key: hybrid.CallOutcome.ABSENT for key in outcomes})
+    assert await p.reconcile_failure(observations) == (True, False)
+    p.backend.placement.assert_not_awaited()
+
+    # Exercise the actual finalizer discovery, with current proof unavailable.
+    # Prior resolved calls cannot make this later physical observation succeed.
+    finalizer = object.__new__(hybrid.NebiusFinalizer)
+    finalizer.provider, finalizer.known = p, AsyncMock(return_value={})
+    operation = NS(
+        grant=NS(lease=NS()), request=NS(parameters={"allocation_id": "allocation"})
+    )
+    p.backend.placement.return_value["proof"] = None
+    with pytest.raises(OperationRefused, match="absence has not been verified"):
+        await finalizer.discover(operation, {}, p.plan, p.context.journal.return_value)
+    p.backend.identity.assert_awaited_once()
+    p.backend.placement.assert_awaited_once()
+    p.context.runtime.observe.assert_not_awaited()
+
+
+async def test_native_empty_cleanup_refuses_extra_or_changed_original_requests(
+    monkeypatch,
+):
+    from app.services import nebius_execution as hybrid
     from harness_jobs.identity import OperationRefused
     import pytest
 
     for fault in ("extra", "changed", "no-proof"):
-        p = native_provider("empty", "FAILED")
+        p, observations, outcomes = native_failure_provider(monkeypatch)
         rows = p.context.journal.return_value
-        rows.append(
-            {
-                "operation_kind": "delete_cluster",
-                "request_id": "down-request",
-                "idempotency_key": "down-step",
-            }
-        )
-        observations = [
-            {"action": "launch", "status": "FAILED", "request_id": "launch-request"},
-            {"action": "down", "status": "FAILED", "request_id": "down-request"},
-        ]
+        # Even fully resolved calls cannot bypass the exact original-row check.
+        if fault != "no-proof":
+            outcomes.update({key: hybrid.CallOutcome.ABSENT for key in outcomes})
         if fault == "extra":
             rows.append(
                 {
@@ -278,3 +352,14 @@ async def test_native_empty_cleanup_refuses_extra_or_changed_original_requests()
             p.backend.placement.return_value["proof"] = None
         with pytest.raises(OperationRefused):
             await p.reconcile_failure(observations)
+
+
+@pytest.mark.parametrize("spot", [True, False])
+def test_native_profile_purchase_mode_cannot_disagree_with_policy(tmp_path, spot):
+    from superplane_contracts.registered_profiles import valid_profile
+
+    _, scope, _ = native_scope(tmp_path, spot=spot)
+    profile = scope["profile"]
+    assert valid_profile(profile)
+    profile["plan"]["spot"] = not spot
+    assert not valid_profile(profile)

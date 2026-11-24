@@ -161,7 +161,10 @@ def valid_nebius_capacity(plan):
 def valid_native_aws_policy(value):
     return (
         isinstance(value, dict)
-        and set(value) == {"version", "instance_profile"}
+        and {"version", "instance_profile"}
+        <= set(value)
+        <= {"version", "instance_profile", "spot"}
+        and type(value.get("spot", True)) is bool
         and type(value["version"]) is int
         and value["version"] == 1
         and isinstance(value["instance_profile"], str)
@@ -193,6 +196,7 @@ def valid_hybrid_resources(plan):
 def valid_native_aws_capacity(plan):
     return (
         valid_native_aws_policy(plan.get("aws_native_placement"))
+        and plan.get("spot") is plan["aws_native_placement"].get("spot", True)
         and not any(
             key in plan
             for key in (
@@ -260,7 +264,7 @@ def valid_profile(profile):
         and (
             (
                 plan.get("provider") == "aws"
-                and plan.get("spot") is True
+                and (plan.get("spot") is True or valid_native_aws_capacity(plan))
                 and (
                     plan.get("bootstrap_mode") != "skypilot-hybrid"
                     or valid_aws_hybrid_capacity(plan)

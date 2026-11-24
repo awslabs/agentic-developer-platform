@@ -12,6 +12,7 @@ from uuid import UUID
 from harness_jobs.execution_rpc import admitted_steps
 from harness_jobs.identity import OperationRefused
 from harness_jobs.store import OperationStore
+from superplane_contracts.registered_request import is_registered_aws_request
 
 from .authority import read_token
 from .handoff import bound_operation, live_handoff
@@ -98,10 +99,10 @@ class AssignmentRegistry:
                 lease.org_id,
                 holder,
                 operation.request.action,
-                operation.request.parameters.get("registered_spot") == "true",
+                is_registered_aws_request(operation.request.parameters),
             )
             if row is not None:
-                if operation.request.parameters.get("registered_spot") == "true":
+                if is_registered_aws_request(operation.request.parameters):
                     from .registered_target import require_current
 
                     binding = await require_current(
@@ -117,7 +118,7 @@ class AssignmentRegistry:
                     ):
                         raise OperationRefused("registered execution target changed")
                 row = dict(row)
-                if operation.request.parameters.get("registered_spot") == "true":
+                if is_registered_aws_request(operation.request.parameters):
                     from .registered_target import require_current
 
                     binding = await require_current(

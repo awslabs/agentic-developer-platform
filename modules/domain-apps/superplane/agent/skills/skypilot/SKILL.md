@@ -103,16 +103,22 @@ memory and supported tensor parallelism before approving execution.
 
 When the user selects AWS Spot and allowed regions, repeat AWS and each allowed
 region for **every** acceptable GPU alternative. Never replace an unavailable
-Spot choice with on-demand or another provider. For the synthetic example:
+Spot choice with on-demand or another provider unless the user authorizes it.
+When both Spot and On-Demand are authorized, settle the original attempt, then
+create a separate preview and approval for the other purchase mode using its
+matching installed native profile. Never change the mode of an existing approval.
 
 For registered AWS hybrid execution, use the
 [AWS execution path](references/aws-hybrid-issue-execution.md). For unrestricted
-AWS Spot requests, prefer the installed `native-aws-v1` profile and omit region,
+AWS requests, prefer the installed `native-aws-v1` profile and omit region,
 AMI and networking inputs; SkyPilot chooses placement. Use regional profiles
 only when the user explicitly imposes a hard regional restriction. The
 multi-region YAML below illustrates explicitly restricted capacity planning;
 it does not override installed profile constraints or transfer an earlier
 plan's approval. Any new attempt follows settlement of the original attempt.
+Use `--cloud aws --spot` for Spot; omit `--spot` for On-Demand. Native
+On-Demand needs an explicitly installed On-Demand profile and leaves region,
+instance type and AMI selection to SkyPilot. Regional profiles remain Spot-only.
 
 ```sh
 python /app/skills/skypilot/scripts/capacity_task.py \
@@ -159,7 +165,7 @@ activate it from this skill. The execution adapter owns activation secrecy,
 exact-node checks and cleanup; never embed activation codes or provider secrets
 in the task or handoff.
 
-For an installed AWS Spot profile, carry the generated `handoff.json` into the
+For an installed AWS execution profile, carry the generated `handoff.json` into the
 preview/create flow below. Keep any remote-region request pending when its
 hybrid join path is unavailable.
 
@@ -292,7 +298,7 @@ command also writes a local temporary-credential profile; never print it.
 The approved task already contains the native EKS join setup. Observe its result:
 
 1. Find EC2 instances by the original `superplane-capacity` tag. Verify their
-   actual region, Spot lifecycle, image, network and count against the plan.
+   actual region, approved purchase lifecycle, image, network and count against the plan.
 2. Find target EKS nodes by `superplane.ai/capacity`. Match each node's provider ID
    to those exact instance IDs, wait for Ready and verify `nvidia.com/gpu` and the
    installed NVIDIA device plugin. Another healthy cluster node is not proof.

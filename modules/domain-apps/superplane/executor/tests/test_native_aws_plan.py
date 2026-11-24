@@ -22,8 +22,11 @@ def native_profile():
     return source
 
 
-def test_native_plan_leaves_region_image_network_and_instance_type_to_sky():
+@pytest.mark.parametrize("spot", [True, False])
+def test_native_plan_leaves_region_image_network_and_instance_type_to_sky(spot):
     source = native_profile()
+    if not spot:
+        source["aws_native_placement"]["spot"] = False
     result, args, plan = preview(source)
     assert result.request.parameters["controller_regions"] == "[]"
     assert plan.native_aws == source["aws_native_placement"]
@@ -41,7 +44,7 @@ def test_native_plan_leaves_region_image_network_and_instance_type_to_sky():
     )
     task = json.loads(plan.task(operation))
     resources = task["resources"]
-    assert resources["cloud"] == "aws" and resources["use_spot"] is True
+    assert resources["cloud"] == "aws" and resources["use_spot"] is spot
     assert resources["accelerators"] == "H100:1"
     assert (
         not {
@@ -55,6 +58,7 @@ def test_native_plan_leaves_region_image_network_and_instance_type_to_sky():
         & resources.keys()
     )
     assert resources["labels"]["superplane-placement"] == "native-aws-v1"
+    assert resources["labels"]["superplane-spot-only"] == str(spot).lower()
     assert resources["labels"]["superplane-profile"] == "existing-native-node"
     assert (
         not {
@@ -187,3 +191,31 @@ def test_join_path_retains_existing_plan_adapter_protocol():
     assert Plan.join_path(adapter, "ap-south-2") == "hybrid"
     with pytest.raises(OperationRefused):
         Plan.join_path(adapter, "not-a-region")
+
+
+@pytest.mark.parametrize("mode", ["false", 0, None])
+def test_native_policy_rejects_non_boolean_purchase_mode(mode):
+    source = native_profile()
+    source["aws_native_placement"]["spot"] = mode
+    with pytest.raises(OperationRefused):
+        preview(source)
+
+
+@pytest.mark.parametrize("spot", [True, False])
+def test_native_backend_preserves_approved_mode_in_selected_binding(spot):
+    from unittest.mock import AsyncMock
+    from superplane_executor.native_aws_backend import NativeAWSBackend
+    from test_aws_hybrid_backend import selected
+
+    source = native_profile()
+    if not spot:
+        source["aws_native_placement"]["spot"] = False
+    _, _, plan = preview(source)
+    backend = NativeAWSBackend(NS(), plan, AsyncMock(), "role")
+    binding = selected()["binding"]
+    binding["instance_profile"] = source["aws_native_placement"]["instance_profile"]
+    backend.bind(binding)
+    assert backend.policy.get("spot", True) is spot
+    assert backend.selected.get("spot", True) is spot
+    if spot:
+        assert "spot" not in backend.policy and "spot" not in backend.selected

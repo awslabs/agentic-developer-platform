@@ -288,3 +288,40 @@ def test_no_failover_resource_error_does_not_prove_empty(native, monkeypatch):
         native.module.placement(native.value, provider=native.provider)["state"]
         == "missing"
     )
+
+
+def on_demand(native):
+    native.value["policy"]["spot"] = False
+    labels = native.module.native_labels(native.value, native.value["policy"])
+    task = json.loads(native.launch.request_body.task)
+    task["resources"].update(use_spot=False, labels=labels)
+    native.launch.request_body.task = json.dumps(task)
+    native.handle.launched_resources.labels = labels
+    node = native.provider.rows["describe_instances"][0]["Instances"][0]
+    node.pop("InstanceLifecycle")
+    return node
+
+
+def test_native_on_demand_actual_lifecycle_and_trusted_request_must_match(native):
+    node = on_demand(native)
+    assert (
+        native.module.placement(native.value, provider=native.provider)["state"]
+        == "selected"
+    )
+    node["InstanceLifecycle"] = "spot"
+    with pytest.raises(native.refusal):
+        native.module.placement(native.value, provider=native.provider)
+    node.pop("InstanceLifecycle")
+    task = json.loads(native.launch.request_body.task)
+    task["resources"]["use_spot"] = True
+    native.launch.request_body.task = json.dumps(task)
+    with pytest.raises(native.refusal):
+        native.module.placement(native.value, provider=native.provider)
+
+
+def test_legacy_spot_cannot_observe_on_demand_as_approved(native):
+    native.provider.rows["describe_instances"][0]["Instances"][0].pop(
+        "InstanceLifecycle"
+    )
+    with pytest.raises(native.refusal):
+        native.module.placement(native.value, provider=native.provider)

@@ -8,14 +8,13 @@ from dataclasses import replace
 
 import pytest
 from harness_jobs.identity import OperationRefused, encode_payload, payload_digest
-
 from superplane_executor import deployment_registry
 from superplane_executor.task_registry import TaskRegistry
 from superplane_executor.task_worker import write_private
 from test_lifecycle_postgres import system as system
 
 
-@pytest.mark.parametrize("registered_spot", ["true", "false", None])
+@pytest.mark.parametrize("registered_spot", ["true", "false", None, "on-demand"])
 @pytest.mark.parametrize("shared", [False, True])
 async def test_task_target_status_guard_accepts_only_explicit_registered_spot(
     system, tmp_path, monkeypatch, registered_spot, shared
@@ -27,6 +26,23 @@ async def test_task_target_status_guard_accepts_only_explicit_registered_spot(
     operation, _ = await admit("provision")
     request = operation.request
     request.parameters.update(parameters)
+    if registered_spot == "on-demand":
+        import json
+
+        request.parameters.update(
+            {
+                "registered_spot": "false",
+                "provider": "aws",
+                "registered_execution_mode": "issue-agent",
+                "registered_bootstrap": "skypilot-hybrid",
+                "controller_plan": json.dumps(
+                    {
+                        "version": 4,
+                        "aws_native_placement": {"version": 1, "spot": False},
+                    }
+                ),
+            }
+        )
     operation = replace(
         operation,
         request_payload=encode_payload(request),
@@ -82,8 +98,10 @@ async def test_task_target_status_guard_accepts_only_explicit_registered_spot(
             )
             == 1
         )
-    assert operation.request.parameters.get("registered_spot") == registered_spot
-    if registered_spot == "true":
+    assert operation.request.parameters.get("registered_spot") == (
+        "false" if registered_spot == "on-demand" else registered_spot
+    )
+    if registered_spot in {"true", "on-demand"}:
         if shared:
             with pytest.raises(OperationRefused, match="shared placement"):
                 await task.target(operation, operation.grant.lease.holder)

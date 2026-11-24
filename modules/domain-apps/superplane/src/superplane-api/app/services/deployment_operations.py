@@ -5,9 +5,10 @@ import uuid
 
 from harness_jobs.identity import decode_payload, encode_payload, payload_digest
 from sqlalchemy import select
+from superplane_contracts.registered_request import is_registered_aws_request
 from superplane_executor.deployment_plan import (
-    DeploymentPreview,
     MODEL_FIELDS,
+    DeploymentPreview,
     compact,
     document_digest,
     teardown_request,
@@ -220,7 +221,7 @@ async def create(request, db, org_id, workspace_id, body):
             from app.services.registered_dispatch import registered_handoff_digest
 
             original = decode_payload(intent.controller_request_payload)
-            if original.parameters.get("registered_spot") == "true" or registered:
+            if is_registered_aws_request(original.parameters) or registered:
                 original_run = original.parameters.get("product_run_id")
                 original_handoff = original.parameters.get("registered_handoff_sha256")
                 if (
@@ -369,7 +370,7 @@ async def teardown_destination(
         db, org_id, workspace_id, deployment_id, workload_kind=workload_kind
     )
     original = stored_preview(intent)
-    if original.request.parameters.get("registered_spot") == "true":
+    if is_registered_aws_request(original.request.parameters):
         from app.services.registered_dispatch import registered_destination
 
         destination, _ = await registered_destination(
