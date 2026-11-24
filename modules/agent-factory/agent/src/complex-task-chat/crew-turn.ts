@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { ChatDataClient, ChatDataError } from './gateway/chat-data-client';
 import { SandboxDataRuntime } from './sandbox-data';
 import { startCrewModelAdapter } from './crew-model-adapter';
-import { publishFailedTurn } from './sandbox-model-refusal';
+import { publishFailedTurn, scopeReply } from './sandbox-model-refusal';
 import { systemPrompt } from './sandbox-turn';
 import { crewToolsServer } from './crew-tools';
 
@@ -82,6 +82,7 @@ export async function executeCrewTurn(prepared: PreparedTurn, signal?: AbortSign
     if (discovery.status !== 200 || !listing.success) throw new ChatDataError('denied');
     names.push(...[...listing.data.tools.map(item => item.name), 'adp___operations_list', 'adp___operation_retry',
       'adp___operation_status', 'adp___artifact_read', 'adp___execution_close'].map(name => `mcp__adp-tools__${name}`));
+    signal?.throwIfAborted();
     const stream = query({ prompt: JSON.stringify({ message: context.userMessage, history: context.messages,
       memories: context.memories, attachments: context.attachments }), options: {
       cwd: WORKSPACE, model: model.modelId, maxTurns: 50, abortController: cancellation,
@@ -117,6 +118,11 @@ export async function executeCrewTurn(prepared: PreparedTurn, signal?: AbortSign
     if (!completed || !reply.trim()) throw new ChatDataError('incomplete');
     await data.record(reply);
   } catch (error) {
+    const reply = scopeReply(adapter.gatewayError ?? error);
+    if (!signal?.aborted && reply !== undefined) {
+      await data.record(reply);
+      return;
+    }
     // The SDK surfaces its own error; the gateway's refusal (if any) names the reason (#8048).
     if (!signal?.aborted) await publishFailedTurn(client, adapter.gatewayError ?? error).catch(() => undefined);
     throw (!signal?.aborted && adapter.gatewayError) || error;

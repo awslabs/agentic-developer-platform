@@ -31,6 +31,7 @@ pytestmark = pytest.mark.parametrize("mailbox", ["persistent"], indirect=True)
 
 @pytest.fixture
 async def bound(mailbox, monkeypatch):
+    monkeypatch.setattr(chat_model, "require_chat_scope", AsyncMock())
     client, runtime, token, state, _ = mailbox
     registry = boto3.resource("dynamodb", region_name="us-east-1").create_table(
         TableName="crew-model-runs",
@@ -116,6 +117,10 @@ async def test_own_pod_crew_run_authorizes_scoped_inference(bound):
     assert response.json()["status"] == "confirmed"
     bound.policy.assert_awaited_once()
     bound.provider.assert_awaited_once()
+    classified = chat_model.require_chat_scope.await_args.kwargs
+    assert classified["crew_identity"].run_id == bound.run_id
+    assert classified["crew_identity"].root_human_id == "human"
+    assert classified["launch"].run_id == "run-user"
 
 
 @pytest.mark.parametrize("streaming", [False, True])

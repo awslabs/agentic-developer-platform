@@ -39,6 +39,8 @@ from src.agentauth.chat_model_execution import ChatModelExecution, CrewModelIden
 from src.agentauth.chat_model_stream import MEDIA_TYPE, model_stream_response
 from src.agentauth.chat_persona_prompt import RenderedPrompt, render_system_prompt
 from src.agentauth.chat_product_release import product_answer_release, retain_product_answer, retained_product_answer
+from src.agentauth.chat_scope_guard import PREFIX as SCOPE_OPERATION_PREFIX
+from src.agentauth.chat_scope_guard import require_chat_scope
 from src.agentauth.chat_session_mailbox import ChatSessionMailbox
 from src.agentauth.chat_user_turn import load_user_turn, verify_user_turn
 from src.agentauth.external_roots import root_store
@@ -644,6 +646,18 @@ async def sandbox_model_invoke(
             raise ChatAuthorizationRefusedError("chat model lease changed")
         await run_in_threadpool(_accepted_turn, authority, launch)
 
+    if body.operation_id.startswith(SCOPE_OPERATION_PREFIX):
+        raise ChatAuthorizationRefusedError("reserved chat operation namespace")
+    _, accepted_reference = await run_in_threadpool(_accepted_turn, authority, launch)
+    await require_chat_scope(
+        authority=authority,
+        launch=launch,
+        reference=accepted_reference,
+        service=ChatModelExecution(authority, db),
+        model_id=result["model_policy"]["decision"]["resolved_model_id"],
+        authorize=authorize,
+        crew_identity=crew_identity,
+    )
     base_request = body.request.model_dump(exclude_none=True)
     model_request, memory_coverage = await recalled_model_request(body, authority, services[1], token, launch, base_request)
     recalled_kwargs = {"recalled_request": model_request} if model_request is not base_request else {}
