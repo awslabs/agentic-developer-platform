@@ -283,7 +283,7 @@ def validate_harness(value, *, persona, model_binding, limits):
         from src.tasks.board_tools import TASK_BOARD_TOOLS
 
         present_board_tools = set(permissions) & set(TASK_BOARD_TOOLS)
-        if (present_board_tools and present_board_tools != set(TASK_BOARD_TOOLS)) or input_transport != bool(present_board_tools):
+        if present_board_tools and (present_board_tools != set(TASK_BOARD_TOOLS) or not input_transport):
             raise TaskHarnessError("Task board tools require the complete qualified input contract")
         if input_transport != (model_binding["request_shape_version"] == TASK_MODEL_INPUT_REQUEST_SHAPE):
             raise TaskHarnessError("model input transport is not qualified")
@@ -376,10 +376,12 @@ def freeze_harness(
             raise TaskHarnessError("tool lacks principal authority")
         for layer in layers.values():
             layer.extend(sorted({tool.capability for tool in tools} - set(layer)))
-        from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY, TASK_MODEL_INPUT_REQUEST_SHAPE
 
         value = {
-            **({"model_input_transport": TASK_MODEL_INPUT_POLICY} if task_board else {}),
+            **(
+                {"model_input_transport": TASK_MODEL_INPUT_POLICY} if model_binding["request_shape_version"] == TASK_MODEL_INPUT_REQUEST_SHAPE else {}
+            ),
             **({"tools": [tool.model_dump() for tool in tools]} if tools else {}),
             "snapshot": snapshot.model_dump(),
             "policy": {

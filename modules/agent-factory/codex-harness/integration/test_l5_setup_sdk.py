@@ -1,6 +1,8 @@
 """Packaged native SDK uses the pinned DevOps skill and typed setup functions."""
 
 # ruff: noqa: F401, F811
+import base64
+import hashlib
 import json
 import os
 import shutil
@@ -13,7 +15,7 @@ from test_task_codex_host import ROOT, ENTRY, CodexClient, FakeHeartbeat, TaskHo
 from tests.test_task_board_milestones import Client as ToolJournal
 
 
-@pytest.mark.parametrize("mode", ["success", "tampered_skill", "unknown"])
+@pytest.mark.parametrize("mode", ["success", "large_history", "tampered_skill", "unknown"])
 def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatch, assignment_and_bootstrap, mode):
     node = os.environ.get("ADP_CODEX_TEST_NODE") or shutil.which("node")
     catalogue = json.loads((ROOT / "modules/gateway/src/agentauth/codex-task-catalogue.json").read_text())
@@ -42,17 +44,35 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     calls = [("l5_setup.inspect", {"kind": "repository_file", "path": "infra/workload.tf"}),
              *[("l5_setup.inspect", {"kind": kind, "target_id": "selected"}) for kind in ("deployment", "alarms", "reader")],
              ("l5_setup.execute", {"action": "run", "document": document})]
+    supplied = b"Keep this supplied setup evidence inline."
+    if mode == "large_history":
+        from lib.task_model_input import POLICY
+
+        bootstrap["harness"]["model_input_transport"] = POLICY
+        bootstrap["harness"]["policy"]["limits"]["maxTurns"] = bootstrap["limits"]["max_turns"] = 32
+        calls[:0] = [("l5_setup.inspect", {"kind": "repository_file", "path": f"infra/service-{i}.tf"}) for i in range(14)]
+        ref = {"artifact_id": "art_" + str(uuid.uuid4()), "version": 1, "content_sha256": hashlib.sha256(supplied).hexdigest()}
+        bootstrap["input"]["artifacts"] = [{**ref, "content_type": "text/plain"}]
+        envelope["input_ref"]["artifact_refs"] = [ref]
+        assignment = replace(assignment, artifact_refs=(ref,))
 
     class SetupClient(CodexClient):
         tool_operation = ToolJournal.tool_operation
 
         def __init__(self):
             super().__init__(bootstrap, [], mode)
-            self.rows, self.invoked = {}, []
+            self.rows, self.invoked, self.evidence = {}, [], []
 
         def attempt(self, body):
             self.attempt = {"run": {key: body[key] for key in ("task_id", "invocation_id", "generation")}, "runtime_attempt_id": body["runtime_attempt_id"]}
             return super().attempt(body)
+
+        def artifact(self, body):
+            if body.get("operation") == "read":
+                assert body["artifact_id"] == ref["artifact_id"]
+                return {**body, "content_type": "text/plain", "content_sha256": ref["content_sha256"],
+                        "byte_length": len(supplied), "content_base64": base64.b64encode(supplied).decode()}
+            return super().artifact(body)
 
         def model(self, body):
             response = super().model(body)
@@ -73,6 +93,10 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
             self.invoked.append((name, body["payload"]))
             assert (name, body["payload"]) == calls[len(self.invoked) - 1]
             result = {"evidence": [{"id": "observed-" + str(len(self.invoked)), "kind": body["payload"].get("kind"), "value": {"complete": True}}]}
+            if mode == "large_history" and name == "l5_setup.inspect":
+                content = f"inspection-{len(self.invoked)}:" + "e" * 4000 + ":complete-evidence-tail"
+                self.evidence.append(content)
+                result["evidence"][0]["value"]["content"] = content
             if name == "l5_setup.execute":
                 result = {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": {
                     "phase": "ready", "plan": {"document": document}, "run_id": "same-run", "result_id": "verified-result"}}]}
@@ -92,19 +116,30 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: [node, str(packaged / "dist/task-entry.mjs"), "--embedded"])
     result = host.run(assignment, envelope, heartbeat=FakeHeartbeat(client.events), acknowledge=lambda: client.events.append("ack"))
     assert client.finalize_body is not None, (result, client.events)
-    if mode != "success":
+    if mode not in {"success", "large_history"}:
         assert client.finalize_body["outcome"] == "failed"
         assert len(client.requests) == (1 if mode == "unknown" else 0)
         assert not client.invoked
         return
     assert result == 0, (client.events, client.finalize_body)
     assert client.invoked == calls
-    assert len(client.requests) == 6
+    assert len(client.requests) == len(calls) + 1
     report = client.finalize_body["result"]["report"]
     assert json.loads(report["documents"][0]["content"]) == document
     assert json.loads(report["documents"][1]["content"])["result_id"] == "verified-result"
     assert "ready" in report["summary"]
     request = json.dumps(client.requests[0])
     assert "AWS DevOps Agent setup" in request and "personas/l5-service-setup.md" in request
+    assert "Begin by reading the admitted Task board" not in request
+    if mode == "large_history":
+        import rfc8785
+
+        final = client.requests[-1]
+        complete = rfc8785.dumps(final["responses_request"])
+        assert len(complete) > 63 * 1024
+        assert final["model_input_transport"] == {"version": 1, "byte_length": len(complete), "content_sha256": hashlib.sha256(complete).hexdigest()}
+        assert all(content in complete.decode() for content in client.evidence)
+        assert "Keep this supplied setup evidence inline." in complete.decode()
+        assert "task_board.read" not in complete.decode()
     assert all(row["operation_status"] == "confirmed" for row in client.rows.values())
     assert not list((tmp_path / "work").iterdir())

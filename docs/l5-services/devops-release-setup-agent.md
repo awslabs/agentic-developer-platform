@@ -54,7 +54,11 @@ as the Codex developer persona, with the
 The admission snapshot pins the persona and skill digest. The skill contains
 AWS-grounded guidance for each capability; the Task handles the selected one.
 Discovery uses native typed `l5_setup.inspect` calls, with source and AWS access
-mediated by the host. It returns `setup-autofill.json` in the
+mediated by the host. Prepared discovery requests use the qualified v4 chunked
+model-input transport so repository and deployment evidence can accumulate
+beyond one IPC frame. This preserves the complete history under the existing
+logical-byte, provider-context and accounting limits; it grants no Task-board
+tools or additional setup authority. It returns `setup-autofill.json` in the
 ordinary JSON report artifact, using schema `l5.setup-autofill.v1`. Values and
 source identifiers are typed and tied to the prepared context and capability.
 Unknown values remain absent, with explanatory notes. The browser downloads the
@@ -148,8 +152,9 @@ does not apply an infrastructure plan.
 An administrator must enroll it and explicitly select a compatible
 Task model through the normal Task policy/model APIs. Existing policy limits,
 model evidence and budget checks still apply. Installing code alone does not
-establish live Task acceptance. The model must pass the normal Responses tools
-readiness probe. There is no fallback to Claude or a custom model loop. Existing
+establish live Task acceptance. The model must pass the v4 Responses tools
+readiness probe (`task-codex-sdk-serial-tools-v4`); v3 proof does not qualify
+the larger request contract. There is no fallback to Claude or a custom model loop. Existing
 `agent-task-l5-setup` Tasks retain their original runtime identity and stopped
 state; installing the new persona does not retry them.
 

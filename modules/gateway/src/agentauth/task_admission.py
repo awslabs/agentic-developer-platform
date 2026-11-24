@@ -213,6 +213,13 @@ class TaskAdmission:
                 raise TaskAdmissionError("prerequisite_unavailable", 503) from None
             tool_grants = tuple(sorted(set(tool_grants) | TASK_BOARD_TOOLS))
             tool_profile = True
+        from src.agentauth.task_model_input import TASK_MODEL_INPUT_REVISION
+        from src.tasks.personas import TASK_PERSONAS
+
+        profile = TASK_PERSONAS.get(submit["persona"])
+        input_transport = task_board is not None or (
+            tool_profile and profile is not None and profile.harness_contract_revision == TASK_MODEL_INPUT_REVISION
+        )
         binding = await self.model_resolver(
             db,
             tenant=caller.tenant_id,
@@ -221,7 +228,7 @@ class TaskAdmission:
             expected_policy_version=policy.get("model_policy_versions", {}).get(submit["persona"], policy["model_policy_version"]),
             persona=submit["persona"],
             **({"responses_tools": True} if tool_profile else {}),
-            **({"responses_input_transport": True} if task_board is not None else {}),
+            **({"responses_input_transport": True} if input_transport else {}),
             **({"include_context": True} if human_owner else {}),
         )
         if human_owner:

@@ -183,8 +183,10 @@ def test_exported_codex_schemas_match_gateway_models():
         assert (ROOT / "docs/task-api/contracts/v1/schemas" / name).read_text() == content
 
 
-def test_setup_persona_freezes_pinned_skill_and_only_prepared_tools():
+@pytest.mark.parametrize("chunked", [False, True])
+def test_setup_persona_freezes_pinned_skill_and_only_prepared_tools(chunked):
     from src.agentauth.task_model_binding import TASK_RESPONSES_TOOLS_REQUEST_SHAPE
+    from src.agentauth.task_model_input import TASK_MODEL_INPUT_POLICY, TASK_MODEL_INPUT_REQUEST_SHAPE
 
     persona = "agent-task-gpt-l5-service-setup"
     catalogue = ROOT / "modules/gateway/src/agentauth/codex-task-catalogue.json"
@@ -194,7 +196,7 @@ def test_setup_persona_freezes_pinned_skill_and_only_prepared_tools():
             **_request().model_binding,
             "model_id": "openai.gpt-6-astra",
             "transport": "openai_responses",
-            "request_shape_version": TASK_RESPONSES_TOOLS_REQUEST_SHAPE,
+            "request_shape_version": TASK_MODEL_INPUT_REQUEST_SHAPE if chunked else TASK_RESPONSES_TOOLS_REQUEST_SHAPE,
         },
         "limits": _request().run_limits,
         "service_policy": {"allowed_personas": [persona], "allowed_tools": [], "limits": {"max_duration_minutes": 30}},
@@ -208,8 +210,10 @@ def test_setup_persona_freezes_pinned_skill_and_only_prepared_tools():
     definition = json.loads(value["snapshot"]["definition"])
     assert definition["key"] == "gpt-l5-service-setup"
     assert definition["skills"][0]["id"] == "l5-service-devops-agent"
+    assert value.get("model_input_transport") == (TASK_MODEL_INPUT_POLICY if chunked else None)
     for layer in value["policy"]["capabilityLayers"].values():
         assert "setup.inspect" in layer and "setup.execute" not in layer and "aws.mutate" not in layer
+        assert not any(capability.startswith("task_board.") for capability in layer)
     harness.assert_bootstrap_size(
         value, immutable_input={"instructions": "Discover the selected Product"}, model_binding=arguments["model_binding"], limits=arguments["limits"]
     )
