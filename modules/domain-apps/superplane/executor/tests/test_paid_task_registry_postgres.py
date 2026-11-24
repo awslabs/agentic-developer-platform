@@ -29,16 +29,20 @@ async def test_task_target_status_guard_accepts_only_explicit_registered_spot(
     if registered_spot == "on-demand":
         import json
 
-        request.parameters.update({
-            "registered_spot": "false",
-            "provider": "aws",
-            "registered_execution_mode": "issue-agent",
-            "registered_bootstrap": "skypilot-hybrid",
-            "controller_plan": json.dumps({
-                "version": 4,
-                "aws_native_placement": {"version": 1, "spot": False},
-            }),
-        })
+        request.parameters.update(
+            {
+                "registered_spot": "false",
+                "provider": "aws",
+                "registered_execution_mode": "issue-agent",
+                "registered_bootstrap": "skypilot-hybrid",
+                "controller_plan": json.dumps(
+                    {
+                        "version": 4,
+                        "aws_native_placement": {"version": 1, "spot": False},
+                    }
+                ),
+            }
+        )
     operation = replace(
         operation,
         request_payload=encode_payload(request),

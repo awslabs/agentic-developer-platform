@@ -32,16 +32,20 @@ def inputs(request):
     }
     target = {**binding, "registered_binding": dict(binding)}
     operation = SimpleNamespace(
-        request=SimpleNamespace(parameters={
-            "registered_spot": "true" if request.param else "false",
-            "provider": "aws",
-            "registered_execution_mode": "issue-agent",
-            "registered_bootstrap": "skypilot-hybrid",
-            "controller_plan": json.dumps({
-                "version": 4,
-                "aws_native_placement": {"version": 1, "spot": request.param},
-            }),
-        })
+        request=SimpleNamespace(
+            parameters={
+                "registered_spot": "true" if request.param else "false",
+                "provider": "aws",
+                "registered_execution_mode": "issue-agent",
+                "registered_bootstrap": "skypilot-hybrid",
+                "controller_plan": json.dumps(
+                    {
+                        "version": 4,
+                        "aws_native_placement": {"version": 1, "spot": request.param},
+                    }
+                ),
+            }
+        )
     )
     certificate = ssl.DER_cert_to_PEM_cert(
         ssl.create_default_context().get_ca_certs(binary_form=True)[0]

@@ -14,10 +14,12 @@ def parameters(spot=False):
         "registered_spot": "true" if spot else "false",
         "registered_execution_mode": "issue-agent",
         "registered_bootstrap": "skypilot-hybrid",
-        "controller_plan": json.dumps({
-            "version": 4,
-            "aws_native_placement": {"version": 1, "spot": spot},
-        }),
+        "controller_plan": json.dumps(
+            {
+                "version": 4,
+                "aws_native_placement": {"version": 1, "spot": spot},
+            }
+        ),
     }
 
 
@@ -28,11 +30,23 @@ def test_exact_native_purchase_mode_uses_registered_target(spot):
     assert is_registered_request(SimpleNamespace(parameters=value))
 
 
-@pytest.mark.parametrize("change", [
-    "unsealed", "string-false", "integer-zero", "mode-flip", "provider",
-    "wrong-plan-version", "bool-plan-version", "wrong-native-version",
-    "execution-mode", "bootstrap", "malformed", "list-mode",
-])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "unsealed",
+        "string-false",
+        "integer-zero",
+        "mode-flip",
+        "provider",
+        "wrong-plan-version",
+        "bool-plan-version",
+        "wrong-native-version",
+        "execution-mode",
+        "bootstrap",
+        "malformed",
+        "list-mode",
+    ],
+)
 def test_unsealed_or_changed_on_demand_request_is_not_registered(change):
     value = parameters()
     plan = json.loads(value["controller_plan"])

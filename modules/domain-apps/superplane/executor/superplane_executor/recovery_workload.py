@@ -342,9 +342,8 @@ async def observe(provider, operation, target, plan, call, authorize):
             or hashlib.sha256(row["content"].encode()).hexdigest() != row["sha256"]
         ):
             return "unknown", None
-    if (
-        plan.data["workload"]["kind"] == "serving"
-        and is_registered_aws_request(operation.request.parameters)
+    if plan.data["workload"]["kind"] == "serving" and is_registered_aws_request(
+        operation.request.parameters
     ):
         from .serving_inference import admitted_model, placement_document
 
