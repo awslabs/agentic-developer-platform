@@ -3119,7 +3119,12 @@ echo "Gateway:   kubectl get pods -n adp-gateway (configure kubectl: aws eks upd
 
 CF_DOMAIN=$(aws ssm get-parameter --name "/adp/$ENVIRONMENT/gateway/cloudfront-domain" --query "Parameter.Value" --output text 2>/dev/null) || true
 [ -n "$CF_DOMAIN" ] && [ "$CF_DOMAIN" != "None" ] && echo "Frontend:  https://${CF_DOMAIN}" && echo "API:       https://${CF_DOMAIN}/api/health"
-[ "$DEPLOY_WEBHOOK" = true ] && echo "Hosted agents: kubectl get scaledjobs -n adp-agents (check admission pause status)"
+if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  python3 -c 'import json,sys; state=json.load(open(sys.argv[1])); print("Hosted agents: ready; existing maintenance pause preserved" if state["phase"] == "maintenance" else "Hosted agents: ready to run jobs")' \
+    "$ADP_WORKER_INSTALLATION_DIR/worker-installation.json"
+elif [ "$DEPLOY_WEBHOOK" = true ]; then
+  echo "Hosted agents: retained by the selected maintenance scope"
+fi
 [ "$DEPLOY_FACTORY" = true ] && echo "Factory workers: kubectl get scaledjobs -n adp-gateway-agents"
 [ "$DEPLOY_AGENT_CONTEXT" = true ] && echo "Context:   kubectl get pods -n agent-context"
 [ "$DEV_BOX_MODE" = on ] && echo "Dev Box:   kubectl -n adp-gateway logs deploy/dev-box-controller; acceptance: modules/user-services/dev-box/scripts/verify-dev-box.py --env $ENVIRONMENT"
@@ -3147,8 +3152,7 @@ if [ "$UPDATE_MODE" = false ] && [ "$GATEWAY_ONLY" = false ] && [ "$AGENT_CONTEX
   echo "  2. Or CLI fallback:"
   echo "     modules/agent-factory/webhook-ingress/scripts/register-github-app.sh <org> --env $ENVIRONMENT"
   echo "  3. Install the App on target repo(s)"
-  echo "  4. Complete worker-security activation and admission checks: docs/security/terraform-worker-rollout.md"
-  echo "  5. With approval for a live GitHub test, comment '@agent-developer <task>' on an issue"
+  echo "  4. Connect a Product repository and comment '@agent-developer <task>' on an issue"
   echo ""
   echo "Sign in with your selected administrator; see docs/adp-platform-deployment/bootstrap-administrator.md"
 fi
