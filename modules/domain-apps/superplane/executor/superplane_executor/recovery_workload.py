@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from harness_jobs.execution_descriptors import parse_execution_steps
 from harness_jobs.execution_plan import step_key
 from harness_jobs.identity import OperationRefused
+from superplane_contracts.registered_request import is_registered_aws_request
 
 from .workload_observation import _resources_equal
 
@@ -341,9 +342,8 @@ async def observe(provider, operation, target, plan, call, authorize):
             or hashlib.sha256(row["content"].encode()).hexdigest() != row["sha256"]
         ):
             return "unknown", None
-    if (
-        plan.data["workload"]["kind"] == "serving"
-        and operation.request.parameters.get("registered_spot") == "true"
+    if plan.data["workload"]["kind"] == "serving" and is_registered_aws_request(
+        operation.request.parameters
     ):
         from .serving_inference import admitted_model, placement_document
 

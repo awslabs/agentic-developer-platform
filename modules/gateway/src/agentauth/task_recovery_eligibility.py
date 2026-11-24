@@ -158,7 +158,9 @@ def _read(repository, task_id, tenant, principal, validation_table, *, setup_rec
     scope = {"tenant": tenant, "canonical_principal": principal}
     if not task or task.get("scope") != scope:
         return blocked("task_recovery_unconfirmed", "The owned Task recovery record is unavailable.")
-    if task.get("state") != "failed":
+    if task.get("state") != "failed" and not (
+        setup_reconciliation and task.get("state") == "completed" and task.get("persona") == "agent-task-gpt-l5-service-setup"
+    ):
         return blocked("task_not_failed", "Only a failed repair can create a linked successor.")
     if "artifact_retention" in task:
         try:
@@ -372,10 +374,11 @@ async def inspect_recovery(
         if "allowed" in evidence:
             return evidence
         setup_proof = None
-        if evidence["unresolved_setup"]:
+        if setup_reconciler is not None:
             # Only the Product setup continuation host supplies this verifier.
             # It must prove the exact native configuration outcome; the original
             # unknown tool receipt remains immutable and unavailable as output.
+            # Completed setup also needs native proof before report-only work.
             setup_proof = await setup_reconciler(evidence)
             if not isinstance(setup_proof, dict) or not setup_proof:
                 return blocked("task_setup_reconciliation_required", "The stopped setup lacks verified native configuration evidence.")

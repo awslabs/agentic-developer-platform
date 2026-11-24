@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from src.internal.domain_current_identity import current_human_identity
 from src.internal.domain_operation_dispatch import paid_operation
 from src.internal.domain_operation_store import domain_connect, harness
+from src.internal.domain_registered_target import registered_aws_request
 
 
 def canonical(value):
@@ -260,7 +261,7 @@ async def deliver(binding, body, db, store, *, authorize, publisher=None):
         or not isinstance(run_id, str)
         or not run_id
         or operation["plan_digest"] != body.sha256
-        or parameters.get("registered_spot") != "true"
+        or not registered_aws_request(parameters)
     ):
         raise HTTPException(403, "serving report operation differs")
 

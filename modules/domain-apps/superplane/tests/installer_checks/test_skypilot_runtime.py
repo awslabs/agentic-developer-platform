@@ -580,3 +580,24 @@ def test_provider_config_rejects_mixed_or_alternate_paths(monkeypatch):
         monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", value)
         with pytest.raises(RuntimeError, match="must be disabled"):
             bootstrap.validate_credential_files()
+
+
+def test_native_on_demand_tags_owned_resources_without_spot_request():
+    values = hybrid_parameters()
+    values.pop("InstanceMarketOptions")
+    values["TagSpecifications"][0]["Tags"].extend(
+        [
+            {"Key": "superplane-placement", "Value": "native-aws-v1"},
+            {"Key": "superplane-spot-only", "Value": "false"},
+        ]
+    )
+    prepare_instances(values)
+    assert {spec["ResourceType"] for spec in values["TagSpecifications"]} == {
+        "instance",
+        "volume",
+        "network-interface",
+    }
+    for spec in values["TagSpecifications"]:
+        labels = {tag["Key"]: tag["Value"] for tag in spec["Tags"]}
+        assert labels["superplane-operation"] == "operation-example"
+        assert labels["superplane-allocation"] == "allocation-example"

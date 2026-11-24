@@ -213,13 +213,7 @@ async def plan(scope, document):
     evidence = context["evidence"]
     if not any(e["kind"] == "deployment" and e["value"].get("resource_arn") == target and e["value"].get("exists") is True for e in evidence):
         refuse("setup_live_deployment_evidence_required")
-    readers = [
-        e["value"]
-        for e in evidence
-        if e["kind"] == "reader_capabilities" and e["value"].get("resource_arn") == target and e["value"].get("verified") is True
-    ]
-    if not readers or aware(readers[-1]["valid_until"]) <= datetime.now(UTC):
-        refuse("setup_reader_verification_required")
+    reader = await current_reader(scope, document, evidence)
     if context["selection"].get("repository_binding_id") and not any(definition_evidence(e) for e in evidence):
         refuse("setup_repository_definition_required")
     from decimal import Decimal
@@ -250,10 +244,38 @@ async def plan(scope, document):
         return journal
     journal.update(
         phase="validating",
-        plan={"document": document, "reader": readers[-1], "alarm_arn": alarms[0] if len(alarms) == 1 else None, "budget_ref": budget_ref},
+        plan={"document": document, "reader": reader, "alarm_arn": alarms[0] if len(alarms) == 1 else None, "budget_ref": budget_ref},
     )
     await persist(scope, journal)
     return journal
+
+
+async def current_reader(scope, document, evidence):
+    """Refresh an expired verified reader before committing a setup plan."""
+    values = document["values"]
+    readers = [
+        e["value"]
+        for e in evidence
+        if e["kind"] == "reader_capabilities" and e["value"].get("resource_arn") == values["resource_arn"] and e["value"].get("verified") is True
+    ]
+    if not readers:
+        refuse("setup_reader_verification_required")
+    reader = readers[-1]
+    if aware(reader["valid_until"]) <= datetime.now(UTC):
+        from src.l5_setup_deployment_reader import inspect_deployment
+
+        observed = await inspect_deployment(scope, {"kind": "reader", "target_id": document["sources"]["resource_arn"]})
+        if len(observed) != 1 or observed[0]["kind"] != "reader_capabilities":
+            refuse("setup_reader_verification_required")
+        refreshed = observed[0]["value"]
+        if any(refreshed.get(key) != reader.get(key) for key in ("resource_arn", "telemetry_arn", "role_arn", "operations")):
+            refuse("setup_reader_changed")
+        reader = refreshed
+    if reader.get("verified") is not True or aware(reader["valid_until"]) <= datetime.now(UTC):
+        refuse("setup_reader_verification_required")
+    if any(reader.get(key) != values.get(key) for key in ("resource_arn", "telemetry_arn", "role_arn")):
+        refuse("setup_reader_changed")
+    return reader
 
 
 async def configure(scope, backend, journal):
@@ -486,6 +508,13 @@ async def execute_setup(body: ExecutionBody, request: Request, db=Depends(get_db
     backend = SetupExecutionBackend(scope, current, request)
     await backend.require_setup_owner(scope.context["product_id"], scope.context["project_id"], "devops")
     journal = deepcopy(scope.draft.task["execution"])
+    continuation = scope.context.get("continuation", {})
+    if continuation.get("phase") == "ready" and (
+        journal["phase"] != "ready"
+        or any(journal.get(key) for key in ("pending", "error", "stopped", "lease"))
+        or journal.get("plan", {}).get("document") != continuation.get("document")
+    ):
+        refuse("setup_completed_result_changed")
     if body.payload.action == "status" or journal["phase"] == "ready" or journal.get("stopped"):
         return {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": journal}]}
     if body.payload.action == "plan" and scope.draft.task["request"]["persona"] == "agent-task-gpt-l5-service-setup":

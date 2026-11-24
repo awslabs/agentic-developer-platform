@@ -1,9 +1,9 @@
-"""Owner continuation of a stopped setup before its configuration edit committed.
+"""Owner continuation of a setup whose stopped phase has native proof.
 
-The failed Task and its unknown tool output remain unchanged. The native edit
-receipt and atomic setup journal prove that this phase made no configuration
-change. A fresh ordinary Task receives the retained plan and discovery evidence;
-current ownership, accounting, enrollment and execution gates still apply.
+Keep original Tasks, receipts and discovery intact. Continuation either retries
+an uncommitted configuration, refreshes a reader before the first setup plan,
+or reports an already completed investigation. Current ownership, accounting
+and native execution gates apply to every supported path.
 """
 
 import json
@@ -148,10 +148,20 @@ async def preview(request, backend, product_id, project_id):
     caller = await setup_caller(request, backend)
     draft = await backend.db.scalar(query(backend, product_id, project_id, member.id, "investigation").execution_options(populate_existing=True))
     previous = await task_status(request, backend, draft)
-    if not previous or previous["status"] != "failed":
+    if not previous or not (
+        previous["status"] == "failed" or previous["status"] == "completed" and (draft.task or {}).get("execution", {}).get("phase") == "discovering"
+    ):
         raise denied("setup_failed_task_required")
 
     async def reconcile(evidence):
+        if (draft.task or {}).get("execution", {}).get("phase") == "discovering":
+            from src.l5_setup_discovery_recovery import expired_reader_proof
+
+            return await expired_reader_proof(backend, draft, evidence)
+        if (draft.task or {}).get("execution", {}).get("phase") == "ready":
+            from src.l5_setup_report_recovery import completed_setup_proof
+
+            return await completed_setup_proof(backend, draft, evidence)
         return await native_configuration_proof(backend, draft, evidence)
 
     result = await inspect_recovery(
@@ -224,14 +234,22 @@ def create_router(backend_dependency):
         context["discovery"]["source_digest"] = scope.current_source_digest
         context["profile_revision"] = scope.profile_revision
         selected = context["execution"]
-        renewed = await prepare_execution(
-            backend,
-            product_id,
-            project_id,
-            "investigation",
-            SetupExecutionInput(mode="configure_and_test", expires_at=body.expires_at, alarm_definition=selected.get("alarm_definition")),
-            context["evidence"],
-        )
+        report_only = original["execution"]["phase"] == "ready"
+        if report_only:
+            # Reporting cannot renew execution authority or replace a grant.
+            expiry = datetime.fromisoformat(selected["expires_at"].replace("Z", "+00:00"))
+            if min(expiry, body.expires_at) <= datetime.now(UTC):
+                raise denied("setup_execution_expired")
+            renewed = {**selected, "expires_at": min(expiry, body.expires_at).isoformat()}
+        else:
+            renewed = await prepare_execution(
+                backend,
+                product_id,
+                project_id,
+                "investigation",
+                SetupExecutionInput(mode="configure_and_test", expires_at=body.expires_at, alarm_definition=selected.get("alarm_definition")),
+                context["evidence"],
+            )
         if any(renewed.get(key) != value for key, value in selected.items() if key not in {"expires_at", "replace_delegation"}):
             raise denied("setup_configuration_changed")
         if renewed.get("replace_delegation") not in (None, selected.get("replace_delegation")):
@@ -241,17 +259,28 @@ def create_router(backend_dependency):
             "contract": "l5.setup-continuation.v1",
             "prior_task_id": body.prior_task_id,
             "phase": original["execution"]["phase"],
-            "document": deepcopy(original["execution"]["plan"]["document"]),
+            "document": deepcopy(
+                result["proof"]["setup_reconciliation"]["document"]
+                if original["execution"]["phase"] == "discovering"
+                else original["execution"]["plan"]["document"]
+            ),
             "completed_reads": [deepcopy(read["query"]) for read in original.get("inspections", [])],
         }
-        # The same native context/idempotency keys and completed inspections are
-        # retained. Only Task submission and its fresh owner expiry are renewed.
+        # Preserve the full inspection history in the draft, but only carry
+        # evidence cited by the fixed document into the bounded Task request.
+        # The host revalidates against all retained inspections. Re-sending
+        # every repository page can exceed admission limits after discovery.
+        cited = set(context["continuation"]["document"].get("sources", {}).values())
         context["evidence"] = list(
-            {e["id"]: e for e in context["evidence"] + [e for r in original.get("inspections", []) for e in r["evidence"]]}.values()
+            {
+                e["id"]: e for e in context["evidence"] + [e for r in original.get("inspections", []) for e in r["evidence"] if e["id"] in cited]
+            }.values()
         )
         submission = task_request(context, original["request"]["instructions"])
         submission["acceptance_criteria"].append(
-            "Continue the retained configuration phase using continuation.document; preserve completed discovery. "
+            "Read the completed setup journal using continuation.document and return its report. Do not repeat discovery or provider operations."
+            if report_only
+            else "Continue the retained setup phase using continuation.document; preserve completed discovery. "
             "Refresh expired reader evidence if needed."
         )
         if len(json.dumps(submission).encode()) > 42000:
@@ -268,6 +297,11 @@ def create_router(backend_dependency):
             "prepared_at": datetime.now(UTC).isoformat(),
             "continuations": history + [{**result, "reason": body.reason, "previous": original}],
         }
+        if original["execution"]["phase"] == "discovering":
+            if result["proof"]["setup_reconciliation"]["contract"] != "l5-setup-expired-reader-before-plan-v1":
+                raise denied("setup_discovery_outcome_unconfirmed")
+            changed["execution"] = deepcopy(original["execution"])
+            changed["execution"].pop("error")
         if original["execution"].get("lease"):
             if result["proof"]["setup_reconciliation"].get("expired_execution_lease") != original["execution"]["lease"]:
                 raise denied("setup_configuration_outcome_unconfirmed")

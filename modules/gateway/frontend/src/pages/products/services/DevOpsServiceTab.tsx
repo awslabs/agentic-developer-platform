@@ -54,9 +54,9 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
   const hadConfiguration = useRef(false);
   const onAccessDenied = useCallback(() => { setRevoked(true); setConfiguration(null); setOptions(null); }, []);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (keepSetupMounted = false, preserveEdits = false) => {
     const request = ++generation.current;
-    setLoading(true);
+    if (!keepSetupMounted) setLoading(true);
     setError('');
     try {
       const choices = await getDevOpsOptions(productId, projectId);
@@ -83,6 +83,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       hadConfiguration.current ||= Boolean(current);
       setOptions(choices);
       setConfiguration(current);
+      if (preserveEdits) { setStale(true); return; }
       setCapabilities(current?.value.settings.capabilities ?? (choices.capabilities.includes('investigation') ? ['investigation'] : []));
       const saved = current?.value.settings.devops;
       const preset = !current && choices.sources.length === 1 && choices.profile_targets?.length === 1 ? choices.profile_targets[0] : undefined;
@@ -102,10 +103,11 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       setRevoked(false);
     } catch (readError) {
       if (request !== generation.current) return;
-      setConfiguration(null);
-      setOptions(null);
+      if (!keepSetupMounted || denied(readError)) { setConfiguration(null); setOptions(null); }
       if (denied(readError)) setRevoked(true);
+      else if (keepSetupMounted) setStale(true);
       setError(denied(readError) ? 'DevOps access is unavailable for this project.' : 'DevOps configuration could not be loaded. Retry to recover.');
+      if (keepSetupMounted) throw readError;
     } finally {
       if (request === generation.current) setLoading(false);
     }
@@ -248,8 +250,8 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
           if ((!hasEdits && !stale) || window.confirm('Refresh saved setup? Any unsaved setup edits will be discarded.')) { closePanel(); void load(); }
         }}>Refresh setup</button>
       </div>
-    {!loading && !revoked && configuration && <DevOpsIncidentSetup key={configuration.value.revision} productId={productId} projectId={projectId}
-      tenantId={tenantId} configuration={configuration} onSaved={() => void load()} onManageAccess={() => setPanel('access')} />}
+    {!loading && !revoked && configuration && <DevOpsIncidentSetup key={`${tenantId}:${productId}:${projectId}:${configuration.value.configuration_id}`} productId={productId} projectId={projectId}
+      tenantId={tenantId} configuration={configuration} onSaved={() => void load()} onSetupComplete={() => load(true, Boolean(hasEdits))} onManageAccess={() => setPanel('access')} />}
     {!loading && !revoked && <DevOpsReleaseSetup productId={productId} projectId={projectId} tenantId={tenantId} />}
     </ServiceSection>
     <DevOpsSetupPanel title="Edit DevOps setup" open={panel === 'edit'} onClose={closePanel} busy={saving}>

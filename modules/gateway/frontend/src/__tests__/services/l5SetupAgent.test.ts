@@ -11,13 +11,13 @@ const document = { schema_version: 'l5.setup-autofill.v1', context_id: 'ctx', ca
   values: { branch: 'main' }, sources: { branch: 'repository' }, notes: [] };
 const snapshot = { task_id: task.task_id!, status: 'completed', input_request: null, error: null,
   result: { artifact_ids: ['art_20000000-0000-4000-8000-000000000000'] } };
-it('accepts discoveries retained by this Task while rejecting invented or conflicting evidence', () => {
+it.each([1, 2])('accepts version %s discoveries while rejecting invented or conflicting evidence', version => {
   const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
-  const context = { ...task.request.inputs.l5_setup, capability: 'investigation' as const, discovery: { version: 1 }, evidence: [
+  const context = { ...task.request.inputs.l5_setup, capability: 'investigation' as const, discovery: { version }, evidence: [
     { id: 'repository', kind: 'repository' }, { id: 'selected', kind: 'investigation_target', value: values },
   ] };
   const selected: SetupTask = { ...task, request: { inputs: { l5_setup: context } },
-    discovery_reads: [{ kind: 'repository_file' }, { kind: 'deployment', target_id: 'selected' }, { kind: 'alarms', target_id: 'selected' }],
+    discovery_reads: [{ kind: 'repository_file' }, { kind: 'deployment', target_id: 'selected' }, { kind: 'alarms', target_id: 'selected' }, ...(version === 2 ? [{ kind: 'reader', target_id: 'selected' }] : [])],
     discovery_evidence: [
       { id: 'read:repo', kind: 'repository_file', value: { content: 'deployed service' } },
       { id: 'read:alarms', kind: 'workload_alarms', value: { resource_arn: 'service-one', complete: true, alarms: [{ alarm_arn: 'alarm-one' }] } },
@@ -28,6 +28,19 @@ it('accepts discoveries retained by this Task while rejecting invented or confli
   const fields = Object.keys(output.values);
   expect(parseSetupDocument(output, selected, fields)).toEqual(output);
   expect(context.evidence.map(e => e.id)).toEqual(['repository', 'selected']);
+  if (version === 2) expect(() => parseSetupDocument(output, { ...selected,
+    discovery_reads: selected.discovery_reads!.filter(r => r.kind !== 'reader') }, fields)).toThrow();
+  const retained = selected.discovery_evidence![1];
+  const continued = { ...selected, request: { inputs: { l5_setup: { ...context,
+    continuation: { contract: 'l5.setup-continuation.v1' }, evidence: [...context.evidence, retained] } } } };
+  expect(parseSetupDocument(output, continued, fields)).toEqual(output);
+  const reordered = { value: retained.value, kind: retained.kind, id: retained.id };
+  expect(parseSetupDocument(output, { ...continued, discovery_evidence: [selected.discovery_evidence![0], reordered] }, fields)).toEqual(output);
+  expect(() => parseSetupDocument(output, { ...continued, discovery_evidence: [selected.discovery_evidence![0],
+    { ...retained, value: { ...retained.value, complete: false } }] }, fields)).toThrow();
+  expect(() => parseSetupDocument(output, { ...continued, discovery_evidence: [...selected.discovery_evidence!, retained] }, fields)).toThrow();
+  expect(() => parseSetupDocument(output, { ...selected, request: { inputs: { l5_setup: {
+    ...context, evidence: [...context.evidence, retained] } } } }, fields)).toThrow();
   expect(() => parseSetupDocument(output, { ...selected, discovery_evidence: [] }, fields)).toThrow();
   expect(() => parseSetupDocument(output, { ...selected, discovery_evidence: [...selected.discovery_evidence!, { id: 'selected', kind: 'repository_file' }] }, fields)).toThrow();
   expect(() => parseSetupDocument({ ...output, values: { ...output.values, alarm_arns: ['foreign-alarm'] } }, selected, fields)).toThrow();

@@ -17,7 +17,7 @@ export class SetupTask {
       // and checked against its stored request at Task admission. It carries
       // the original confirmed discovery, never a model-supplied skip flag.
       const prior = c.continuation;
-      if (!c.execution || prior.contract !== 'l5.setup-continuation.v1' || prior.phase !== 'configuring'
+      if (!c.execution || prior.contract !== 'l5.setup-continuation.v1' || !['discovering', 'configuring', 'ready'].includes(prior.phase)
         || !/^tsk_[0-9a-f-]{36}$/.test(prior.prior_task_id) || !Array.isArray(prior.completed_reads)
         || !prior.completed_reads.length || prior.completed_reads.length > 64) throw new Error('Invalid setup continuation');
       validateSetupDocument(prior.document, c);
@@ -33,13 +33,14 @@ export class SetupTask {
   contract() {
     const c = this.context;
     return {
-      instruction: 'Return only this typed setup document, without fences. Use native functions for inspection and authorized execution. Each source is an exact setup evidence ID. Omit unknown values; describe concrete gaps in notes. Do not return an investigator report or legacy inspect JSON.',
+      instruction: 'Return only this typed setup document, without fences. Use native functions for inspection and authorized execution. Each source is an exact setup evidence ID. Omit unknown values; describe concrete gaps in notes. Final notes may describe observed outcomes; the report retains the original executed document separately and never changes its values or sources. Do not return an investigator report or legacy inspect JSON.',
       shape: { schema_version: c.schema_version, context_id: c.context_id, capability: c.capability, values: {}, sources: {}, notes: [] },
       fields: fields[c.capability],
       types: 'Values are strings except alarm_arns and scenario_paths, which are string arrays. Revisions are full lowercase 40-character Git SHAs.',
       inspection: 'Inspection kind is repository_tree, repository_file, repository_search, deployment, alarms or reader. investigation_target is an evidence kind, not an operation. A setup_inspection_validation receipt with valid=false and reads_performed=false permits correction in this Task; it adds no discovery evidence. Existing evidence does not need a separate fetch by its kind.',
       sources: 'Map every returned value field to ONE exact evidence ID string, for example {"resource_arn":"saved_workload"}. Use the same complete investigation_target candidate ID for binding_id, workload_kind, resource_arn, telemetry_arn, reader_mode and any role_arn. Omit role_arn if absent from that candidate. Cite alarm_arns with its complete workload_alarms evidence ID. Put supporting citations and explanation in notes, not arrays in sources.',
-      execution: c.continuation ? 'Continue the saved configuration phase: call l5_setup.execute action=run with continuation.document. Completed discovery is retained. Keep that document unchanged and follow the current host journal to ready or a native stop; a continuation is not evidence of completed execution.'
+      execution: c.continuation?.phase === 'ready' ? 'Read the completed setup with l5_setup.execute action=run and continuation.document, then return that document. The host permits journal reads only. Do not repeat discovery, configuration or the alarm test; the original Task history and completed operations remain intact.'
+        : c.continuation ? `Continue the saved ${c.continuation.phase === 'discovering' ? 'setup' : 'configuration'} phase: call l5_setup.execute action=run with continuation.document. Completed discovery is retained; the host refreshes expired reader verification before planning. Keep that document unchanged and follow the current host journal to ready or a native stop; a continuation is not evidence of completed execution.`
         : c.execution ? 'After discovery, call l5_setup.execute action=run with the document. A setup_document_validation receipt with valid=false and changes_made=false means no plan was created: correct the candidate and call run again in this Task. Continue the identical document if pending or a plan exists. Return final values only after ready, a stopped/non-retryable native gate, or deadline. Do not change the frozen plan or retry a non-retryable gate.' : 'Populate editable fields only.',
     };
   }
@@ -63,6 +64,7 @@ export class SetupTask {
   report(raw) {
     const c = this.context;
     const document = validateSetupDocument(JSON.parse(raw), c);
+    let executedDocument = document;
     if (c.discovery) {
       if (c.evidence.some(e => e.kind === 'repository') && !this.reads.has('repository_file:')) throw new Error('Read relevant repository code first');
       const target = document.sources.resource_arn;
@@ -72,7 +74,16 @@ export class SetupTask {
     }
     if (c.execution) {
       if (!this.journal || this.journal.pending || this.journal.error?.retryable) throw new Error('Continue the retained setup operation before completing');
-      if (this.journal.plan?.document && !isDeepStrictEqual(this.journal.plan.document, document)) throw new Error('Setup plan differs');
+      if (this.journal.plan?.document) {
+        const frozen = validateSetupDocument(this.journal.plan.document, c);
+        // Notes describe observations, not execution inputs. The final model
+        // can report a verified outcome without rewriting the executed plan.
+        // Every other field, including evidence provenance, remains exact.
+        const { notes: _originalNotes, ...planned } = frozen;
+        const { notes: _finalNotes, ...returned } = document;
+        if (!isDeepStrictEqual(planned, returned)) throw new Error('Setup plan differs');
+        executedDocument = frozen;
+      }
       if (!['ready'].includes(this.journal.phase) && !this.journal.stopped && !this.journal.error) throw new Error('Setup verification incomplete');
     }
     const ready = this.journal?.phase === 'ready' && !this.journal.error && !this.journal.stopped;
@@ -82,7 +93,7 @@ export class SetupTask {
     return { summary, findings: [], uncertainties: [...document.notes, ...(c.execution && !ready ? [summary] : [])],
       recommendations: c.execution ? [] : ['Review the populated form and save the desired setup values.'],
       evidence_refs: [{ ref: 'inputs.l5_setup', source: 'inputs' }, ...[...this.artifacts].map(id => ({ ref: id, source: 'artifact', artifact_id: id }))],
-      documents: [{ name: 'setup-autofill.json', media_type: 'application/json', content: JSON.stringify(document) },
+      documents: [{ name: 'setup-autofill.json', media_type: 'application/json', content: JSON.stringify(executedDocument) },
         ...(this.journal ? [{ name: 'setup-execution.json', media_type: 'application/json', content: JSON.stringify(this.journal) }] : [])],
     };
   }

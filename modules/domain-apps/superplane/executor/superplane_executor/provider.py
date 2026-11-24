@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import boto3
 from harness_jobs.execution import CallOutcome
 from harness_jobs.execution_plan import admitted_steps, step_key
+from superplane_contracts.registered_request import is_registered_aws_request
 from harness_jobs.identity import OperationRefused
 from harness_jobs.store import OperationStore
 
@@ -78,7 +79,10 @@ def verify_sky_identity(identity, plan, role):
             data["version"] in (3, 4)
             and identity.get("capacity_constraints") != ["physical_gpu_limit"]
         )
-        or (plan.spot_only and identity.get("spot_guard") != 1)
+        or (
+            (plan.spot_only or plan.native_aws is not None)
+            and identity.get("spot_guard") != 1
+        )
     ):
         raise OperationRefused("SkyPilot provider identity mismatch")
 
@@ -151,7 +155,7 @@ class Provider:
         }
 
     async def session_for(self, operation, plan):
-        if operation.request.parameters.get("registered_spot") == "true":
+        if is_registered_aws_request(operation.request.parameters):
             from .provider_session import session_for
 
             session = await session_for(
@@ -785,8 +789,9 @@ class Provider:
                             if (
                                 selected.step_id != readiness_step
                                 and plan.data["workload"]["kind"] == "serving"
-                                and operation.request.parameters.get("registered_spot")
-                                == "true"
+                                and is_registered_aws_request(
+                                    operation.request.parameters
+                                )
                             ):
                                 from .serving_inference import probe
 

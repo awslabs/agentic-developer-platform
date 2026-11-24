@@ -22,7 +22,17 @@ test('protected continuation retains discovery but still requires current native
   assert.throws(() => setup.report(JSON.stringify(document)), /Continue/);
   setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'ready', plan: { document }, result_id: 'verified' }));
   assert.match(setup.report(JSON.stringify(document)).summary, /is ready/);
-  for (const changed of [{ ...prior, phase: 'ready' }, { ...prior, contract: 'untrusted' },
+  const reporting = new SetupTask({ inputs: { l5_setup: { ...selected, continuation: { ...prior, phase: 'ready' } } } }, tools);
+  assert.throws(() => reporting.report(JSON.stringify(document)), /Continue/);
+  assert.match(reporting.contract().execution, /journal reads only/);
+  reporting.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'ready', plan: { document }, result_id: 'verified' }));
+  assert.match(reporting.report(JSON.stringify(document)).summary, /is ready/);
+  const discovery = new SetupTask({ inputs: { l5_setup: { ...selected, continuation: { ...prior, phase: 'discovering' } } } }, tools);
+  assert.throws(() => discovery.report(JSON.stringify(document)), /Continue/);
+  assert.match(discovery.contract().execution, /refreshes expired reader verification/);
+  discovery.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'ready', plan: { document }, result_id: 'verified' }));
+  assert.match(discovery.report(JSON.stringify(document)).summary, /is ready/);
+  for (const changed of [{ ...prior, phase: 'verifying' }, { ...prior, contract: 'untrusted' },
     { ...prior, completed_reads: [{ kind: 'apply' }] }, { ...prior, completed_reads: [{ kind: 'reader', target_id: 'foreign' }] }]) {
     assert.throws(() => new SetupTask({ inputs: { l5_setup: { ...selected, continuation: changed } } }, tools), /Invalid/);
   }
@@ -56,7 +66,30 @@ test('execution completion uses the host journal and retains native gates withou
   assert.ok(blocked.uncertainties.length);
   setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'ready', plan: { document }, result_id: 'verified' }));
   assert.match(setup.report(JSON.stringify(document)).summary, /is ready/);
-  assert.throws(() => setup.report(JSON.stringify({ ...document, notes: ['changed after execution'] })), /plan differs/);
+  const completed = setup.report(JSON.stringify({ ...document, notes: ['The alarm investigation and report are now verified.'] }));
+  assert.match(completed.summary, /is ready/);
+  assert.deepEqual(JSON.parse(completed.documents[0].content), document);
+  assert.deepEqual(JSON.parse(completed.documents[1].content).plan.document, document);
+  assert.deepEqual(completed.uncertainties, ['The alarm investigation and report are now verified.']);
+  assert.throws(() => setup.report(JSON.stringify({ ...document, values: { ...values, investigation_guidance: 'Change the run' },
+    sources: { ...document.sources, investigation_guidance: 'selected' } })), /plan differs/);
+});
+
+test('final observations cannot change the frozen evidence source even when the alternative is valid', async () => {
+  const { SetupTask } = await import(modulePath);
+  const setup = new SetupTask({ inputs: { l5_setup: { ...context, execution: { mode: 'configure_and_test' },
+    evidence: [...context.evidence, { ...context.evidence[0], id: 'alternative' }] } } },
+  [{ permission: 'l5_setup.inspect' }, { permission: 'l5_setup.execute' }]);
+  for (const target_id of ['selected', 'alternative']) for (const kind of ['deployment', 'alarms', 'reader']) {
+    setup.observe('l5_setup.inspect', { kind, target_id }, receipt(kind, {}));
+  }
+  setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'ready', plan: { document }, result_id: 'verified' }));
+  assert.throws(() => setup.report(JSON.stringify({ ...document,
+    sources: Object.fromEntries(Object.keys(values).map(k => [k, 'alternative'])), notes: ['Observed success.'] })), /plan differs/);
+  for (const phase of [{ phase: 'verifying', pending: true }, { phase: 'testing', error: { code: 'pending', retryable: true } }]) {
+    setup.observe('l5_setup.execute', {}, receipt('setup_execution', { ...phase, plan: { document } }));
+    assert.throws(() => setup.report(JSON.stringify({ ...document, notes: ['Everything succeeded.'] })), /Continue/);
+  }
 });
 
 test('rejected inspections cannot supply evidence or satisfy required discovery', async () => {

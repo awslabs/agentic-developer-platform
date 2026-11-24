@@ -17,7 +17,7 @@ export interface SetupTask {
   discovery_reads?: { kind: string; target_id?: string | null; path?: string }[];
   discovery_evidence?: SetupEvidence[];
   idempotency_key: string; request: { inputs: { l5_setup: {
-    context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; execution?: { mode: string; expires_at: string }; evidence: SetupEvidence[];
+    continuation?: { contract: string }; context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; execution?: { mode: string; expires_at: string }; evidence: SetupEvidence[];
   } }; [key: string]: unknown }; status: string; task_id: string | null;
 }
 export interface SetupDraft {
@@ -60,14 +60,31 @@ export const terminalSetupTask = (status: string) => ['completed', 'failed', 'ca
 const setupValueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 
+function canonicalEvidence(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(canonicalEvidence).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.entries(value).sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, entry]) => JSON.stringify(key) + ':' + canonicalEvidence(entry)).join(',') + '}';
+  return JSON.stringify(value);
+}
+
 export function parseSetupDocument(value: unknown, task: SetupTask, allowedFields: string[]): SetupDocument {
   const fail = () => { throw new Error('The Task output does not match this setup form.'); };
   if (!value || typeof value !== 'object' || Array.isArray(value)) return fail();
   const doc = value as SetupDocument, context = task.request.inputs.l5_setup;
   // The submitted request stays immutable; the host retains observations made
   // during that Task separately and returns them with its refreshed status.
-  const evidence = [...context.evidence, ...(context.discovery?.version === 1 ? task.discovery_evidence || [] : [])];
-  if (new Set(evidence.map(e => e.id)).size !== evidence.length) return fail();
+  const discoveries = [1, 2].includes(context.discovery?.version ?? 0) ? task.discovery_evidence || [] : [];
+  if ([context.evidence, discoveries].some(items => new Set(items.map(e => e.id)).size !== items.length)) return fail();
+  const byId = new Map(context.evidence.map(e => [e.id, e]));
+  for (const entry of discoveries) {
+    const prior = byId.get(entry.id);
+    // A continuation pins cited observations in its request and also retains
+    // the original discovery history. Only identical copies may overlap.
+    if (prior && (context.continuation?.contract !== 'l5.setup-continuation.v1'
+      || canonicalEvidence(prior) !== canonicalEvidence(entry))) return fail();
+    byId.set(entry.id, entry);
+  }
+  const evidence = [...byId.values()];
   if (Object.keys(doc).sort().join() !== ['schema_version', 'context_id', 'capability', 'values', 'sources', 'notes'].sort().join()
     || doc.schema_version !== 'l5.setup-autofill.v1' || doc.context_id !== context.context_id || doc.capability !== context.capability
     || !doc.values || typeof doc.values !== 'object' || Array.isArray(doc.values)

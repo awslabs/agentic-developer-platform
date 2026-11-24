@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from botocore.exceptions import BotoCoreError, ClientError
 from harness_jobs.identity import OperationRefused
 from superplane_contracts.registered_profiles import valid_binding
+from superplane_contracts.registered_request import is_registered_aws_request
 
 from .provider_session import session_for
 from .registered_readiness import pinned_context
@@ -16,7 +17,7 @@ async def credentials(authority, operation, target, management_endpoint):
     binding = target.get("registered_binding")
     if (
         authority is None
-        or operation.request.parameters.get("registered_spot") != "true"
+        or not is_registered_aws_request(operation.request.parameters)
         or not valid_binding(binding)
         or any(
             target.get(key) != binding[key]

@@ -30,7 +30,7 @@ class AWSHybridBackend(NebiusBackend):
     def __init__(self, sky, selected, authorize):
         require(
             isinstance(selected, dict)
-            and set(selected)
+            and set(selected) - {"spot"}
             == {
                 "provider",
                 "account_id",
@@ -42,6 +42,7 @@ class AWSHybridBackend(NebiusBackend):
                 "disk_size",
             }
         )
+        require(type(selected.get("spot", True)) is bool)
         require(selected["provider"] == "aws" and callable(authorize))
         require(re.fullmatch(r"[0-9]{12}", selected["account_id"]))
         require(selected["region"] == selected["binding"]["region"])

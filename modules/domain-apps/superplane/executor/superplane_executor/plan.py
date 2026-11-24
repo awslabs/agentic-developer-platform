@@ -592,8 +592,9 @@ class Plan:
                 spot_only = data["spot"]
             elif aws_hybrid:
                 regions = [binding["region"] for binding in data["regions"]]
+                spot_only = data.get("aws_native_placement", {}).get("spot", True)
                 if "registered_spot" in request.parameters and (
-                    request.parameters.get("registered_spot") != "true"
+                    request.parameters.get("registered_spot") != str(spot_only).lower()
                     or request.parameters.get("registered_retention") != "cleanup"
                     or request.parameters.get("registered_execution_mode")
                     != "issue-agent"
@@ -603,7 +604,6 @@ class Plan:
                     != json.dumps(regions, separators=(",", ":"))
                 ):
                     raise ValueError("registered AWS hybrid binding changed")
-                spot_only = True
             elif spot_only:
                 regions = (
                     [binding["region"] for binding in data["regions"]]
@@ -875,6 +875,7 @@ class Plan:
         if self.native_aws:
             task["resources"]["labels"].update(
                 {
+                    "superplane-spot-only": str(self.spot_only).lower(),
                     "superplane-placement": "native-aws-v1",
                     "superplane-account": data["provider_account_id"],
                     "superplane-profile": self.native_aws["instance_profile"],

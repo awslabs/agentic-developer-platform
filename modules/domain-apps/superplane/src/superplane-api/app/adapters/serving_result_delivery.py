@@ -5,6 +5,8 @@ import json
 import logging
 import re
 
+from superplane_contracts.registered_request import is_registered_aws_request
+
 logger = logging.getLogger(__name__)
 
 
@@ -24,7 +26,7 @@ class ServingResultDelivery:
                 "FROM harness_operations o JOIN harness_approval_consumption a USING(operation_id) "
                 "WHERE o.operation_id>$1 AND a.org_id=o.org_id AND a.workspace_id=o.workspace_id "
                 "AND a.plan_digest=o.plan_digest "
-                "AND o.request_payload::jsonb->'parameters'->>'registered_spot'='true' "
+                "AND o.request_payload::jsonb->'parameters'->>'registered_spot' IN ('true','false') "
                 "AND o.request_payload::jsonb->'parameters'->>'product_run_id' IS NOT NULL "
                 "ORDER BY o.operation_id LIMIT 100",
                 self.cursor,
@@ -34,6 +36,8 @@ class ServingResultDelivery:
                 request = decode_payload(row["request_payload"])
                 if payload_digest(request) != row["plan_digest"]:
                     raise ValueError("original report request changed")
+                if not is_registered_aws_request(request.parameters):
+                    continue
                 await connection.execute(
                     "INSERT INTO controller_operation_reports "
                     "(operation_id,org_id,workspace_id,plan_digest,product_run_id) "

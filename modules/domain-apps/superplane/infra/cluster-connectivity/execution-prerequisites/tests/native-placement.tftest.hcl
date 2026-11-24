@@ -44,8 +44,8 @@ run "native_uses_existing_identity_without_regional_resources" {
     error_message = "Native policy must fit one IAM policy and let SkyPilot select AWS region and instance type."
   }
   assert {
-    condition     = jsondecode(aws_iam_policy.native_placement[0].policy).Statement[1].Condition.StringEquals["ec2:Owner"] == ["111122223333"] && jsondecode(aws_iam_policy.native_placement[0].policy).Statement[4].Condition.StringEquals["ec2:InstanceMarketType"] == "spot"
-    error_message = "Native launch must keep publisher and Spot constraints."
+    condition     = jsondecode(aws_iam_policy.native_placement[0].policy).Statement[1].Condition.StringEquals["ec2:Owner"] == ["111122223333"] && jsondecode(aws_iam_policy.native_placement[0].policy).Statement[4].Condition.StringEquals["ec2:InstanceMarketType"] == ["spot", "on-demand"]
+    error_message = "Native launch must keep publisher constraints and permit only Spot or On-Demand."
   }
   assert {
     condition     = aws_iam_role_policy_attachment.native_placement[0].role == "ADP-Agent-example" && output.aws_native_placement_binding.instance_profile_arn == "arn:aws:iam::444455556666:instance-profile/existing-native-node"

@@ -26,6 +26,15 @@ FIELDS = frozenset(
 )
 
 
+def registered_aws_request(parameters):
+    from src.internal.domain_closed_cleanup_source import native_paths
+
+    native_paths()
+    from superplane_contracts.registered_request import is_registered_aws_request
+
+    return is_registered_aws_request(parameters)
+
+
 async def registered_target(binding, operation, *, account, credential_id, region):
     """The operation selects a row; its request never supplies target authority."""
     async with domain_connect(binding) as connection:
@@ -62,7 +71,7 @@ async def registered_target(binding, operation, *, account, credential_id, regio
             plan = json.loads(parameters["controller_plan"])
             if (
                 identity.payload_digest(request) != operation["plan_digest"]
-                or parameters.get("registered_spot") != "true"
+                or not registered_aws_request(parameters)
                 or plan["cluster_arn"] != receipt["cluster_arn"]
                 or plan["provider_account_id"] != account
                 or not isinstance(regions, list)

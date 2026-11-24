@@ -68,7 +68,7 @@
           "aws:RequestTag/superplane-capacity": "sp-*"
         },
         "StringEquals": {
-          "ec2:InstanceMarketType": "spot",
+          "ec2:InstanceMarketType": ["spot", "on-demand"],
           "ec2:MetadataHttpTokens": "required",
           "ec2:InstanceProfile": "${node_profile_arn}"
         }

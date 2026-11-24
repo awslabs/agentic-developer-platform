@@ -7,20 +7,21 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
-from sqlalchemy.dialects import postgresql
-from sqlalchemy.schema import CreateTable
-
 from app.adapters.operation_dispatch import OperationDispatcher
 from app.adapters.serving_result_delivery import ServingResultDelivery
 from app.models.registered_execution import ControllerOperationReport
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
+
 from tests.test_operation_budget_ledger_postgres import (
     installation_postgres_url as installation_postgres_url,
 )
 
 
+@pytest.mark.parametrize("spot", [True, False], ids=["spot", "on-demand"])
 @pytest.mark.parametrize("failure", ["transport", "response_lost", "wrong_receipt"])
 async def test_fresh_reporter_resumes_original_result_without_execution(
-    installation_postgres_url, failure
+    installation_postgres_url, failure, spot
 ):
     url = installation_postgres_url.replace("postgresql+asyncpg://", "postgresql://", 1)
     schema = "serving_delivery_" + uuid4().hex
@@ -59,7 +60,17 @@ async def test_fresh_reporter_resumes_original_result_without_execution(
             request = OperationRequest(
                 "provision",
                 operation,
-                {"registered_spot": "true", "product_run_id": run},
+                {
+                    "registered_spot": "true" if spot else "false",
+                    "product_run_id": run,
+                    "provider": "aws",
+                    "registered_execution_mode": "issue-agent",
+                    "registered_bootstrap": "skypilot-hybrid",
+                    "controller_plan": json.dumps({
+                        "version": 4,
+                        "aws_native_placement": {"version": 1, "spot": spot},
+                    }),
+                },
             )
             operations.append(
                 dict(
@@ -71,14 +82,23 @@ async def test_fresh_reporter_resumes_original_result_without_execution(
                 )
             )
 
-        class Operations:
-            async def fetch(self, query, cursor):
-                assert "harness_approval_consumption" in query
-                return operations
-
-        @asynccontextmanager
-        async def operation_connect():
-            yield Operations()
+        async with connect() as connection:
+            await connection.execute(
+                "CREATE TABLE harness_operations (operation_id text PRIMARY KEY, "
+                "org_id text, workspace_id text, plan_digest text, request_payload text); "
+                "CREATE TABLE harness_approval_consumption (operation_id text PRIMARY KEY, "
+                "org_id text, workspace_id text, plan_digest text)"
+            )
+            for row in operations:
+                await connection.execute(
+                    "INSERT INTO harness_operations VALUES ($1,$2,$3,$4,$5)",
+                    *(row[key] for key in ("operation_id", "org_id", "workspace_id", "plan_digest", "request_payload")),
+                )
+                await connection.execute(
+                    "INSERT INTO harness_approval_consumption VALUES ($1,$2,$3,$4)",
+                    *(row[key] for key in ("operation_id", "org_id", "workspace_id", "plan_digest")),
+                )
+        operation_connect = connect
 
         before = {row["operation_id"] for row in operations}
 

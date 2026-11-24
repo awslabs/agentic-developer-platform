@@ -9,12 +9,13 @@ from superplane_contracts.registered_profiles import (
     REGISTRATION_FIELDS,
     binding_for_registered_target,
 )
+from superplane_contracts.registered_request import is_registered_aws_request
 
 
 def is_registered_request(request):
     if request is None:
         return False
-    if request.parameters.get("registered_spot") == "true":
+    if is_registered_aws_request(request.parameters):
         return True
     try:
         return (
