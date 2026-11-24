@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { productServicePath } from './productServiceNavigation';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
 import {
-  cancelSetupTask, continueSetupTask, downloadSetupDocument, mergeSetupAutofill, prepareSetupTask, readSetupContinuation, readSetupDraft, readSetupTask,
+  cancelSetupTask, continueSetupTask, isSecuritySetup, downloadSetupDocument, mergeSetupAutofill, prepareSetupTask, readSetupContinuation, readSetupDraft, readSetupTask,
   saveSetupDraft, sendSetupInstruction, submitSetupTask, terminalSetupTask,
-  type ReleaseCapability, type SetupCapability, type SetupDocument, type SetupTask, type SetupDraft, type SetupSelection, type SetupTaskSnapshot, type SetupValues,
+  type ReleaseCapability, type SetupCapability, type SetupDocument, type SetupTask, type SetupDraft, type SetupSelection, type SetupTaskSnapshot, type SetupValues, type SetupOption,
 } from '@/services/l5SetupAgent';
 
 const labels: Record<string, string> = {
@@ -27,12 +27,16 @@ export default function DevOpsReleaseSetup(props: Props) {
     </details>)}</section>;
 }
 
-export function ReleaseForm({ productId, projectId, capability, incident }: Props & { capability: SetupCapability;
+export function ReleaseForm({ productId, projectId, capability, incident, security }: Props & { capability: SetupCapability;
+  security?: { values: SetupValues; selection: (options: SetupOption[]) => SetupSelection | undefined; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> };
   incident?: { values: SetupValues; canExecute?: boolean; onSetupComplete?: () => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
   const isIncident = capability === 'investigation';
+  const isSecurity = isSecuritySetup(capability);
+  const optionalRepository = isIncident || capability === 'threat_model';
+  const securityRef = useRef(security); securityRef.current = security;
   const incidentRef = useRef(incident); incidentRef.current = incident;
   const [draft, setDraft] = useState<SetupDraft | null>(null);
-  const [selection, setSelection] = useState<SetupSelection>({ repository_binding_id: isIncident ? null : '', environment_binding_id: '' });
+  const [selection, setSelection] = useState<SetupSelection>({ repository_binding_id: optionalRepository ? null : '', environment_binding_id: '' });
   const selectionRef = useRef(selection); selectionRef.current = selection;
   const [values, setValues] = useState<SetupValues>({});
   const valuesRef = useRef(values); valuesRef.current = values;
@@ -50,7 +54,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const [snapshot, setSnapshot] = useState<SetupTaskSnapshot | null>(null);
   const [events, setEvents] = useState<TaskEvent[]>([]);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(!isSecurity);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [notes, setNotes] = useState<string[]>([]);
@@ -69,12 +73,12 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
       setDraft(result); setValues(result.values); edited.current = new Set();
       setSnapshot(null); setNotes([]); setSources({});
       const repos = result.options.filter(o => o.kind === 'repository'), envs = result.options.filter(o => o.kind === 'environment');
-      setSelection(result.selection || { repository_binding_id: repos.length === 1 ? repos[0].binding_id : isIncident ? null : '',
+      setSelection(result.selection || securityRef.current?.selection(result.options) || { repository_binding_id: repos.length === 1 ? repos[0].binding_id : optionalRepository ? null : '',
         environment_binding_id: envs.length === 1 ? envs[0].binding_id : '' });
       setError('');
     }).catch(err => { if (!controller.signal.aborted) setError(explain(err)); });
     return () => { mounted.current = false; controller.abort(); };
-  }, [productId, projectId, capability, isIncident, reload]);
+  }, [productId, projectId, capability, isIncident, optionalRepository, reload]);
 
   const task = draft?.task;
   const taskId = task?.task_id;
@@ -104,7 +108,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
         }
         if (current.status === 'completed' && applied.current !== taskId) {
           let resultTask = task!;
-          if ([1, 2].includes(task!.request.inputs.l5_setup.discovery?.version ?? 0)) {
+          if ([1, 2, 3].includes(task!.request.inputs.l5_setup.discovery?.version ?? 0)) {
             const refreshed = await readSetupDraft(productId, projectId, capability, controller.signal);
             if (refreshed.task?.task_id !== taskId) throw new Error('The current setup Task changed. Reload its latest result.');
             resultTask = refreshed.task;
@@ -119,11 +123,11 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
             || (valuesRef.current.branch || '') !== (task!.request.inputs.l5_setup.current_values?.branch || '') && edited.current.has('branch')) {
             setMessage('The Task finished for the previous selection. Your current fields were kept.');
           } else {
-            const used = incidentRef.current ? await incidentRef.current.onAutofill(document, task!) : true;
+            const used = securityRef.current ? await securityRef.current.onAutofill(document, resultTask) : incidentRef.current ? await incidentRef.current.onAutofill(document, resultTask) : true;
             if (controller.signal.aborted) return;
             setValues(previous => mergeSetupAutofill(previous, edited.current, document));
             setSources(document.sources); setNotes(document.notes);
-            setMessage(used === false ? 'ADP Agent finished. Your current workload settings were kept.' : Object.keys(document.values).length ? isIncident ? 'Workload fields populated below. Edit them if needed, then verify access.' : 'Fields populated. Edit any value, then save your release setup.'
+            setMessage(used === false ? 'ADP Agent finished. Your current setup choices were kept.' : Object.keys(document.values).length ? isSecurity ? 'Security fields populated. Review them and save setup.' : isIncident ? 'Workload fields populated below. Edit them if needed, then verify access.' : 'Fields populated. Edit any value, then save your release setup.'
               : 'ADP Agent finished without additional confirmed values. See the missing evidence below.');
           }
           if (resultTask.execution) {
@@ -142,7 +146,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
     }
     void poll();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [taskId, isIncident, productId, projectId, capability]);
+  }, [taskId, isIncident, isSecurity, productId, projectId, capability]);
 
   useEffect(() => {
     if (!taskId) return;
@@ -166,7 +170,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   }, [taskId]);
 
   async function start() {
-    if (!draft || busy || running || status === 'unavailable' || (!isIncident && !selection.repository_binding_id) || !selection.environment_binding_id) return;
+    if (!draft || busy || running || status === 'unavailable' || (!optionalRepository && !selection.repository_binding_id) || !selection.environment_binding_id) return;
     setBusy(true); setError(''); setMessage(prepared.current || task?.status === 'prepared' ? 'Retrying the original prepared request; recent edits remain in your form.' : 'Reading the selected Product configuration…');
     try {
       let current = draft;
@@ -186,7 +190,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
             expires_at: new Date(Date.now() + hours * 3600000).toISOString(), reason: reportOnly ? 'Finish the report for the completed DevOps setup.' : 'Continue the saved configuration phase from the DevOps setup card.',
           } };
         }
-        prepared.current ??= { key: crypto.randomUUID(), body: { expected_revision: draft.revision, selection, values: incidentRef.current?.values ?? values, instructions,
+        prepared.current ??= { key: crypto.randomUUID(), body: { expected_revision: draft.revision, selection, values: securityRef.current?.values ?? incidentRef.current?.values ?? values, instructions,
             ...(execute && incidentRef.current?.canExecute ? { execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + hours * 3600000).toISOString(),
               ...(createAlarm ? { alarm_definition: { metric: alarmMetric, threshold: Number(alarmThreshold), period_seconds: alarmPeriod, evaluation_periods: alarmPeriods } } : {}) } } : {}) } };
         current = prepared.current.continuation
@@ -239,26 +243,30 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const stage = [...events].reverse().find(event => typeof event.data.message === 'string')?.data.message;
   const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? appliedTaskId === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Ready' : 'Needs attention' : 'Completed' : resultErrorTaskId === taskId ? 'Result needs attention' : 'Reading result…'
     : reportOnly ? 'Setup complete · summary needs attention' : status === 'failed' ? 'Needs attention' : status === 'cancelled' ? 'Cancelled' : busy ? 'Reading setup evidence…' : 'Fill missing setup values';
-  return <>
-    {error && <p role="alert">{error}</p>}
-    {!draft ? <button type="button" onClick={() => setReload(n => n + 1)}>{isIncident ? 'Load incident setup' : 'Load release setup'}</button> : <>
-      <p className="product-muted">{isIncident ? 'ADP Agent inspects the selected repository and AWS workload to prepare your setup. You can edit the resulting fields.' : 'Select a repository and AWS environment, then populate the fields or enter them yourself.'}</p>
+  const selectionFields = draft && <>
+      <p className="product-muted">{isSecurity ? 'ADP Agent checks this capability’s repository and Product setup, then fills missing fields below. Existing choices remain editable.' : isIncident ? 'ADP Agent inspects the selected repository and AWS workload to prepare your setup. You can edit the resulting fields.' : 'Select a repository and AWS environment, then populate the fields or enter them yourself.'}</p>
       <div className="l5-setup-fields">
-        {(!isIncident || draft.options.some(o => o.kind === 'repository')) && <label>Repository{isIncident ? ' (optional)' : ''} <select value={selection.repository_binding_id || ''} onChange={e => setSelection(s => ({ ...s, repository_binding_id: e.target.value || (isIncident ? null : '') }))}>
-          <option value="">{isIncident ? 'Inspect AWS resources only' : 'Select a Product repository'}</option>{draft.options.filter(o => o.kind === 'repository').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.provider}</option>)}
+        {(!optionalRepository || draft.options.some(o => o.kind === 'repository')) && <label>Repository{optionalRepository ? ' (optional)' : ''} <select value={selection.repository_binding_id || ''} onChange={e => setSelection(s => ({ ...s, repository_binding_id: e.target.value || (optionalRepository ? null : '') }))}>
+          <option value="">{optionalRepository ? isSecurity ? 'Use the Product architecture document' : 'Inspect AWS resources only' : 'Select a Product repository'}</option>{draft.options.filter(o => o.kind === 'repository').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.provider}</option>)}
         </select><small>From Product profile</small></label>}
-        {isIncident && selection.repository_binding_id && <label>Branch <input value={selection.repository_branch || ''}
+        {(isIncident || isSecurity) && selection.repository_binding_id && <label>Branch <input value={selection.repository_branch || ''}
           placeholder="Repository default branch" onChange={e => setSelection(s => ({ ...s, repository_branch: e.target.value || null }))} />
           <small>Leave blank to inspect the repository's default branch.</small></label>}
         <label>AWS environment <select value={selection.environment_binding_id} onChange={e => setSelection(s => ({ ...s, environment_binding_id: e.target.value }))}>
           <option value="">Select a Product environment</option>{draft.options.filter(o => o.kind === 'environment').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.account_id} · {o.region}</option>)}
         </select><small>From Product profile</small></label>
       </div>
+  </>;
+  return <>
+    {error && <p role="alert">{error}</p>}
+    {!draft ? <button type="button" onClick={() => setReload(n => n + 1)}>{isSecurity ? 'Load Security setup' : isIncident ? 'Load incident setup' : 'Load release setup'}</button> : <>
+      {!isSecurity && selectionFields}
       <details className="l5-disclosure l5-setup-agent" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
         <summary><strong>Set up with ADP Agent</strong><span role="status">{header}</span></summary>
         <div className="l5-disclosure-content">
+          {isSecurity && selectionFields}
           <label>Instructions for ADP Agent (optional)<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={4000}
-            placeholder={isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy || continuing} /></label>
+            placeholder={isSecurity ? "For example: use the architecture document for the API service and check the scan prerequisites." : isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy || continuing} /></label>
           {isIncident && incident?.canExecute && !reportOnly && <>
             <label><input type="checkbox" checked={execute || continuing} disabled={running || busy || continuing} onChange={e => setExecute(e.target.checked)} /> Configure and test automatically</label>
             {(execute || continuing) && <>
@@ -280,7 +288,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
           {reportOnly ? <p>Setup and its investigation completed. Finish the agent summary using the saved report and findings.</p>
             : refreshReader ? <p>Reader verification expired before configuration. Continue with the saved discovery; ADP verifies current access before configuring and testing.</p>
               : continuing && <p>Continue the saved plan from configuration using its original repository, AWS workload and instructions, then verify its alarm investigation. ADP checks the failed operation before proceeding.</p>}
-          <button type="button" onClick={() => void start()} disabled={busy || running || !continuing && execute && createAlarm && !alarmThreshold.trim() || status === 'unavailable' || (!isIncident && !selection.repository_binding_id) || !selection.environment_binding_id}>
+          <button type="button" onClick={() => void start()} disabled={busy || running || !continuing && execute && createAlarm && !alarmThreshold.trim() || status === 'unavailable' || (!optionalRepository && !selection.repository_binding_id) || !selection.environment_binding_id}>
             {task && !taskId && status === 'prepared' ? 'Retry Task submission' : reportOnly ? 'Finish report' : continuing ? 'Continue setup' : execute ? 'Set up and test' : 'Populate setup'}</button>
           {running && <>
             {snapshot?.input_request && <p>{snapshot.input_request.prompt}</p>}
@@ -311,7 +319,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
           {notes.length > 0 && <ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>}
         </div>
       </details>
-      {!isIncident && <div className="l5-setup-fields">{draft.fields.map(field => <label key={field}>{labels[field] || field}
+      {!isIncident && !isSecurity && <div className="l5-setup-fields">{draft.fields.map(field => <label key={field}>{labels[field] || field}
         {field === 'scenario_paths' ? <textarea value={Array.isArray(values[field]) ? (values[field] as string[]).join('\n') : ''}
           onChange={e => { edited.current.add(field); setValues(v => ({ ...v, [field]: e.target.value.split('\n').filter(Boolean) })); }} />
           : <input value={String(values[field] || '')} onChange={e => { edited.current.add(field); setValues(v => {
@@ -319,9 +327,9 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
           }); }} />}
         <small>{edited.current.has(field) ? 'Your value' : sources[field] && values[field]?.length ? `Filled by ADP Agent · ${sources[field].replace(/^file:/, '')}` : values[field]?.length ? 'Saved value' : 'Leave blank until known'}</small>
       </label>)}</div>}
-      {!isIncident && <button type="button" onClick={() => void save()} disabled={busy || (!isIncident && !selection.repository_binding_id) || !selection.environment_binding_id}>Save release setup</button>}
+      {!isIncident && !isSecurity && <button type="button" onClick={() => void save()} disabled={busy || (!optionalRepository && !selection.repository_binding_id) || !selection.environment_binding_id}>Save release setup</button>}
       {message && <p role="status">{message}</p>}
-      {!isIncident && <p className="product-muted">{capability === 'release_readiness'
+      {!isIncident && !isSecurity && <p className="product-muted">{capability === 'release_readiness'
         ? 'Release readiness execution is not available yet: the native release comparison contract still needs qualification.'
         : 'Release verification execution is not available yet: the native executor, test profile and deployment evidence need qualification.'}</p>}
     </>}

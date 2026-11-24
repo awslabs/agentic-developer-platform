@@ -1,4 +1,4 @@
-"""Typed, inert DevOps setup drafts. These values never authorize native work."""
+"""Typed, inert service setup drafts. These values never authorize native work."""
 
 from __future__ import annotations
 
@@ -8,14 +8,30 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-CAPABILITIES = ("investigation", "release_readiness", "release_verification")
+from .security_setup_autofill import (
+    SECURITY_CAPABILITIES,
+    SECURITY_FIELDS,
+    validate_security_values,
+)
+
+DEVOPS_CAPABILITIES = ("investigation", "release_readiness", "release_verification")
+CAPABILITIES = (*DEVOPS_CAPABILITIES, *SECURITY_CAPABILITIES)
 SCHEMA_VERSION = "l5.setup-autofill.v1"
 PERSONA = "agent-task-gpt-l5-service-setup"
 SETUP_PERSONAS = frozenset({PERSONA, "agent-task-l5-setup"})
 
 
+def service_for(capability):
+    return "security" if capability in SECURITY_CAPABILITIES else "devops"
+
 class SetupValues(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    connection_id: str | None = Field(default=None, min_length=1, max_length=255)
+    region: str | None = Field(default=None, min_length=1, max_length=32)
+    source_id: str | None = Field(default=None, min_length=1, max_length=128)
+    integration_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    integration_created_at: str | None = Field(default=None, min_length=1, max_length=128)
+    source_bucket: str | None = Field(default=None, min_length=3, max_length=63, pattern=r"^[a-z0-9][a-z0-9.-]+[a-z0-9]$")
     binding_id: str | None = Field(default=None, min_length=1, max_length=36)
     workload_kind: Literal["lambda", "ecs"] | None = None
     resource_arn: str | None = Field(default=None, min_length=1, max_length=2048)
@@ -63,6 +79,7 @@ class SetupValues(BaseModel):
 
 
 FIELDS = {
+    **SECURITY_FIELDS,
     "investigation": (
         "binding_id", "workload_kind", "resource_arn", "telemetry_arn", "reader_mode", "role_arn",
         "alarm_arns", "investigation_guidance",
@@ -86,6 +103,7 @@ FIELDS = {
     ),
 }
 RUNTIME_GAPS = {
+    **{capability: ["security_configuration_and_binding_verification_required"] for capability in SECURITY_CAPABILITIES},
     "investigation": ["resource_verification_and_execution_consent_required"],
     "release_readiness": ["release_readiness_provider_contract_unqualified"],
     "release_verification": [
@@ -101,7 +119,7 @@ def values_for(capability: str, values: dict) -> dict:
         raise ValueError("Unsupported setup capability")
     result = SetupValues.model_validate(values).model_dump(exclude_none=True)
     if set(result) - set(FIELDS[capability]):
-        raise ValueError("Field belongs to another DevOps capability")
+        raise ValueError("Field belongs to another service capability")
     if result.get("base_revision") and result.get("base_revision") == result.get(
         "head_revision"
     ):
@@ -141,7 +159,7 @@ class AutofillDocument(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: Literal["l5.setup-autofill.v1"]
     context_id: str = Field(min_length=1, max_length=64)
-    capability: Literal["investigation", "release_readiness", "release_verification"]
+    capability: Literal["investigation", "release_readiness", "release_verification", "threat_model", "code_review", "vulnerability_remediation"]
     values: SetupValues
     sources: dict[str, str]
     notes: list[Annotated[str, Field(max_length=1000)]] = Field(max_length=20)
@@ -160,6 +178,8 @@ def validate_document(document: dict, context: dict) -> dict:
         source not in evidence for source in parsed.sources.values()
     ):
         raise ValueError("Autofill values must cite the supplied setup evidence")
+    if parsed.capability in SECURITY_CAPABILITIES:
+        validate_security_values(values, parsed.sources, context)
     if parsed.capability == "investigation" and values:
         required = {"binding_id", "workload_kind", "resource_arn", "telemetry_arn", "reader_mode"}
         if values.get("reader_mode") == "existing":

@@ -4,6 +4,30 @@ import { downloadSetupDocument, parseSetupDocument, type SetupTask } from '@/ser
 vi.mock('@/services/auth', () => ({ getAccessToken: () => 'fixture-token' }));
 vi.mock('@/config/runtime', () => ({ deploymentSetting: () => '/api' }));
 afterEach(() => vi.unstubAllGlobals());
+
+it.each(['threat_model', 'code_review', 'vulnerability_remediation'] as const)('binds %s values to the selected target, repository and capability', capability => {
+  const target = { connection_id: 'aws', region: 'us-east-1' };
+  const values = { ...target, source_id: 'source' };
+  const output = { schema_version: 'l5.setup-autofill.v1', context_id: 'security', capability, values,
+    sources: { connection_id: 'target', region: 'target', source_id: 'source' }, notes: [] };
+  const context = { context_id: 'security', service_id: 'security', capability, discovery: { version: 3 },
+    selection: { repository_binding_id: 'repo', environment_binding_id: 'env' }, evidence: [
+      { id: 'target', kind: 'security_target', value: target },
+      { id: 'source', kind: 'security_source', value: { source_id: 'source', repository_binding_id: 'repo',
+        reference: { record_type: capability === 'threat_model' ? 'document' : 'repository_commit' } } },
+    ] };
+  const selected: SetupTask = { task_id: 'tsk-test', idempotency_key: 'key', status: 'completed',
+    request: { inputs: { l5_setup: context } }, discovery_reads: [{ kind: 'security_configuration' }] };
+  const fields = Object.keys(values);
+  expect(parseSetupDocument(output, selected, fields)).toEqual(output);
+  expect(() => parseSetupDocument(output, { ...selected, discovery_reads: [] }, fields)).toThrow();
+  expect(() => parseSetupDocument({ ...output, values: { ...values, connection_id: 'another' } }, selected, fields)).toThrow();
+  expect(() => parseSetupDocument({ ...output, values: { ...values, source_bucket: 'invented' },
+    sources: { ...output.sources, source_bucket: 'source' } }, selected, [...fields, 'source_bucket'])).toThrow();
+  if (capability !== 'threat_model') expect(() => parseSetupDocument(output, { ...selected, request: { inputs: { l5_setup: {
+    ...context, selection: { ...context.selection, repository_binding_id: 'another' },
+  } } } }, fields)).toThrow();
+});
 const task: SetupTask = { task_id: 'tsk_10000000-0000-4000-8000-000000000000', status: 'completed', idempotency_key: 'key',
   request: { inputs: { l5_setup: { context_id: 'ctx', capability: 'release_readiness',
     selection: { repository_binding_id: 'repo', environment_binding_id: 'env' }, evidence: [{ id: 'repository' }] } } } };

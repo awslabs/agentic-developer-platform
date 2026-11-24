@@ -1,3 +1,4 @@
+import SecuritySetupAgent from './SecuritySetupAgent';
 import SecurityContinuumFields from "./SecurityContinuumFields";
 import SecurityContinuumBranch from './SecurityContinuumBranch';
 import { SecurityBadge, securityCapabilityName } from './SecurityPresentation';
@@ -353,6 +354,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   }
 
   const markEdited = (event: FormEvent<HTMLElement>) => {
+    if (event.target instanceof Element && event.target.closest('[data-security-setup-agent]')) return;
     if (event.target instanceof Element && event.target.closest('.run-access, .security-setup-diagnostics')) return;
     if (!(event.target instanceof HTMLInputElement && event.target.name === 'override-reason')) setEditedSinceRefresh(true);
   };
@@ -475,6 +477,30 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             </div>
 
           </section>
+          {activity && <section className="security-setup-step" aria-label="Security agent setup" data-security-setup-agent>
+            <SecuritySetupAgent key={`${tenantId}:${productId}:${projectId}:${activity}`} productId={productId} projectId={projectId}
+              tenantId={tenantId ?? configuration?.value.scope.tenant_id ?? ''} capability={activity} options={options}
+              current={{ connection: options.connections[Number(connection === '' ? -1 : connection)], region,
+                source: primarySources.length === 1 ? options.sources[Number(primarySources[0])] : undefined,
+                branch: activity === 'code_review' ? codeReviewBranch : activity === 'vulnerability_remediation' ? continuumBranch : undefined,
+                continuum: activity === 'vulnerability_remediation' ? continuum : undefined }}
+              onPopulate={patch => {
+                if (editingLocked) return false;
+                if (patch.connection) setConnection(String(options.connections.findIndex(ref => referenceKey(ref) === referenceKey(patch.connection))));
+                if (patch.region) setRegion(patch.region);
+                if (patch.source) {
+                  const index = options.sources.findIndex(ref => referenceKey(ref) === referenceKey(patch.source));
+                  if (index >= 0) choosePrimary(activity, [String(index)]);
+                }
+                if (patch.branch) {
+                  if (activity === 'code_review') setCodeReviewBranch(patch.branch); else setContinuumBranch(patch.branch);
+                }
+                if (patch.continuum) setContinuum(patch.continuum);
+                if (patch.connection || patch.region) setOverrideReason(current => current || 'Filled from the selected Product target by ADP Agent.');
+                setEditedSinceRefresh(true);
+                return true;
+              }} />
+          </section>}
           <section className="security-setup-step" aria-label="Assessment timing">
             <h3>When should it run?</h3>
             <label>Run frequency<select aria-label="Run frequency" value={primarySchedule.enabled ? 'daily' : 'once'} disabled={!activity}

@@ -11,7 +11,18 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from l5_services.models.setup_draft import SetupDraft
-from l5_services.setup_autofill import CAPABILITIES, FIELDS, PERSONA, RUNTIME_GAPS, SCHEMA_VERSION, digest, task_request, values_for
+from l5_services.setup_autofill import (
+    CAPABILITIES,
+    FIELDS,
+    PERSONA,
+    RUNTIME_GAPS,
+    SCHEMA_VERSION,
+    SECURITY_CAPABILITIES,
+    digest,
+    service_for,
+    task_request,
+    values_for,
+)
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
@@ -23,7 +34,7 @@ from src.products.models import ProductSourceBinding
 from src.products.routes import projected_profile, scoped_product
 from src.products.source_routes import connection_access
 
-Capability = Literal["investigation", "release_readiness", "release_verification"]
+Capability = Literal["investigation", "release_readiness", "release_verification", "threat_model", "code_review", "vulnerability_remediation"]
 
 
 class Selection(BaseModel):
@@ -51,7 +62,7 @@ def denied(code, status=409):
 
 
 async def owner(backend, product_id, project_id, service_id, capability):
-    if service_id != "devops" or capability not in CAPABILITIES:
+    if capability not in CAPABILITIES or service_id != service_for(capability):
         raise denied("not_found", 404)
     member, product, project = await scoped_product(backend.db, backend.actor, product_id, project_id)
     if backend.actor.account_type != "human" or product.archived_at is not None or project.archived_at is not None:
@@ -65,7 +76,7 @@ def query(backend, product_id, project_id, owner_id, capability):
         SetupDraft.product_id == product_id,
         SetupDraft.project_id == project_id,
         SetupDraft.owner_id == owner_id,
-        SetupDraft.service_id == "devops",
+        SetupDraft.service_id == service_for(capability),
         SetupDraft.capability == capability,
     )
 
@@ -111,6 +122,7 @@ async def options(backend, product_id, project_id, product, project):
             "revision": binding.revision,
             "status": binding.status,
             "source_revision": binding.desired.get("source_revision"),
+            "connection_id": binding.credential_id if binding.kind == "environment" else binding.installation_id,
         }
         if binding.kind == "pipeline":
             record["repository_id"] = binding.desired.get("repository_id")
@@ -132,7 +144,7 @@ def choose(selection, available, resolved, capability):
     env = by_id.get(selection.environment_binding_id)
     if not env or env["kind"] != "environment":
         raise denied("setup_selection_unavailable", 422)
-    if capability == "investigation":
+    if capability in {"investigation", "threat_model"}:
         if selection.repository_binding_id is not None and (not repo or repo["kind"] != "repository"):
             raise denied("setup_selection_unavailable", 422)
         return repo, env, resolved[env["binding_id"]]
@@ -264,7 +276,7 @@ async def persist(backend, current, member, product_id, project_id, capability, 
             product_id=product_id,
             project_id=project_id,
             owner_id=member.id,
-            service_id="devops",
+            service_id=service_for(capability),
             capability=capability,
             revision=1,
             selection=body.selection.model_dump(),
@@ -374,7 +386,22 @@ def create_router(backend_dependency):
             }
         ]
         fence = source_fence(resolved, profile)
-        if capability == "investigation":
+        if capability in SECURITY_CAPABILITIES:
+            if body.execution is not None:
+                raise denied("security_setup_execution_not_supported", 422)
+            from src.l5_setup_security_evidence import security_evidence
+
+            evidence.extend(await security_evidence(backend, product_id, project_id, body.selection, resolved, capability))
+            if repository:
+                from src.l5_setup_repository_reader import inspect_repository
+
+                repo_binding, repo_connection = resolved[repository["binding_id"]]
+                evidence.extend(
+                    await inspect_repository(
+                        repo_binding, repo_connection, {"kind": "repository_identity", "branch": body.selection.repository_branch}
+                    )
+                )
+        elif capability == "investigation":
             from src.l5_setup_incident_evidence import incident_evidence
 
             evidence.extend(await incident_evidence(backend, product_id, project_id, binding))
@@ -406,6 +433,7 @@ def create_router(backend_dependency):
             raise denied("setup_sources_changed", 412)
         context = {
             "schema_version": SCHEMA_VERSION,
+            "service_id": service_id,
             "context_id": str(uuid4()),
             "capability": capability,
             "product_id": product_id,
@@ -416,8 +444,14 @@ def create_router(backend_dependency):
             "evidence": evidence,
             "runtime_gaps": RUNTIME_GAPS[capability],
             **(
-                {"discovery": {"version": 2, "max_reads": body.inspection_limit, "source_digest": digest(jsonable_encoder(fence[1]))}}
-                if capability == "investigation"
+                {
+                    "discovery": {
+                        "version": 3 if capability in SECURITY_CAPABILITIES else 2,
+                        "max_reads": body.inspection_limit,
+                        "source_digest": digest(jsonable_encoder(fence[1])),
+                    }
+                }
+                if capability == "investigation" or capability in SECURITY_CAPABILITIES
                 else {}
             ),
         }

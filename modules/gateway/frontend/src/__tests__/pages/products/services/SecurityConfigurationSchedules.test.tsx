@@ -1,3 +1,4 @@
+import { readSetupDraft } from '@/services/l5SetupAgent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -5,6 +6,7 @@ import { listProductSources } from '@/services/products';
 import SecurityConfiguration from '@/pages/products/services/SecurityConfiguration';
 import { getSecurityConfiguration, getSecurityOptions, getSecurityContinuumBranches, listSecurityBindings, saveSecurityConfiguration } from '@/services/l5Services';
 
+vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5SetupAgent')>(), readSetupDraft: vi.fn() }));
 vi.mock('@/services/l5Services', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/services/l5Services')>(),
   getSecurityConfiguration: vi.fn(), getSecurityOptions: vi.fn(),
@@ -59,6 +61,8 @@ const mount = () => render(<SecurityConfiguration productId="product-one" projec
 describe('Security scheduled assessments in the configuration page', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+      revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(getSecurityOptions).mockResolvedValue(options as never);
     vi.mocked(getSecurityConfiguration).mockResolvedValue({ value: configurationValue, etag: '"configuration-four"' } as never);
@@ -67,6 +71,16 @@ describe('Security scheduled assessments in the configuration page', () => {
     vi.mocked(getSecurityContinuumBranches).mockResolvedValue({ source_connection_id: commitSource.source_connection_id,
       repository_id: commitSource.record_id, repository: 'example/app', default_branch: 'trunk',
       branches: [{ name: 'trunk', commit_sha: 'a'.repeat(40) }, { name: 'release/stable', commit_sha: 'b'.repeat(40) }], page: 1, next_page: null });
+  });
+
+  it('keeps agent instructions inside the optional card without making native settings dirty', async () => {
+    mount();
+    const label = await screen.findByText('Set up with ADP Agent');
+    expect(label.closest('details')).not.toHaveAttribute('open');
+    await userEvent.click(label);
+    await userEvent.type(screen.getByLabelText('Instructions for ADP Agent (optional)'), 'Inspect the architecture.');
+    expect(screen.queryByText('You have unsaved changes. Save setup before starting a run.')).not.toBeInTheDocument();
+    expect(saveSecurityConfiguration).not.toHaveBeenCalled();
   });
 
   it('keeps the primary setup small and places technical controls under Advanced', async () => {

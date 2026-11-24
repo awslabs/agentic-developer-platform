@@ -3,21 +3,23 @@ import { getAccessToken } from './auth';
 import { deploymentSetting } from '@/config/runtime';
 
 export type ReleaseCapability = 'release_readiness' | 'release_verification';
-export type SetupCapability = ReleaseCapability | 'investigation';
+export type SecuritySetupCapability = 'threat_model' | 'code_review' | 'vulnerability_remediation';
+export type SetupCapability = ReleaseCapability | 'investigation' | SecuritySetupCapability;
+export const isSecuritySetup = (capability: SetupCapability) => ['threat_model', 'code_review', 'vulnerability_remediation'].includes(capability);
 export type SetupValues = Record<string, string | string[]>;
 export interface SetupSelection { repository_binding_id?: string | null; repository_branch?: string | null; environment_binding_id: string }
 export interface SetupOption {
   binding_id: string; kind: string; provider: string; label: string; native_id: string; namespace: string;
-  revision: number; status: string; account_id?: string; region?: string;
+  revision: number; status: string; connection_id?: string; account_id?: string; region?: string;
 }
-interface SetupEvidence { id: string; kind?: string; value?: Record<string, unknown> }
+export interface SetupEvidence { id: string; kind?: string; value?: Record<string, unknown> }
 export interface SetupExecution { phase: string; error?: { code?: string }; run_id?: string; result_id?: string; finding_count?: number; message?: string }
 export interface SetupTask {
   execution?: SetupExecution;
   discovery_reads?: { kind: string; target_id?: string | null; path?: string }[];
   discovery_evidence?: SetupEvidence[];
   idempotency_key: string; request: { inputs: { l5_setup: {
-    continuation?: { contract: string }; context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; execution?: { mode: string; expires_at: string }; evidence: SetupEvidence[];
+    service_id?: string; continuation?: { contract: string }; context_id: string; capability: SetupCapability; selection: SetupSelection; current_values?: SetupValues; discovery?: { version: number }; execution?: { mode: string; expires_at: string }; evidence: SetupEvidence[];
   } }; [key: string]: unknown }; status: string; task_id: string | null;
 }
 export interface SetupDraft {
@@ -34,7 +36,7 @@ export interface SetupTaskSnapshot {
   result: { artifact_ids: string[] } | null; error: { message?: string; code?: string } | null;
 }
 const prefix = (p: string, j: string, c: SetupCapability) =>
-  `/v1/products/${encodeURIComponent(p)}/projects/${encodeURIComponent(j)}/services/devops/setup-drafts/${c}`;
+  `/v1/products/${encodeURIComponent(p)}/projects/${encodeURIComponent(j)}/services/${isSecuritySetup(c) ? 'security' : 'devops'}/setup-drafts/${c}`;
 export const readSetupDraft = (p: string, j: string, c: SetupCapability, signal?: AbortSignal) =>
   apiClient.get<SetupDraft>(prefix(p, j, c), signal);
 export const saveSetupDraft = (p: string, j: string, c: SetupCapability, body: unknown) =>
@@ -53,11 +55,11 @@ export const sendSetupInstruction = (id: string, text: string, commandId: string
   apiClient.post(`/v1/tasks/${encodeURIComponent(id)}/messages`, { schema_version: '1.0', command_id: commandId, text,
     ...(replyTo ? { reply_to: replyTo } : {}) });
 export const cancelSetupTask = (id: string, commandId: string) => apiClient.post(`/v1/tasks/${encodeURIComponent(id)}/cancel`, {
-  schema_version: '1.0', command_id: commandId, reason: 'Cancelled from the DevOps setup card.',
+  schema_version: '1.0', command_id: commandId, reason: 'Cancelled from the service setup card.',
 });
 export const terminalSetupTask = (status: string) => ['completed', 'failed', 'cancelled'].includes(status);
 
-const setupValueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+const setupValueLimits: Record<string, number> = { connection_id: 255, region: 32, source_id: 128, integration_id: 32, integration_created_at: 128, source_bucket: 63, binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 
 function canonicalEvidence(value: unknown): string {
@@ -73,7 +75,7 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
   const doc = value as SetupDocument, context = task.request.inputs.l5_setup;
   // The submitted request stays immutable; the host retains observations made
   // during that Task separately and returns them with its refreshed status.
-  const discoveries = [1, 2].includes(context.discovery?.version ?? 0) ? task.discovery_evidence || [] : [];
+  const discoveries = [1, 2, 3].includes(context.discovery?.version ?? 0) ? task.discovery_evidence || [] : [];
   if ([context.evidence, discoveries].some(items => new Set(items.map(e => e.id)).size !== items.length)) return fail();
   const byId = new Map(context.evidence.map(e => [e.id, e]));
   for (const entry of discoveries) {
@@ -103,6 +105,24 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
     }
     if (field.endsWith('_revision') && (typeof v !== 'string' || !/^[a-f0-9]{40}$/.test(v))) return fail();
   }
+  if (isSecuritySetup(context.capability)) {
+    if (context.service_id !== 'security') return fail();
+    const integration = ['integration_id', 'integration_created_at', 'source_bucket'];
+    for (const key of ['connection_id', 'region', 'source_id', ...integration]) {
+      if (!(key in doc.values)) continue;
+      const entry = evidence.find(e => e.id === doc.sources[key]);
+      const kind = key === 'source_id' ? 'security_source' : integration.includes(key) ? 'continuum_integration' : 'security_target';
+      if (entry?.kind !== kind || (entry.value as Record<string, unknown>)?.[key] !== doc.values[key]) return fail();
+    }
+    if (doc.values.source_id) {
+      const value = evidence.find(e => e.id === doc.sources.source_id)?.value as { reference?: { record_type?: string }; repository_binding_id?: string };
+      const expected = context.capability === 'threat_model' ? 'document' : 'repository_commit';
+      if (value?.reference?.record_type !== expected || expected === 'repository_commit' && value.repository_binding_id !== context.selection?.repository_binding_id) return fail();
+    }
+    if (integration.some(k => k in doc.values) && (!integration.every(k => k in doc.values) || new Set(integration.map(k => doc.sources[k])).size !== 1)) return fail();
+    if (doc.values.integration_id && !/^[a-f0-9]{32}$/.test(String(doc.values.integration_id))) return fail();
+    if (doc.values.source_bucket && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(String(doc.values.source_bucket))) return fail();
+  }
   if (context.capability === 'investigation' && Object.keys(doc.values).length) {
     const required = ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode',
       ...(doc.values.reader_mode === 'existing' ? ['role_arn'] : [])];
@@ -116,11 +136,14 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
       && value.resource_arn === doc.values.resource_arn && value.complete === true
       && (doc.values.alarm_arns as string[]).every(a => value.alarms?.some(row => row.alarm_arn === a));
   })) return fail();
-  if ([1, 2].includes(context.discovery?.version ?? 0)) {
+  if ([1, 2, 3].includes(context.discovery?.version ?? 0)) {
     const reads = task.discovery_reads || [];
     if (context.evidence.some(e => e.kind === 'repository') && !reads.some(r => r.kind === 'repository_file')) return fail();
-    if (Object.keys(doc.values).length && !['deployment', 'alarms', ...(context.discovery?.version === 2 ? ['reader'] : [])].every(kind => reads.some(r => r.kind === kind && r.target_id === doc.sources.resource_arn))) return fail();
+    if (isSecuritySetup(context.capability) && !reads.some(r => r.kind === 'security_configuration')) return fail();
+    if (!isSecuritySetup(context.capability) && Object.keys(doc.values).length && !['deployment', 'alarms', ...(context.discovery?.version === 2 ? ['reader'] : [])].every(kind => reads.some(r => r.kind === kind && r.target_id === doc.sources.resource_arn))) return fail();
   }
+  const repository = evidence.find(e => e.id === 'repository' && e.kind === 'repository')?.value;
+  if (isSecuritySetup(context.capability) && ['branch', 'head_revision'].some(field => doc.values[field] !== undefined && doc.values[field] !== repository?.[field])) return fail();
   if (doc.values.base_revision && doc.values.base_revision === doc.values.head_revision) return fail();
   return doc;
 }

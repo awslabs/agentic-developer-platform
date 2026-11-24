@@ -1,16 +1,22 @@
 /** Shared typed setup contract; no model transport or execution authority. */
 import { InvalidAgentOutputError } from "./report.js";
 
+export const securityFields: Record<string, readonly string[]> = {
+  threat_model: ['connection_id', 'region', 'source_id'],
+  code_review: ['connection_id', 'region', 'source_id', 'branch', 'head_revision'],
+  vulnerability_remediation: ['connection_id', 'region', 'source_id', 'branch', 'head_revision', 'integration_id', 'integration_created_at', 'source_bucket'],
+};
 export const fields: Record<string, readonly string[]> = {
+  ...securityFields,
   investigation: ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode', 'role_arn', 'alarm_arns', 'investigation_guidance'],
   release_readiness: ['branch', 'base_revision', 'head_revision', 'pipeline', 'deployment_target'],
   release_verification: ['branch', 'head_revision', 'deployment_target', 'target_url', 'test_profile_id',
     'test_profile_version', 'credential_reference', 'scenario_paths'],
 };
-const valueLimits: Record<string, number> = { binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
+const valueLimits: Record<string, number> = { connection_id: 255, region: 32, source_id: 128, integration_id: 32, integration_created_at: 128, source_bucket: 63, binding_id: 36, workload_kind: 6, resource_arn: 2048, telemetry_arn: 2048, reader_mode: 8, role_arn: 2048, investigation_guidance: 2000, branch: 255, base_revision: 40, head_revision: 40, pipeline: 512,
   deployment_target: 1024, target_url: 2048, test_profile_id: 512, test_profile_version: 128, credential_reference: 512 };
 export interface Evidence { id: string; kind: string; value: unknown }
-export interface Context { schema_version: string; context_id: string; capability: string; evidence: Evidence[]; current_values: Record<string, unknown>; discovery?: { version: number; max_reads?: number }; execution?: { mode: string; expires_at: string } }
+export interface Context { service_id?: string; selection?: { repository_binding_id?: string | null }; schema_version: string; context_id: string; capability: string; evidence: Evidence[]; current_values: Record<string, unknown>; discovery?: { version: number; max_reads?: number }; execution?: { mode: string; expires_at: string } }
 export interface Document { schema_version: string; context_id: string; capability: string; values: Record<string, unknown>; sources: Record<string, string>; notes: string[] }
 
 /** Confirmed argument rejections never count as discovery in either host. */
@@ -45,6 +51,24 @@ export function validateSetupDocument(raw: unknown, context: Context): Document 
       try { const url = new URL(String(value)); if (url.protocol !== 'https:' || url.username || url.password || url.hash) return fail(); }
       catch { return fail(); }
     }
+  }
+  if (securityFields[context.capability]) {
+    if (context.service_id !== 'security') return fail();
+    const integration = ['integration_id', 'integration_created_at', 'source_bucket'];
+    for (const key of ['connection_id', 'region', 'source_id', ...integration]) {
+      if (!(key in d.values)) continue;
+      const entry = context.evidence.find(e => e.id === d.sources[key]);
+      const kind = key === 'source_id' ? 'security_source' : integration.includes(key) ? 'continuum_integration' : 'security_target';
+      if (entry?.kind !== kind || (entry.value as Record<string, unknown>)?.[key] !== d.values[key]) return fail();
+    }
+    if (d.values.source_id) {
+      const value = context.evidence.find(e => e.id === d.sources.source_id)?.value as { reference?: { record_type?: string }; repository_binding_id?: string };
+      const expected = context.capability === 'threat_model' ? 'document' : 'repository_commit';
+      if (value?.reference?.record_type !== expected || expected === 'repository_commit' && value.repository_binding_id !== context.selection?.repository_binding_id) return fail();
+    }
+    if (integration.some(k => k in d.values) && (!integration.every(k => k in d.values) || new Set(integration.map(k => d.sources[k])).size !== 1)) return fail();
+    if (d.values.integration_id && !/^[a-f0-9]{32}$/.test(String(d.values.integration_id))) return fail();
+    if (d.values.source_bucket && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(String(d.values.source_bucket))) return fail();
   }
   if (context.capability === 'investigation' && Object.keys(d.values).length) {
     const required = ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode',

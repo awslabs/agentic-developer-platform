@@ -231,6 +231,7 @@ for (const execute of [false, true]) test(`new incident setup advertises and fol
   const procedure = readFileSync(new URL('../skills/l5-service-devops-agent/references/task-setup.md', import.meta.url), 'utf8');
   bridge.model = async request => {
     const advertised = JSON.parse(request.system.split('Verified host capabilities for this Task: ')[1]!.split('\n')[0]!);
+    assert.ok(request.system.length <= 16000, 'The packaged procedures must fit the real model frame system bound');
     assert.deepEqual(advertised, {
       inspection: { tool: 'l5_setup.inspect', invocation: 'inspect_response' },
       execution: execute ? { tool: 'l5_setup.execute', mode: 'configure_and_test', invocation: 'host_after_validated_setup' } : null,

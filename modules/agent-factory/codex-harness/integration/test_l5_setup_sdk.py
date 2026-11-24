@@ -16,7 +16,7 @@ from test_task_codex_host import ROOT, ENTRY, CodexClient, FakeHeartbeat, TaskHo
 from tests.test_task_board_milestones import Client as ToolJournal
 
 
-@pytest.mark.parametrize("mode", ["success", "continuation", "large_history", "document_correction", "inspection_correction", "tampered_skill", "unknown"])
+@pytest.mark.parametrize("mode", ["success", "continuation", "large_history", "document_correction", "inspection_correction", "tampered_skill", "unknown", "security_threat", "security_code", "security_continuum"])
 def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatch, assignment_and_bootstrap, mode):
     node = os.environ.get("ADP_CODEX_TEST_NODE") or shutil.which("node")
     catalogue = json.loads((ROOT / "modules/gateway/src/agentauth/codex-task-catalogue.json").read_text())
@@ -45,6 +45,32 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     calls = [("l5_setup.inspect", {"kind": "repository_file", "path": "infra/workload.tf"}),
              *[("l5_setup.inspect", {"kind": kind, "target_id": "selected"}) for kind in ("deployment", "alarms", "reader")],
              ("l5_setup.execute", {"action": "run", "document": document})]
+    security = mode.startswith("security_")
+    if security:
+        capability = {"security_threat": "threat_model", "security_code": "code_review", "security_continuum": "vulnerability_remediation"}[mode]
+        context.update(service_id="security", capability=capability, discovery={"version": 3}, selection={"repository_binding_id": "repo"})
+        context.pop("execution")
+        values = {"connection_id": "aws", "region": "us-east-1", "source_id": "source"}
+        source = {"source_id": "source", "repository_binding_id": "repo", "reference": {"record_type": "document" if capability == "threat_model" else "repository_commit"}}
+        context["evidence"] = [context["evidence"][0], {"id": "target", "kind": "security_target", "value": {"connection_id": "aws", "region": "us-east-1"}},
+                               {"id": "source", "kind": "security_source", "value": source}]
+        sources = {"connection_id": "target", "region": "target", "source_id": "source"}
+        if capability != "threat_model":
+            values.update(branch="main", head_revision="a" * 40)
+            sources.update(branch="repository", head_revision="repository")
+        if capability == "vulnerability_remediation":
+            integration = {"integration_id": "b" * 32, "integration_created_at": "2026-11-24T00:00:00Z", "source_bucket": "example-source-bucket"}
+            context["evidence"].append({"id": "integration", "kind": "continuum_integration", "value": integration})
+            values.update(integration)
+            sources.update({k: "integration" for k in integration})
+        document.update(capability=capability, values=values, sources=sources)
+        tools = [t for t in tools if t["permission"] == "l5_setup.inspect"]
+        bootstrap["harness"]["tools"] = tools
+        bootstrap["tool_grants"] = ["l5_setup.inspect"]
+        for layer in bootstrap["harness"]["policy"]["capabilityLayers"].values():
+            layer.remove("setup.execute")
+        calls = [("l5_setup.inspect", {"kind": "repository_file", "path": "src/app.py"}),
+                 ("l5_setup.inspect", {"kind": "security_configuration"})]
     if mode == "continuation":
         context["continuation"] = {"contract": "l5.setup-continuation.v1", "prior_task_id": "tsk_10000000-0000-4000-8000-000000000001",
                                    "phase": "configuring", "document": deepcopy(document),
@@ -138,19 +164,25 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: [node, str(packaged / "dist/task-entry.mjs"), "--embedded"])
     result = host.run(assignment, envelope, heartbeat=FakeHeartbeat(client.events), acknowledge=lambda: client.events.append("ack"))
     assert client.finalize_body is not None, (result, client.events)
-    if mode not in {"success", "continuation", "large_history", "document_correction", "inspection_correction"}:
+    if not security and mode not in {"success", "continuation", "large_history", "document_correction", "inspection_correction"}:
         assert client.finalize_body["outcome"] == "failed"
         assert len(client.requests) == (1 if mode == "unknown" else 0)
         assert not client.invoked
         return
     assert result == 0, (client.events, client.finalize_body)
     assert client.invoked == calls
-    assert client.applied == 1
+    assert client.applied == (0 if security else 1)
     assert len(client.requests) == len(calls) + 1
     report = client.finalize_body["result"]["report"]
     assert json.loads(report["documents"][0]["content"]) == document
-    assert json.loads(report["documents"][1]["content"])["result_id"] == "verified-result"
-    assert "ready" in report["summary"]
+    if security:
+        assert len(report["documents"]) == 1
+        assert "Setup values are available" in report["summary"]
+        assert "AWS Security / Continuum setup" in json.dumps(client.requests[0])
+        assert all(name == "l5_setup.inspect" for name, _ in client.invoked)
+    else:
+        assert json.loads(report["documents"][1]["content"])["result_id"] == "verified-result"
+        assert "ready" in report["summary"]
     request = json.dumps(client.requests[0])
     assert "AWS DevOps Agent setup" in request and "personas/l5-service-setup.md" in request
     assert "Begin by reading the admitted Task board" not in request

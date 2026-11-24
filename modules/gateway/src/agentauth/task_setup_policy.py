@@ -10,12 +10,20 @@ def admitted_setup_tools(task):
     discovery = context.get("discovery") if isinstance(context, dict) else None
     return (
         prepared_tools(context)
-        if task.get("persona") in SETUP_PERSONAS and isinstance(discovery, dict) and discovery.get("version") in {1, 2}
+        if task.get("persona") in SETUP_PERSONAS and isinstance(discovery, dict) and discovery.get("version") in {1, 2, 3}
         else frozenset()
     )
 
 
 def prepared_tools(context):
+    if context.get("discovery", {}).get("version") == 3:
+        return (
+            SETUP_TOOLS
+            if context.get("service_id") == "security"
+            and context.get("capability") in {"threat_model", "code_review", "vulnerability_remediation"}
+            and not context.get("execution")
+            else frozenset()
+        )
     return SETUP_TOOLS | (
         {"l5_setup.execute"}
         if context.get("discovery", {}).get("version") == 2 and context.get("execution", {}).get("mode") == "configure_and_test"
@@ -34,8 +42,9 @@ def codex_setup_without_validation(task, grant):
         task.get("persona") == "agent-task-gpt-l5-service-setup"
         and grant.get("persona") == task["persona"]
         and isinstance(tools, list)
-        and len(tools) == 2
-        and set(tools) == {"l5_setup.inspect", "l5_setup.execute"} == admitted_setup_tools(task)
+        and len(tools) == len(set(tools))
+        and set(tools) in ({"l5_setup.inspect"}, {"l5_setup.inspect", "l5_setup.execute"})
+        and set(tools) == admitted_setup_tools(task)
         and grant.get("tool_grants") == tools
         and model.get("transport") == TASK_RESPONSES_TRANSPORT
         and model.get("request_shape_version") == TASK_MODEL_INPUT_REQUEST_SHAPE

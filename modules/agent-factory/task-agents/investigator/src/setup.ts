@@ -45,9 +45,9 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
     ? readFileSync(new URL('./skills/l5-service-devops-agent/references/task-setup.md', import.meta.url), 'utf8') : '';
   const system = `${skill}\n${devopsSkill}\n${procedure}\n${executionProcedure}\n`
     + `Verified host capabilities for this Task: ${JSON.stringify(hostCapabilities)}\n`
-    + 'These operations run through the ADP host bridge. Use this verified contract to determine availability. '
+    + 'Use only these verified ADP host operations. '
     + (context.execution
-      ? 'Setup execution is admitted. After you return a valid typed setup document, the host calls l5_setup.execute to plan, configure, test and verify it under the prepared scope and native gates. Your next response requests inspection or returns that document; no separate execute response is required. Report readiness only from the host execution result.\n'
+      ? 'Return inspection requests or a typed setup document. The host then calls l5_setup.execute to plan, configure, test and verify within the prepared scope and native gates. No execute response is needed. Report readiness only from the host execution result.\n'
       : 'This Task returns editable setup values only; it will not configure or test them.\n')
     + `Return exactly {"schema_version":"l5.setup-autofill.v1","context_id":${JSON.stringify(context.context_id)},"capability":${JSON.stringify(context.capability)},"values":{},"sources":{},"notes":[]}.\n`
     + `Allowed value fields: ${fields[context.capability]!.join(', ')}. Values are strings except scenario_paths and alarm_arns, which are string arrays. Revision fields are full lowercase 40-character Git SHAs. sources maps each returned field to an evidence id. Empty values are omitted.`;

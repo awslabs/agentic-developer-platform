@@ -22,7 +22,7 @@ from src.shared.database import get_db
 router = APIRouter(prefix="/internal/v1/agent/task", dependencies=[Depends(require_agent_transport)])
 
 
-InspectionKind = Literal["repository_tree", "repository_file", "repository_search", "deployment", "alarms", "reader"]
+InspectionKind = Literal["repository_tree", "repository_file", "repository_search", "deployment", "alarms", "reader", "security_configuration"]
 
 
 class InspectionCandidate(BaseModel):
@@ -41,7 +41,10 @@ class Inspection(InspectionCandidate):
 
     @model_validator(mode="after")
     def selected_read(self):
-        if self.kind in {"deployment", "alarms", "reader"}:
+        if self.kind == "security_configuration":
+            if self.target_id or self.path or self.offset or self.query:
+                raise ValueError("Security setup reads use the selected Product only")
+        elif self.kind in {"deployment", "alarms", "reader"}:
             if not self.target_id or self.path or self.offset or self.query:
                 raise ValueError("Select one evidenced workload")
         elif self.target_id is not None:
@@ -67,6 +70,15 @@ class ReadBody(BaseModel):
 
 
 async def execute_read(scope, query):
+    security = scope.context.get("discovery", {}).get("version") == 3
+    if query["kind"] == "security_configuration":
+        if not security:
+            raise HTTPException(403, detail={"code": "setup_inspection_not_prepared"})
+        from src.l5_setup_security_evidence import inspect_security
+
+        return await inspect_security(scope)
+    if security and query["kind"] in {"deployment", "alarms", "reader"}:
+        raise HTTPException(403, detail={"code": "setup_inspection_not_prepared"})
     if query["kind"] in {"deployment", "alarms", "reader"}:
         from src.l5_setup_deployment_reader import inspect_deployment
 

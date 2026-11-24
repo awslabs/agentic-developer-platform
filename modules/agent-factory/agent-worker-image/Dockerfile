@@ -387,7 +387,8 @@ COPY --chown=agent:agent modules/agent-factory/codex-harness/scripts/report-prob
 COPY --from=task-investigator-builder --chown=agent:agent /build/dist/ /app/task-agents/investigator/dist/
 COPY --from=task-investigator-builder --chown=agent:agent /build/package.json /app/task-agents/investigator/package.json
 RUN test -s /app/task-agents/investigator/dist/skills/l5-setup/SKILL.md
-RUN test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/SKILL.md \
+RUN test -s /app/task-agents/investigator/dist/skills/l5-service-security-agent/SKILL.md \
+ && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/SKILL.md \
  && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/release-readiness.md \
  && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/release-verification.md \
  && test -s /app/task-agents/investigator/dist/skills/l5-service-devops-agent/references/incident-response.md

@@ -9,6 +9,25 @@ const document = { schema_version: context.schema_version, context_id: context.c
   values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'selected'])), notes: [] };
 const receipt = (kind: string, value: unknown) => JSON.stringify({ result: { evidence: [{ id: kind, kind, value }] }, artifact: { artifact_id: 'art-fixture' } });
 
+test('Security uses the same host with capability-specific evidence and no DevOps execution', async () => {
+  const { SetupTask } = await import(modulePath);
+  for (const capability of ['threat_model', 'code_review', 'vulnerability_remediation']) {
+    const target = { connection_id: 'aws', region: 'us-east-1' };
+    const c = { ...context, service_id: 'security', capability, discovery: { version: 3 }, selection: { repository_binding_id: 'repo' },
+      evidence: [{ id: 'target', kind: 'security_target', value: target }] };
+    const d = { ...document, capability, values: target, sources: { connection_id: 'target', region: 'target' } };
+    const setup = new SetupTask({ inputs: { l5_setup: c } }, [{ permission: 'l5_setup.inspect' }]);
+    assert.match(setup.contract().inspection, /security_configuration/);
+    assert.throws(() => setup.report(JSON.stringify(d)), /Read current Security setup/);
+    setup.observe('l5_setup.inspect', { kind: 'security_configuration' }, receipt('security_setup', {}));
+    assert.deepEqual(JSON.parse(setup.report(JSON.stringify(d)).documents[0].content), d);
+    assert.throws(() => setup.report(JSON.stringify({ ...d, values: { ...target, connection_id: 'other' } })), /evidence-backed/);
+    assert.throws(() => new SetupTask({ inputs: { l5_setup: { ...c, execution: { mode: 'configure_and_test' } } } },
+      [{ permission: 'l5_setup.inspect' }, { permission: 'l5_setup.execute' }]), /Security setup admission/);
+    assert.throws(() => new SetupTask({ inputs: { l5_setup: { ...c, service_id: 'devops' } } }, [{ permission: 'l5_setup.inspect' }]), /Security setup admission/);
+  }
+});
+
 test('protected continuation retains discovery but still requires current native execution evidence', async () => {
   const { SetupTask } = await import(modulePath);
   const prior = { contract: 'l5.setup-continuation.v1', prior_task_id: 'tsk_10000000-0000-4000-8000-000000000001', phase: 'configuring', document,

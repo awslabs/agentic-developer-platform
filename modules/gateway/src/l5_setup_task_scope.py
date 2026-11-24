@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from l5_services.models.configuration import Configuration, ConfigurationVersion
 from l5_services.models.setup_draft import SetupDraft
-from l5_services.setup_autofill import SETUP_PERSONAS, digest
+from l5_services.setup_autofill import SECURITY_CAPABILITIES, SETUP_PERSONAS, digest, service_for
 from sqlalchemy import select
 
 from src.agentauth.task_setup_policy import SETUP_TOOLS
@@ -80,11 +80,20 @@ async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None,
     context = submit.get("inputs", {}).get("l5_setup", {})
     if not isinstance(context, dict) or not isinstance(context.get("discovery"), dict):
         raise refuse()
+    security = context.get("service_id") == "security" and context.get("capability") in SECURITY_CAPABILITIES
+    discovery_version = context["discovery"].get("version")
+    valid_discovery = (
+        security and discovery_version == 3 and not context.get("execution") and submit.get("persona") == "agent-task-gpt-l5-service-setup"
+    ) or (
+        not security
+        and context.get("service_id", "devops") == "devops"
+        and context.get("capability") == "investigation"
+        and discovery_version in {1, 2}
+    )
     if (
         kind != "human"
         or submit.get("persona") not in SETUP_PERSONAS
-        or context.get("capability") != "investigation"
-        or context.get("discovery", {}).get("version") not in {1, 2}
+        or not valid_discovery
         or context.get("product_id") != submit.get("product_id")
         or context.get("project_id") != submit.get("project_id")
     ):
@@ -115,8 +124,8 @@ async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None,
             SetupDraft.product_id == product.id,
             SetupDraft.project_id == project.id,
             SetupDraft.owner_id == member.id,
-            SetupDraft.service_id == "devops",
-            SetupDraft.capability == "investigation",
+            SetupDraft.service_id == service_for(context["capability"]),
+            SetupDraft.capability == context["capability"],
         )
         .execution_options(populate_existing=True)
     )
@@ -133,9 +142,9 @@ async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None,
     actor = SetupReadOwner(tenant, member.id, member.team_id)
     backend = SimpleNamespace(db=db, actor=actor, admission_key=context["context_id"])
     profile, available, resolved = await options(backend, product.id, project.id, product, project)
-    choose(Selection.model_validate(context["selection"]), available, resolved, "investigation")
+    choose(Selection.model_validate(context["selection"]), available, resolved, context["capability"])
     fence = source_fence(resolved, profile)
-    if context["discovery"]["version"] == 2:
+    if context["discovery"]["version"] in {2, 3}:
         fence = fence[1]
     current_source_digest = digest(jsonable_encoder(fence))
     if current_source_digest != context["discovery"]["source_digest"]:

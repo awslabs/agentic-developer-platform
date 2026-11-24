@@ -1,5 +1,5 @@
 /** Domain output adapter for the shared SDK session; no model loop or credentials. */
-import { fields, inspectionWasRejected, validateSetupDocument } from './task-contracts/setup-contract.js';
+import { fields, securityFields, inspectionWasRejected, validateSetupDocument } from './task-contracts/setup-contract.js';
 import { isDeepStrictEqual } from 'node:util';
 
 export class SetupTask {
@@ -9,6 +9,7 @@ export class SetupTask {
     if (!c || c.schema_version !== 'l5.setup-autofill.v1' || !fields[c.capability]
       || typeof c.context_id !== 'string' || !Array.isArray(c.evidence) || c.evidence.length > 32
       || c.evidence.some(e => !e || typeof e.id !== 'string' || typeof e.kind !== 'string')) throw new Error('Invalid setup context');
+    if (securityFields[c.capability] && (c.service_id !== 'security' || c.discovery?.version !== 3 || c.execution)) throw new Error('Invalid Security setup admission');
     if (c.discovery && !tools.some(t => t.permission === 'l5_setup.inspect')) throw new Error('Prepared setup inspection missing');
     if (c.execution && (c.execution.mode !== 'configure_and_test' || !tools.some(t => t.permission === 'l5_setup.execute'))) throw new Error('Prepared setup execution missing');
     this.reads = new Set();
@@ -37,8 +38,8 @@ export class SetupTask {
       shape: { schema_version: c.schema_version, context_id: c.context_id, capability: c.capability, values: {}, sources: {}, notes: [] },
       fields: fields[c.capability],
       types: 'Values are strings except alarm_arns and scenario_paths, which are string arrays. Revisions are full lowercase 40-character Git SHAs.',
-      inspection: 'Inspection kind is repository_tree, repository_file, repository_search, deployment, alarms or reader. investigation_target is an evidence kind, not an operation. A setup_inspection_validation receipt with valid=false and reads_performed=false permits correction in this Task; it adds no discovery evidence. Existing evidence does not need a separate fetch by its kind.',
-      sources: 'Map every returned value field to ONE exact evidence ID string, for example {"resource_arn":"saved_workload"}. Use the same complete investigation_target candidate ID for binding_id, workload_kind, resource_arn, telemetry_arn, reader_mode and any role_arn. Omit role_arn if absent from that candidate. Cite alarm_arns with its complete workload_alarms evidence ID. Put supporting citations and explanation in notes, not arrays in sources.',
+      inspection: c.service_id === 'security' ? 'Use repository_tree, repository_search and repository_file for the selected immutable source, plus security_configuration (no arguments besides kind) to read current Product Security setup. Do not use DevOps deployment/alarms/reader inspections. Read a relevant repository file when selected and read security_configuration before returning values. This Task has no scan or setup execution tool.' : 'Inspection kind is repository_tree, repository_file, repository_search, deployment, alarms or reader. investigation_target is an evidence kind, not an operation. A setup_inspection_validation receipt with valid=false and reads_performed=false permits correction in this Task; it adds no discovery evidence. Existing evidence does not need a separate fetch by its kind.',
+      sources: c.service_id === 'security' ? 'Every value must match its exact evidence: connection_id/region from security_target; source_id from one security_source of the selected capability/repository; all three integration fields from one continuum_integration. branch/head_revision must equal the selected repository. Preserve user selections. Saved configuration is not fresh AWS verification.' : 'Map every returned value field to ONE exact evidence ID string, for example {"resource_arn":"saved_workload"}. Use the same complete investigation_target candidate ID for binding_id, workload_kind, resource_arn, telemetry_arn, reader_mode and any role_arn. Omit role_arn if absent from that candidate. Cite alarm_arns with its complete workload_alarms evidence ID. Put supporting citations and explanation in notes, not arrays in sources.',
       execution: c.continuation?.phase === 'ready' ? 'Read the completed setup with l5_setup.execute action=run and continuation.document, then return that document. The host permits journal reads only. Do not repeat discovery, configuration or the alarm test; the original Task history and completed operations remain intact.'
         : c.continuation ? `Continue the saved ${c.continuation.phase === 'discovering' ? 'setup' : 'configuration'} phase: call l5_setup.execute action=run with continuation.document. Completed discovery is retained; the host refreshes expired reader verification before planning. Keep that document unchanged and follow the current host journal to ready or a native stop; a continuation is not evidence of completed execution.`
         : c.execution ? 'After discovery, call l5_setup.execute action=run with the document. A setup_document_validation receipt with valid=false and changes_made=false means no plan was created: correct the candidate and call run again in this Task. Continue the identical document if pending or a plan exists. Return final values only after ready, a stopped/non-retryable native gate, or deadline. Do not change the frozen plan or retry a non-retryable gate.' : 'Populate editable fields only.',
@@ -67,6 +68,7 @@ export class SetupTask {
     let executedDocument = document;
     if (c.discovery) {
       if (c.evidence.some(e => e.kind === 'repository') && !this.reads.has('repository_file:')) throw new Error('Read relevant repository code first');
+      if (c.service_id === 'security' && !this.reads.has('security_configuration:')) throw new Error('Read current Security setup first');
       const target = document.sources.resource_arn;
       const candidates = target ? [target] : c.evidence.filter(e => e.kind === 'investigation_target').map(e => e.id);
       if (candidates.length && !candidates.some(id => ['deployment', 'alarms', ...(c.discovery.version === 2 ? ['reader'] : [])]

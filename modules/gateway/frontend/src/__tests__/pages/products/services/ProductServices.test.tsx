@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readSetupDraft } from '@/services/l5SetupAgent';
 import { listProductSources } from '@/services/products';
 import SecurityConfiguration from '@/pages/products/services/SecurityConfiguration';
 import ProductServices from '@/pages/products/services/ProductServices';
@@ -11,6 +12,7 @@ vi.mock('@/services/l5Services', async (importOriginal) => ({
   getSecurityBinding: vi.fn(), getSecurityBindingOperation: vi.fn(), getSecurityResult: vi.fn(), getSecurityRun: vi.fn(), listSecurityFindings: vi.fn(), reconcileSecurityBindingOperation: vi.fn(), startSecurityBindingOperation: vi.fn() }));
 
 vi.mock('@/services/products', async importOriginal => ({ ...await importOriginal<typeof import('@/services/products')>(), listProductSources: vi.fn() }));
+vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5SetupAgent')>(), readSetupDraft: vi.fn() }));
 
 const reference = { tenant_id: 'tenant-one', project_id: 'project-one', source_connection_id: 'connection-one', record_type: 'connection', record_id: 'connection-one', record_revision: '7' };
 const options = { connections: [reference, { ...reference, record_id: 'connection-two', source_connection_id: 'connection-two' }], sources: [], regions: [], capabilities: ['threat_model' as const], unavailable_reasons: ['region_options_unavailable'] };
@@ -26,6 +28,10 @@ function provideResultRun() {
 describe('Security configuration', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(readSetupDraft).mockImplementation(async (_product, _project, capability) => ({
+      schema_version: 'l5.setup-autofill.v1', capability, revision: 0, values: {}, selection: null,
+      options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [],
+    }));
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(getSecurityOptions).mockResolvedValue(options);
     vi.mocked(listSecurityBindings).mockResolvedValue({ items: [] });

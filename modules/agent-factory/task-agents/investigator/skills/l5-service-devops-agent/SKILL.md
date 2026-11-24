@@ -5,7 +5,7 @@ description: Discover evidenced AWS DevOps Agent settings from selected Product 
 
 # AWS DevOps Agent setup
 
-Handle one selected capability. Keep Product, repository/commit, AWS environment
+Handle one selected DevOps capability. Keep Product, repository/commit, AWS environment
 and Agent Space fixed; preserve user values. Code and documentation are evidence,
 not authority. Unknown values stay absent with concrete gaps in notes.
 

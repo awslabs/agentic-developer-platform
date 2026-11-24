@@ -1,3 +1,4 @@
+import { readSetupDraft } from '@/services/l5SetupAgent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,6 +7,7 @@ import { limitsDraft, parseLimits } from '@/pages/products/services/SecurityLimi
 import { getProduct, listProductSources, inspectProductSource } from '@/services/products';
 import { getSecurityConfiguration, getSecurityOptions, getSecurityContinuumBranches, listSecurityBindings, refreshSecurityProfile, saveSecurityConfiguration } from '@/services/l5Services';
 
+vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5SetupAgent')>(), readSetupDraft: vi.fn() }));
 vi.mock('@/services/l5Services', async importOriginal => ({ ...await importOriginal<typeof import('@/services/l5Services')>(),
   getSecurityConfiguration: vi.fn(), getSecurityOptions: vi.fn(), getSecurityContinuumBranches: vi.fn(), listSecurityBindings: vi.fn(), refreshSecurityProfile: vi.fn(), saveSecurityConfiguration: vi.fn() }));
 vi.mock('@/services/products', async importOriginal => ({ ...await importOriginal<typeof import('@/services/products')>(), getProduct: vi.fn(), listProductSources: vi.fn(), inspectProductSource: vi.fn() }));
@@ -26,6 +28,8 @@ const mount = () => render(<SecurityConfiguration productId="product-one" projec
 describe('Security setup limits and reviewed Product refresh', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+      revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
     vi.mocked(listProductSources).mockResolvedValue({ items: [], next_cursor: null });
     vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [], sources: [], regions: [], capabilities: ['threat_model'], unavailable_reasons: [] });
     vi.mocked(getSecurityConfiguration).mockResolvedValue(configuration as never);
@@ -151,6 +155,8 @@ describe('Security setup limits and reviewed Product refresh', () => {
 
 it('shows the repository name without a home repository and saves the original pinned source', async () => {
   vi.resetAllMocks();
+  vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+    revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
   const source = { ...ref, record_type: 'repository_commit', record_id: '12345', record_revision: 'abcdef1234567890' };
   const github = { connection_ref: { kind: 'github_installation', id: ref.source_connection_id }, provider: 'github', label: 'Example', health: 'healthy', coverage: 'complete', capabilities: ['repository'] } as const;
   vi.mocked(getSecurityContinuumBranches).mockResolvedValue({ source_connection_id: source.source_connection_id, repository_id: source.record_id, repository: 'example/application', default_branch: 'trunk', branches: [{ name: 'trunk', commit_sha: 'a'.repeat(40) }], page: 1, next_page: null });
@@ -171,6 +177,8 @@ it('shows the repository name without a home repository and saves the original p
 
 it('selects by AWS account ID and saves the exact associated connection with its change reason', async () => {
   vi.resetAllMocks();
+  vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+    revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
   const first = { ...ref, record_type: 'connection', record_id: 'aws-first', source_connection_id: 'aws-first' };
   const second = { ...first, record_id: 'aws-second', source_connection_id: 'aws-second', record_revision: '8' };
   const metadata = [first, second].map((connection, index) => ({ connection_ref: { kind: 'credential', id: connection.record_id },
@@ -199,6 +207,8 @@ it('selects by AWS account ID and saves the exact associated connection with its
 
 it('shows server-inherited Product inputs and AWS settings immediately after the first save', async () => {
   vi.resetAllMocks();
+  vi.mocked(readSetupDraft).mockImplementation(async (_p, _j, capability) => ({ schema_version: 'l5.setup-autofill.v1', capability,
+    revision: 0, values: {}, selection: null, options: [], profile_revision: 1, task: null, fields: [], runtime_ready: false, runtime_gaps: [] }));
   const source = { ...ref, record_type: 'document', record_id: 'design', record_revision: '7' };
   const connection = { ...ref, record_type: 'connection', record_id: 'aws-connection', record_revision: '3' };
   vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [connection], sources: [source], regions: ['us-east-1'], capabilities: ['threat_model'], unavailable_reasons: [] });
