@@ -776,6 +776,20 @@ async def reconcile_failed_step(provider, observations):
         ),
         "Original failed bootstrap requests changed",
     )
+    # A prior GET may have settled the failed effects before finalization timed
+    # out. The finalizer below still independently rediscovers and observes every
+    # resource; repeating this earlier proof would consume its request budget.
+    await context.verify()
+    async with context.owner.operation_connect() as connection:
+        failed_calls = [
+            await read_call(connection, idempotency_key=row["idempotency_key"])
+            for row, item in zip(rows, observations, strict=True)
+            if item["status"] == "FAILED"
+        ]
+    if all(
+        call is not None and call.outcome is CallOutcome.ABSENT for call in failed_calls
+    ):
+        return True, False
     finalizer = provider.finalizer()
     # discover includes retained provider IDs, activations, nodes and gateway
     # bindings. Empty listings alone must not manufacture historical ownership.

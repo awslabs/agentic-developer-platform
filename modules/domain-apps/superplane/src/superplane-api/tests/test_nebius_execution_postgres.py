@@ -1076,6 +1076,42 @@ async def test_failed_step_requires_complete_original_resource_observations(
         )
 
 
+@pytest.mark.parametrize("reappeared", [False, True])
+async def test_settled_prejoin_effects_use_fresh_finalizer_proof(
+    nebius_run, monkeypatch, reappeared
+):
+    c = nebius_run
+    await c.invoke("launch")
+    c.hybrid_status = "FAILED"
+    c.down_status = "FAILED"
+    await c.invoke("wireguard-node-0")
+    await c.invoke("down")
+    async with c.connections.connect() as connection:
+        outcomes = await connection.fetch(
+            "SELECT outcome FROM harness_provider_call_intent WHERE operation_kind != 'launch'"
+        )
+        assert len(outcomes) == 2 and all(
+            row["outcome"].startswith("absent:") for row in outcomes
+        )
+    c.cloud.exists = reappeared
+    original = neo.NebiusFinalizer.observe_resources
+    reads = 0
+
+    async def counted(self, *args):
+        nonlocal reads
+        reads += 1
+        return await original(self, *args)
+
+    monkeypatch.setattr(neo.NebiusFinalizer, "observe_resources", counted)
+    final = await c.invoke()
+    assert reads == 2  # Finalizer listing and reconciliation, no earlier effect proof.
+    assert final["operation_state"] == ("running" if reappeared else "failed")
+    assert final["cleanup_confirmed"] is (not reappeared)
+    assert final["budget_released"] is (not reappeared)
+    assert final["requests"][1]["status"] == final["requests"][2]["status"] == "FAILED"
+    assert not final["requests"][1]["observed"] and not final["requests"][2]["observed"]
+
+
 async def test_failed_prejoin_finalizer_rechecks_absence_before_release(
     nebius_run, monkeypatch
 ):
