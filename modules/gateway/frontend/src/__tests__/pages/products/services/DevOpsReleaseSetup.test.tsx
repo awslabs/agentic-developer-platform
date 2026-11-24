@@ -37,6 +37,22 @@ beforeEach(() => {
   });
 });
 const view = () => render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="release_readiness" />);
+it.each(['ready', 'discovering'])('renders the final %s status after asynchronous setup refresh finishes', async phase => {
+  const completed = { ...task, status: 'completed', execution: { phase } };
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation', selection, task: completed });
+  vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status: 'completed' });
+  let finish!: () => void;
+  const refreshed = new Promise<void>(resolve => { finish = resolve; });
+  const onSetupComplete = vi.fn(() => refreshed);
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation"
+    incident={{ values: {}, onAutofill: vi.fn(), onSetupComplete }} />);
+  await waitFor(() => expect(onSetupComplete).toHaveBeenCalledTimes(1));
+  const card = screen.getByText('Set up with ADP Agent').closest('details')!;
+  expect(card.querySelector('summary')).toHaveTextContent('Reading result…');
+  await act(async () => { finish(); await refreshed; });
+  await waitFor(() => expect(card.querySelector('summary')).toHaveTextContent(phase === 'ready' ? 'Ready' : 'Needs attention'));
+  expect(api.downloadSetupDocument).toHaveBeenCalledTimes(1);
+});
 it('continues a failed configuration with its reviewed snapshot and retains the request after a lost response', async () => {
   const failed: api.SetupTask = { ...task, status: 'failed', execution: { phase: 'configuring' },
     request: { inputs: { l5_setup: { ...task.request.inputs.l5_setup, capability: 'investigation' } } } };

@@ -59,6 +59,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const prepared = useRef<{ key: string; body: unknown; continuation?: boolean } | null>(null);
   const pendingCommand = useRef<{ kind: 'message' | 'cancel'; id: string; text: string } | null>(null);
   const applied = useRef<string | null>(null);
+  const [appliedTaskId, setAppliedTaskId] = useState<string | null>(null);
   useEffect(() => {
     mounted.current = true;
     const controller = new AbortController();
@@ -130,6 +131,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
             await incidentRef.current?.onSetupComplete?.();
           }
           applied.current = taskId!;
+          setAppliedTaskId(taskId!);
         } else if (current.status === 'failed') setError(current.error?.message || current.error?.code || 'The setup Task failed.');
         if (!terminalSetupTask(current.status)) timer = setTimeout(() => void poll(), 5000);
       } catch (err) {
@@ -233,7 +235,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   }
 
   const stage = [...events].reverse().find(event => typeof event.data.message === 'string')?.data.message;
-  const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? applied.current === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Ready' : 'Needs attention' : 'Completed' : 'Reading result…'
+  const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? appliedTaskId === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Ready' : 'Needs attention' : 'Completed' : 'Reading result…'
     : reportOnly ? 'Setup complete · summary needs attention' : status === 'failed' ? 'Needs attention' : status === 'cancelled' ? 'Cancelled' : busy ? 'Reading setup evidence…' : 'Fill missing setup values';
   return <>
     {error && <p role="alert">{error}</p>}
