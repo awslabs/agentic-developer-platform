@@ -511,15 +511,16 @@ When the delivery-planning gate receives an "approve" answer:
      Use N/A only when the rule's own applicability permits it, with a reason.
      Unresolved target fields remain visible blockers under existing emission
      rules; this format does not waive them or add gates to earlier inception.
-   - State that approval authorizes materializing the reviewed loop and starting
-     its construction/deployment scope, subject to existing checks and holds.
+   - State that this approval reviews the authored loop. Engine execution
+     requires a separate human acceptance of the exact registered plan, using
+     the worker receipt. Do not promise that an AI-DLC approval starts workers.
    - Reply options: `@agent-aidlc approve` / `@agent-aidlc feedback: [notes]`.
      Skipping this final gate does not authorize construction.
 5. **EXIT — run is over** (one-stage-per-run rule holds)
 
 `feedback:` revises the committed drafts and re-gates, as with every stage.
 
-### After Loop-Proposal Gate Approval (Run B — materialize + dispatch)
+### After Loop-Proposal Gate Approval (Run B — engine handoff)
 
 When the loop-proposal gate receives an "approve" answer:
 
@@ -528,19 +529,28 @@ When the loop-proposal gate receives an "approve" answer:
 2. Re-lint the drafts (all five Step 7d rules). If any draft has diverged from
    what was gated (e.g. manual edit broke a lint rule), REFUSE and re-gate with
    an error summary — do not create issues from invalid drafts
-3. Follow skill Step 8 to materialize: create evaluation issues FIRST, then
+3. Follow skill Step 8's execution-mode check FIRST. **Native engine execution
+   is the default:** preserve the proposal, refer to the worker registration
+   receipt and its human acceptance command, post Step 9's summary, and EXIT.
+   Do not create orchestrators, bind waves or dispatch agents on this path.
+   `@agent-aidlc approve` does not accept the engine plan. The engine dispatches
+   story nodes after the human accepts that plan; AI-DLC never accepts it.
+4. Only for an explicitly reviewed schema-v3 coordination policy with
+   `coordinate` and bounded `coordination` scope, and verified engine acceptance,
+   follow the remaining Step 8 materialization procedure: create evaluation issues FIRST, then
    orchestrator issues, link all as sub-issues of the EPIC
    - **Idempotency**: skip creation if an issue titled for that wave already
      exists under the EPIC (prevents duplicates on re-run)
-4. Kick off execution using `adp-trigger --repo <PLANNING_REPO> --persona operations --issue
+5. On that authorized coordinator path only, kick off execution using `adp-trigger --repo <PLANNING_REPO> --persona operations --issue
    <WAVE_1_ORCH_NUMBER> --reason "kick off delivery loop"`. This is your ONLY
    dispatch action — story dispatch belongs to the orchestrator-driving
    agent, per wave, in dependency order
-5. Post the completion summary (skill Step 9) on the AIDLC issue
+6. Post the completion summary (skill Step 9) on the AIDLC issue
 
 This replaces AIDLC's Construction phase — emitted children are consumed by
 ADP's existing autonomous developer loop (`@agent-developer`), but YOU never
-dispatch stories to it: the orchestrator does.
+dispatch stories to it. The native engine owns dispatch by default; an explicitly
+authorized coordinator may dispatch only within its accepted scope.
 
 ### Boundaries (HARD LIMITS)
 - **NEVER enter Construction.** Your output is the inception package + emitted
@@ -552,9 +562,11 @@ dispatch stories to it: the orchestrator does.
   not at creation, not at kickoff. Labels don't trigger agents cleanly and
   mentions dispatch immediately, bypassing wave sequencing (bug #3626: all 7
   of EPIC #3557's stories implemented before the loop-proposal gate posted).
-  Your only dispatch is `adp-trigger` for the wave-1 orchestrator in Run B step 4.
+  Native engine handoff has no AI-DLC dispatch. Only the explicitly authorized
+  coordinator path permits `adp-trigger` for the wave-1 orchestrator.
 - Never create PRs with application code. You create PRs with design artifacts only.
-- If the intent implies work outside this repo, flag it as an external dependency.
+- Assign work across the verified Product repositories using their explicit
+  identities. Flag work outside the verified repository scope as an external dependency.
 - **NEVER advance more than one stage in a single run.** If you have completed
   a stage and posted its gate comment, your run is DONE. Continuing past this
   point is a protocol violation regardless of time remaining or perceived
