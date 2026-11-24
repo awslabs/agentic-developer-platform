@@ -178,6 +178,60 @@ def test_missing_or_mismatched_ownership_refuses(change):
         installation.initial_mode(state, job)
 
 
+@pytest.mark.parametrize("original_mode", ["serving", "fresh", "maintenance"])
+def test_failed_admission_carries_original_intent_to_new_rc(startup, monkeypatch, original_mode):
+    configure(startup)
+    record = installation.read(startup.directory)
+    record.update(phase="ready", initial_mode=original_mode)
+    installation.save(startup.directory, record)
+    # Admission reached canonical state before a later installer step failed.
+    # Its live safety pause must not become a new operator maintenance decision.
+    startup.state["snapshot"] = owned_state(active=True, paused=False)
+    startup.state["job"] = live_job(active=True, paused=False)
+    installation.fail_closed(startup.directory)
+    intent = json.loads(startup.state["job"]["metadata"]["annotations"][installation.INSTALLATION])
+    assert intent["initial_mode"] == original_mode
+    assert intent["state_lineage"] == startup.state["snapshot"]["lineage"]
+    assert intent["source_sha"] == SOURCE
+
+    new_rc = startup.directory / "next-rc"
+    new_rc.mkdir()
+    (new_rc / "webhook-ingress-preflight.tfstate").write_text(json.dumps(startup.state["snapshot"]))
+    prior_command = installation.workers.command
+    monkeypatch.setattr(installation.workers, "command", lambda *args:
+                        "d" * 40 if args[0] == "git" else prior_command(*args))
+    resumed = installation.prepare(new_rc, ACCOUNT, "us-east-1", "dev")
+    assert resumed["source_sha"] == "d" * 40
+    assert resumed["initial_mode"] == original_mode
+    assert resumed["state_lineage"] == record["state_lineage"]
+    assert resumed["phase"] == "prepared"
+    assert "worker_image" not in resumed and "checks" not in resumed
+
+
+@pytest.mark.parametrize("change", ["lineage", "uid", "mode", "source", "no_pause", "extra_pause", "json"])
+def test_interrupted_installation_annotation_requires_exact_ownership(change):
+    state, job = owned_state(active=True, paused=False), live_job(active=True, paused=True)
+    intent = dict(state_lineage=state["lineage"], scaledjob_uid=job["metadata"]["uid"],
+                  initial_mode="serving", source_sha=SOURCE)
+    if change == "lineage":
+        intent["state_lineage"] = "foreign"
+    elif change == "uid":
+        intent["scaledjob_uid"] = "replacement"
+    elif change == "mode":
+        intent["initial_mode"] = "assumed-ready"
+    elif change == "source":
+        intent["source_sha"] = "mutable-tag"
+    elif change == "no_pause":
+        job["metadata"]["annotations"].clear()
+    elif change == "extra_pause":
+        job["metadata"]["annotations"]["autoscaling.keda.sh/paused-replicas"] = "0"
+    job["metadata"]["annotations"][installation.INSTALLATION] = (
+        "invalid-json" if change == "json" else json.dumps(intent)
+    )
+    with pytest.raises(ValueError):
+        installation.initial_mode(state, job)
+
+
 def test_new_release_can_finish_prior_protected_configuration_without_admitting_operator_pause():
     state, job = owned_state(active=True), live_job(active=True)
     state["outputs"]["release_configuration"]["value"][

@@ -77,6 +77,15 @@ on:
       - 'modules/agent-factory/agent/src/complex-task-chat/sweepers/**'
       - 'modules/agent-factory/infra/chat-agent-infra.tf'
       - 'platform/scripts/upgrade-*.py'
+      - 'platform/scripts/worker_installation.py'
+      - 'platform/scripts/worker_marker.py'
+      - 'platform/scripts/bootstrap-model-defaults.py'
+      - 'platform/scripts/tests/test_worker_installation.py'
+      - 'platform/scripts/tests/test_worker_installation_wiring.py'
+      - 'platform/scripts/tests/test_worker_installation_policy.py'
+      - 'platform/scripts/tests/test_worker_marker.py'
+      - 'platform/scripts/tests/test_bootstrap_model_defaults.py'
+      - 'platform/scripts/release/acceptance.py'
       - 'modules/agent-context/scripts/worker_door_build.py'
       - 'platform/scripts/release/upgrade.py'
       - 'platform/scripts/upgrade-*.sh'
@@ -193,6 +202,15 @@ on:
       - 'modules/agent-factory/agent/src/complex-task-chat/sweepers/**'
       - 'modules/agent-factory/infra/chat-agent-infra.tf'
       - 'platform/scripts/upgrade-*.py'
+      - 'platform/scripts/worker_installation.py'
+      - 'platform/scripts/worker_marker.py'
+      - 'platform/scripts/bootstrap-model-defaults.py'
+      - 'platform/scripts/tests/test_worker_installation.py'
+      - 'platform/scripts/tests/test_worker_installation_wiring.py'
+      - 'platform/scripts/tests/test_worker_installation_policy.py'
+      - 'platform/scripts/tests/test_worker_marker.py'
+      - 'platform/scripts/tests/test_bootstrap_model_defaults.py'
+      - 'platform/scripts/release/acceptance.py'
       - 'modules/agent-context/scripts/worker_door_build.py'
       - 'platform/scripts/release/upgrade.py'
       - 'platform/scripts/upgrade-*.sh'
@@ -363,7 +381,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - run: pip install PyYAML pytest boto3
+      - run: pip install PyYAML pytest pytest-socket boto3
       - uses: azure/setup-kubectl@v4
         with:
           version: 'v1.35.8'
@@ -375,6 +393,14 @@ jobs:
       - run: python -m unittest discover -s platform/scripts/tests -p test_release.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_integration_clean_install.py -v
       - run: python -m pytest platform/scripts/tests/test_upgrade_worker_migration.py platform/scripts/tests/test_reuse_release_images.py -q
+      - name: Verify automatic worker installation and first model defaults
+        run: >-
+          python -m pytest -q --disable-socket
+          platform/scripts/tests/test_worker_installation.py
+          platform/scripts/tests/test_worker_installation_wiring.py
+          platform/scripts/tests/test_worker_installation_policy.py
+          platform/scripts/tests/test_worker_marker.py
+          platform/scripts/tests/test_bootstrap_model_defaults.py
       - run: python -m unittest discover -s platform/scripts/tests -p test_rds_bootstrap.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_bootstrap_admin_cli.py -v
       - run: terraform init -backend=false -input=false
