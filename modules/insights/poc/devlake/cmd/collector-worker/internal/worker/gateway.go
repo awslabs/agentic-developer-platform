@@ -49,17 +49,21 @@ type Claim struct {
 	SourceRefresh      bool              `json:"source_refresh"`
 	ContinuationCursor string            `json:"continuation_cursor"`
 	StoryHistory       bool              `json:"story_history"`
+	FeedMode           string            `json:"feed_mode"`
+	FeedGeneration     int64             `json:"feed_generation"`
 	Contexts           []json.RawMessage `json:"contexts"`
 }
 
 type PickupJob struct {
-	JobID        string `json:"job_id"`
-	TenantID     string `json:"tenant_id"`
-	Recovery     bool   `json:"recovery"`
-	AttemptID    string `json:"attempt_id"`
-	Fence        int    `json:"lease_fence"`
-	Receipt      Result `json:"receipt"`
-	StoryHistory bool   `json:"story_history"`
+	JobID          string `json:"job_id"`
+	TenantID       string `json:"tenant_id"`
+	Recovery       bool   `json:"recovery"`
+	AttemptID      string `json:"attempt_id"`
+	Fence          int    `json:"lease_fence"`
+	Receipt        Result `json:"receipt"`
+	StoryHistory   bool   `json:"story_history"`
+	FeedMode       string `json:"feed_mode"`
+	FeedGeneration int64  `json:"feed_generation"`
 }
 
 func (gateway *Gateway) Pickup(ctx context.Context, cellID string) (*PickupJob, error) {
@@ -208,8 +212,10 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 			BatchAttemptID     string `json:"batch_attempt_id"`
 			ContinuationCursor string `json:"continuation_cursor"`
 		} `json:"receipt"`
-		PublicationRequired bool `json:"publication_required"`
-		StoryHistory        bool `json:"story_history"`
+		PublicationRequired bool   `json:"publication_required"`
+		StoryHistory        bool   `json:"story_history"`
+		FeedMode            string `json:"feed_mode"`
+		FeedGeneration      int64  `json:"feed_generation"`
 	}
 	path := "/internal/v1/collection-jobs/" + url.PathEscape(tenant) + "/" + url.PathEscape(jobID) + "/receipt"
 	if err := gateway.call(ctx, "POST", path, map[string]string{"claim_key": claimKey}, &stored); err != nil {
@@ -235,7 +241,7 @@ func (gateway *Gateway) Recover(ctx context.Context, tenant, jobID, claimKey str
 		return nil, ErrWork
 	}
 	gateway.JobPath = path[:len(path)-len("/receipt")]
-	gateway.RecoveredClaim = Claim{TenantID: tenant, JobID: jobID, AttemptID: stored.AttemptID, Fence: stored.Fence, StoryHistory: stored.StoryHistory}
+	gateway.RecoveredClaim = Claim{TenantID: tenant, JobID: jobID, AttemptID: stored.AttemptID, Fence: stored.Fence, StoryHistory: stored.StoryHistory, FeedMode: stored.FeedMode, FeedGeneration: stored.FeedGeneration}
 	gateway.PublicationRequired = stored.PublicationRequired
 	return &Result{BatchID: receipt.BatchID, ContentDigest: receipt.ContentDigest, Items: *receipt.Items,
 		BatchAttemptID: receipt.BatchAttemptID, ContinuationCursor: receipt.ContinuationCursor}, nil
@@ -247,12 +253,17 @@ type ExportContinuation struct {
 	Contexts         []json.RawMessage `json:"contexts"`
 	PublicationToken string            `json:"publication_token"`
 	PublicationURL   string            `json:"publication_url"`
+	FeedMode         string            `json:"feed_mode"`
+	FeedGeneration   int64             `json:"feed_generation"`
 }
 
 func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportContinuation, []collection.Source, error) {
 	var continuation ExportContinuation
 	if gateway.JobPath == "" || gateway.Claim.Fence < 1 || gateway.call(ctx, "POST", gateway.JobPath+"/export", gateway.lease(), &continuation) != nil ||
 		continuation.Receipt != receipt || continuation.CellID == "" || len(continuation.Contexts) < 1 || len(continuation.Contexts) > 20 || len(continuation.PublicationToken) != 43 {
+		return ExportContinuation{}, nil, ErrWork
+	}
+	if continuation.FeedMode != gateway.Claim.FeedMode || continuation.FeedGeneration != gateway.Claim.FeedGeneration {
 		return ExportContinuation{}, nil, ErrWork
 	}
 	destination, err := url.Parse(continuation.PublicationURL)
@@ -292,6 +303,13 @@ func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportConti
 		source := collection.Source{Tool: tool, TenantID: current.TenantID, ProjectID: current.ProjectID, CellID: current.CellID,
 			ConnectionID: selected.ConnectionID, BindingID: current.BindingID, BindingGeneration: current.SourceGeneration,
 			BindingRevision: current.BindingRevision, GrantID: current.GrantID, Consumer: current.Consumer, Scope: selected.RecordID}
+		if continuation.FeedMode != "" {
+			if len(continuation.Contexts) != 1 || current.SourceGeneration != continuation.FeedGeneration ||
+				continuation.FeedMode != feedMode(tool, gateway.Claim.StoryHistory) {
+				return ExportContinuation{}, nil, ErrWork
+			}
+			source.FeedMode = continuation.FeedMode
+		}
 		if _, exists := contexts[source]; exists {
 			return ExportContinuation{}, nil, ErrWork
 		}
@@ -368,6 +386,16 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 		source := collection.Source{Tool: tool, TenantID: tenant, ProjectID: current.ProjectID, CellID: current.CellID,
 			ConnectionID: selected.ConnectionID, BindingID: current.BindingID, BindingGeneration: current.SourceGeneration,
 			BindingRevision: current.BindingRevision, GrantID: current.GrantID, Consumer: current.Consumer, Scope: selected.RecordID}
+		if gateway.Claim.FeedMode != "" {
+			if !gateway.Claim.SourceRefresh || len(gateway.Claim.Contexts) != 1 ||
+				current.SourceGeneration != gateway.Claim.FeedGeneration ||
+				gateway.Claim.FeedMode != feedMode(tool, gateway.Claim.StoryHistory) {
+				return collection.Job{}, ErrWork
+			}
+			source.FeedMode = gateway.Claim.FeedMode
+		} else if gateway.Claim.FeedGeneration != 0 {
+			return collection.Job{}, ErrWork
+		}
 		if _, exists := contexts[source]; exists {
 			return collection.Job{}, ErrWork
 		}
@@ -377,6 +405,19 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 	}
 	gateway.Contexts = contexts
 	return job, nil
+}
+
+func feedMode(tool string, story bool) string {
+	if story && (tool == "github" || tool == "gitlab") {
+		return "repository.story_history.v1"
+	}
+	if !story && (tool == "github" || tool == "gitlab") {
+		return "pipeline.runs.v1"
+	}
+	if !story && tool == "jira" {
+		return "backlog.issue_snapshot.v1"
+	}
+	return ""
 }
 
 func sourceTool(provider, scope string) (string, error) {

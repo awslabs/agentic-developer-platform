@@ -30,6 +30,9 @@ REQUIRED_SOURCE_SCENARIOS = {
     "SCN-02": "test_source_refresh.SourceRefreshTest.test_backfill_continuation",
     "SCN-03": "test_source_refresh.SourceRefreshTest.test_recovery",
     "SCN-04": "test_source_refresh.SourceRefreshTest.test_retry_and_freshness",
+    "SCN-CONT-01": "test_source_refresh.SourceRefreshTest.test_ci_02_01",
+    "SCN-CONT-02": "test_source_refresh.SourceRefreshTest.test_ci_02_02",
+    "SCN-CONT-03": "test_source_refresh.SourceRefreshTest.test_ci_02_03",
 }
 
 REQUIRED_DEPLOYMENT_SCENARIOS = {

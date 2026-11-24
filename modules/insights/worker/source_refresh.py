@@ -2,9 +2,11 @@
 
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
+from urllib.parse import quote
 from urllib.error import HTTPError, URLError
 
 from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, Field
 
 from insights.datasets.catalog import digest, encoded
 from insights.datasets.publisher import document, put
@@ -40,9 +42,12 @@ def retry_response(storage, bucket, key, prior, etag, error, now):
                     due = max(due, parsedate_to_datetime(after).astimezone(UTC))
                 except (ValueError, TypeError, OverflowError):
                     pass
-    if not transient or attempts >= 6 or due >= deadline:
-        result = {"state": "stopped", "reason": reason if not transient else
-                  "retry_exhausted" if attempts >= 6 else "deadline", "attempts": attempts}
+    if not transient:
+        result = {"state": "stopped", "reason": reason, "attempts": attempts}
+    elif attempts >= 6 or due >= deadline:
+        next_due = max(due, now + timedelta(minutes=5))
+        result = {"state": "deferred", "reason": "retry_exhausted" if attempts >= 6 else "deadline", "attempts": 0,
+                  "next_due": next_due.isoformat(), "deadline": (next_due + timedelta(minutes=30)).isoformat()}
     else:
         result = {"state": "deferred", "reason": reason, "attempts": attempts,
                   "next_due": due.isoformat(), "deadline": deadline.isoformat()}
@@ -80,54 +85,71 @@ def freshness(storage, bucket, key, now, outcome, observed=None):
             "backfill_complete": complete}
 
 
-def source_router(authority, sink, *, enabled, interval_seconds, selection, clock, opener):
+class CellTick(BaseModel):
+    cell_id: str = Field(min_length=1, max_length=36)
+    cursor: str | None = Field(default=None, min_length=1, max_length=36)
+
+
+def source_router(authority, sink, *, enabled, interval_seconds, selection, clock, opener, service_gateway=None):
     router = APIRouter()
 
-    @router.post("/internal/v2/sources/slots/tick")
-    def tick(authorization: str | None = Header(default=None)):
+    def run_tick(authorization, scope=None):
         if not enabled():
             raise HTTPException(403, detail="source_refresh_disabled")
         try:
-            interval = interval_seconds()
+            interval = scope["interval_seconds"] if scope is not None else interval_seconds()
             if isinstance(interval, str) and interval.isdecimal():
                 interval = int(interval)
             if type(interval) is not int or not 300 <= interval <= 900:
                 raise HTTPException(422, detail="invalid_refresh_interval")
             token, actor = authority.authenticate(authorization)
-            scope = selection()
+            scope = scope if scope is not None else selection()
             tenant_id, project_id, product_id = (scope[name] for name in
                                                  ("tenant_id", "project_id", "product_id"))
             generation = scope["generation"]
             feeds = scope["feeds"]
+            modes = {"repository.story_history.v1": True, "pipeline.runs.v1": False,
+                     "backlog.issue_snapshot.v1": False}
             if (actor["org_id"] != tenant_id or
                     any(not isinstance(value, str) or not value for value in
                         (tenant_id, project_id, product_id, generation)) or
                     not isinstance(feeds, list) or not 1 <= len(feeds) <= 20 or
                     any(not isinstance(feed, dict) or
                         any(not isinstance(feed.get(name), str) or not feed[name]
-                            for name in ("source_id", "feed", "grant_id")) for feed in feeds) or
+                            for name in ("source_id", "feed", "grant_id")) or
+                        feed["feed"] not in modes for feed in feeds) or
                     len({(feed["source_id"], feed["feed"]) for feed in feeds}) != len(feeds)):
                 raise PermissionError("source selection denied")
+            if service_gateway is not None and "cell_id" in scope:
+                path = "/v1/products/{}/projects/{}/insights-policy".format(quote(product_id, safe=""), quote(project_id, safe=""))
+                policy = authority.get(path, token)
+                if not policy.get("enabled") or str(policy.get("revision")) != generation:
+                    raise PermissionError("source policy changed")
             now = clock()
             if now.tzinfo is None or now.utcoffset().total_seconds() != 0:
                 raise ValueError("UTC clock required")
-            native = NativeCollectionJobs(authority, token, product_id, project_id,
-                                          opener=opener, source_refresh=True)
+            service_scope = service_gateway is not None and "cell_id" in scope
+            native = None if service_scope else NativeCollectionJobs(authority, token, product_id, project_id,
+                                                                      opener=opener, source_refresh=True)
             results = []
             for feed in feeds:
                 source_id = feed["source_id"]
-                scope_key = digest(encoded([tenant_id, project_id, product_id, [source_id],
-                                            [generation, feed["feed"]]]))
+                story_history = modes[feed["feed"]]
+                feed_generation = [generation, feed["feed"], feed["binding_generation"]] if service_scope else [generation, feed["feed"]]
+                scope_key = digest(encoded([tenant_id, project_id, product_id, [source_id], feed_generation]))
                 prefix = "sources/v2/slots/{}/".format(scope_key)
                 retry_key, freshness_key = prefix + "retry.json", prefix + "freshness.json"
-                if not authority.grant(token, actor, tenant_id, project_id, product_id, source_id):
+                authorized = (lambda feed=feed: service_gateway.allowed(scope, feed)) if service_scope else (
+                    lambda source_id=source_id: authority.grant(token, actor, tenant_id, project_id, product_id, source_id))
+                if not authorized():
                     results.append({"source_id": source_id, "feed": feed["feed"], **freshness(
                         sink.client, sink.bucket, freshness_key, now,
                         {"state": "skipped", "reason": "revoked"})})
                     continue
+                selected_native = service_gateway.native(scope, feed) if service_scope else native
 
-                def resume_job(old, grant_id=feed["grant_id"]):
-                    observed = native.observe(old["job_id"])
+                def resume_job(old, grant_id=feed["grant_id"], story_history=story_history):
+                    observed = selected_native.observe(old["job_id"])
                     backfill = observed.get("backfill")
                     if not isinstance(backfill, dict) or type(backfill.get("complete")) is not bool:
                         raise ValueError("native completion readback unavailable")
@@ -144,8 +166,11 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                             not isinstance(cursor, str)
                             or not cursor or len(cursor) > 512):
                         raise ValueError("native continuation changed")
-                    return native.prepare(grant_ids=[grant_id], cutoff=datetime.fromisoformat(cutoff),
-                                          continuation_cursor=cursor)
+                    return selected_native.prepare(grant_ids=[grant_id], cutoff=datetime.fromisoformat(cutoff),
+                                          continuation_cursor=cursor, story_history=story_history)
+
+                def prepare_job(*, grant_ids, cutoff, story_history=story_history):
+                    return selected_native.prepare(grant_ids=grant_ids, cutoff=cutoff, story_history=story_history)
 
                 def prepare_cutoff(instant):
                     prior, _ = document(sink.client, sink.bucket, freshness_key)
@@ -153,16 +178,17 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                     return min(instant, watermark) - timedelta(seconds=2 * interval)
 
                 scheduler = DailyScheduler(sink.client, sink.bucket, sink,
-                    prepare_job=native.prepare, admit_job=native.admit, job_state=native.state,
-                    authorized=lambda source_id=source_id: authority.grant(
-                        token, actor, tenant_id, project_id, product_id, source_id),
+                    prepare_job=prepare_job, admit_job=selected_native.admit, job_state=selected_native.state,
+                    authorized=authorized,
                     enabled=enabled, clock=lambda: now, slot_seconds=interval,
                     prepare_cutoff=prepare_cutoff,
                     resume_job=resume_job,
-                    namespace="sources/v2/slots", generation=[generation, feed["feed"]])
+                    namespace="sources/v2/slots", generation=feed_generation)
                 retry, retry_etag = document(sink.client, sink.bucket, retry_key)
                 if retry and retry["state"] == "deferred" and now >= datetime.fromisoformat(retry["deadline"]):
-                    retry = {**retry, "state": "stopped", "reason": "deadline"}
+                    next_due = now + timedelta(minutes=5)
+                    retry = {**retry, "state": "deferred", "reason": "deadline", "attempts": 0,
+                             "next_due": next_due.isoformat(), "deadline": (next_due + timedelta(minutes=30)).isoformat()}
                     put(sink.client, sink.bucket, retry_key, retry, retry_etag)
                 if retry and retry["state"] == "stopped":
                     outcome = {"state": "skipped", "reason": retry["reason"]}
@@ -173,8 +199,8 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                     try:
                         outcome = scheduler.tick(tenant_id=tenant_id, project_id=project_id,
                             product_id=product_id, source_ids=[source_id], grant_ids=[feed["grant_id"]],
-                            actor_id=actor["user_id"])
-                        observed = native.observe(outcome["job_id"]) if outcome.get("job_id") else None
+                            actor_id="continuous:" + scope["cell_id"] if service_scope else actor["user_id"])
+                        observed = selected_native.observe(outcome["job_id"]) if outcome.get("job_id") else None
                         outcome = freshness(sink.client, sink.bucket, freshness_key, now, outcome, observed)
                     except PublicationPending as pending:
                         outcome = {"state": "deferred", "reason": "publication_pending", "job_id": pending.job_id}
@@ -193,7 +219,43 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
             raise HTTPException(403, detail="access_denied") from None
         except HTTPException:
             raise
-        except (ValueError, KeyError, TypeError, HTTPError, URLError, TimeoutError, NativeJobRejected):
+        except HTTPError as error:
+            if error.code in (403, 404, 409, 422):
+                raise HTTPException(403, detail="access_denied") from None
             raise HTTPException(503, detail="source_authority_unavailable") from None
+        except (ValueError, KeyError, TypeError, URLError, TimeoutError, NativeJobRejected):
+            raise HTTPException(503, detail="source_authority_unavailable") from None
+
+    @router.post("/internal/v2/sources/slots/tick")
+    def tick(authorization: str | None = Header(default=None)):
+        return run_tick(authorization)
+
+    if service_gateway is not None:
+        @router.post("/internal/v2/sources/continuous/tick")
+        def continuous_tick(body: CellTick, authorization: str | None = Header(default=None)):
+            if not enabled():
+                raise HTTPException(403, detail="source_refresh_disabled")
+            try:
+                token, actor = authority.authenticate(authorization)
+                page = service_gateway.selections(body.cell_id, body.cursor)
+                scopes = page["items"]
+                if not isinstance(scopes, list) or len(scopes) > 10:
+                    raise ValueError("invalid selection page")
+                results = []
+                for scope in scopes:
+                    if scope["tenant_id"] != actor["org_id"] or scope["cell_id"] != body.cell_id:
+                        raise PermissionError("source selection denied")
+                    results.extend(run_tick(authorization, scope)["feeds"])
+                return {"feeds": results, "next_cursor": page.get("next_cursor")}
+            except PermissionError:
+                raise HTTPException(403, detail="access_denied") from None
+            except HTTPException:
+                raise
+            except HTTPError as error:
+                if error.code in (403, 404, 409, 422):
+                    raise HTTPException(403, detail="access_denied") from None
+                raise HTTPException(503, detail="source_authority_unavailable") from None
+            except (URLError, TimeoutError, ValueError, KeyError, TypeError):
+                raise HTTPException(503, detail="source_authority_unavailable") from None
 
     return router

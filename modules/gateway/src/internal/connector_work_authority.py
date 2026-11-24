@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.internal.l5_credential_routes import CredentialSessionRequest, L5WorkPermit, WorkAuthorizer
+from src.products.insights_policy import policy_allows_feed
 from src.products.models import ConnectorCollectionGrant, ProductInsightsPolicy, ProductOperation, ProductSourceBinding
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
@@ -71,7 +72,11 @@ def get_connector_work_authorizer(db: AsyncSession = Depends(get_db)) -> WorkAut
                 or not policy.enabled
                 or policy.revision != policy_revision
                 or binding is None
-                or {"feed": binding.provider, "binding_id": binding.id, "binding_generation": binding.generation} not in policy.feeds
+                or not any(
+                    policy_allows_feed(policy.feeds, source)
+                    for source in job.request.get("insights_sources", [])
+                    if source.get("binding_id") == binding.id and source.get("binding_generation") == binding.generation
+                )
             ):
                 raise HTTPException(409, detail={"code": "stale_insights_policy"})
         if operation.operation == "exportConnectorSource":

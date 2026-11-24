@@ -91,9 +91,26 @@ describe('Shared Product Profile', () => {
     await userEvent.type(within(panel).getByRole('spinbutton', { name: 'Collection interval (seconds)' }), '300');
     await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
     await waitFor(() => expect(putInsightsPolicy).toHaveBeenCalledWith('product', 'launch', {
-      expected_revision: 0, enabled: true, feeds: [{ feed: 'jira', binding_id: 'source-one', binding_generation: 1 }], interval_seconds: 300,
+      expected_revision: 0, enabled: true, feeds: [{ feed: 'jira', binding_id: 'source-one', binding_generation: 1, mode: 'backlog.issue_snapshot.v1' }], interval_seconds: 300,
     }));
     expect(await within(panel).findByText('Insights policy saved.')).toBeVisible();
+  });
+
+  it('selects independent story and pipeline feeds on one repository', async () => {
+    vi.mocked(getInsightsPolicy).mockResolvedValue({
+      ...insights, sources: [{ feed: 'github', binding_id: 'repository-one', binding_generation: 2, status: 'healthy' }],
+    });
+    mount();
+    const panel = await screen.findByRole('region', { name: 'Continuous Insights' });
+    await userEvent.click(await within(panel).findByRole('checkbox', { name: /GitHub story history/ }));
+    await userEvent.click(within(panel).getByRole('checkbox', { name: /GitHub pipelines/ }));
+    await userEvent.click(within(panel).getByRole('button', { name: 'Save Insights policy' }));
+    await waitFor(() => expect(putInsightsPolicy).toHaveBeenCalledWith('product', 'launch', {
+      expected_revision: 0, enabled: false, interval_seconds: 600, feeds: [
+        { feed: 'github', binding_id: 'repository-one', binding_generation: 2, mode: 'repository.story_history.v1' },
+        { feed: 'github', binding_id: 'repository-one', binding_generation: 2, mode: 'pipeline.runs.v1' },
+      ],
+    }));
   });
 
   it('shows missing source access and refreshes a conflicting revision before another save', async () => {

@@ -18,6 +18,12 @@ from src.shared.schemas.auth import TokenContext
 
 router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/insights-policy", tags=["products"])
 SUPPORTED_FEEDS = {"github": "repository", "gitlab": "repository", "jira": "tracker"}
+SOURCE_MODES = {
+    "github": ("repository.story_history.v1", "pipeline.runs.v1"),
+    "gitlab": ("repository.story_history.v1", "pipeline.runs.v1"),
+    "jira": ("backlog.issue_snapshot.v1",),
+}
+LEGACY_MODES = {"github": "pipeline.runs.v1", "gitlab": "pipeline.runs.v1", "jira": "backlog.issue_snapshot.v1"}
 
 
 class FeedSelection(BaseModel):
@@ -25,6 +31,28 @@ class FeedSelection(BaseModel):
     feed: Literal["github", "gitlab", "jira"]
     binding_id: str = Field(min_length=1, max_length=36)
     binding_generation: int = Field(ge=1)
+    mode: Literal["repository.story_history.v1", "pipeline.runs.v1", "backlog.issue_snapshot.v1"] | None = None
+
+    @model_validator(mode="after")
+    def supported_mode(self):
+        if self.mode is not None and self.mode not in SOURCE_MODES[self.feed]:
+            raise ValueError("Feed mode is not supported by this source")
+        return self
+
+
+def selected_feed(provider: str, binding_id: str, generation: int, mode: str | None = None) -> dict:
+    selection = {"feed": provider, "binding_id": binding_id, "binding_generation": generation}
+    if mode is not None:
+        selection["mode"] = mode
+    return selection
+
+
+def policy_allows_feed(feeds: list[dict], selection: dict) -> bool:
+    if selection in feeds:
+        return True
+    return selection.get("mode") == LEGACY_MODES.get(selection.get("feed")) and (
+        {key: value for key, value in selection.items() if key != "mode"} in feeds
+    )
 
 
 class PolicyUpdate(BaseModel):
@@ -36,8 +64,8 @@ class PolicyUpdate(BaseModel):
 
     @model_validator(mode="after")
     def unique_sources(self):
-        if len({feed.binding_id for feed in self.feeds}) != len(self.feeds):
-            raise ValueError("Each source may be selected only once")
+        if len({(feed.binding_id, feed.mode or LEGACY_MODES[feed.feed]) for feed in self.feeds}) != len(self.feeds):
+            raise ValueError("Each source and feed mode may be selected only once")
         return self
 
 
@@ -127,7 +155,7 @@ async def put_insights_policy(
         if source.generation != selection.binding_generation:
             raise HTTPException(409, detail={"code": "source_changed"})
     key = (product.tenant_id, product_id, project_id)
-    feeds = [selection.model_dump() for selection in body.feeds]
+    feeds = [selection.model_dump(exclude_none=True) for selection in body.feeds]
     if body.expected_revision == 0:
         policy = ProductInsightsPolicy(
             tenant_id=product.tenant_id,

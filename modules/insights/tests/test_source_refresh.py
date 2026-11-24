@@ -9,13 +9,16 @@ import unittest
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from botocore.credentials import Credentials
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "worker"))
 from source_refresh import source_router
+from continuous_runtime import ServiceGateway
 from insights.scripts.publish_ci_evidence import REQUIRED_SOURCE_SCENARIOS, source_scenarios_pass
 from test_catalog_contract import CommittedAdmissions, FixtureAuthority, MemoryStorage
 
@@ -43,7 +46,7 @@ class SourceRefreshTest(unittest.TestCase):
         self.requests = []
         self.selection = {"tenant_id": "tenant-a", "project_id": "project-a",
                           "product_id": "product-a", "generation": "selection-1",
-                          "feeds": [{"source_id": "source-a", "feed": "commits", "grant_id": "grant-a"}]}
+                          "feeds": [{"source_id": "source-a", "feed": "pipeline.runs.v1", "grant_id": "grant-a"}]}
 
         def admit(request, timeout):
             self.requests.append(request)
@@ -97,6 +100,84 @@ class SourceRefreshTest(unittest.TestCase):
         self.assertEqual(len(ledgers), 3)
         self.assertFalse(any(key.startswith("datasets/v2/slots/") for _, key in self.storage.objects))
 
+    def test_mounted_continuous_tick_serializes_two_current_feeds_and_paginates(self):
+        self.enabled = True
+        scope = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a",
+                 "cell_id": "cell-a", "generation": "1", "interval_seconds": 600,
+                 "feeds": [{"source_id": "source-a", "grant_id": "source-a", "binding_generation": 2,
+                            "feed": mode} for mode in ("repository.story_history.v1", "pipeline.runs.v1")]}
+        policy_enabled = [True]
+        original_get = self.authority.get
+
+        def get(path, token):
+            if path.endswith("/insights-policy"):
+                return {"enabled": policy_enabled[0], "revision": int(scope["generation"])}
+            return original_get(path, token)
+
+        self.authority.get = get
+        admissions = []
+
+        def gateway_opener(request, timeout):
+            self.assertEqual(timeout, 30)
+            self.assertTrue(request.get_header("Authorization", "").startswith("AWS4-HMAC-SHA256 "))
+            path = urlsplit(request.full_url)
+            if path.path.endswith("/insights-selections"):
+                cursor = parse_qs(path.query).get("cursor", [None])[0]
+                response = {"items": [scope] if cursor is None and scope["feeds"] else [],
+                            "next_cursor": "next-product" if cursor is None and scope["feeds"] else None}
+            elif path.path.endswith("/insights-admission"):
+                body = json.loads(request.data)
+                admissions.append((body, request.get_header("Idempotency-key")))
+                job_id = "service-job-" + str(len(admissions))
+                self.authority.jobs[job_id] = "running"
+                response = {"job_id": job_id}
+            else:
+                job_id = path.path.split("/")[-2]
+                response = {"job_id": job_id, "product_id": scope["product_id"], "project_id": scope["project_id"],
+                            "state": self.authority.jobs[job_id], "created_at": (self.now - timedelta(minutes=3)).isoformat(),
+                            "backfill": {"complete": True}, "publication_required": True}
+            return io.BytesIO(json.dumps(response).encode())
+
+        service = ServiceGateway("https://gateway.example", "us-east-1", opener=gateway_opener,
+                                 credentials=Credentials("fixture-key", "fixture-secret"))
+        app = FastAPI()
+        app.include_router(source_router(self.authority, self.sink, enabled=lambda: self.enabled,
+                                         interval_seconds=lambda: self.interval, selection=lambda: self.selection,
+                                         clock=lambda: self.now, opener=self.admit, service_gateway=service))
+        client = TestClient(app)
+        path = "/internal/v2/sources/continuous/tick"
+        self.enabled = False
+        self.assertEqual(client.post(path, headers={"Authorization": "Bearer fixture-token"},
+                                     json={"cell_id": "cell-a"}).status_code, 403)
+        self.assertEqual(admissions, [])
+        self.enabled = True
+        self.assertEqual(client.post(path, json={"cell_id": "cell-a"}).status_code, 403)
+        self.assertEqual(admissions, [])
+        first = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["next_cursor"], "next-product")
+        self.assertEqual([item["state"] for item in first.json()["feeds"]], ["started", "started"])
+        self.assertEqual([body["mode"] for body, _ in admissions], ["repository.story_history.v1", "pipeline.runs.v1"])
+        self.assertTrue(all(body["binding_generation"] == 2 and body["cell_id"] == "cell-a" for body, _ in admissions))
+        self.assertEqual(len({key for _, key in admissions}), 2)
+        self.assertEqual(len(admissions), 2)
+        self.assertEqual(client.post(path, headers={"Authorization": "Bearer fixture-token"},
+                                     json={"cell_id": "cell-a"}).status_code, 200)
+        self.assertEqual(len(admissions), 2)
+        next_page = client.post(path, headers={"Authorization": "Bearer fixture-token"},
+                                json={"cell_id": "cell-a", "cursor": "next-product"})
+        self.assertEqual(next_page.json(), {"feeds": [], "next_cursor": None})
+        policy_enabled[0] = False
+        revoked = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
+        self.assertEqual(revoked.status_code, 403)
+        self.assertEqual(len(admissions), 2)
+        policy_enabled[0] = True
+        scope["generation"] = "2"
+        scope["feeds"] = []
+        denied = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
+        self.assertEqual(denied.json()["feeds"], [])
+        self.assertEqual(len(admissions), 2)
+
     def test_invalid_interval_and_denied_scope(self):
         self.enabled = True
         for interval in (299, 901, "broken"):
@@ -105,7 +186,57 @@ class SourceRefreshTest(unittest.TestCase):
         self.interval = 600
         self.selection["tenant_id"] = "other-tenant"
         self.assertEqual(self.tick().status_code, 403)
+        self.selection["tenant_id"] = "tenant-a"
+        self.selection["feeds"][0]["feed"] = "unlisted.v1"
+        self.assertEqual(self.tick().status_code, 403)
         self.assertEqual(self.storage.objects, {})
+
+    def test_ci_02_01(self):
+        self.enabled = True
+        self.selection["feeds"].insert(0, {"source_id": "source-a", "feed": "repository.story_history.v1", "grant_id": "grant-a"})
+        first = self.tick()
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual([feed["state"] for feed in first.json()["feeds"]], ["started", "started"])
+        self.assertEqual(len(self.requests), 2)
+        story_request, pipeline_request = (json.loads(request.data) for request in self.requests)
+        self.assertEqual(story_request["grant_ids"], pipeline_request["grant_ids"])
+        self.assertTrue(story_request["story_history"])
+        self.assertNotIn("story_history", pipeline_request)
+        self.assertEqual(story_request["cutoff"], pipeline_request["cutoff"])
+        self.assertNotEqual(self.requests[0].get_header("Idempotency-key"), self.requests[1].get_header("Idempotency-key"))
+        self.authority.jobs.update({"job-1": "succeeded", "job-2": "succeeded"})
+        original_get = self.authority.get
+
+        def pending(path, token):
+            result = original_get(path, token)
+            if path.endswith(("/job-1", "/job-2")):
+                result["publication_required"] = True
+            return result
+
+        self.authority.get = pending
+        self.now += timedelta(minutes=10)
+        waiting = self.tick()
+        self.assertEqual(waiting.status_code, 200, waiting.text)
+        self.assertEqual([feed["handoff"] for feed in waiting.json()["feeds"]], ["pending", "pending"])
+        self.assertEqual(len(self.requests), 2)
+
+        def published(path, token):
+            result = pending(path, token)
+            if path.endswith("/job-1"):
+                result["published_version"] = "a" * 64
+            elif path.endswith("/job-2"):
+                result["published_version"] = "b" * 64
+            return result
+
+        self.authority.get = published
+        self.now += timedelta(minutes=10)
+        complete = self.tick()
+        self.assertEqual(complete.status_code, 200, complete.text)
+        self.assertEqual([feed["state"] for feed in complete.json()["feeds"]], ["started", "started"])
+        self.assertTrue(all(feed["source_watermark"] for feed in complete.json()["feeds"]))
+        self.assertEqual(len(self.requests), 4)
+        freshness = [json.loads(content) for (_, key), content in self.storage.objects.items() if key.endswith("freshness.json")]
+        self.assertEqual({receipt["published_version"] for receipt in freshness}, {"a" * 64, "b" * 64})
 
     def test_ci_requires_all_source_scenarios(self):
         selected = list(REQUIRED_SOURCE_SCENARIOS.values())
@@ -186,7 +317,7 @@ class SourceRefreshTest(unittest.TestCase):
 
         self.authority.grant = grant
         self.authority.allowed = False
-        self.selection["feeds"].append({"source_id": "source-b", "feed": "issues", "grant_id": "grant-b"})
+        self.selection["feeds"].append({"source_id": "source-b", "feed": "backlog.issue_snapshot.v1", "grant_id": "grant-b"})
         self.mount()
         revoked = self.tick()
         self.assertEqual(revoked.status_code, 200, revoked.text)
@@ -332,7 +463,7 @@ class SourceRefreshTest(unittest.TestCase):
                 self.setUp()
                 self.enabled = True
                 self.authority.grant = lambda *args: True
-                self.selection["feeds"].append({"source_id": "source-b", "feed": "issues", "grant_id": "grant-b"})
+                self.selection["feeds"].append({"source_id": "source-b", "feed": "backlog.issue_snapshot.v1", "grant_id": "grant-b"})
                 original_get = self.authority.get
                 reads = []
 
@@ -384,7 +515,7 @@ class SourceRefreshTest(unittest.TestCase):
         self.now += timedelta(hours=1)
         self.mount()
         expired = self.tick().json()["feeds"][0]
-        self.assertEqual((expired["state"], expired["reason"]), ("skipped", "deadline"))
+        self.assertEqual((expired["state"], expired["reason"]), ("deferred", "deadline"))
         self.assertEqual(len(self.requests), 1)
         self.assertIn(original, self.storage.objects.values())
         self.now += timedelta(hours=1)
@@ -399,7 +530,7 @@ class SourceRefreshTest(unittest.TestCase):
             return source == "source-b" or grant(token, actor, tenant, project, product, source)
 
         self.authority.grant = allowed
-        self.selection["feeds"].append({"source_id": "source-b", "feed": "issues", "grant_id": "grant-b"})
+        self.selection["feeds"].append({"source_id": "source-b", "feed": "backlog.issue_snapshot.v1", "grant_id": "grant-b"})
         attempts = {"grant-a": 0, "grant-b": 0}
 
         def admit(request, timeout):
@@ -419,8 +550,8 @@ class SourceRefreshTest(unittest.TestCase):
             self.now = due
             result = self.tick().json()["feeds"][1]
             self.assertEqual(result["attempts"], attempt)
-        self.assertEqual((result["state"], result["reason"]), ("skipped", "retry_exhausted"))
-        self.now += timedelta(minutes=10)
+        self.assertEqual((result["state"], result["reason"]), ("deferred", "retry_exhausted"))
+        self.now += timedelta(minutes=4)
         self.assertEqual(self.tick().json()["feeds"][1]["reason"], "retry_exhausted")
         self.assertEqual(attempts, {"grant-a": 1, "grant-b": 6})
 
@@ -436,3 +567,84 @@ class SourceRefreshTest(unittest.TestCase):
         self.mount()
         self.assertEqual(self.tick().json()["feeds"][1]["reason"], "deadline")
         self.assertEqual(attempts["grant-b"], 1)
+
+    def test_ci_02_02(self):
+        self.enabled = True
+        self.authority.grant = lambda *args: True
+        self.selection["feeds"].append({"source_id": "source-b", "feed": "pipeline.runs.v1", "grant_id": "grant-b"})
+        attempts = []
+
+        def admit(request, timeout):
+            self.requests.append(request)
+            grant_id = json.loads(request.data)["grant_ids"][0]
+            if grant_id == "grant-a":
+                attempts.append(request)
+                if len(attempts) <= 6:
+                    raise HTTPError("fixture", 429, "limited", {"Retry-After": "1"}, None)
+            job_id = "job-" + str(len(self.requests))
+            self.authority.jobs[job_id] = "running"
+            return io.BytesIO(json.dumps({"job_id": job_id}).encode())
+
+        self.admit = admit
+        self.mount()
+        first = self.tick().json()["feeds"]
+        self.assertEqual((first[0]["reason"], first[1]["state"]), ("rate_limited", "started"))
+        for attempt in range(2, 7):
+            self.now = datetime.fromisoformat(first[0]["next_due"])
+            first = self.tick().json()["feeds"]
+            self.assertEqual(first[0]["attempts"], attempt)
+        self.assertEqual(first[0]["reason"], "retry_exhausted")
+        self.assertEqual(len(attempts), 6)
+        self.assertEqual({request.data for request in attempts}, {attempts[0].data})
+        self.assertEqual({request.get_header("Idempotency-key") for request in attempts}, {attempts[0].get_header("Idempotency-key")})
+        self.mount()
+        self.now = datetime.fromisoformat(first[0]["next_due"]) - timedelta(seconds=1)
+        self.assertEqual(self.tick().json()["feeds"][0]["reason"], "retry_exhausted")
+        self.assertEqual(len(attempts), 6)
+        self.now += timedelta(seconds=1)
+        recovered = self.tick().json()["feeds"][0]
+        self.assertEqual(recovered["state"], "started")
+        self.assertEqual(len(attempts), 7)
+        self.assertEqual(attempts[-1].data, attempts[0].data)
+        self.assertEqual(attempts[-1].get_header("Idempotency-key"), attempts[0].get_header("Idempotency-key"))
+
+    def test_ci_02_03(self):
+        self.enabled = True
+        self.selection["feeds"].append({"source_id": "source-a", "feed": "repository.story_history.v1", "grant_id": "grant-a"})
+        first = self.tick()
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(len(self.requests), 2)
+        self.authority.jobs.update({"job-1": "succeeded", "job-2": "succeeded"})
+        original_get = self.authority.get
+        cursor = json.dumps({"kind": "story_issue", "page": 6, "until": self.now.isoformat()})
+
+        def get(path, token):
+            result = original_get(path, token)
+            if path.endswith("/job-2"):
+                result["backfill"] = {"complete": False, "next_cursor": cursor,
+                                      "cutoff": json.loads(self.requests[1].data)["cutoff"]}
+            elif path.endswith("/job-1"):
+                result["publication_required"] = True
+            return result
+
+        self.authority.get = get
+        self.enabled = False
+        self.assertEqual(self.tick().status_code, 403)
+        self.assertEqual(len(self.requests), 2)
+        self.enabled = True
+        self.authority.grant = lambda *args: False
+        self.now += timedelta(minutes=10)
+        denied = self.tick()
+        self.assertEqual(denied.status_code, 200, denied.text)
+        self.assertEqual([feed["reason"] for feed in denied.json()["feeds"]], ["revoked", "revoked"])
+        self.assertEqual(self.tick().json(), denied.json())
+        self.assertEqual(len(self.requests), 2)
+        self.assertFalse(any(key.endswith("freshness.json") for _, key in self.storage.objects))
+        self.authority.grant = lambda *args: True
+        resumed = self.tick()
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertEqual(resumed.json()["feeds"][0]["reason"], "publication_pending")
+        self.assertEqual(resumed.json()["feeds"][1]["state"], "started")
+        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(json.loads(self.requests[2].data)["continuation_cursor"], cursor)
+        self.assertIsNone(resumed.json()["feeds"][0]["source_watermark"])

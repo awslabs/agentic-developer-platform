@@ -5,6 +5,13 @@ import { getInsightsPolicy, putInsightsPolicy, type InsightsFeedSelection, type 
 type Draft = Pick<InsightsPolicy, 'enabled' | 'feeds' | 'interval_seconds'>;
 
 const feedNames = { github: 'GitHub', gitlab: 'GitLab', jira: 'Jira' };
+const modeNames = { 'repository.story_history.v1': 'story history', 'pipeline.runs.v1': 'pipelines', 'backlog.issue_snapshot.v1': 'backlog' };
+const feedModes: Record<InsightsFeedSelection['feed'], NonNullable<InsightsFeedSelection['mode']>[]> = {
+  github: ['repository.story_history.v1', 'pipeline.runs.v1'],
+  gitlab: ['repository.story_history.v1', 'pipeline.runs.v1'],
+  jira: ['backlog.issue_snapshot.v1'],
+};
+const sameFeed = (left: InsightsFeedSelection, right: InsightsFeedSelection) => left.binding_id === right.binding_id && left.mode === right.mode;
 const gapMessages: Record<string, string> = {
   source_unlinked: 'Source is no longer linked to this Project.',
   source_changed: 'Source generation changed; select the current source again.',
@@ -30,9 +37,9 @@ export default function ProductInsightsPolicy({ productId, projectId }: { produc
 
   function toggleFeed(source: InsightsFeedSelection) {
     if (!draft) return;
-    const selected = draft.feeds.some(feed => feed.binding_id === source.binding_id);
-    setDraft({ ...draft, feeds: selected ? draft.feeds.filter(feed => feed.binding_id !== source.binding_id) : [
-      ...draft.feeds, { feed: source.feed, binding_id: source.binding_id, binding_generation: source.binding_generation },
+    const selected = draft.feeds.some(feed => sameFeed(feed, source));
+    setDraft({ ...draft, feeds: selected ? draft.feeds.filter(feed => !sameFeed(feed, source)) : [
+      ...draft.feeds, { feed: source.feed, binding_id: source.binding_id, binding_generation: source.binding_generation, ...(source.mode ? { mode: source.mode } : {}) },
     ] });
   }
 
@@ -64,14 +71,14 @@ export default function ProductInsightsPolicy({ productId, projectId }: { produc
       <label className="flex gap-2"><input type="checkbox" checked={draft.enabled} disabled={saving} onChange={event => setDraft({ ...draft, enabled: event.target.checked })} />Enable continuous Insights</label>
       <fieldset disabled={saving}><legend>External feeds</legend>
         {policy.sources.length === 0 && <p className="product-muted">No supported sources are linked. Set up and verify a GitHub, GitLab or Jira connection first.</p>}
-        {policy.sources.map(source => <label className="flex gap-2" key={source.binding_id}>
-          <input type="checkbox" checked={draft.feeds.some(feed => feed.binding_id === source.binding_id)} onChange={() => toggleFeed(source)} />
-          {feedNames[source.feed]} · {source.binding_id} ({source.status === 'healthy' ? 'ready' : 'needs verification'})
+        {policy.sources.flatMap(source => feedModes[source.feed].map(mode => ({ ...source, mode }))).map(source => <label className="flex gap-2" key={`${source.binding_id}:${source.mode}`}>
+          <input type="checkbox" checked={draft.feeds.some(feed => sameFeed(feed, source))} onChange={() => toggleFeed(source)} />
+          {feedNames[source.feed]} {source.mode ? modeNames[source.mode] : ''} · {source.binding_id} ({source.status === 'healthy' ? 'ready' : 'needs verification'})
         </label>)}
-        {draft.feeds.filter(feed => !policy.sources.some(source => source.binding_id === feed.binding_id)).map(feed =>
-          <label className="flex gap-2" key={feed.binding_id}>
+        {draft.feeds.filter(feed => !policy.sources.some(source => source.binding_id === feed.binding_id && source.feed === feed.feed && feed.mode !== undefined)).map(feed =>
+          <label className="flex gap-2" key={`${feed.binding_id}:${feed.mode ?? 'legacy'}`}>
             <input type="checkbox" checked onChange={() => toggleFeed(feed)} />
-            {feedNames[feed.feed]} · {feed.binding_id} (no longer available; deselect before saving)
+            {feedNames[feed.feed]} {feed.mode ? modeNames[feed.mode] : ''} · {feed.binding_id} (no longer available; deselect before saving)
           </label>)}
       </fieldset>
       <label className="block">Collection interval (seconds)

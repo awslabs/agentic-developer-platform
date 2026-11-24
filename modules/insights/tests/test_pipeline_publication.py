@@ -329,6 +329,39 @@ class PipelinePublicationTest(unittest.TestCase):
             with self.subTest(pins=invalid), self.assertRaises(ValueError):
                 publisher.project_batch([exported], **arguments, source_bindings=invalid)
 
+    def test_feed_qualified_pipeline_source_preserves_receipt_binding(self):
+        exported, _, _ = source_page()
+        qualified = {**json.loads(SOURCE_KEY), "FeedMode": "pipeline.runs.v1", "BindingGeneration": 2}
+        source = publisher._source_key(qualified)
+        pins = {source: {"id": "example-binding", "generation": 2, "revision": 1}}
+        arguments = dict(tenant_id="example-tenant", project_id="example-project", cell_id="example-cell",
+                         generation=2, window=WINDOW, observed_at=WINDOW["end"], source_keys=[source])
+        _, manifest = publisher.project_batch([exported], **arguments, source_bindings=pins)
+        self.assertEqual(manifest["source_bindings"], pins)
+        self.assertEqual(manifest["sources"], [source])
+        with self.assertRaises(ValueError):
+            publisher.project_batch([exported], **arguments, source_bindings={source: {**pins[source], "generation": 3}})
+
+    def test_real_feed_qualified_go_export_passes_publication_binding_check(self):
+        fixture = pathlib.Path(__file__).resolve().parents[1] / "poc/devlake/cmd/collector-worker/internal/collection/testdata/github-pipeline-feed-export.json"
+        exported = json.loads(fixture.read_text())
+        source = publisher._source_key({
+            "CellID": "cell", "TenantID": "tenant", "ProjectID": "project", "Tool": "github",
+            "ConnectionID": "opaque-github", "Scope": "42", "FeedMode": "pipeline.runs.v1", "BindingGeneration": 3,
+        })
+        binding = {"id": "github-binding", "generation": 3, "revision": 4}
+        for item in exported["page"]["items"]:
+            self.assertEqual(item["observation"]["binding"], binding)
+        arguments = dict(tenant_id="tenant", project_id="project", cell_id="cell", generation=2,
+                         window=WINDOW, observed_at=WINDOW["end"], source_keys=[source])
+        _, manifest = publisher.project_batch([exported], **arguments, source_bindings={source: binding})
+        self.assertEqual(manifest["row_count"], 1)
+        self.assertEqual(manifest["source_bindings"], {source: binding})
+        for field, value in (("id", "foreign"), ("generation", 4), ("revision", 5)):
+            message = "ambiguous source selection" if field == "generation" else "differs from admitted binding"
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, message):
+                publisher.project_batch([exported], **arguments, source_bindings={source: {**binding, field: value}})
+
     def test_real_go_export_projects_native_pipeline_fields(self):
         fixture = pathlib.Path(__file__).resolve().parents[1] / "poc/devlake/cmd/collector-worker/internal/collection/testdata/pipeline-export.json"
         exported = json.loads(fixture.read_text())

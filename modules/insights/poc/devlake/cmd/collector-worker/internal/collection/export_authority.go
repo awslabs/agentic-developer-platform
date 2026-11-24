@@ -134,7 +134,9 @@ func ExportAuthorizedPage(ctx context.Context, reader *sql.DB, cellID, batchID s
 			exportGrant(ctx, authority, source) != nil {
 			return AuthorizedExportPage{}, ErrUnauthorized
 		}
-		bySource[SourceCheckpointKey(source)] = source
+		base := source
+		base.FeedMode = ""
+		bySource[SourceCheckpointKey(base)] = source
 	}
 	if len(bySource) != len(sources) {
 		return AuthorizedExportPage{}, ErrUnauthorized

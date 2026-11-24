@@ -11,21 +11,28 @@ import (
 
 func TestGatewayAdmitBoundsExpandedContextClaims(t *testing.T) {
 	for _, scenario := range []struct {
-		name      string
-		providers []string
-		foreign   bool
-		stale     bool
-		wrongKind bool
-		valid     bool
+		name           string
+		providers      []string
+		foreign        bool
+		stale          bool
+		wrongKind      bool
+		valid          bool
+		feed           string
+		feedGeneration int64
+		refresh        bool
 	}{
-		{"native pair", []string{"github", "jira"}, false, false, false, true},
-		{"nine distinct grants", []string{"github", "jira", "sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack"}, false, false, false, true},
-		{"duplicate grant context", []string{"github", "github"}, false, false, false, false},
-		{"foreign tenant", []string{"github", "jira"}, true, false, false, false},
-		{"stale source generation", []string{"github", "jira"}, false, true, false, false},
-		{"wrong native kind", []string{"github", "jira"}, false, false, true, false},
-		{"unsupported provider", []string{"github", "unknown"}, false, false, false, false},
-		{"too many contexts", []string{"github", "jira", "sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack", "github"}, false, false, false, false},
+		{name: "native pair", providers: []string{"github", "jira"}, valid: true},
+		{name: "nine distinct grants", providers: []string{"github", "jira", "sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack"}, valid: true},
+		{name: "duplicate grant context", providers: []string{"github", "github"}},
+		{name: "foreign tenant", providers: []string{"github", "jira"}, foreign: true},
+		{name: "stale source generation", providers: []string{"github", "jira"}, stale: true},
+		{name: "wrong native kind", providers: []string{"github", "jira"}, wrongKind: true},
+		{name: "unsupported provider", providers: []string{"github", "unknown"}},
+		{name: "too many contexts", providers: []string{"github", "jira", "sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack", "github"}},
+		{name: "versioned story", providers: []string{"github"}, valid: true, feed: "repository.story_history.v1", feedGeneration: 1, refresh: true},
+		{name: "wrong generation", providers: []string{"github"}, feed: "repository.story_history.v1", feedGeneration: 2, refresh: true},
+		{name: "wrong feed", providers: []string{"github"}, feed: "backlog.issue_snapshot.v1", feedGeneration: 1, refresh: true},
+		{name: "non-refresh feed", providers: []string{"github"}, feed: "repository.story_history.v1", feedGeneration: 1},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
@@ -44,7 +51,9 @@ func TestGatewayAdmitBoundsExpandedContextClaims(t *testing.T) {
 				response.Header().Set("Content-Type", "application/json")
 				switch {
 				case strings.HasSuffix(request.URL.Path, "/claim"):
-					_ = json.NewEncoder(response).Encode(Claim{JobID: "job", TenantID: "tenant", AttemptID: "attempt", Fence: 1, Contexts: requested})
+					_ = json.NewEncoder(response).Encode(Claim{JobID: "job", TenantID: "tenant", AttemptID: "attempt", Fence: 1,
+						Contexts: requested, SourceRefresh: scenario.refresh, StoryHistory: scenario.feed == "repository.story_history.v1",
+						FeedMode: scenario.feed, FeedGeneration: scenario.feedGeneration})
 				case strings.HasSuffix(request.URL.Path, "/resolve"):
 					resolved++
 					var body struct {
@@ -89,6 +98,9 @@ func TestGatewayAdmitBoundsExpandedContextClaims(t *testing.T) {
 			job, err := gateway.Admit(t.Context(), "tenant", "job", "claim_key_at_least_16")
 			if scenario.valid && (err != nil || len(job.Sources) != len(scenario.providers) || len(gateway.Contexts) != len(scenario.providers)) {
 				t.Fatalf("scoped claim: %v, sources %d contexts %d", err, len(job.Sources), len(gateway.Contexts))
+			}
+			if scenario.valid && scenario.feed != "" && job.Sources[0].FeedMode != scenario.feed {
+				t.Fatalf("feed identity lost during admission: %+v", job.Sources[0])
 			}
 			if !scenario.valid && err == nil {
 				t.Fatalf("invalid claim admitted: %+v", job)

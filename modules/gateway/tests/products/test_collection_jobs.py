@@ -371,7 +371,33 @@ async def test_story_history_job_requires_selected_provider_and_preserves_claim_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("changed", ["revoked_grant", "changed_repository"])
+async def test_story_refresh_requires_publication_readback(test_client, two_sources):
+    selected = {
+        **two_sources,
+        "body": {**two_sources["body"], "grant_ids": two_sources["body"]["grant_ids"][1:], "source_refresh": True, "story_history": True},
+    }
+    created, path, claim = await admit(test_client, selected)
+    assert claim["story_history"] is True and claim["source_refresh"] is True
+    finished = await test_client.post(
+        path + "/finish",
+        json={
+            **{field: claim[field] for field in ("attempt_id", "lease_fence")},
+            "state": "succeeded",
+            "content_digest": "a" * 64,
+            "batch_id": "12345678-1234-1234-1234-123456789abc",
+            "items": 1,
+        },
+    )
+    assert finished.status_code == 200, finished.text
+    observed = await test_client.get(selected["path"] + "/" + created["job_id"])
+    assert observed.status_code == 200, observed.text
+    assert observed.json()["backfill"]["complete"] is True
+    assert observed.json()["publication_required"] is True
+    assert "published_version" not in observed.json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", ["revoked_grant", "changed_repository", "feed_generation"])
 async def test_story_publication_authority_rechecks_selected_source(test_client, db_session, two_sources, changed):
     selected = {**two_sources, "body": {**two_sources["body"], "grant_ids": two_sources["body"]["grant_ids"][1:], "story_history": True}}
     _, path, claim = await admit(test_client, selected)
@@ -386,6 +412,13 @@ async def test_story_publication_authority_rechecks_selected_source(test_client,
     assert recovered.json()["publication_required"] is True
     original = await db_session.get(ConnectorCollectionGrant, (selected["tenant"], selected["body"]["grant_ids"][0]))
     binding = await db_session.get(ProductSourceBinding, (selected["tenant"], original.binding_id))
+    if changed == "feed_generation":
+        job = await db_session.get(ProductOperation, (selected["tenant"], path.rsplit("/", 1)[-1]))
+        job.request = {
+            **job.request,
+            "insights_admission": {"mode": "repository.story_history.v1", "binding_generation": binding.generation},
+        }
+        await db_session.commit()
     grant_path = selected["path"].replace("collection-jobs", "collection-grants")
     exported = await test_client.post(
         grant_path,
@@ -409,10 +442,17 @@ async def test_story_publication_authority_rechecks_selected_source(test_client,
     assert current.json()["story_history"] is True
     assert len(current.json()["source_keys"]) == 1
     assert json.loads(current.json()["source_keys"][0])["Scope"] == "42"
+    if changed == "feed_generation":
+        key = current.json()["source_keys"][0]
+        assert json.loads(key)["FeedMode"] == "repository.story_history.v1"
+        assert json.loads(key)["BindingGeneration"] == binding.generation
+        assert current.json()["source_bindings"][key]["generation"] == binding.generation
     if changed == "revoked_grant":
         original.state = "revoked"
-    else:
+    elif changed == "changed_repository":
         binding.native_id = "43"
+    else:
+        binding.generation += 1
     await db_session.commit()
     denied = await test_client.post(authority, headers=headers)
     assert denied.status_code == 403, denied.text

@@ -63,7 +63,7 @@ class ImageRuntimeTest(unittest.TestCase):
         expected = {
             "emitter": ["server.py", "usage_adapter.py", "registry_adapter.py",
                         "registry_runtime.py", "s3_admission.py"],
-            "worker": ["server.py", "pipeline_runtime.py", "story_runtime.py", "dataset_runtime.py", "publication_refresh.py", "schedule_runtime.py", "source_refresh.py", "registry_adapter.py", "registry_runtime.py",
+            "worker": ["server.py", "pipeline_runtime.py", "story_runtime.py", "dataset_runtime.py", "publication_refresh.py", "schedule_runtime.py", "source_refresh.py", "continuous_runtime.py", "registry_adapter.py", "registry_runtime.py",
                        "s3_admission.py", "upload_sessions.py", "story_history.py", "source.py"],
         }
         for service, modules in expected.items():
@@ -99,7 +99,7 @@ class ImageRuntimeTest(unittest.TestCase):
         self.assertIn(("/health", ("GET",)), routes)
         self.assertEqual({path for path, methods in routes if "POST" in methods},
                           {"/internal/v1/pipelines/publish", "/internal/v1/stories/publish", "/internal/v2/datasets/publish", "/internal/v2/datasets/refresh",
-                           "/internal/v2/datasets/slots/tick", "/internal/v2/sources/slots/tick"})
+                           "/internal/v2/datasets/slots/tick", "/internal/v2/sources/slots/tick", "/internal/v2/sources/continuous/tick"})
         self.assertEqual(module.health(), {"status": "ok"})
         self.assertTrue(hasattr(module.results, "ResultsReader"))
 

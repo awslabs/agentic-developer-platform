@@ -21,7 +21,7 @@ class NativeCollectionJobs:
         self.path = "/v1/products/{}/projects/{}".format(
             quote(product_id, safe=""), quote(project_id, safe=""))
 
-    def prepare(self, *, grant_ids, cutoff, continuation_cursor=None):
+    def prepare(self, *, grant_ids, cutoff, continuation_cursor=None, story_history=False):
         profile = self.authority.get(self.path, self.token)
         revision = profile["revision"]
         if type(revision) is not int or revision < 1:
@@ -30,6 +30,8 @@ class NativeCollectionJobs:
                 "page_size": 100, "page_limit": 5}
         if self.source_refresh:
             body["source_refresh"] = True
+        if story_history:
+            body["story_history"] = True
         if continuation_cursor is not None:
             body["continuation_cursor"] = continuation_cursor
         return {"profile_revision": revision, "body": body}

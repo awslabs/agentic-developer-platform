@@ -15,14 +15,20 @@ type CheckpointUpdate struct {
 }
 
 func SourceCheckpointKey(source Source) string {
+	generation := int64(0)
+	if source.FeedMode != "" {
+		generation = source.BindingGeneration
+	}
 	encoded, _ := json.Marshal(struct {
-		CellID       string
-		TenantID     string
-		ProjectID    string
-		Tool         string
-		ConnectionID string
-		Scope        string
-	}{source.CellID, source.TenantID, source.ProjectID, source.Tool, source.ConnectionID, source.Scope})
+		CellID            string
+		TenantID          string
+		ProjectID         string
+		Tool              string
+		ConnectionID      string
+		Scope             string
+		FeedMode          string `json:",omitempty"`
+		BindingGeneration int64  `json:",omitempty"`
+	}{source.CellID, source.TenantID, source.ProjectID, source.Tool, source.ConnectionID, source.Scope, source.FeedMode, generation})
 	return string(encoded)
 }
 

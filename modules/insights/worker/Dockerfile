@@ -12,6 +12,7 @@ COPY modules/insights/worker/dataset_runtime.py /app/dataset_runtime.py
 COPY modules/insights/worker/publication_refresh.py /app/publication_refresh.py
 COPY modules/insights/worker/schedule_runtime.py /app/schedule_runtime.py
 COPY modules/insights/worker/source_refresh.py /app/source_refresh.py
+COPY modules/insights/worker/continuous_runtime.py /app/continuous_runtime.py
 COPY modules/insights/emitter/registry_adapter.py modules/insights/emitter/registry_runtime.py modules/insights/emitter/s3_admission.py /app/
 COPY modules/insights/emitter/upload_sessions.py /app/upload_sessions.py
 COPY modules/insights/schemas/admission-v2.json /app/admission-v2.json

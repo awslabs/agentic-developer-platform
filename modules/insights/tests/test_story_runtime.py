@@ -88,6 +88,20 @@ class StoryPublicationTest(unittest.TestCase):
                 "policies": [{"item_sha256": "b" * 64, "descriptor_sha256": "c" * 64}]}
         return {"generation": 1, "pages": [page]}
 
+    def test_feed_qualified_story_source_preserves_readback_scope(self):
+        from story_runtime import _selected, _records
+
+        qualified = {**self.source, "FeedMode": "repository.story_history.v1", "BindingGeneration": 1}
+        key = json.dumps(qualified, separators=(",", ":"))
+        self.scope["source_keys"] = [key]
+        self.scope["source_bindings"] = {key: {"id": "binding-a", "generation": 1, "revision": 1}}
+        sources = _selected(self.scope, "tenant-a")
+        assert len(_records(self.body()["pages"], self.scope, sources, 1)) == 1
+        qualified["BindingGeneration"] = 2
+        self.scope["source_keys"] = [json.dumps(qualified, separators=(",", ":"))]
+        with self.assertRaises(PermissionError):
+            _selected(self.scope, "tenant-a")
+
     def publish(self, body, token="t" * 43, tenant_id="tenant-a"):
         async def call():
             async with AsyncClient(transport=ASGITransport(app=self.app), base_url="http://test") as client:

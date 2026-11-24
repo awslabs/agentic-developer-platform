@@ -14,6 +14,8 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from insights.adapters.story_history import map_records
 from upload_sessions import ObjectDeclaration, SessionDeclaration, UploadSessions
 
+BASE_SOURCE_FIELDS = {"CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope"}
+
 
 def _digest(value):
     return hashlib.sha256(value).hexdigest()
@@ -35,7 +37,14 @@ def _selected(scope, tenant_id):
     sources = {}
     for key in keys:
         source = json.loads(key)
-        if (set(source) != {"CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope"}
+        feed_fields = BASE_SOURCE_FIELDS | {"FeedMode", "BindingGeneration"}
+        if (set(source) not in (BASE_SOURCE_FIELDS, feed_fields)
+                or set(source) == feed_fields and
+                (source["FeedMode"] != "repository.story_history.v1" or
+                 type(source["BindingGeneration"]) is not int or source["BindingGeneration"] < 1 or
+                 not isinstance(scope.get("source_bindings"), dict) or
+                 not isinstance(scope["source_bindings"].get(key), dict) or
+                 scope["source_bindings"][key].get("generation") != source["BindingGeneration"])
                 or source["Tool"] not in ("github", "gitlab")
                 or (source["CellID"], source["TenantID"], source["ProjectID"]) !=
                 (scope["cell_id"], tenant_id, scope["project_id"])
@@ -82,7 +91,7 @@ def _records(pages, scope, sources, generation):
                 continue
             source_key = observation["source_native_key"]
             source = sources.get((source_key["Tool"], source_key["ConnectionID"], source_key["Scope"]))
-            if (source is None or any(source_key[field] != source[field] for field in source)
+            if (source is None or any(source_key[field] != source[field] for field in BASE_SOURCE_FIELDS)
                     or observation["source_ref"] != observation["subject_ref"]
                     or observation["source_revision"] != observation["source_ref"]["record_revision"]
                     or observation["source_snapshot"]["generation"] != generation

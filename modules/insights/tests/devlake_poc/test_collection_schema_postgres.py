@@ -213,6 +213,91 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
             ).fetchone()[0]
         )
 
+    def feed_batch(self, mode, binding_generation=3, collection_generation=1):
+        batch_id, payloads, manifest_bytes = self.batch(generation=collection_generation)
+        source = json.loads(payloads[0])["Key"]
+        del source["Kind"], source["NativeID"]
+        if mode:
+            source.update(FeedMode=mode, BindingGeneration=binding_generation)
+        source_key = encoded(source).decode()
+        manifest = json.loads(manifest_bytes)
+        manifest["SourceKeys"] = [source_key]
+        manifest["SourceBindings"] = {
+            source_key: {"id": "binding-one", "generation": binding_generation, "revision": 2}
+        }
+        checkpoints = [{"source_key": source_key, "expected_cursor": None, "next_cursor": "page-2"}]
+        return (batch_id, payloads, encoded(manifest)), checkpoints
+
+    def test_feed_qualified_seal_preserves_native_bytes_and_checkpoint_identity(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            for index, (mode, generation) in enumerate((("", 3), ("repository.story_history.v1", 3),
+                                                       ("pipeline.runs.v1", 3), ("pipeline.runs.v1", 4))):
+                with self.subTest(mode=mode, binding_generation=generation):
+                    self.begin(writer, index, f"attempt-{index}")
+                    batch, checkpoints = self.feed_batch(mode, generation, index + 1)
+                    for _ in range(2):
+                        self.assertEqual(self.seal(writer, batch, generation=index + 1, checkpoints=checkpoints),
+                                         hashlib.sha256(batch[2]).digest())
+                    row = writer.execute(
+                        "SELECT source_key, cursor_value, batch_id::text FROM devlake_meta.collection_checkpoints "
+                        "WHERE cell_id='fixture-cell' AND source_key=%s", (checkpoints[0]["source_key"],)
+                    ).fetchone()
+                    self.assertEqual(row, (checkpoints[0]["source_key"], "page-2", batch[0]))
+                    with self.pg.connect(self.dsns["reader"]) as reader:
+                        row = reader.execute(
+                            "SELECT manifest_payload FROM devlake_meta.collection_batch_manifests WHERE batch_id=%s",
+                            (batch[0],),
+                        ).fetchone()
+                        self.assertEqual(bytes(row[0]), batch[2])
+                        row = reader.execute(
+                            "SELECT item_payload FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (batch[0],)
+                        ).fetchone()
+                        self.assertEqual(bytes(row[0]), batch[1][0])
+            self.assertEqual(writer.execute("SELECT count(*) FROM devlake_meta.collection_checkpoints").fetchone()[0], 4)
+
+    def test_feed_contract_upgrade_retains_legacy_batch_and_checkpoint(self):
+        legacy, checkpoints = self.feed_batch("")
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            self.seal(writer, legacy, checkpoints=checkpoints)
+        with self.pg.connect(self.dsns["migration"]) as migration:
+            migration.execute("UPDATE devlake_meta.schema_receipts SET manifest_sha256=%s",
+                              ("57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f",))
+            migration.execute(self.migration_sql)
+            self.assertEqual(migration.execute("SELECT manifest_sha256 FROM devlake_meta.schema_receipts").fetchone()[0], self.digest)
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.assertEqual(self.seal(writer, legacy, checkpoints=checkpoints), hashlib.sha256(legacy[2]).digest())
+            self.begin(writer, 1, "attempt-two")
+            versioned, updates = self.feed_batch("pipeline.runs.v1", collection_generation=2)
+            self.seal(writer, versioned, generation=2, checkpoints=updates)
+            rows = writer.execute("SELECT source_key, cursor_value FROM devlake_meta.collection_checkpoints").fetchall()
+            self.assertEqual(set(rows), {(checkpoints[0]["source_key"], "page-2"), (updates[0]["source_key"], "page-2")})
+
+    def test_feed_qualified_seal_rejects_foreign_or_invalid_identity_atomically(self):
+        changes = [(field, "foreign") for field in ("CellID", "TenantID", "ProjectID", "ConnectionID", "Scope")]
+        changes += [("Tool", "gitlab"), ("Tool", "jira"), ("FeedMode", "unknown.v1"), ("FeedMode", "backlog.issue_snapshot.v1"),
+                    ("FeedMode", ""), ("BindingGeneration", 0), ("BindingGeneration", -1),
+                    ("BindingGeneration", "3"), ("BindingGeneration", 4), ("BindingGeneration", None)]
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            self.begin(writer)
+            for field, value in changes:
+                with self.subTest(field=field, value=value):
+                    batch, checkpoints = self.feed_batch("pipeline.runs.v1")
+                    manifest = json.loads(batch[2])
+                    original_key = manifest["SourceKeys"][0]
+                    source = json.loads(original_key)
+                    source[field] = value
+                    key = encoded(source).decode()
+                    manifest["SourceKeys"] = [key]
+                    manifest["SourceBindings"] = {key: manifest["SourceBindings"][original_key]}
+                    checkpoints[0]["source_key"] = key
+                    with self.assertRaises(self.pg.Error):
+                        self.seal(writer, (batch[0], batch[1], encoded(manifest)), checkpoints=checkpoints)
+                    self.assertEqual(writer.execute("SELECT count(*) FROM devlake_meta.collection_checkpoints").fetchone()[0], 0)
+                    with self.pg.connect(self.dsns["reader"]) as reader:
+                        for table in ("collection_batch_manifests", "collection_batch_items"):
+                            self.assertEqual(reader.execute("SELECT count(*) FROM devlake_meta." + table).fetchone()[0], 0)
+
     def test_independent_batch_read_rejects_item_missing_from_manifest(self):
         batch = self.batch()
         with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:

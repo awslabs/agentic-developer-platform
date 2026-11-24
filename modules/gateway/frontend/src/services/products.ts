@@ -405,7 +405,10 @@ export interface SharedProfilePatch {
 export const getSharedProductProfile = (productId: string) =>
   apiClient.get<SharedProductProfile>(`/v1/products/${encodeURIComponent(productId)}/profile`);
 
-export interface InsightsFeedSelection { feed: 'github' | 'gitlab' | 'jira'; binding_id: string; binding_generation: number }
+export interface InsightsFeedSelection {
+  feed: 'github' | 'gitlab' | 'jira'; binding_id: string; binding_generation: number;
+  mode?: 'repository.story_history.v1' | 'pipeline.runs.v1' | 'backlog.issue_snapshot.v1';
+}
 export interface InsightsPolicy {
   product_id: string; project_id: string; enabled: boolean; revision: number;
   feeds: InsightsFeedSelection[]; interval_seconds: number;

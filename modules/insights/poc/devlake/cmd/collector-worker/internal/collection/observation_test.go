@@ -16,6 +16,33 @@ func observationSources(items []BatchItem) []Source {
 	}
 }
 
+func TestMapPreparedObservationsPreservesFeedBinding(test *testing.T) {
+	for _, mode := range []string{"", "repository.story_history.v1", "pipeline.runs.v1"} {
+		test.Run(mode, func(test *testing.T) {
+			batchID, cellID, items := batchFixture()
+			sources := observationSources(items)
+			sources[0].FeedMode = mode
+			batch, err := PrepareSourceBatch(batchID, cellID, 1, items, sources)
+			if err != nil {
+				test.Fatal(err)
+			}
+			observations, err := MapPreparedObservations(batch, sources)
+			if err != nil || len(observations) != 2 {
+				test.Fatalf("could not map both sources: %v, %+v", err, observations)
+			}
+			for _, observation := range observations {
+				want := ObservationBinding{"github-binding", 3, 2}
+				if observation.SourceNativeKey.Tool == "jira" {
+					want = ObservationBinding{"jira-binding", 4, 5}
+				}
+				if observation.Binding != want {
+					test.Fatalf("binding differs from admitted source: got %+v, want %+v", observation.Binding, want)
+				}
+			}
+		})
+	}
+}
+
 func TestMapPreparedObservationsPinsNativeBytesAndVersions(t *testing.T) {
 	batchID, cellID, items := batchFixture()
 	sources := observationSources(items)

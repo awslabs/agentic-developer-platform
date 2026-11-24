@@ -22,6 +22,7 @@ type Source struct {
 	ConnectionID      string
 	BindingID         string
 	BindingGeneration int64
+	FeedMode          string
 	BindingRevision   int64
 	GrantID           string
 	Consumer          string

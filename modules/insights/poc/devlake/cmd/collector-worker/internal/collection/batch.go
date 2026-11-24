@@ -85,10 +85,21 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 	prepared := PreparedBatch{BatchID: batchID, CellID: cellID, Generation: generation}
 	prepared.SourceKeys = append([]string(nil), sourceKeys...)
 	sort.Strings(prepared.SourceKeys)
+	baseKeys := make(map[string]bool, len(prepared.SourceKeys))
 	for index, sourceKey := range prepared.SourceKeys {
 		if !validSourceKey(sourceKey, cellID) || index > 0 && sourceKey == prepared.SourceKeys[index-1] {
 			return PreparedBatch{}, ErrBatch
 		}
+		var source Source
+		if json.Unmarshal([]byte(sourceKey), &source) != nil {
+			return PreparedBatch{}, ErrBatch
+		}
+		source.FeedMode = ""
+		base := SourceCheckpointKey(source)
+		if baseKeys[base] {
+			return PreparedBatch{}, ErrBatch
+		}
+		baseKeys[base] = true
 	}
 	if len(bindings) > 0 {
 		if len(bindings) != len(prepared.SourceKeys) {
@@ -115,7 +126,7 @@ func prepareSourceBatch(batchID, cellID string, generation int64, items []BatchI
 		if len(sourceKeys) > 0 {
 			key := SourceCheckpointKey(Source{CellID: item.Key.CellID, TenantID: item.Key.TenantID,
 				ProjectID: item.Key.ProjectID, Tool: item.Key.Tool, ConnectionID: item.Key.ConnectionID, Scope: item.Key.Scope})
-			if !containsSourceKey(prepared.SourceKeys, key) {
+			if !baseKeys[key] {
 				return PreparedBatch{}, ErrBatch
 			}
 		}
@@ -218,6 +229,15 @@ func validSourceKey(encoded, cellID string) bool {
 	var source Source
 	if json.Unmarshal([]byte(encoded), &source) != nil || SourceCheckpointKey(source) != encoded || source.CellID != cellID {
 		return false
+	}
+	if source.FeedMode != "" {
+		if source.BindingGeneration < 1 ||
+			source.Tool == "jira" && source.FeedMode != "backlog.issue_snapshot.v1" ||
+			(source.Tool == "github" || source.Tool == "gitlab") &&
+				source.FeedMode != "repository.story_history.v1" && source.FeedMode != "pipeline.runs.v1" ||
+			source.Tool != "jira" && source.Tool != "github" && source.Tool != "gitlab" {
+			return false
+		}
 	}
 	return source.TenantID != "" && source.ProjectID != "" && supportedEvidenceTool(source.Tool) &&
 		source.ConnectionID != "" && source.Scope != ""

@@ -52,14 +52,19 @@ def _go_json(value):
 
 
 def _source_key(key):
-    return _go_json({name: key[name] for name in SOURCE_FIELDS}).decode()
+    names = SOURCE_FIELDS + (("FeedMode", "BindingGeneration") if "FeedMode" in key else ())
+    return _go_json({name: key[name] for name in names}).decode()
 
 
 def _valid_source_key(encoded, cell_id, tenant_id, project_id):
     try:
         source = json.loads(encoded)
-        return (isinstance(source, dict) and set(source) == set(SOURCE_FIELDS)
+        mode = source.get("FeedMode") if isinstance(source, dict) else None
+        expected = set(SOURCE_FIELDS) | ({"FeedMode", "BindingGeneration"} if mode is not None else set())
+        return (isinstance(source, dict) and set(source) == expected
                 and all(isinstance(source[name], str) and source[name] for name in SOURCE_FIELDS)
+                and (mode is None or mode == "pipeline.runs.v1" and source["Tool"] in ("github", "gitlab")
+                     and type(source["BindingGeneration"]) is int and source["BindingGeneration"] > 0)
                 and source["CellID"] == cell_id and source["TenantID"] == tenant_id
                 and source["ProjectID"] == project_id and source["Tool"] in ("gitlab", "jenkins", "github")
                 and (source["Tool"] != "github" or re.fullmatch(r"[1-9][0-9]*", source["Scope"]))
@@ -204,6 +209,13 @@ def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, 
         raise ValueError("invalid owned source selection")
     if source_bindings is not None:
         validate_source_bindings(source_bindings, source_keys)
+    selected_keys = {_source_key({name: json.loads(key)[name] for name in SOURCE_FIELDS}): key for key in source_keys}
+    if len(selected_keys) != len(source_keys) or any(
+        "FeedMode" in json.loads(key) and
+        (source_bindings is None or json.loads(key)["BindingGeneration"] != source_bindings[key]["generation"])
+        for key in source_keys
+    ):
+        raise ValueError("ambiguous source selection")
     rows = []
     digests = []
     cursor = ""
@@ -239,9 +251,10 @@ def project_batch(pages, *, tenant_id, project_id, cell_id, generation, window, 
                 observation = item["observation"]
                 if observation["source_snapshot"]["manifest_sha256"] != manifest_digest:
                     raise ValueError("source manifest differs from sealed export")
-                if _source_key(observation["source_native_key"]) not in source_keys:
+                selected = selected_keys.get(_source_key(observation["source_native_key"]))
+                if selected is None:
                     raise ValueError("foreign pipeline source in sealed export")
-                if source_bindings is not None and observation["binding"] != source_bindings[_source_key(observation["source_native_key"])]:
+                if source_bindings is not None and observation["binding"] != source_bindings[selected]:
                     raise ValueError("sealed observation differs from admitted binding")
                 _check_policy(next(policies), observation, item_digest)
                 key = observation["source_native_key"]

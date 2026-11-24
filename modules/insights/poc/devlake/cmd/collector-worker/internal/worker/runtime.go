@@ -66,7 +66,7 @@ func Poll(ctx context.Context, config Config, gateway *Gateway, open OpenPool, i
 					return ErrWork
 				}
 				gateway.JobPath = "/internal/v1/collection-jobs/" + url.PathEscape(job.TenantID) + "/" + url.PathEscape(job.JobID)
-				gateway.Claim = Claim{TenantID: job.TenantID, JobID: job.JobID, AttemptID: job.AttemptID, Fence: job.Fence, StoryHistory: job.StoryHistory}
+				gateway.Claim = Claim{TenantID: job.TenantID, JobID: job.JobID, AttemptID: job.AttemptID, Fence: job.Fence, StoryHistory: job.StoryHistory, FeedMode: job.FeedMode, FeedGeneration: job.FeedGeneration}
 				if err := publishCompleted(ctx, assigned, gateway, open, nil, job.Receipt); err != nil {
 					return err
 				}
@@ -577,6 +577,8 @@ type pageContinuation struct {
 	PreviousDigest string    `json:"previous_digest,omitempty"`
 	Updated        time.Time `json:"updated"`
 	NativeID       string    `json:"native_id,omitempty"`
+	FeedMode       string    `json:"feed_mode,omitempty"`
+	FeedGeneration int64     `json:"feed_generation,omitempty"`
 }
 
 func (cursor pageContinuation) encode(kind string, page int) string {
@@ -603,15 +605,26 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 	if until.IsZero() {
 		until = time.Now().UTC()
 	}
-	start := pageContinuation{Kind: kinds[0].kind, Page: 1, Cutoff: job.Cutoff, Until: until}
+	start := pageContinuation{Kind: kinds[0].kind, Page: 1, Cutoff: job.Cutoff, Until: until,
+		FeedMode: source.FeedMode, FeedGeneration: func() int64 {
+			if source.FeedMode != "" {
+				return source.BindingGeneration
+			}
+			return 0
+		}()}
+	expectedGeneration := start.FeedGeneration
 	if startCursor != "" {
 		if !refresh || json.Unmarshal([]byte(startCursor), &start) != nil || start.Page < 1 || start.Page > 10000 {
 			return result, nil, "", collection.ErrIncomplete
 		}
 		var saved pageContinuation
 		_ = json.Unmarshal([]byte(startCursor), &saved)
+		if saved.FeedMode != source.FeedMode || saved.FeedGeneration != expectedGeneration {
+			return result, nil, "", collection.ErrIncomplete
+		}
 		if saved.Cutoff.IsZero() || saved.Until.IsZero() {
-			start = pageContinuation{Kind: kinds[0].kind, Page: 1, Cutoff: job.Cutoff, Until: until}
+			start = pageContinuation{Kind: kinds[0].kind, Page: 1, Cutoff: job.Cutoff, Until: until,
+				FeedMode: source.FeedMode, FeedGeneration: saved.FeedGeneration}
 		} else if !start.Cutoff.Equal(job.Cutoff) || start.Until.Before(start.Cutoff) || start.Until.After(until) {
 			return result, nil, "", collection.ErrIncomplete
 		}

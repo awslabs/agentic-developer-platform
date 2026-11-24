@@ -14,6 +14,7 @@ from registry_runtime import GatewayAuthority, registry_router
 from dataset_runtime import dataset_router
 from schedule_runtime import schedule_router
 from source_refresh import source_router
+from continuous_runtime import ServiceGateway
 from pipeline_runtime import pipeline_router
 from story_runtime import story_router
 from story_trace import trace_router
@@ -65,7 +66,8 @@ app.include_router(source_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_SOURCE_REFRESH_ENABLED") == "true",
     interval_seconds=lambda: os.environ.get("INSIGHTS_SOURCE_REFRESH_INTERVAL_SECONDS", "600"),
     selection=lambda: json.loads(os.environ["INSIGHTS_SOURCE_REFRESH_SELECTION"]),
-    clock=lambda: datetime.now(UTC), opener=urlopen))
+    clock=lambda: datetime.now(UTC), opener=urlopen,
+    service_gateway=ServiceGateway(os.environ["INSIGHTS_GATEWAY_URL"], os.environ["AWS_REGION"])))
 
 
 @app.get("/health")

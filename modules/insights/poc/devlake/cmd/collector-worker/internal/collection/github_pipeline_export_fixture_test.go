@@ -14,10 +14,19 @@ import (
 )
 
 func TestGithubPipelineExportPythonFixture(test *testing.T) {
+	for _, mode := range []string{"", "pipeline.runs.v1"} {
+		test.Run(mode, func(test *testing.T) {
+			testGithubPipelineExportPythonFixture(test, mode)
+		})
+	}
+}
+
+func testGithubPipelineExportPythonFixture(test *testing.T, mode string) {
 	test.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
 	test.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
 	source := expandedSource("github", "opaque-github")
 	source.Scope, source.GrantID, source.Consumer = "42", "export-grant", "insights"
+	source.FeedMode = mode
 	var items []BatchItem
 	for _, kind := range []string{"repository", "issue", "pull_request"} {
 		items = append(items, BatchItem{
@@ -66,8 +75,12 @@ func TestGithubPipelineExportPythonFixture(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	fixture, err := os.ReadFile("testdata/github-pipeline-export.json")
+	filename := "testdata/github-pipeline-export.json"
+	if mode != "" {
+		filename = "testdata/github-pipeline-feed-export.json"
+	}
+	fixture, err := os.ReadFile(filename)
 	if err != nil || !bytes.Equal(bytes.TrimSpace(fixture), encoded) {
-		test.Fatalf("github-pipeline-export.json must match the real sealed exporter: %v\n%s", err, encoded)
+		test.Fatalf("%s must match the real sealed exporter: %v\n%s", filename, err, encoded)
 	}
 }
