@@ -9,7 +9,7 @@ current ownership, accounting, enrollment and execution gates still apply.
 import json
 from copy import deepcopy
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from l5_services.models.configuration import ConfigurationReceipt
@@ -45,6 +45,19 @@ async def native_configuration_proof(backend, draft, evidence):
     journal = saved.get("execution") or {}
     task = evidence["task"]
     tools = evidence["unresolved_setup"]
+    expired_lease = journal.get("lease")
+    if expired_lease:
+        # inspect_recovery has already proven the Task stopped and accounted.
+        # An expired request lease alone never establishes a safe continuation;
+        # the exact native pre-commit proof below is still required.
+        try:
+            expiry = datetime.fromisoformat(expired_lease["expires_at"].replace("Z", "+00:00"))
+            if set(expired_lease) != {"id", "expires_at"} or str(UUID(expired_lease["id"])) != expired_lease["id"] or expiry.tzinfo is None:
+                raise ValueError()
+            if expiry > datetime.now(UTC):
+                raise ValueError()
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise denied("setup_configuration_outcome_unconfirmed") from None
     if (
         task.get("input_payload") != saved.get("request")
         or task.get("persona") != "agent-task-gpt-l5-service-setup"
@@ -52,7 +65,6 @@ async def native_configuration_proof(backend, draft, evidence):
         or journal.get("phase") != "configuring"
         or journal.get("effects") != {}
         or journal.get("stopped")
-        or journal.get("lease")
         or len(tools) != 1
         or not (journal.get("plan") or {}).get("alarm_arn")
     ):
@@ -127,6 +139,7 @@ async def native_configuration_proof(backend, draft, evidence):
         "configuration_effect": "not_committed",
         "tool_output_available": False,
         "source_digest": scope.current_source_digest,
+        **({"expired_execution_lease": deepcopy(expired_lease)} if expired_lease else {}),
     }
 
 
@@ -255,6 +268,11 @@ def create_router(backend_dependency):
             "prepared_at": datetime.now(UTC).isoformat(),
             "continuations": history + [{**result, "reason": body.reason, "previous": original}],
         }
+        if original["execution"].get("lease"):
+            if result["proof"]["setup_reconciliation"].get("expired_execution_lease") != original["execution"]["lease"]:
+                raise denied("setup_configuration_outcome_unconfirmed")
+            changed["execution"] = deepcopy(original["execution"])
+            changed["execution"].pop("lease")
         prior_task = deepcopy(draft.task)
         updated = await backend.db.execute(
             update(SetupDraft)

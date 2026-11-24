@@ -19,6 +19,7 @@ class Client:
     def __init__(self, journal=None):
         self.journal = deepcopy(journal or {"phase": "discovering"})
         self.calls, self.progress = [], []
+        self.timeouts = []
         self.pending = 0
         self.cancel = False
         self.now = 0
@@ -32,7 +33,9 @@ class Client:
         return {"schema_version": "1.0", "report_id": body["report_id"], "sequence": len(self.progress)}
 
     def _post(self, route, body, **kwargs):
-        assert route == "l5-setup-operation" and kwargs == {"run_bound": True}
+        assert route == "l5-setup-operation" and kwargs["run_bound"] is True
+        assert 0 < kwargs["setup_timeout"] <= 90
+        self.timeouts.append(kwargs["setup_timeout"])
         action = body["payload"]["action"]
         self.calls.append(action)
         if action == "plan":
@@ -106,7 +109,7 @@ def test_wait_returns_pending_with_same_plan_and_never_crosses_host_time_bound()
     client._post = waiting
     journal = client.run()["evidence"][0]["value"]
     assert journal["pending"] and journal["run_id"] == "original"
-    assert client.now == 60 and "plan" not in client.calls
+    assert client.now == 65 and "plan" not in client.calls
     assert len(client.progress) == 1
 
 
@@ -132,3 +135,39 @@ def test_invalid_document_returns_correction_without_starting_or_freezing_execut
     # A corrected confirmed tool call can now plan; this is not a gate bypass.
     client._post = post
     assert client.run()["evidence"][0]["value"]["phase"] == "ready"
+
+
+def test_configuration_can_complete_after_generic_http_timeout_without_replay():
+    client = Client({"phase": "configuring", "plan": {"document": DOCUMENT}})
+    post = client._post
+
+    def slow_configuration(route, body, **kwargs):
+        if body["payload"]["action"] == "advance":
+            # Live setup includes multiple sequential AWS readiness reads.
+            assert kwargs["setup_timeout"] > 36.231
+            client.now += 36.231
+        return post(route, body, **kwargs)
+
+    client._post = slow_configuration
+    assert client.run()["evidence"][0]["value"]["phase"] == "ready"
+    assert client.calls == ["status", "advance"]
+
+
+def test_slow_confirmed_phase_leaves_headroom_for_tool_receipt_and_next_call():
+    client = Client({"phase": "configuring", "plan": {"document": DOCUMENT}})
+    post = client._post
+
+    def slow_configuration(route, body, **kwargs):
+        result = post(route, body, **kwargs)
+        if body["payload"]["action"] == "advance":
+            assert kwargs["setup_timeout"] == 60
+            client.now += 55
+            result["evidence"][0]["value"].update(phase="authorizing", effects={"configuration": {"revision": 2}})
+        return result
+
+    client._post = slow_configuration
+    result = client.run()["evidence"][0]["value"]
+    assert result["phase"] == "authorizing" and result["pending"]
+    assert result["effects"]["configuration"]["revision"] == 2
+    assert client.calls == ["status", "advance"]
+    assert client.now < 180

@@ -165,6 +165,8 @@ async def test_native_no_edit_proof_requires_exact_plan_identity_and_absent_comm
         {"phase": "testing"},
         {"stopped": True},
         {"lease": {"id": "active"}},
+        {"lease": {"id": "10000000-0000-4000-8000-000000000001", "expires_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat()}},
+        {"lease": {"id": "10000000-0000-4000-8000-000000000001", "expires_at": "2020-01-01T00:00:00"}},
         {"plan": {"document": document, "alarm_arn": None}},
     ):
         draft.task = {**deepcopy(original), "execution": {**deepcopy(original["execution"]), **patch}}
@@ -173,6 +175,12 @@ async def test_native_no_edit_proof_requires_exact_plan_identity_and_absent_comm
             await recovery.native_configuration_proof(backend, draft, evidence)
     draft.task = deepcopy(original)
     await db_session.commit()
+    expired = {"id": "10000000-0000-4000-8000-000000000001", "expires_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat()}
+    draft.task = {**deepcopy(original), "execution": {**deepcopy(original["execution"]), "lease": expired}}
+    await db_session.commit()
+    proof = await recovery.native_configuration_proof(backend, draft, evidence)
+    assert proof["expired_execution_lease"] == expired
+    assert draft.task["execution"]["lease"] == expired  # preview is read-only
     for field, value in (
         ("operation_status", "pending"),
         ("content", "invented"),
@@ -208,7 +216,8 @@ async def test_native_no_edit_proof_requires_exact_plan_identity_and_absent_comm
     assert revoked.value.detail["code"] == "owner_revoked"
 
 
-async def test_public_continuation_preserves_journal_and_uses_new_idempotent_task(test_client, db_session, setup_form, monkeypatch):
+@pytest.mark.parametrize("expired_lease", [False, True])
+async def test_public_continuation_preserves_journal_and_uses_new_idempotent_task(test_client, db_session, setup_form, monkeypatch, expired_lease):
     form = setup_form
     # Public preparation, followed by a simulated stopped host journal. Native
     # recovery proof is tested above and Task/accounting fences in agentauth.
@@ -229,6 +238,13 @@ async def test_public_continuation_preserves_journal_and_uses_new_idempotent_tas
     }
     document = {"context_id": context["context_id"], "values": {}}
     old["execution"] = {"phase": "configuring", "effects": {}, "plan": {"document": document, "alarm_arn": "alarm"}}
+    if expired_lease:
+        old["execution"]["lease"] = {
+            "id": "10000000-0000-4000-8000-000000000001",
+            "expires_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
+        }
+    expected_execution = deepcopy(old["execution"])
+    expected_execution.pop("lease", None)
     old["inspections"] = [
         {"query": {"kind": "reader"}, "evidence": [{"id": "reader-proof", "kind": "reader_capabilities", "value": {"verified": True}}]}
     ]
@@ -236,6 +252,8 @@ async def test_public_continuation_preserves_journal_and_uses_new_idempotent_tas
     await db_session.commit()
     task_id = "tsk_10000000-0000-4000-8000-000000000001"
     receipt = {"prior_task_id": task_id, "snapshot": "b" * 64, "proof": {"setup_reconciliation": {"configuration_effect": "not_committed"}}}
+    if expired_lease:
+        receipt["proof"]["setup_reconciliation"]["expired_execution_lease"] = deepcopy(old["execution"]["lease"])
 
     async def preview(request, backend, product_id, project_id):
         member, product, project = await recovery.owner(backend, product_id, project_id, "devops", "investigation")
@@ -263,7 +281,7 @@ async def test_public_continuation_preserves_journal_and_uses_new_idempotent_tas
     assert new["idempotency_key"] != old["idempotency_key"]
     assert new["request"]["inputs"]["l5_setup"]["context_id"] == context["context_id"]
     assert new["request"]["inputs"]["l5_setup"]["continuation"]["document"] == document
-    assert new["execution"] == old["execution"]
+    assert new["execution"] == expected_execution
     assert new["discovery_evidence"] == old["inspections"][0]["evidence"]
     assert new["previous_task_ids"] == [task_id]
     replay = await test_client.post(path, json=payload, headers=headers)
@@ -272,7 +290,7 @@ async def test_public_continuation_preserves_journal_and_uses_new_idempotent_tas
     assert conflict.status_code == 409
     await db_session.refresh(draft)
     assert draft.task["continuations"][0]["previous"] == old
-    assert draft.task["execution"] == old["execution"]
+    assert draft.task["execution"] == expected_execution
 
 
 async def test_prepare_does_not_discard_failed_configuration_journal(test_client, db_session, setup_form, monkeypatch):

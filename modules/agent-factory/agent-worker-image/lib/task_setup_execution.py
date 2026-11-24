@@ -23,13 +23,17 @@ def run_setup(client, body, *, clock=time.time, sleep=time.sleep):
     document = body["payload"]["document"]
     # Return well inside the host's 180s tool receipt bound. A pending journal
     # continues under a new confirmed tool call, never a new setup operation.
-    deadline = min(client._deadline - 15, clock() + 60)
+    # A configuration operation includes several live provider/authority reads.
+    # Give that route up to 60s, instead of the generic 25s
+    # HTTP timeout. Reserve half the 180s host receipt bound for publication,
+    # control and settlement; never retry an operation whose response is lost.
+    deadline = min(client._deadline - 15, clock() + 90)
 
     def operation(action):
         payload = {"action": action, **({"document": document} if action == "plan" else {})}
         response = client._post("l5-setup-operation", {
             **body, "operation_id": str(uuid.uuid4()), "payload": payload,
-        }, run_bound=True)
+        }, run_bound=True, setup_timeout=max(0.001, min(60, deadline - clock())))
         evidence = response.get("evidence")
         if action == "plan" and isinstance(evidence, list) and any(
                 e.get("kind") == "setup_document_validation" and e.get("value", {}).get("valid") is False
@@ -62,6 +66,14 @@ def run_setup(client, body, *, clock=time.time, sleep=time.sleep):
     if not current():
         return operation("stop")[0]
     response, journal = operation("status")
+
+    def retained_response():
+        result = copy.deepcopy(response)
+        value = next(e["value"] for e in result["evidence"] if e["kind"] == "setup_execution")
+        if journal["phase"] != "ready" and not journal.get("stopped") and not (journal.get("error") and not journal["error"].get("retryable")):
+            value["pending"] = True
+        return result
+
     plan = journal.get("plan")
     if plan and plan.get("document") != document:
         raise TaskRunClientError("Retained setup plan differs; do not replace it")
@@ -70,11 +82,17 @@ def run_setup(client, body, *, clock=time.time, sleep=time.sleep):
     if not plan and not journal.get("pending") and journal["phase"] != "ready":
         if not current():
             return operation("stop")[0]
+        if deadline - clock() < 60:
+            return retained_response()
         response, journal = operation("plan")
         if journal is None:
             return response
     previous = None
     while True:
+        # Return the last confirmed journal before starting another request.
+        # Control/report requests retain their ordinary 25s transport bound.
+        if clock() >= deadline - 25:
+            return retained_response()
         marker = (journal["phase"], str(journal.get("error")), journal.get("stopped"))
         if marker != previous:
             progress(journal)
@@ -84,14 +102,16 @@ def run_setup(client, body, *, clock=time.time, sleep=time.sleep):
         if not current():
             return operation("stop")[0]
         if clock() >= deadline:
-            response = copy.deepcopy(response)
-            value = next(e["value"] for e in response["evidence"] if e["kind"] == "setup_execution")
-            value["pending"] = True
-            return response
+            return retained_response()
         if journal["phase"] == "verifying" or journal.get("pending") or journal.get("error", {}).get("retryable"):
             sleep(min(5, max(0, deadline - clock())))
             if not current():
                 return operation("stop")[0]
             if clock() >= deadline:
                 continue
+        # Never begin another mutation with a shortened timeout just because a
+        # previous phase used most of this round. Return its confirmed journal;
+        # a later tool call advances the same setup under fresh Task authority.
+        if journal["phase"] in {"validating", "configuring", "authorizing", "testing"} and deadline - clock() < 60:
+            return retained_response()
         response, journal = operation("advance")

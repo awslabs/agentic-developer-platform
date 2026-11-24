@@ -113,6 +113,23 @@ def test_bootstrap_has_only_workload_proof_run_calls_add_opaque_credential(trans
     assert all(call[2] is False and call[1]["allow_redirects"] is False for call in calls)
 
 
+def test_setup_timeout_is_host_bounded_and_does_not_change_other_routes(transport):
+    calls, _ = transport
+    run = client.TaskRunClient()
+    run.bootstrap({"schema_version": "1.0", "task_id": "task-test", "invocation_id": "invocation-test"})
+    run._post("l5-setup-operation", {}, run_bound=True, setup_timeout=80)
+    run.control({"schema_version": "1.0"})
+    assert [call[1]["timeout"] for call in calls] == [25, (5, 80), 25]
+
+
+@pytest.mark.parametrize("action,seconds", [("model", 80), ("l5-setup-operation", 0), ("l5-setup-operation", 91), ("l5-setup-operation", float("inf"))])
+def test_invalid_setup_timeout_never_sends(action, seconds, transport):
+    calls, _ = transport
+    with pytest.raises(client.TaskRunClientError, match="timeout"):
+        client.TaskRunClient()._post(action, {}, run_bound=False, setup_timeout=seconds)
+    assert calls == []
+
+
 def test_replacement_host_cannot_finalize_with_unknown_validation_work(transport, monkeypatch):
     run = client.TaskRunClient()
     executor = Mock()

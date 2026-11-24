@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 import json
+import math
 import os
 import re
 import threading
@@ -183,9 +184,14 @@ class TaskRunClient:
         workload_token: str | None = None,
         tool_endpoint: str | None = None,
         gateway_tool: bool = False,
+        setup_timeout: float | None = None,
     ) -> dict:
         if action not in _ACTIONS:
             raise TaskRunClientError("unsupported task operation")
+        if setup_timeout is not None and (
+            action != "l5-setup-operation" or not math.isfinite(setup_timeout) or not 0 < setup_timeout <= 90
+        ):
+            raise TaskRunClientError("invalid setup operation timeout")
         expected_status = 200
         if action == "artifact":
             # Uploads create immutable evidence; named operations read existing
@@ -238,7 +244,7 @@ class TaskRunClient:
                     url,
                     data=data,
                     headers=dict(request.headers),
-                    timeout=self._timeout,
+                    timeout=self._timeout if setup_timeout is None else (min(5, setup_timeout), setup_timeout),
                     allow_redirects=False,
                     stream=True,
                 ) as response:

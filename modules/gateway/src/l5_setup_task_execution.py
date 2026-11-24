@@ -89,6 +89,36 @@ async def persist(scope, journal, *, commit=True):
     set_committed_value(scope.draft, "task", changed)
 
 
+async def release_execution_lease(db, *, tenant, draft_id, request, lease_id):
+    """Release only this completed handler's lease, including after Task stop.
+
+    This is cleanup, not execution authority. Read the committed journal after
+    rollback and change only its matching lease. Never copy uncommitted effects
+    or overwrite a replacement preparation, lease or concurrent journal update.
+    """
+    await db.rollback()
+    draft = await db.get(SetupDraft, (tenant, draft_id), populate_existing=True)
+    if draft is None or (draft.task or {}).get("request") != request:
+        return False
+    previous = deepcopy(draft.task)
+    journal = previous.get("execution") or {}
+    if (journal.get("lease") or {}).get("id") != lease_id:
+        return False
+    changed = deepcopy(previous)
+    changed["execution"].pop("lease")
+    result = await db.execute(
+        update(SetupDraft)
+        .where(SetupDraft.tenant_id == tenant, SetupDraft.draft_id == draft_id, SetupDraft.task == previous)
+        .values(task=changed)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        await db.rollback()
+        return False
+    await db.commit()
+    return True
+
+
 class SetupExecutionBackend(GatewayConfigurationBackend):
     """In-process authority, created only after protected Task authentication."""
 
@@ -463,33 +493,45 @@ async def execute_setup(body: ExecutionBody, request: Request, db=Depends(get_db
         if correction is not None:
             return correction
     lease = journal.get("lease")
-    if lease and aware(lease["expires_at"]) > datetime.now(UTC):
-        return {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": {"phase": journal["phase"], "pending": True}}]}
+    if lease:
+        if aware(lease["expires_at"]) > datetime.now(UTC):
+            return {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": {"phase": journal["phase"], "pending": True}}]}
+        refuse("setup_execution_outcome_unconfirmed")
     journal["lease"] = {"id": str(uuid4()), "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()}
     lease_id = journal["lease"]["id"]
     await persist(scope, journal)
+    cleanup = {
+        "tenant": scope.draft.tenant_id,
+        "draft_id": scope.draft.draft_id,
+        "request": deepcopy(scope.draft.task["request"]),
+        "lease_id": lease_id,
+    }
     try:
-        if body.payload.action == "stop":
-            journal.update(stopped=True, error={"code": "setup_instructions_changed_after_plan", "retryable": False})
-        else:
-            journal = await plan(scope, body.payload.document) if body.payload.action == "plan" else await advance(scope, backend, journal)
-            journal.pop("error", None)
-    except HTTPException as error:
-        # A native unknown outcome keeps the original phase/operation. The Task
-        # can reconcile it; a new model turn never issues a replacement test.
-        await db.rollback()
-        scope = await current()
-        journal = deepcopy(scope.draft.task["execution"])
-        detail = jsonable_encoder(error.detail)
-        journal["error"] = (
-            {**detail, "retryable": detail.get("code") in RECONCILABLE}
-            if isinstance(detail, dict)
-            else {"code": "setup_operation_failed", "retryable": False}
-        )
-    finally:
+        try:
+            if body.payload.action == "stop":
+                journal.update(stopped=True, error={"code": "setup_instructions_changed_after_plan", "retryable": False})
+            else:
+                journal = await plan(scope, body.payload.document) if body.payload.action == "plan" else await advance(scope, backend, journal)
+                journal.pop("error", None)
+        except HTTPException as error:
+            # A native unknown outcome keeps the original phase/operation. The
+            # Task can reconcile it; never issue a replacement test.
+            await db.rollback()
+            scope = await current()
+            journal = deepcopy(scope.draft.task["execution"])
+            detail = jsonable_encoder(error.detail)
+            journal["error"] = (
+                {**detail, "retryable": detail.get("code") in RECONCILABLE}
+                if isinstance(detail, dict)
+                else {"code": "setup_operation_failed", "retryable": False}
+            )
         scope = await current()
         if (scope.draft.task.get("execution", {}).get("lease") or {}).get("id") != lease_id:
             refuse("setup_execution_changed")
-        journal.pop("lease", None)
         await persist(scope, journal)
+    finally:
+        released = await release_execution_lease(db, **cleanup)
+    if not released:
+        refuse("setup_execution_changed")
+    journal.pop("lease", None)
     return {"evidence": [{"id": "setup_execution", "kind": "setup_execution", "value": journal}]}
