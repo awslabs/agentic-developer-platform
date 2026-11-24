@@ -216,6 +216,69 @@ async def begin_verification(client, db, fixture):
     return grant, accepted.json()
 
 
+async def test_prepared_setup_owner_saves_verified_access_policy(test_client, db_session, resource_setup, l5_owner, monkeypatch):
+    from dataclasses import FrozenInstanceError
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from src import l5_devops_access_policy
+    from src.auth.l5_owner_delegation import _owner
+    from src.l5_devops_access_policy import resolve_access_policy
+    from src.l5_integration import GatewayConfigurationBackend
+    from src.l5_setup_task_execution import SetupExecutionBackend
+    from src.l5_setup_task_scope import SetupReadOwner
+
+    item, setup = resource_setup, resource_setup.setup
+    secrets = Mock()
+    secrets.current_version_id.return_value = setup.fixture.reference["record_revision"]
+    monkeypatch.setattr(l5_devops_access_policy, "SecretsManagerHelper", lambda **_: secrets)
+    await begin_verification(test_client, db_session, item)
+    assert await setup.worker.execute(setup.messages.pop())
+    actor = SetupReadOwner(setup.tenant, l5_owner.user_id, l5_owner.team_id)
+    scope = SimpleNamespace(
+        db=db_session,
+        backend=SimpleNamespace(actor=actor),
+        draft=SimpleNamespace(tenant_id=setup.tenant, task={"execution": {"configuration_hash": setup.draft["hash"]}}),
+        context={
+            "product_id": setup.fixture.product_id,
+            "project_id": setup.fixture.project_id,
+            "execution": {"configuration_id": setup.draft["configuration_id"], "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat()},
+        },
+    )
+    current = AsyncMock(return_value=scope)
+    backend = SetupExecutionBackend(scope, current, SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace())))
+    product, project = setup.fixture.product_id, setup.fixture.project_id
+    configuration, version = await _owner(backend, product, project, "devops")
+    policy = await resolve_access_policy(backend, product_id=product, project_id=project, binding_id=item.operation["binding_id"])
+    settings = deepcopy(version.settings)
+    settings["devops"]["access_policy_ref"] = policy["policy_ref"]
+    saved = await backend.save(product, project, "devops", settings, "setup-owner-access-policy", None, f'"{version.hash}"')
+    assert saved["revision"] == version.revision + 1
+    assert saved["settings"]["devops"]["access_policy_ref"] == policy["policy_ref"]
+    await db_session.refresh(configuration)
+    assert configuration.current_revision == saved["revision"]
+    assert actor.auth_source == "prepared_setup_task" and actor.token_use == "task_read"
+    assert actor.is_admin is False
+    with pytest.raises(FrozenInstanceError):
+        actor.token_use = "access"
+    # Fresh policy sessions must still revalidate the selected connection.
+    secrets.current_version_id.return_value = "rotated"
+    with pytest.raises(HTTPException) as changed:
+        await resolve_access_policy(backend, project_id=project, reference=policy["policy_ref"])
+    assert changed.value.detail["code"] == "selected_connection_changed"
+    # A copied prepared identity does not become a login or retain execution
+    # authority when placed on the ordinary backend.
+    ordinary = GatewayConfigurationBackend(db_session, actor.model_copy(deep=True))
+    with pytest.raises(HTTPException) as denied:
+        await _owner(ordinary, product, project, "devops")
+    assert denied.value.detail["code"] == "not_found"
+    current.side_effect = HTTPException(403, detail={"code": "owner_revoked"})
+    with pytest.raises(HTTPException) as revoked:
+        await _owner(backend, product, project, "devops")
+    assert revoked.value.detail["code"] == "owner_revoked"
+
+
 async def test_unchanged_expired_receipt_uses_explicit_fresh_provider_readback(test_client, db_session, resource_setup, monkeypatch):
     from dataclasses import replace
     from unittest.mock import AsyncMock

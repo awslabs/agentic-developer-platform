@@ -41,6 +41,10 @@ export const saveSetupDraft = (p: string, j: string, c: SetupCapability, body: u
   apiClient.put<SetupDraft>(prefix(p, j, c), body);
 export const prepareSetupTask = (p: string, j: string, c: SetupCapability, body: unknown, key: string) =>
   apiClient.request<SetupDraft>(prefix(p, j, c) + '/prepare', { method: 'POST', body, headers: { 'Idempotency-Key': key } });
+export const readSetupContinuation = (p: string, j: string) =>
+  apiClient.get<{ prior_task_id: string; snapshot: string; expected_revision: number }>(prefix(p, j, 'investigation') + '/continuation');
+export const continueSetupTask = (p: string, j: string, body: unknown, key: string) =>
+  apiClient.request<SetupDraft>(prefix(p, j, 'investigation') + '/continue', { method: 'POST', body, headers: { 'Idempotency-Key': key } });
 export const submitSetupTask = (task: SetupTask) => apiClient.request<{ task_id: string; status: string }>('/v1/tasks', {
   method: 'POST', body: task.request, headers: { 'Idempotency-Key': task.idempotency_key },
 });

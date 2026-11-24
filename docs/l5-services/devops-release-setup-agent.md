@@ -216,3 +216,33 @@ as the editable `setup-autofill.json`. A retry resumes the retained stage and
 verification does not start another analysis agent.
 
 Recovery retains the completed setup steps. Temporary alarm-history or collection delays are reconciled within the Task deadline. New instructions after the execution plan is fixed stop further steps and are acknowledged in the activity stream; they do not silently change an in-flight native operation.
+
+If a Task fails while saving configuration, **Continue setup** checks its native
+outcome before preparing a linked Task. This continuation is limited to a saved
+plan that selected an existing alarm and whose configuration edit did not commit.
+It requires the original Task to have stopped, its model usage to be settled,
+its validation work to be closed (or never admitted by the frozen intrinsic
+setup contract), and the configuration revision, source scope,
+plan and absent edit receipt to match. Refusals, paused work, uncertain native
+effects and changed ownership remain stops.
+
+Repositories added to the Product after preparation can be recognized without
+repeating discovery: all original source bindings and connections must still
+match the complete saved digest, and the selected sources must belong to that
+original set. Edited or removed sources fail this check. The continuation
+records the current source digest; ordinary running Tasks retain strict source
+checks.
+
+The linked Task retains completed discovery, the original plan and native
+operation keys. The failed Task and its unknown tool receipt remain available
+for audit. The owner selects a fresh authorization duration; ordinary Task
+admission and service budgets still apply. This action does not create a budget
+or submit the alarm test during preparation.
+
+API clients first read `GET /investigation/continuation` under the setup-drafts
+prefix. Send its `prior_task_id`, `expected_revision` and `snapshot`, plus
+`expires_at` and `reason`, to `POST /investigation/continue` with an
+`Idempotency-Key`. Submit the returned prepared request through `POST /v1/tasks`
+using its returned Task key. Retain both keys when a response is lost. A normal
+prepare cannot discard an unfinished execution journal. Other interrupted
+phases require their existing native reconciliation before continuation.

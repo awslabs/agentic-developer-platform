@@ -16,7 +16,7 @@ from test_task_codex_host import ROOT, ENTRY, CodexClient, FakeHeartbeat, TaskHo
 from tests.test_task_board_milestones import Client as ToolJournal
 
 
-@pytest.mark.parametrize("mode", ["success", "large_history", "document_correction", "inspection_correction", "tampered_skill", "unknown"])
+@pytest.mark.parametrize("mode", ["success", "continuation", "large_history", "document_correction", "inspection_correction", "tampered_skill", "unknown"])
 def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatch, assignment_and_bootstrap, mode):
     node = os.environ.get("ADP_CODEX_TEST_NODE") or shutil.which("node")
     catalogue = json.loads((ROOT / "modules/gateway/src/agentauth/codex-task-catalogue.json").read_text())
@@ -45,6 +45,11 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     calls = [("l5_setup.inspect", {"kind": "repository_file", "path": "infra/workload.tf"}),
              *[("l5_setup.inspect", {"kind": kind, "target_id": "selected"}) for kind in ("deployment", "alarms", "reader")],
              ("l5_setup.execute", {"action": "run", "document": document})]
+    if mode == "continuation":
+        context["continuation"] = {"contract": "l5.setup-continuation.v1", "prior_task_id": "tsk_10000000-0000-4000-8000-000000000001",
+                                   "phase": "configuring", "document": deepcopy(document),
+                                   "completed_reads": [deepcopy(arguments) for _, arguments in calls[:-1]]}
+        calls = calls[-1:]
     if mode == "document_correction":
         invalid = deepcopy(document)
         invalid["sources"] = {key: [value] for key, value in document["sources"].items()}
@@ -133,7 +138,7 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: [node, str(packaged / "dist/task-entry.mjs"), "--embedded"])
     result = host.run(assignment, envelope, heartbeat=FakeHeartbeat(client.events), acknowledge=lambda: client.events.append("ack"))
     assert client.finalize_body is not None, (result, client.events)
-    if mode not in {"success", "large_history", "document_correction", "inspection_correction"}:
+    if mode not in {"success", "continuation", "large_history", "document_correction", "inspection_correction"}:
         assert client.finalize_body["outcome"] == "failed"
         assert len(client.requests) == (1 if mode == "unknown" else 0)
         assert not client.invoked
@@ -149,6 +154,9 @@ def test_native_setup_skill_through_worker_and_official_sdk(tmp_path, monkeypatc
     request = json.dumps(client.requests[0])
     assert "AWS DevOps Agent setup" in request and "personas/l5-service-setup.md" in request
     assert "Begin by reading the admitted Task board" not in request
+    if mode == "continuation":
+        assert "Continue the saved configuration phase" in request
+        assert len(client.invoked) == 1 and client.invoked[0][0] == "l5_setup.execute"
     if mode == "document_correction":
         # The same SDK run receives the original invalid call and its confirmed
         # no-effect correction before requesting the corrected candidate.

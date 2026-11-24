@@ -9,6 +9,25 @@ const document = { schema_version: context.schema_version, context_id: context.c
   values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'selected'])), notes: [] };
 const receipt = (kind: string, value: unknown) => JSON.stringify({ result: { evidence: [{ id: kind, kind, value }] }, artifact: { artifact_id: 'art-fixture' } });
 
+test('protected continuation retains discovery but still requires current native execution evidence', async () => {
+  const { SetupTask } = await import(modulePath);
+  const prior = { contract: 'l5.setup-continuation.v1', prior_task_id: 'tsk_10000000-0000-4000-8000-000000000001', phase: 'configuring', document,
+    completed_reads: [{ kind: 'repository_file', path: 'infra/main.tf' }, ...['deployment', 'alarms', 'reader'].map(kind => ({ kind, target_id: 'selected' }))] };
+  const selected = { ...context, evidence: [...context.evidence, { id: 'repository', kind: 'repository', value: {} }],
+    execution: { mode: 'configure_and_test' }, continuation: prior };
+  const tools = [{ permission: 'l5_setup.inspect' }, { permission: 'l5_setup.execute' }];
+  const setup = new SetupTask({ inputs: { l5_setup: selected } }, tools);
+  assert.throws(() => setup.report(JSON.stringify(document)), /Continue/);
+  setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'verifying', pending: true, plan: { document } }));
+  assert.throws(() => setup.report(JSON.stringify(document)), /Continue/);
+  setup.observe('l5_setup.execute', {}, receipt('setup_execution', { phase: 'ready', plan: { document }, result_id: 'verified' }));
+  assert.match(setup.report(JSON.stringify(document)).summary, /is ready/);
+  for (const changed of [{ ...prior, phase: 'ready' }, { ...prior, contract: 'untrusted' },
+    { ...prior, completed_reads: [{ kind: 'apply' }] }, { ...prior, completed_reads: [{ kind: 'reader', target_id: 'foreign' }] }]) {
+    assert.throws(() => new SetupTask({ inputs: { l5_setup: { ...selected, continuation: changed } } }, tools), /Invalid/);
+  }
+});
+
 test('native setup output requires actual selected workload reads and cannot invent typed values', async () => {
   const { SetupTask } = await import(modulePath);
   const setup = new SetupTask({ inputs: { l5_setup: context } }, [{ permission: 'l5_setup.inspect' }]);

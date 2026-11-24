@@ -8,6 +8,7 @@ vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
 vi.mock('@/services/l5SetupAgent', async importOriginal => ({ ...await importOriginal<typeof api>(),
   readSetupDraft: vi.fn(), prepareSetupTask: vi.fn(), submitSetupTask: vi.fn(), saveSetupDraft: vi.fn(),
   readSetupTask: vi.fn(), downloadSetupDocument: vi.fn(), sendSetupInstruction: vi.fn(), cancelSetupTask: vi.fn(),
+  readSetupContinuation: vi.fn(), continueSetupTask: vi.fn(),
 }));
 const selection = { repository_binding_id: 'repo', environment_binding_id: 'env' };
 const task: api.SetupTask = { task_id: 'tsk_10000000-0000-4000-8000-000000000000', status: 'running', idempotency_key: 'same-key',
@@ -36,6 +37,53 @@ beforeEach(() => {
   });
 });
 const view = () => render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="release_readiness" />);
+it('continues a failed configuration with its reviewed snapshot and retains the request after a lost response', async () => {
+  const failed: api.SetupTask = { ...task, status: 'failed', execution: { phase: 'configuring' },
+    request: { inputs: { l5_setup: { ...task.request.inputs.l5_setup, capability: 'investigation' } } } };
+  const current = { ...draft, capability: 'investigation' as const, revision: 3, selection, task: failed };
+  const nextId = 'tsk_10000000-0000-4000-8000-000000000002';
+  const preparedTask = { ...failed, status: 'prepared', task_id: null, idempotency_key: 'continue-the-saved-plan' };
+  vi.mocked(api.readSetupDraft).mockResolvedValue(current);
+  vi.mocked(api.readSetupTask).mockImplementation(async id => ({ ...snapshot, task_id: id, status: id === nextId ? 'running' : 'failed' }));
+  vi.mocked(api.readSetupContinuation).mockResolvedValue({ prior_task_id: task.task_id!, expected_revision: 3, snapshot: 'a'.repeat(64) });
+  vi.mocked(api.continueSetupTask).mockRejectedValueOnce(new Error('Response lost')).mockResolvedValue({ ...current, revision: 4, task: preparedTask });
+  vi.mocked(api.submitSetupTask).mockResolvedValue({ task_id: nextId, status: 'running' });
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" incident={{ values: {}, canExecute: true, onAutofill: vi.fn() }} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Continue setup' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Response lost');
+  await userEvent.click(screen.getByRole('button', { name: 'Continue setup' }));
+  await waitFor(() => expect(api.submitSetupTask).toHaveBeenCalledWith(preparedTask));
+  expect(api.readSetupContinuation).toHaveBeenCalledTimes(1);
+  expect(api.continueSetupTask).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.continueSetupTask).mock.calls[0]).toEqual(vi.mocked(api.continueSetupTask).mock.calls[1]);
+  expect(api.continueSetupTask).toHaveBeenCalledWith('product', 'project', expect.objectContaining({
+    prior_task_id: task.task_id, snapshot: 'a'.repeat(64), expected_revision: 3,
+  }), expect.any(String));
+  expect(api.prepareSetupTask).not.toHaveBeenCalled();
+  expect(screen.getByText('ADP Agent is continuing the saved configuration phase. Completed discovery is retained.')).toBeVisible();
+});
+it('keeps continuation stopped when native recovery is not eligible', async () => {
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation', selection, task: { ...task, status: 'failed', execution: { phase: 'configuring' } } });
+  vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status: 'failed' });
+  vi.mocked(api.readSetupContinuation).mockRejectedValue(new Error('The prior operation is not reconciled.'));
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" incident={{ values: {}, canExecute: true, onAutofill: vi.fn() }} />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Continue setup' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The prior operation is not reconciled.');
+  expect(api.continueSetupTask).not.toHaveBeenCalled();
+  expect(api.prepareSetupTask).not.toHaveBeenCalled();
+  expect(api.submitSetupTask).not.toHaveBeenCalled();
+});
+it('does not continue the saved plan under a different visible branch selection', async () => {
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation', selection, task: { ...task, status: 'failed', execution: { phase: 'configuring' } } });
+  vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status: 'failed' });
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" incident={{ values: {}, canExecute: true, onAutofill: vi.fn() }} />);
+  await screen.findByRole('button', { name: 'Continue setup' });
+  await userEvent.type(screen.getByLabelText(/^Branch/), 'different-branch');
+  await userEvent.click(screen.getByRole('button', { name: 'Continue setup' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Select the saved repository, branch and AWS environment');
+  expect(api.readSetupContinuation).not.toHaveBeenCalled();
+  expect(api.submitSetupTask).not.toHaveBeenCalled();
+});
 it.each([['failed', 'Needs attention'], ['cancelled', 'Stopped']])('shows stopped setup stages when the Task is %s', async (status, label) => {
   vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, task: { ...task, execution: { phase: 'configuring' } }, selection });
   vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status });

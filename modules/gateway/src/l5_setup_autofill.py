@@ -175,6 +175,7 @@ async def _task_status(request, backend, draft):
         "discovery_evidence": [e for read in draft.task.get("inspections", []) for e in read["evidence"]],
         "discovery_reads": [read["query"] for read in draft.task.get("inspections", [])],
         "execution": draft.task.get("execution"),
+        "previous_task_ids": [item["prior_task_id"] for item in draft.task.get("continuations", [])],
     }
     if receipt:
         if receipt["request_digest"] != payload_digest(draft.task["request"]):
@@ -345,6 +346,8 @@ def create_router(backend_dependency):
             return view(current, capability, available, profile, prior)
         if prior and prior["status"] not in {"completed", "failed", "cancelled"}:
             raise denied("setup_task_in_progress")
+        if current and (current.task or {}).get("execution", {}).get("phase") not in {None, "discovering", "ready"}:
+            raise denied("setup_execution_continuation_required")
         if body.expected_revision != (current.revision if current else 0):
             raise denied("stale_setup_draft", 412)
         try:
@@ -445,4 +448,7 @@ def create_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return view(current, capability, available, profile, await task_status(request, backend, current))
 
+    from src.l5_setup_task_recovery import create_router as create_continuation_router
+
+    router.include_router(create_continuation_router(backend_dependency))
     return router

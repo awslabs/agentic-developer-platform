@@ -117,6 +117,86 @@ async def inspect(state, **kwargs):
     )
 
 
+async def test_setup_continuation_requires_stable_native_proof_and_preserves_unknown_receipt(state):
+    tool = {
+        **state.operation,
+        "arrived_at": "TOOL#setup",
+        "tool": "l5_setup.execute",
+        "operation_status": "unknown",
+    }
+    state.client.put_item(TableName="requests", Item=_serialize(tool))
+    assert (await inspect(state))["blocker"]["code"] == "task_operation_outcome_unconfirmed"
+    missing = AsyncMock(return_value=None)
+    assert (await inspect(state, setup_reconciler=missing))["blocker"]["code"] == "task_setup_reconciliation_required"
+    proof = {"configuration_effect": "not_committed", "configuration_hash": "c" * 64}
+    reconciler = AsyncMock(return_value=proof)
+    accepted = await inspect(state, setup_reconciler=reconciler)
+    assert accepted["allowed"] is True
+    assert accepted["proof"]["setup_reconciliation"] == proof
+    assert reconciler.await_count == 2
+    assert reconciler.await_args.args[0]["unresolved_setup"] == [tool]
+    unchanged = state.client.get_item(TableName="requests", Key=_serialize({"event_id": tool["event_id"], "arrived_at": tool["arrived_at"]}))["Item"]
+    assert _deserialize(unchanged) == tool
+    assert (await inspect(state))["blocker"]["code"] == "task_operation_outcome_unconfirmed"
+    reconciler.side_effect = [proof, {**proof, "configuration_hash": "d" * 64}]
+    assert (await inspect(state, setup_reconciler=reconciler))["blocker"]["code"] == "task_recovery_changed"
+    state.budget.settle_admission.assert_not_awaited()
+    state.budget._initialize.assert_not_awaited()
+
+
+@pytest.mark.parametrize("gate", ["refusal", "unsettled", "active_validation", "other_tool"])
+async def test_setup_native_proof_cannot_override_task_gates(state, gate):
+    tool = {**state.operation, "arrived_at": "TOOL#setup", "tool": "l5_setup.execute", "operation_status": "unknown"}
+    if gate == "refusal":
+        state.operation["stop_reason"] = "refusal"
+    elif gate == "unsettled":
+        state.budget.verify_settlement.side_effect = TaskBudgetError("unsettled")
+    elif gate == "active_validation":
+        state.native["validation_active_operation"] = "active"
+    else:
+        tool["tool"] = "l5_setup.inspect"
+    state.put()
+    state.client.put_item(TableName="requests", Item=_serialize(tool))
+    result = await inspect(state, setup_reconciler=AsyncMock(return_value={"configuration_effect": "not_committed"}))
+    assert result["allowed"] is False
+
+
+@pytest.mark.parametrize("change", [None, "tool", "grant", "transport", "shape", "persona", "unexpected_validation"])
+async def test_only_frozen_intrinsic_setup_can_have_no_validation_executor(state, change):
+    from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE
+
+    for row in (state.native, state.job):
+        state.client.delete_item(TableName="validation", Key=_serialize({k: row[k] for k in ("event_id", "arrived_at")}))
+    state.task.update(
+        persona="agent-task-gpt-l5-service-setup",
+        tool_grants=["l5_setup.execute", "l5_setup.inspect"],
+        input_payload={"inputs": {"l5_setup": {"discovery": {"version": 2}, "execution": {"mode": "configure_and_test"}}}},
+    )
+    state.grant.update(
+        persona=state.task["persona"],
+        tool_grants=deepcopy(state.task["tool_grants"]),
+        model_binding={"transport": "openai_responses", "request_shape_version": TASK_MODEL_INPUT_REQUEST_SHAPE},
+    )
+    if change == "tool":
+        state.task["tool_grants"].append("validation.run")
+        state.grant["tool_grants"] = deepcopy(state.task["tool_grants"])
+    elif change == "grant":
+        state.grant["tool_grants"] = []
+    elif change == "persona":
+        state.task["persona"] = state.grant["persona"] = "agent-task-gpt-developer"
+    elif change in {"transport", "shape"}:
+        state.grant["model_binding"]["request_shape_version" if change == "shape" else change] = "unqualified"
+    elif change == "unexpected_validation":
+        state.client.put_item(TableName="validation", Item=_serialize(state.job))
+    tool = {**state.operation, "arrived_at": "TOOL#setup", "tool": "l5_setup.execute", "operation_status": "unknown"}
+    state.client.put_item(TableName="requests", Item=_serialize(tool))
+    result = await inspect(state, setup_reconciler=AsyncMock(return_value={"configuration_effect": "not_committed"}))
+    assert result["allowed"] is (change is None)
+    if change is None:
+        assert result["proof"]["validation_mode"] == "not_admitted_by_frozen_setup_contract"
+    assert (await inspect(state))["allowed"] is False
+
+
 def source_preparation(state, *, status="pending", expired=True):
     now = datetime.now(UTC)
     stamp = (now + timedelta(seconds=-60 if expired else 60)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")

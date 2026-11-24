@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -34,15 +35,46 @@ class SetupReadOwner:
     token_use: str = "task_read"
     is_admin: bool = False
 
-    def model_copy(self, *, update):
-        return replace(self, **update)
+    def model_copy(self, *, update=None, deep=False):
+        """Match the shared actor copy contract without granting JWT authority."""
+        return replace(deepcopy(self) if deep else self, **(update or {}))
 
 
 def refuse(code="setup_task_scope_changed"):
     return HTTPException(409, detail={"code": code})
 
 
-async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None):
+def appended_source_digest(context, draft, resolved, profile):
+    """Prove the entire original fence unchanged after unselected additions.
+
+    This is only used by owner continuation. Ordinary prepared Tasks still reject
+    every source change. The historical digest must match exactly; a missing,
+    edited, revoked or newly selected source cannot qualify as an addition.
+    """
+    if context.get("discovery", {}).get("version") != 2:
+        raise refuse("setup_sources_changed")
+    try:
+        prepared = datetime.fromisoformat(draft.task["prepared_at"].replace("Z", "+00:00"))
+        if prepared.tzinfo is None:
+            raise ValueError()
+        original = {}
+        for key, pair in resolved.items():
+            created = pair[0].created_at
+            if created is None:
+                raise ValueError()
+            if created.replace(tzinfo=created.tzinfo or UTC) <= prepared:
+                original[key] = pair
+        selected = {v for k, v in context["selection"].items() if k in {"repository_binding_id", "environment_binding_id"} and v}
+        if not selected.issubset(original) or len(original) == len(resolved):
+            raise ValueError()
+        if digest(jsonable_encoder(source_fence(original, profile)[1])) != context["discovery"]["source_digest"]:
+            raise ValueError()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise refuse("setup_sources_changed") from None
+    return digest(jsonable_encoder(source_fence(resolved, profile)[1]))
+
+
+async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None, allow_source_additions=False):
     """Recheck the durable request, current owner, Product and source revisions."""
     kind, user_id = await require_current_owner(db, tenant=tenant, principal=principal)
     context = submit.get("inputs", {}).get("l5_setup", {})
@@ -105,8 +137,11 @@ async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None)
     fence = source_fence(resolved, profile)
     if context["discovery"]["version"] == 2:
         fence = fence[1]
-    if digest(jsonable_encoder(fence)) != context["discovery"]["source_digest"]:
-        raise refuse("setup_sources_changed")
+    current_source_digest = digest(jsonable_encoder(fence))
+    if current_source_digest != context["discovery"]["source_digest"]:
+        if not allow_source_additions:
+            raise refuse("setup_sources_changed")
+        current_source_digest = appended_source_digest(context, draft, resolved, profile)
     return SimpleNamespace(
         db=db,
         backend=backend,
@@ -115,6 +150,8 @@ async def prepared_scope(db, *, tenant, principal, submit, idempotency_key=None)
         resolved=resolved,
         relationship_revision=str(relationship.relationship_revision),
         owner_id=member.id,
+        current_source_digest=current_source_digest,
+        profile_revision=profile["revision"],
     )
 
 

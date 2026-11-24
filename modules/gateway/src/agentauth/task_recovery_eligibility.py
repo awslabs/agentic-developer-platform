@@ -153,7 +153,7 @@ def _inventory(repository, *, table, partition, prefix=None):
     raise TaskStoreError("Task recovery inventory exceeds its page bound")
 
 
-def _read(repository, task_id, tenant, principal, validation_table):
+def _read(repository, task_id, tenant, principal, validation_table, *, setup_reconciliation=False):
     task = repository.read_task(task_id)
     scope = {"tenant": tenant, "canonical_principal": principal}
     if not task or task.get("scope") != scope:
@@ -215,6 +215,7 @@ def _read(repository, task_id, tenant, principal, validation_table):
     unresolved_artifact_reads = []
     unresolved_updates = []
     unresolved_validations = []
+    unresolved_setup = []
     publications = []
     unresolved_publications = []
     for row in operations:
@@ -240,6 +241,8 @@ def _read(repository, task_id, tenant, principal, validation_table):
                 unresolved_publications.append(row)
             elif key.startswith("TOOL#") and row.get("tool") == "validation.run":
                 unresolved_validations.append(row)
+            elif setup_reconciliation and key.startswith("TOOL#") and row.get("tool") == "l5_setup.execute":
+                unresolved_setup.append(row)
             else:
                 return blocked("task_operation_outcome_unconfirmed", "A model or tool operation still has an unconfirmed outcome.")
         if key.startswith("MODEL#"):
@@ -252,7 +255,17 @@ def _read(repository, task_id, tenant, principal, validation_table):
         TableName=validation_table, Key=_serialize({"event_id": task_partition(task_id), "arrived_at": "META"}), ConsistentRead=True
     ).get("Item")
     native = _deserialize(native) if native else {}
-    if (
+    no_validation_executor = False
+    if not native and setup_reconciliation:
+        from src.agentauth.task_setup_policy import codex_setup_without_validation
+
+        # Intrinsic setup tools never admit the detached validation executor.
+        # Absence is meaningful only with its exact frozen authority AND an
+        # empty complete partition. A missing marker for other Tasks still fails.
+        no_validation_executor = codex_setup_without_validation(task, grant) and not _inventory(
+            repository, table=validation_table, partition=task_partition(task_id)
+        )
+    if not no_validation_executor and (
         native.get("scope") != scope
         or native.get("runtime_attempt_id") != identity["runtime_attempt_id"]
         or native.get("generation") != identity["generation"]
@@ -260,7 +273,7 @@ def _read(repository, task_id, tenant, principal, validation_table):
         or native.get("validation_active_operation")
     ):
         return blocked("task_validation_stop_unconfirmed", "The validation service has not confirmed closure of this exact attempt.")
-    jobs = _inventory(repository, table=validation_table, partition=task_partition(task_id), prefix="VALIDATION#")
+    jobs = [] if no_validation_executor else _inventory(repository, table=validation_table, partition=task_partition(task_id), prefix="VALIDATION#")
     if len(jobs) != int(native.get("validation_operation_count", 0)) or len(jobs) > 128:
         return blocked("task_validation_inventory_unconfirmed", "The validation service job inventory is incomplete.")
     for job in jobs:
@@ -338,16 +351,34 @@ def _read(repository, task_id, tenant, principal, validation_table):
         "jobs": jobs,
         "identity": identity,
         "publication_closure": closure,
+        "unresolved_setup": unresolved_setup,
+        "no_validation_executor": no_validation_executor,
     }
 
 
-async def inspect_recovery(repository, *, task_id, tenant, principal, validation_table=None, budget=None, publication_visibility=None):
+async def inspect_recovery(
+    repository, *, task_id, tenant, principal, validation_table=None, budget=None, publication_visibility=None, setup_reconciler=None
+):
     """Return a safe blocker or a sealed proof from actual native readback."""
     validation_table = os.environ.get("ADP_VALIDATION_TABLE", "") if validation_table is None else validation_table
     try:
-        evidence = await run_in_threadpool(_read, repository, task_id, tenant, principal, validation_table)
+
+        async def read():
+            return await run_in_threadpool(
+                _read, repository, task_id, tenant, principal, validation_table, setup_reconciliation=setup_reconciler is not None
+            )
+
+        evidence = await read()
         if "allowed" in evidence:
             return evidence
+        setup_proof = None
+        if evidence["unresolved_setup"]:
+            # Only the Product setup continuation host supplies this verifier.
+            # It must prove the exact native configuration outcome; the original
+            # unknown tool receipt remains immutable and unavailable as output.
+            setup_proof = await setup_reconciler(evidence)
+            if not isinstance(setup_proof, dict) or not setup_proof:
+                return blocked("task_setup_reconciliation_required", "The stopped setup lacks verified native configuration evidence.")
         task, grant = evidence["task"], evidence["grant"]
         reservation = task.get("budget_reservation")
         if not reservation:
@@ -383,9 +414,11 @@ async def inspect_recovery(repository, *, task_id, tenant, principal, validation
                 return blocked("task_publication_visibility_unconfirmed", "Publication visibility or current owner authority could not be confirmed.")
         # Terminal state alone does not stop late settlement. Re-read the exact
         # inventories after ledger reads; changed evidence must be reviewed again.
-        refreshed = await run_in_threadpool(_read, repository, task_id, tenant, principal, validation_table)
+        refreshed = await read()
         if "allowed" in refreshed or refreshed != evidence:
             return blocked("task_recovery_changed", "Native recovery evidence changed during verification; read it again.")
+        if setup_proof is not None and await setup_reconciler(refreshed) != setup_proof:
+            return blocked("task_recovery_changed", "Native setup evidence changed during verification; read it again.")
         proof = {
             "identity": evidence["identity"],
             "task_version": task["version"],
@@ -399,6 +432,10 @@ async def inspect_recovery(repository, *, task_id, tenant, principal, validation
         if closure is not None:
             proof["publication_recovery_snapshot"] = closure["snapshot"]
             proof["publication_visibility_sha256"] = payload_digest(visibility)
+        if setup_proof is not None:
+            proof["setup_reconciliation"] = setup_proof
+        if evidence["no_validation_executor"]:
+            proof["validation_mode"] = "not_admitted_by_frozen_setup_contract"
         return {"allowed": True, "blocker": None, "proof": proof}
     except (BotoCoreError, ClientError, TaskStoreError):
         return blocked("task_recovery_unconfirmed", "The native Task or validation inventory could not be read.")

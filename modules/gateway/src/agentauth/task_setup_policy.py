@@ -21,3 +21,22 @@ def prepared_tools(context):
         if context.get("discovery", {}).get("version") == 2 and context.get("execution", {}).get("mode") == "configure_and_test"
         else set()
     )
+
+
+def codex_setup_without_validation(task, grant):
+    """Recognize the frozen intrinsic-only SDK contract, never arbitrary tools."""
+    from src.agentauth.task_model_input import TASK_MODEL_INPUT_REQUEST_SHAPE
+    from src.agentauth.task_responses_contract import TASK_RESPONSES_TRANSPORT
+
+    tools = task.get("tool_grants")
+    model = grant.get("model_binding") or {}
+    return (
+        task.get("persona") == "agent-task-gpt-l5-service-setup"
+        and grant.get("persona") == task["persona"]
+        and isinstance(tools, list)
+        and len(tools) == 2
+        and set(tools) == {"l5_setup.inspect", "l5_setup.execute"} == admitted_setup_tools(task)
+        and grant.get("tool_grants") == tools
+        and model.get("transport") == TASK_RESPONSES_TRANSPORT
+        and model.get("request_shape_version") == TASK_MODEL_INPUT_REQUEST_SHAPE
+    )

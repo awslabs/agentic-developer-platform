@@ -83,6 +83,55 @@ async def test_prepared_scope_rejects_changed_owner_request_and_sources(test_cli
     assert error.value.detail["code"] == "setup_sources_changed"
 
 
+async def test_owner_continuation_proves_original_sources_unchanged_after_unselected_additions(test_client, db_session, setup_form, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from src.products.models import ProductSourceBinding
+
+    form = setup_form
+    task = await prepare(test_client, form, monkeypatch)
+    principal = form.caller.principal_id
+    monkeypatch.setattr("src.l5_setup_task_scope.require_current_owner", AsyncMock(return_value=("human", principal.removeprefix("human:"))))
+    arguments = {"tenant": form.caller.tenant_id, "principal": principal, "submit": task["request"]}
+    original = await prepared_scope(db_session, **arguments)
+    row = form.rows[0]
+    added = ProductSourceBinding(
+        tenant_id=row.tenant_id,
+        project_id=row.project_id,
+        id="unselected-addition",
+        kind="repository",
+        provider="github",
+        namespace=row.namespace,
+        native_id="new-repo",
+        desired={},
+        installation_id=row.installation_id,
+        created_at=datetime.now(UTC),
+    )
+    db_session.add(added)
+    await db_session.commit()
+    with pytest.raises(HTTPException) as ordinary:
+        await prepared_scope(db_session, **arguments)
+    assert ordinary.value.detail["code"] == "setup_sources_changed"
+    continued = await prepared_scope(db_session, **arguments, allow_source_additions=True)
+    assert continued.current_source_digest != original.current_source_digest
+    assert continued.context == original.context
+    # Editing any original source (even an unselected one), removing it, or
+    # falsely treating a preexisting binding as an addition cannot pass the hash.
+    for target, field, value in (
+        (row, "revision", row.revision + 1),
+        (form.rows[3], "status", "revoked"),
+        (added, "created_at", datetime.now(UTC) - timedelta(days=1)),
+    ):
+        before = getattr(target, field)
+        setattr(target, field, value)
+        await db_session.commit()
+        with pytest.raises(HTTPException) as changed:
+            await prepared_scope(db_session, **arguments, allow_source_additions=True)
+        assert changed.value.detail["code"] == "setup_sources_changed"
+        setattr(target, field, before)
+        await db_session.commit()
+
+
 async def test_inspection_persists_replayable_evidence_without_configuration_write(test_client, db_session, setup_form, monkeypatch):
     form = setup_form
     task = await prepare(test_client, form, monkeypatch)

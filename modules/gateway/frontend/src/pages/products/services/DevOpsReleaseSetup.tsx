@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { productServicePath } from './productServiceNavigation';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
 import {
-  cancelSetupTask, downloadSetupDocument, mergeSetupAutofill, prepareSetupTask, readSetupDraft, readSetupTask,
+  cancelSetupTask, continueSetupTask, downloadSetupDocument, mergeSetupAutofill, prepareSetupTask, readSetupContinuation, readSetupDraft, readSetupTask,
   saveSetupDraft, sendSetupInstruction, submitSetupTask, terminalSetupTask,
   type ReleaseCapability, type SetupCapability, type SetupDocument, type SetupTask, type SetupDraft, type SetupSelection, type SetupTaskSnapshot, type SetupValues,
 } from '@/services/l5SetupAgent';
@@ -56,7 +56,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const [notes, setNotes] = useState<string[]>([]);
   const [reload, setReload] = useState(0);
   const mounted = useRef(true);
-  const prepared = useRef<{ key: string; body: unknown } | null>(null);
+  const prepared = useRef<{ key: string; body: unknown; continuation?: boolean } | null>(null);
   const pendingCommand = useRef<{ kind: 'message' | 'cancel'; id: string; text: string } | null>(null);
   const applied = useRef<string | null>(null);
   useEffect(() => {
@@ -78,6 +78,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const taskId = task?.task_id;
   const status = (snapshot?.task_id === taskId ? snapshot?.status : null) || task?.status || '';
   const running = Boolean(taskId && !terminalSetupTask(status));
+  const continuing = isIncident && status === 'failed' && task?.execution?.phase === 'configuring';
   const pollContext = useRef({ task, draft }); pollContext.current = { task, draft };
 
   useEffect(() => {
@@ -163,10 +164,27 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
     try {
       let current = draft;
       if (!current.task || terminalSetupTask(status)) {
+        if (!prepared.current && continuing) {
+          const saved = task!.request.inputs.l5_setup.selection;
+          if (saved.repository_binding_id !== selection.repository_binding_id
+            || (saved.repository_branch || '') !== (selection.repository_branch || '')
+            || saved.environment_binding_id !== selection.environment_binding_id) {
+            throw new Error('Select the saved repository, branch and AWS environment before continuing this plan.');
+          }
+          const preview = await readSetupContinuation(productId, projectId);
+          if (!mounted.current) return;
+          if (preview.prior_task_id !== taskId || preview.expected_revision !== draft.revision) throw new Error('The saved setup changed. Reload its latest progress.');
+          prepared.current = { key: crypto.randomUUID(), continuation: true, body: {
+            prior_task_id: preview.prior_task_id, snapshot: preview.snapshot, expected_revision: preview.expected_revision,
+            expires_at: new Date(Date.now() + hours * 3600000).toISOString(), reason: 'Continue the saved configuration phase from the DevOps setup card.',
+          } };
+        }
         prepared.current ??= { key: crypto.randomUUID(), body: { expected_revision: draft.revision, selection, values: incidentRef.current?.values ?? values, instructions,
-          ...(execute && incidentRef.current?.canExecute ? { execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + hours * 3600000).toISOString(),
-            ...(createAlarm ? { alarm_definition: { metric: alarmMetric, threshold: Number(alarmThreshold), period_seconds: alarmPeriod, evaluation_periods: alarmPeriods } } : {}) } } : {}) } };
-        current = await prepareSetupTask(productId, projectId, capability, prepared.current.body, prepared.current.key);
+            ...(execute && incidentRef.current?.canExecute ? { execution: { mode: 'configure_and_test', expires_at: new Date(Date.now() + hours * 3600000).toISOString(),
+              ...(createAlarm ? { alarm_definition: { metric: alarmMetric, threshold: Number(alarmThreshold), period_seconds: alarmPeriod, evaluation_periods: alarmPeriods } } : {}) } } : {}) } };
+        current = prepared.current.continuation
+          ? await continueSetupTask(productId, projectId, prepared.current.body, prepared.current.key)
+          : await prepareSetupTask(productId, projectId, capability, prepared.current.body, prepared.current.key);
         if (!mounted.current) return;
         setDraft(current); prepared.current = null;
       }
@@ -175,7 +193,8 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
       if (!mounted.current) return;
       setSnapshot(null); applied.current = null; setNotes([]);
       setDraft({ ...current, task: { ...current.task, task_id: accepted.task_id, status: accepted.status } });
-      setOpen(true); setMessage(execute ? 'ADP Agent is discovering, configuring and testing the selected setup.' : 'ADP Agent is populating your setup. You can continue editing.');
+      setOpen(true); setMessage(continuing ? 'ADP Agent is continuing the saved configuration phase. Completed discovery is retained.'
+        : execute ? 'ADP Agent is discovering, configuring and testing the selected setup.' : 'ADP Agent is populating your setup. You can continue editing.');
     } catch (err) { if (mounted.current) setError(explain(err)); }
     finally { if (mounted.current) setBusy(false); }
   }
@@ -231,15 +250,15 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
         <summary><strong>Set up with ADP Agent</strong><span role="status">{header}</span></summary>
         <div className="l5-disclosure-content">
           <label>Instructions for ADP Agent (optional)<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={4000}
-            placeholder={isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy} /></label>
+            placeholder={isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy || continuing} /></label>
           {isIncident && incident?.canExecute && <>
-            <label><input type="checkbox" checked={execute} disabled={running || busy} onChange={e => setExecute(e.target.checked)} /> Configure and test automatically</label>
-            {execute && <>
+            <label><input type="checkbox" checked={execute || continuing} disabled={running || busy || continuing} onChange={e => setExecute(e.target.checked)} /> Configure and test automatically</label>
+            {(execute || continuing) && <>
               <p>Apply routing for this workload and verify one controlled alarm investigation. Existing pause and budget settings apply.</p>
               <label>Authorize investigations for <select value={hours} disabled={running || busy} onChange={e => setHours(Number(e.target.value))}>
                 <option value={2}>2 hours</option><option value={8}>8 hours</option><option value={24}>24 hours</option>
               </select></label>
-              <details><summary>New alarm settings, if needed</summary>
+              {!continuing && <details><summary>New alarm settings, if needed</summary>
                 <label><input type="checkbox" checked={createAlarm} disabled={running || busy} onChange={e => setCreateAlarm(e.target.checked)} /> Create an alarm with these settings if none is selected</label>
                 {createAlarm && <fieldset disabled={running || busy}>
                   <label>Metric <select value={alarmMetric} onChange={e => setAlarmMetric(e.target.value)}>{['Errors', 'Throttles', 'CPUUtilization', 'MemoryUtilization'].map(metric => <option key={metric}>{metric}</option>)}</select></label>
@@ -247,11 +266,12 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
                   <label>Period (seconds) <input type="number" min={60} max={3600} step={60} value={alarmPeriod} onChange={e => setAlarmPeriod(Number(e.target.value))} /></label>
                   <label>Evaluation periods <input type="number" min={1} max={10} value={alarmPeriods} onChange={e => setAlarmPeriods(Number(e.target.value))} /></label>
                 </fieldset>}
-              </details>
+              </details>}
             </>}
           </>}
-          <button type="button" onClick={() => void start()} disabled={busy || running || execute && createAlarm && !alarmThreshold.trim() || status === 'unavailable' || (!isIncident && !selection.repository_binding_id) || !selection.environment_binding_id}>
-            {task && !taskId && status === 'prepared' ? 'Retry Task submission' : execute ? 'Set up and test' : 'Populate setup'}</button>
+          {continuing && <p>Continue the saved plan from configuration using its original repository, AWS workload and instructions, then verify its alarm investigation. ADP checks the failed operation before proceeding.</p>}
+          <button type="button" onClick={() => void start()} disabled={busy || running || !continuing && execute && createAlarm && !alarmThreshold.trim() || status === 'unavailable' || (!isIncident && !selection.repository_binding_id) || !selection.environment_binding_id}>
+            {task && !taskId && status === 'prepared' ? 'Retry Task submission' : continuing ? 'Continue setup' : execute ? 'Set up and test' : 'Populate setup'}</button>
           {running && <>
             {snapshot?.input_request && <p>{snapshot.input_request.prompt}</p>}
             <label>Send an update<textarea value={updateText} onChange={e => setUpdateText(e.target.value)} maxLength={4000} /></label>
