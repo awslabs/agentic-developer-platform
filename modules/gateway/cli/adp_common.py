@@ -58,7 +58,8 @@ class CliError(Exception):
         self.code = normalize_error_code(code)
         self.exit_code = ERROR_EXIT_CODES.get(self.code, exit_code)
         self.status_code = status_code
-        #: The server's own `detail["message"]`, when it sent one, kept separate from
+        #: Bounded server detail text (a string, `detail["message"]`, or validation
+        #: field messages), when supplied, kept separate from
         #: the assembled human message above. A caller that knows the operation can
         #: show it; the generic path does not, so no existing output changes.
         #:
@@ -366,6 +367,8 @@ class Api:
                     # carried at a length that cannot flood one, and only ever as a
                     # separate attribute a caller opts into.
                     served = detail["message"][:2000]
+                elif isinstance(detail, str):
+                    served = detail[:2000]
                 elif isinstance(detail, list):
                     # A request-validation refusal (HTTP 422) lists the fields that
                     # failed. Kept as "field: reason" so a caller can say WHICH field
