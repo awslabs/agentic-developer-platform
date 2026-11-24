@@ -168,7 +168,9 @@ class TestTheHarnessIsNotVacuous:
 
 class TestHostedRepositoryLookup:
     def test_staged_skill_uses_rest_repository_identity(self, skill_text: str) -> None:
-        assert 'gh api --method GET "repos/$TARGET_REPO"' in skill_text
+        assert 'gh api --method GET "repos/<owner>/<name>"' in skill_text
+        assert "Read each target repository" in skill_text
+        assert "entry in `TARGET_REPOS`" in skill_text
         assert "`full_name`" in skill_text
         assert "positive numeric `id` for `provider_repository_id`" in skill_text
         assert "--json nameWithOwner,databaseId" not in skill_text

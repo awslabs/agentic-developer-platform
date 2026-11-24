@@ -7,9 +7,9 @@ description: >-
   Delivery loop
   generation is a two-stage protocol: Step 7 composes loop drafts as branch
   artifacts (invoked in Run A after delivery-planning approval); Step 8
-  materializes the issues from approved drafts (invoked in Run B after
-  loop-proposal approval). Orchestrators, evaluations, and defect protocol are
-  created only after human review of the proposed wave structure.
+  hands off to native engine execution (invoked in Run B after loop-proposal
+  approval). Coordinator issues require an explicitly reviewed coordination
+  policy and engine acceptance.
 ---
 
 # aidlc-emit-issues
@@ -18,16 +18,18 @@ After AIDLC's delivery-planning gate is approved, this skill transforms the
 committed inception artifacts into an executable GitHub backlog: one EPIC issue
 per intent, one child issue per AIDLC unit, linked as native GitHub sub-issues.
 Delivery loop generation is split across two runs via the `loop-proposal` gate:
-Run A composes loop drafts as branch artifacts for review; Run B materializes
-the issues from approved drafts.
+Run A composes loop drafts as branch artifacts for review and worker finalization
+registers the inert engine draft. Run B follows the execution mode below: the
+default is native engine handoff; coordinator materialization is conditional.
 
 ## When this skill runs
 
 This skill is invoked by the `@agent-aidlc` persona in two contexts:
 - **Run A** (delivery-planning gate approved): Steps 1–7 — create EPIC + story
   children, compose delivery-loop drafts, commit, gate.
-- **Run B** (loop-proposal gate approved): Step 8 — materialize loop issues
-  from approved drafts, Step 9 — post completion summary.
+- **Run B** (loop-proposal gate approved): Step 8 — check execution mode and
+  hand off to the engine, Step 9 — post completion summary. Materialize
+  coordinator issues only for an explicitly approved coordination policy.
 
 Do NOT invoke it manually during earlier inception phases.
 
@@ -568,7 +570,7 @@ Load the shared template at `modules/agent-factory/skills/_shared/policy.default
 Copy it into `proposed_execution_policy` and replace placeholders with verified
 facts. Set its `org_id` from the run's resolved `ADP_TENANT_ID` (unlike the
 proposal's blank `org_id`, the worker does not stamp the nested policy). Set
-`repository_ids` to the verified repository identity and calculate `expires_at`
+`repository_ids` to all verified story target repository identities and calculate `expires_at`
 as the current UTC time plus 14 days. Enumerate **all** eval node addresses in
 `evaluation_acceptance` and set each to `human`; an omitted entry silently
 defaults to human in the engine, but is not a complete authored policy. Stop if
@@ -975,10 +977,41 @@ accepts the draft. Name the draft id and base version the engine reports back, s
 what the amendment does to the plan's human stops, and say plainly that it is
 waiting for the human to accept.
 
-### Step 8: Materialize delivery loop (on loop-proposal approval)
+### Step 8: Hand off the reviewed delivery loop (on loop-proposal approval)
 
-This step runs ONLY after the `loop-proposal` gate is approved (Run B). It
-creates the actual GitHub issues from the committed drafts.
+This step runs ONLY after the `loop-proposal` gate is approved (Run B).
+
+#### Execution mode (check before materialization or dispatch)
+
+**Native engine execution is the default.** The shared schema-v1 policy permits
+development, review, repair and merge; it does not authorize a coordinator. The
+engine owns per-node dispatch after a human accepts the registered plan. For a
+proposal without an explicit `coordinate` action and schema-v3 `coordination`
+scope:
+
+1. Preserve the reviewed proposal, story links and dependency edges. Do not
+   create orchestrator issues, call `bind-wave`, or dispatch with `adp-trigger`.
+   Evaluation instructions remain in the reviewed artifacts and eval nodes;
+   human evaluation acceptance stays in the policy.
+2. Refer to the worker's registration receipt for the flow ID, version, plan hash
+   and human acceptance command. If no successful receipt exists, report
+   registration as incomplete; let worker finalization retry the same proposal.
+   Do not create a replacement flow or claim registration from validation alone.
+3. Explain that `@agent-aidlc approve` reviews authoring artifacts; it does not
+   accept the engine's plan. The human uses the receipt's acceptance command or
+   the supported flow gate interface to accept the exact plan. Never issue that
+   command as AI-DLC. Quote it in a fenced block to avoid triggering a mention.
+4. Post Step 9's summary and EXIT. Report zero materialized orchestrators and
+   evaluations when none exist; link the evaluation artifacts and native eval
+   nodes instead. Do not infer dispatch or worker startup from acceptance.
+
+The remaining materialization procedure applies ONLY when the reviewed plan
+explicitly requests a coordinator, uses policy schema v3, allows `coordinate`,
+and supplies a bounded `coordination` scope. Verify the engine plan has actually
+been accepted and the wave assignments are authorized before binding or kickoff.
+A GitHub authoring approval is not evidence of engine acceptance. If these
+preconditions are missing, report the hold; never add coordination authority to
+an already reviewed policy to make a dispatch succeed.
 
 #### Pre-materialization lint
 
