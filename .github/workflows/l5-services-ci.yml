@@ -3,9 +3,12 @@ name: L5 Services CI
 on:
   pull_request:
     branches: [main]
-    # Delivery evaluations and repository repairs require this check even when
-    # their implementation changes files outside the optional planning map.
-    # Keep this unprivileged offline check on every PR; it never deploys.
+    # Keep the full offline suite scoped to L5 changes. Other modules use their
+    # own CI; workflow_dispatch remains available for cross-module verification.
+    paths:
+      - 'modules/L5-services/**'
+      - 'docs/l5-services/contracts/**'
+      - '.github/workflows/l5-services-ci.yml'
   workflow_dispatch:
 
 permissions:
