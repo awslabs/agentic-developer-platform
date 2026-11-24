@@ -286,7 +286,7 @@ def test_installed_planning_handoff_preserves_limits_outside_task(tmp_path):
             "must not include model assumptions",
         ),
         ("batch", ["--budget-usd", "0"], "positive finite amount"),
-        ("batch", ["--cloud", "nebius"], "requires AWS Spot and allowed regions"),
+        ("batch", ["--cloud", "nebius"], "requires an explicit AWS purchase mode"),
     ],
 )
 def test_installed_batch_handoff_needs_no_model_but_preserves_limits(
@@ -368,8 +368,7 @@ def test_installed_batch_handoff_needs_no_model_but_preserves_limits(
     ("changes", "message"),
     [
         ({"--gpu": ["H100:1", "A100-80GB:2"]}, "H100 needs at least 2 GPUs"),
-        ({"--cloud": ["nebius"]}, "requires AWS, allowed regions and Spot"),
-        ({"--spot": []}, "requires AWS, allowed regions and Spot"),
+        ({"--cloud": ["nebius"]}, "requires AWS with an explicit purchase mode"),
         ({"--cloud": []}, "a region requires exactly one selected cloud"),
         ({"--region": ["us-east-1", "us-east-1"]}, "regions must be distinct"),
     ],

@@ -13,12 +13,12 @@ from app.services.registered_profiles import render_registered_profiles
 from superplane_executor.deployment_plan import validate_request
 
 
-def native_scope(tmp_path):
+def native_scope(tmp_path, *, spot=True):
     _, original, scope, target, _ = registered_scope(tmp_path)
     base = scope["profile"]
     base["plan"]["regions"] = [base["plan"]["regions"][0]]
     profile = renderer().build_native_profile(
-        base, hybrid_fixture(base["plan"]["node_count"]), prefix="workload"
+        base, hybrid_fixture(base["plan"]["node_count"]), prefix="workload", spot=spot
     )["workload-native"]
     scope.update(
         profile=profile, profile_id="workload-native", execution_mode="issue-agent"
@@ -29,10 +29,12 @@ def native_scope(tmp_path):
     return original, scope, target
 
 
+@pytest.mark.parametrize("spot", [True, False])
 def test_native_helper_registration_preview_has_no_preselected_region_or_image(
     tmp_path,
+    spot,
 ):
-    original, scope, target = native_scope(tmp_path)
+    original, scope, target = native_scope(tmp_path, spot=spot)
     plan = scope["profile"]["plan"]
     path = (
         Path(__file__).resolve().parents[3]
@@ -57,7 +59,7 @@ def test_native_helper_registration_preview_has_no_preselected_region_or_image(
         disk_gb=plan["disk_size"],
         hold_seconds=300,
         clouds=["aws"],
-        spot=True,
+        spot=spot,
         model_requirements=requirements,
     )
     original = original["operation"]
@@ -87,6 +89,8 @@ def test_native_helper_registration_preview_has_no_preselected_region_or_image(
         workspace_id=scope["principal"].workspace_id,
     )
     assert parsed.native_aws == plan["aws_native_placement"]
+    assert parsed.spot_only is spot
+    assert preview.request.parameters["registered_spot"] == str(spot).lower()
     assert preview.request.parameters["registered_regions"] == "[]"
     assert parsed.cluster_region == original["eks_region"]
     assert (
@@ -348,3 +352,14 @@ async def test_native_empty_cleanup_refuses_extra_or_changed_original_requests(
             p.backend.placement.return_value["proof"] = None
         with pytest.raises(OperationRefused):
             await p.reconcile_failure(observations)
+
+
+@pytest.mark.parametrize("spot", [True, False])
+def test_native_profile_purchase_mode_cannot_disagree_with_policy(tmp_path, spot):
+    from superplane_contracts.registered_profiles import valid_profile
+
+    _, scope, _ = native_scope(tmp_path, spot=spot)
+    profile = scope["profile"]
+    assert valid_profile(profile)
+    profile["plan"]["spot"] = not spot
+    assert not valid_profile(profile)

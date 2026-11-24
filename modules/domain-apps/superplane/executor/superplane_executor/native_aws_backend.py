@@ -11,9 +11,7 @@ from .provider import verify_sky_identity
 
 class NativeAWSBackend(AWSHybridBackend):
     def __init__(self, sky, plan, authorize, role_arn):
-        require(
-            plan.native_aws is not None and plan.hybrid is not None and plan.spot_only
-        )
+        require(plan.native_aws is not None and plan.hybrid is not None)
         self.sky, self.plan, self.authorize, self.role_arn = (
             sky,
             plan,
@@ -24,6 +22,7 @@ class NativeAWSBackend(AWSHybridBackend):
         self.policy = {
             "account_id": plan.data["provider_account_id"],
             "instance_profile": plan.native_aws["instance_profile"],
+            **({"spot": False} if not plan.spot_only else {}),
             **{
                 key: plan.data[key]
                 for key in (
@@ -79,6 +78,7 @@ class NativeAWSBackend(AWSHybridBackend):
             "account_id": self.policy["account_id"],
             "region": binding["region"],
             "binding": deepcopy(binding),
+            **({"spot": False} if not self.plan.spot_only else {}),
             **{
                 key: self.policy[key]
                 for key in (

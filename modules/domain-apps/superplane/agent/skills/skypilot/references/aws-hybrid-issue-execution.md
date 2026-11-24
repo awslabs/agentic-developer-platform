@@ -1,4 +1,4 @@
-# AWS Spot capacity outside the EKS region
+# AWS capacity outside the EKS region
 
 For "Run this workload on AWS Spot wherever you find capacity", prefer the
 registered profile whose `placement` is `native-aws-v1`. The user does not need
@@ -79,7 +79,7 @@ node's `wireguard-node-N`, `wireguard-gateway-N`, `join-node-N` and
 `finalize-node-N`. Preserve node UIDs, approve only their verified serving CSRs,
 check Ready/GPU capacity, run the approved workload, and retrieve its actual logs
 through the registered cluster. The AWS adapter verifies each EC2 instance's
-account, region, operation ownership, Spot lifecycle and SkyPilot SSH runner.
+account, region, operation ownership, approved purchase lifecycle and SkyPilot SSH runner.
 Activation credentials remain private; never put them in issue comments or YAML.
 
 Use the same operation's `down` and `cleanup-node-N` actions and final observation
@@ -113,3 +113,16 @@ Cross-region EC2 hybrid joining has been demonstrated by AISuperPlane, but
 [AWS does not support cloud-hosted EKS Hybrid Nodes](https://docs.aws.amazon.com/eks/latest/userguide/hybrid-nodes-overview.html).
 Do not describe this topology as AWS-supported or confuse a successful node join
 with a completed workload/cleanup test.
+
+
+## Explicit native On-Demand attempts
+
+When the user authorizes On-Demand, select an installed native On-Demand profile
+and omit `--spot` from the capacity helper. SkyPilot still chooses the region,
+instance type and image. The profile and sealed preview must both specify
+On-Demand; the executor checks the actual EC2 lifecycle against that choice.
+Regional profiles remain Spot-only.
+
+If both purchasing modes are allowed and Spot is exhausted, settle the previous
+attempt before creating and approving a separate On-Demand preview. Never modify
+or reuse the earlier Spot approval for an On-Demand launch.

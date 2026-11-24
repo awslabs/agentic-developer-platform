@@ -141,10 +141,12 @@ def build_profiles(base, hybrid, bindings, *, prefix, selections=None):
     return result
 
 
-def build_native_profile(base, hybrid, *, prefix):
+def build_native_profile(base, hybrid, *, prefix, spot=True):
     """Keep existing connection/workload policy and delegate AWS placement to Sky."""
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", prefix):
         raise ValueError("Use a bounded profile prefix")
+    if type(spot) is not bool:
+        raise ValueError("Native purchase mode must be a boolean")
     profile = deepcopy(base)
     plan = profile["plan"]
     target = profile.get("binding", profile.get("selector", {}))
@@ -177,9 +179,13 @@ def build_native_profile(base, hybrid, *, prefix):
         plan.pop(key, None)
     plan.update(
         provider="aws",
-        spot=True,
+        spot=spot,
         bootstrap_mode="skypilot-hybrid",
-        aws_native_placement={"version": 1, "instance_profile": names.pop()},
+        aws_native_placement={
+            "version": 1,
+            "instance_profile": names.pop(),
+            **({"spot": False} if not spot else {}),
+        },
         hybrid=deepcopy(hybrid),
     )
     validate_hybrid(hybrid, plan["node_count"], plan["cluster_arn"])
@@ -199,6 +205,11 @@ def main():
         help="Delegate region, AMI and networking selection to native SkyPilot",
     )
     parser.add_argument("--selections-json", type=Path)
+    parser.add_argument(
+        "--on-demand",
+        action="store_true",
+        help="Create a separately approved native On-Demand profile",
+    )
     parser.add_argument("--prefix", required=True)
     args = parser.parse_args()
 
@@ -218,12 +229,15 @@ def main():
                     read(args.base_profile_json),
                     read(args.hybrid_json),
                     prefix=args.prefix,
+                    spot=not args.on_demand,
                 ),
                 sort_keys=True,
                 indent=2,
             )
         )
         return
+    if args.on_demand:
+        parser.error("On-Demand is supported only with --native")
     if args.terraform_outputs_json is None:
         parser.error("Regional profiles require --terraform-outputs-json")
     outputs = read(args.terraform_outputs_json)

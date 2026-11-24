@@ -70,6 +70,7 @@ def native(monkeypatch):
     }
     parameters = {
         "ImageId": IMAGE,
+        "InstanceMarketOptions": {"MarketType": "spot"},
         "InstanceType": "g4dn.xlarge",
         "MinCount": 1,
         "MaxCount": 1,
@@ -172,3 +173,36 @@ def test_old_requests_do_not_enter_native_placement(native):
     runtime.verify_native_placement(client, parameters)
     aws._get_default_ami.assert_not_called()
     client.describe_images.assert_not_called()
+
+
+@pytest.mark.parametrize("spot", [True, False])
+def test_native_purchase_mode_requires_exact_market(native, spot):
+    client, parameters, _ = native
+    for tag in parameters["TagSpecifications"][0]["Tags"]:
+        if tag["Key"] == "superplane-spot-only":
+            tag["Value"] = str(spot).lower()
+    if not spot:
+        parameters.pop("InstanceMarketOptions")
+    runtime.verify_native_placement(client, parameters)
+    if spot:
+        parameters.pop("InstanceMarketOptions")
+    else:
+        parameters["InstanceMarketOptions"] = {"MarketType": "spot"}
+    with pytest.raises(ValueError):
+        runtime.verify_native_placement(client, parameters)
+
+
+def test_on_demand_cannot_bypass_native_mode_or_launch_template(native):
+    _, parameters, _ = native
+    parameters.pop("InstanceMarketOptions")
+    tags = parameters["TagSpecifications"][0]["Tags"]
+    for tag in tags:
+        if tag["Key"] == "superplane-spot-only":
+            tag["Value"] = "false"
+    parameters["LaunchTemplate"] = {"LaunchTemplateId": "lt-example"}
+    with pytest.raises(ValueError):
+        runtime.verify_spot_only(parameters)
+    parameters.pop("LaunchTemplate")
+    tags[:] = [tag for tag in tags if tag["Key"] != "superplane-placement"]
+    with pytest.raises(ValueError):
+        runtime.verify_spot_only(parameters)

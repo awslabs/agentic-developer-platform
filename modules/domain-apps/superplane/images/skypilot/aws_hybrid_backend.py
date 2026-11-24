@@ -31,7 +31,7 @@ COLLECTIONS = {
 def validate_binding(binding):
     require(
         isinstance(binding, dict)
-        and set(binding)
+        and set(binding) - {"spot"}
         == {
             "provider",
             "account_id",
@@ -43,6 +43,7 @@ def validate_binding(binding):
             "disk_size",
         }
     )
+    require(type(binding.get("spot", True)) is bool)
     require(
         binding["provider"] == "aws" and re.fullmatch(r"\d{12}", binding["account_id"])
     )
@@ -221,7 +222,10 @@ def inventory(value, provider=None, handle=None):
                 and item["VpcId"] == selected["vpc_id"]
                 and item["SubnetId"] in selected["subnet_ids"]
             )
-            require(item.get("InstanceLifecycle") == "spot")
+            require(
+                item.get("InstanceLifecycle")
+                == ("spot" if binding.get("spot", True) else None)
+            )
             require(
                 item.get("IamInstanceProfile", {}).get("Arn")
                 == f"arn:aws:iam::{binding['account_id']}:instance-profile/{selected['instance_profile']}"

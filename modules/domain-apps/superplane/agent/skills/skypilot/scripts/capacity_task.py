@@ -131,7 +131,7 @@ def operation_handoff(
     provider = choices[0].get("cloud") if choices else None
     aws = (
         provider == "aws"
-        and resources["use_spot"] is True
+        and type(resources["use_spot"]) is bool
         and all(
             choice.get("cloud") == "aws"
             and (
@@ -153,7 +153,7 @@ def operation_handoff(
     )
     if not (aws or nebius):
         raise InvalidRequest(
-            "operation handoff requires AWS Spot and allowed regions, "
+            "operation handoff requires an explicit AWS purchase mode, "
             "or one explicitly selected Nebius region"
         )
     regions = list(
@@ -264,7 +264,7 @@ def capacity_task(
             raise InvalidRequest("regions must be distinct AWS regions")
     if model_requirements is not None:
         validate_model_requirements(model_requirements)
-        aws_model = tuple(clouds) == ("aws",) and spot
+        aws_model = tuple(clouds) == ("aws",)
         nebius_model = (
             tuple(clouds) == ("nebius",)
             and isinstance(region, str)
@@ -273,7 +273,7 @@ def capacity_task(
         )
         if not (aws_model or nebius_model):
             raise InvalidRequest(
-                "model planning requires AWS, allowed regions and Spot, "
+                "model planning requires AWS with an explicit purchase mode, "
                 "or one explicitly selected Nebius region"
             )
         sizing = model_sizing(**model_requirements)

@@ -18,7 +18,7 @@ from aws_hybrid_backend import (
 def validate_policy(value):
     require(
         isinstance(value, dict)
-        and set(value)
+        and set(value) - {"spot"}
         == {
             "account_id",
             "instance_profile",
@@ -28,6 +28,7 @@ def validate_policy(value):
             "max_gpus_per_node",
         }
     )
+    require(type(value.get("spot", True)) is bool)
     require(
         isinstance(value["account_id"], str)
         and re.fullmatch(r"\d{12}", value["account_id"])
@@ -65,7 +66,7 @@ def native_labels(value, policy):
         "superplane-node-count": str(policy["node_count"]),
         "superplane-disk-gb": str(policy["disk_size"]),
         "superplane-max-gpus-per-node": str(policy["max_gpus_per_node"]),
-        "superplane-spot-only": "true",
+        "superplane-spot-only": str(policy.get("spot", True)).lower(),
     }
 
 
@@ -109,7 +110,7 @@ def launch_request(value, policy):
     resources = task["resources"]
     require(
         resources.get("cloud", resources.get("infra")) == "aws"
-        and resources.get("use_spot") is True
+        and resources.get("use_spot") is policy.get("spot", True)
     )
     require(
         task.get("num_nodes", 1) == policy["node_count"]
@@ -246,7 +247,10 @@ def placement(value, provider=None):
         require(reservation["OwnerId"] == policy["account_id"])
         for item in reservation["Instances"]:
             owned(item, value)
-            require(item.get("InstanceLifecycle") == "spot")
+            require(
+                item.get("InstanceLifecycle")
+                == ("spot" if policy.get("spot", True) else None)
+            )
             require(
                 item.get("IamInstanceProfile", {}).get("Arn")
                 == f"arn:aws:iam::{policy['account_id']}:instance-profile/{policy['instance_profile']}"
