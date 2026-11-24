@@ -164,7 +164,7 @@ async def resolve_coordinator_assignment(*, session, execution, grant) -> Coordi
     flows = [flow for flow in flows if matches_launch(flow.origin_ref, flow.tracker_refs)]
     if not flows:
         return None  # Ordinary issue-scoped Operations keeps its existing grant.
-    if len(flows) != 1 or flows[0].state not in {NodeState.PENDING.value, NodeState.READY.value, NodeState.RUNNING.value}:
+    if len(flows) != 1:
         raise BootstrapRefusedError("coordinator flow is unavailable")
     flow = flows[0]
     decision = await _latest_approval_decision_id(session, org_id=grant.tenant_id, flow_id=flow.id)
@@ -177,6 +177,24 @@ async def resolve_coordinator_assignment(*, session, execution, grant) -> Coordi
         return None
     if not matches_launch(plan.plan_document.get("origin_ref"), plan.plan_document.get("tracker_refs")):
         return None
+    # Native engine acceptance does not authorize an authoring run to become a
+    # coordinator. Bootstrap also runs during credential refresh: widening here
+    # would strand an in-flight AI-DLC handoff on a gate_decision grant with no
+    # assigned node. Keep its original issue-scoped identity unless the accepted
+    # policy explicitly permits coordination. Policy-less legacy flows retain
+    # their existing handoff; malformed policies never confer wider authority.
+    raw_policy = plan.plan_document.get("execution_policy")
+    if raw_policy is not None:
+        from src.orchestration.execution_policy import Action, ExecutionPolicy
+
+        try:
+            policy = ExecutionPolicy.model_validate(raw_policy)
+        except ValueError:
+            return None
+        if not policy.permits(Action.COORDINATE) or policy.coordination is None:
+            return None
+    if flow.state not in {NodeState.PENDING.value, NodeState.READY.value, NodeState.RUNNING.value}:
+        raise BootstrapRefusedError("coordinator flow is unavailable")
     genesis = await resolve_engine_genesis(session, org_id=grant.tenant_id, decision_id=decision)
     if genesis.flow_id != flow.id:
         raise BootstrapRefusedError("coordinator approval does not name this flow")

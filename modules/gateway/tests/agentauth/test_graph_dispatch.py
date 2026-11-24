@@ -437,6 +437,70 @@ async def test_bootstrap_assigns_only_approved_intent_and_preserves_ceilings(gra
     assert (await enroll(ctx))["attempt"] == 1
 
 
+@pytest.mark.parametrize("persona", ["aidlc", "operations"])
+@pytest.mark.parametrize("refresh", [False, True])
+@pytest.mark.parametrize("policy_kind", ["native", "native_completed", "malformed", "coordinator"])
+async def test_native_acceptance_preserves_authoring_identity(graph_context, persona, refresh, policy_kind):
+    from src.orchestration.execution_policy import Action, CoordinationScope, ExecutionPolicy, PolicyLimits
+    from src.orchestration.runtime_policy import authorize_worker_credential
+
+    ctx = graph_context
+    ctx.store.client.update_item(
+        TableName=ctx.store.table,
+        Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": f"EXEC#{ctx.child.invocation}"}},
+        UpdateExpression="SET persona = :persona",
+        ExpressionAttributeValues={":persona": {"S": persona}},
+    )
+    before = ctx.store.authority.load_grant(principal=f"{ctx.child.invocation}#1", tenant_id="tenant")
+    if refresh:
+        # Start authoring before a plan exists, then accept it before refresh.
+        initial = await ctx.client.post("/internal/v1/agent/bootstrap", json=ctx.bootstrap, headers=ctx.headers)
+        assert initial.status_code == 200, initial.text
+        assert verify_credential(initial.json()["credential"], env=ctx.runtime.env).flow_id == before.flow_id
+    await accept_launch(ctx)
+    policy = ExecutionPolicy(
+        schema_version=3 if policy_kind == "coordinator" else 1,
+        org_id="tenant",
+        repository_ids=["org/repo"],
+        allowed_actions=[Action.DEVELOP, Action.MERGE] + ([Action.COORDINATE] if policy_kind == "coordinator" else []),
+        coordination=CoordinationScope(
+            assigned_node_addresses=[f"{ctx.flow.slug}/epic-1/wave-1/eval"],
+            allowed_child_personas=["developer"],
+            allowed_child_actions=[Action.DEVELOP],
+        )
+        if policy_kind == "coordinator"
+        else None,
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+        limits=PolicyLimits(max_wall_clock_seconds=3600, max_spend_usd=Decimal("25"), max_attempts_per_node=3, max_concurrent_actions=2),
+    )
+    async with ctx.session_factory() as db:
+        plan = await db.scalar(select(OrchestrationAcceptedPlan).where(OrchestrationAcceptedPlan.flow_id == ctx.flow.id))
+        plan.plan_document = {**plan.plan_document, "execution_policy": {} if policy_kind == "malformed" else policy.model_dump(mode="json")}
+        if policy_kind == "native_completed":
+            await db.execute(update(OrchestrationFlow).where(OrchestrationFlow.id == ctx.flow.id).values(state="passed"))
+        await db.commit()
+    result = await ctx.client.post("/internal/v1/agent/bootstrap", json=ctx.bootstrap, headers=ctx.headers)
+    assert result.status_code == 200, result.text
+    caller = verify_credential(result.json()["credential"], env=ctx.runtime.env)
+    after = ctx.store.authority.load_grant(principal=f"{ctx.child.invocation}#1", tenant_id="tenant")
+    execution = ctx.store._read("TENANT#tenant", f"EXEC#{ctx.child.invocation}")
+    if policy_kind == "coordinator":
+        assert caller.flow_id == ctx.flow.id
+        assert after.authority.kind == "gate_decision"
+        assert TargetRelationship.FLOW_NODE in after.target_relationships
+    else:
+        assert caller.flow_id == before.flow_id
+        assert after == before
+        assert "coordinator_flow_id" not in execution
+        async with ctx.session_factory() as db:
+            decision = await authorize_worker_credential(db, execution=execution, grant=after, broker_path="model")
+        assert decision.permitted
+        # Retaining authoring identity does not grant out-of-band story dispatch.
+        ctx.headers["X-Adp-Run-Credential"] = result.json()["credential"]
+        assert (await send(ctx)).status_code != 202
+        assert messages(ctx) == []
+
+
 async def test_coordinator_dispatch_commit_retry_child_bootstrap_and_monitor(graph_context):
     ctx = graph_context
     assert "BG_ORCH_DISPATCH_REPO" not in ctx.runtime.env
