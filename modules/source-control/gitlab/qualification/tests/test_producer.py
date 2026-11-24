@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -198,8 +199,27 @@ def test_plan_requires_complete_exact_root_and_materialized_iam():
             producer.review_plan(document, "full")
 
 
-def test_cleanup_requires_original_ids_and_complete_owned_set():
-    document = {"resource_changes": [{"address": "aws_lambda_function.producer[0]", "change": {"actions": ["delete"], "before": {"id": "owned"}}}]}
+def cleanup_plan(tmp_path):
+    package = tmp_path / "predicate-package.zip"
+    package.write_bytes(b"original package")
+    values = {"run_nonce": "0123456789abcdef", "source_sha": "a" * 40, "webhook_token": "t" * 43,
+              "account_id": "123456789012", "aws_region": "us-east-1", "environment": "dev",
+              "control_endpoint": "https://abc123.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent",
+              "queue_arn": "arn:aws:sqs:us-east-1:123456789012:adp-dev-w2-fixture-example.fifo",
+              "queue_url": "https://sqs.us-east-1.amazonaws.com/123456789012/adp-dev-w2-fixture-example.fifo",
+              "lambda_zip": str(package), "lambda_zip_sha256": producer.digest(package)}
+    addresses = [{"kind": "resource", "mode": "managed", "name": "webhook",
+                  "to_display": "aws_secretsmanager_secret.webhook", "type": "aws_secretsmanager_secret"}]
+    addresses += [{"kind": "var", "name": name, "to_display": "var." + name}
+                  for name in ("run_nonce", "source_sha", "webhook_token")]
+    return {"complete": True, "errored": False, "checks": [{"address": a, "status": "unknown"} for a in addresses],
+            "variables": {k: {"value": v} for k, v in values.items()},
+            "resource_changes": [{"address": "aws_lambda_function.producer[0]",
+                                  "change": {"actions": ["delete"], "before": {"id": "owned"}}}]}
+
+
+def test_cleanup_requires_original_ids_and_complete_owned_set(tmp_path):
+    document = cleanup_plan(tmp_path)
     owned = {"aws_lambda_function.producer[0]": "owned"}
     producer.review_plan(document, "cleanup", owned)
     for changed in [{"aws_lambda_function.producer[0]": "replacement"}, {}, {**owned, "aws_iam_role.producer[0]": "orphan"}]:
@@ -688,8 +708,8 @@ def test_plan_refuses_incomplete_or_failed_terraform_results(metadata):
         producer.review_plan({**plan(), **metadata}, "full")
 
 
-def test_cleanup_refuses_same_name_role_replacement_refresh_drift():
-    document = {"resource_changes": [{"address": "aws_iam_role.producer[0]", "change": {
+def test_cleanup_refuses_same_name_role_replacement_refresh_drift(tmp_path):
+    document = {**cleanup_plan(tmp_path), "resource_changes": [{"address": "aws_iam_role.producer[0]", "change": {
         "actions": ["delete"], "before": {"id": "same-name", "unique_id": "replacement-id"}}}],
         "resource_drift": [{"address": "aws_iam_role.producer[0]", "change": {"actions": ["update"],
             "before": {"id": "same-name", "unique_id": "original-id"}, "after": {"id": "same-name", "unique_id": "replacement-id"}}}]}
@@ -993,7 +1013,7 @@ def test_reconcile_bind_refuses_changed_identity_environment_policy_or_unfinishe
     assert all(command[0] == "git" or command[5] in ("get", "rollout") for command in commands)
 
 
-def test_new_reconciler_does_not_relax_original_package_and_plan_apply_source_binding(tmp_path, monkeypatch):
+def test_new_reconciler_does_not_relax_original_package_and_setup_source_binding(tmp_path, monkeypatch):
     life = lifecycle(tmp_path)
     package = life.directory / "producer.zip"
     package.write_bytes(b"original-artifact")
@@ -1001,7 +1021,173 @@ def test_new_reconciler_does_not_relax_original_package_and_plan_apply_source_bi
     monkeypatch.setattr(producer, "run", lambda *args, **kwargs: ("b" * 40).encode())
     with pytest.raises(producer.Refused, match="source commit mismatch"):
         producer.package(life.b["source_sha"], package)
-    for stage in ("container", "full", "cleanup"):
+    for stage in ("container", "full"):
         with pytest.raises(producer.Refused, match="checkout changed"):
             life.inputs(stage)
     assert package.read_bytes() == b"original-artifact"
+
+
+@pytest.mark.parametrize("change", ["missing", "extra", "duplicate", "bad-address", "failed", "unknown-instance",
+                                  "failed-instance", "malformed-instances", "malformed-check", "missing-status",
+                                  "incomplete", "errored", "create", "update", "no-op", "deferred"])
+def test_cleanup_does_not_bypass_failed_unknown_extra_or_malformed_checks(tmp_path, change):
+    document = cleanup_plan(tmp_path)
+    if change == "missing":
+        document["checks"].pop()
+    elif change == "extra":
+        document["checks"].append({"address": {"kind": "var", "name": "new"}, "status": "unknown"})
+    elif change == "duplicate":
+        document["checks"][1] = copy.deepcopy(document["checks"][0])
+    elif change == "bad-address":
+        document["checks"][0]["address"]["mode"] = "data"
+    elif change == "failed":
+        document["checks"][0]["status"] = "fail"
+    elif change in {"unknown-instance", "failed-instance", "malformed-instances"}:
+        document["checks"][0]["instances"] = None if change == "malformed-instances" else [{"status": "unknown" if change == "unknown-instance" else "fail"}]
+        if change == "failed-instance":
+            document["checks"][0]["status"] = "pass"
+    elif change == "malformed-check":
+        document["checks"][0] = None
+    elif change == "missing-status":
+        document["checks"][0].pop("status")
+    elif change == "incomplete":
+        document["complete"] = False
+    elif change == "errored":
+        document["errored"] = True
+    elif change == "deferred":
+        document["deferred_changes"] = [{}]
+    else:
+        document["resource_changes"][0]["change"]["actions"] = [change]
+    with pytest.raises(producer.Refused):
+        producer.review_plan(document, "cleanup", {"aws_lambda_function.producer[0]": "owned"})
+
+
+@pytest.mark.parametrize("name,value", [("run_nonce", "bad"), ("source_sha", "bad"), ("webhook_token", "short"),
+    ("queue_arn", "arn:aws:sqs:us-east-1:999999999999:adp-dev-w2-fixture-example.fifo"),
+    ("queue_url", "https://sqs.us-east-1.amazonaws.com/123456789012/another.fifo"),
+    ("control_endpoint", "https://abc123.execute-api.eu-west-1.amazonaws.com/dev/internal/v1/agent"),
+    ("control_endpoint", "https://abc123.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent/roots/admit"),
+    ("lambda_zip_sha256", "0" * 64), ("lambda_zip", "/does/not/exist"), ("run_nonce", None)])
+def test_cleanup_rechecks_each_terraform_predicate_without_secret_diagnostics(tmp_path, name, value):
+    document = cleanup_plan(tmp_path)
+    document["variables"][name]["value"] = value
+    with pytest.raises(producer.Refused) as error:
+        producer.review_plan(document, "cleanup", {"aws_lambda_function.producer[0]": "owned"})
+    assert document["variables"]["webhook_token"]["value"] not in str(error.value)
+
+
+def test_cleanup_rejects_missing_input_and_changed_zip_or_terraform(tmp_path, monkeypatch):
+    document = cleanup_plan(tmp_path)
+    del document["variables"]["queue_url"]
+    with pytest.raises(producer.Refused, match="inputs"):
+        producer.review_cleanup_checks(document)
+    document = cleanup_plan(tmp_path)
+    Path(document["variables"]["lambda_zip"]["value"]).write_bytes(b"changed")
+    with pytest.raises(producer.Refused, match="package changed"):
+        producer.review_cleanup_checks(document)
+    document = cleanup_plan(tmp_path)
+    monkeypatch.setattr(producer, "CLEANUP_CHECKED_INFRA_SHA256", "0" * 64)
+    with pytest.raises(producer.Refused, match="Terraform source"):
+        producer.review_cleanup_checks(document)
+
+
+def test_cleanup_unknown_checks_still_refused_for_setup(tmp_path):
+    document = cleanup_plan(tmp_path)
+    for stage in ("container", "full"):
+        with pytest.raises(producer.Refused, match="unresolved or failed checks"):
+            producer.review_plan(document, stage)
+
+
+def original_cleanup_artifact(tmp_path, monkeypatch):
+    """Two actual Git commits: newer executor, older package/config/infra."""
+    root = tmp_path / "source"
+    here = root / "modules/source-control/gitlab/qualification"
+    infra = here / "infra/main.tf"
+    handler = root / "modules/agent-factory/webhook-ingress/lambda/gitlab/handler.py"
+    common = handler.parent.parent / "common/auth.py"
+    for path, raw in [(infra, (HERE / "infra/main.tf").read_bytes()), (handler, b"old handler\n"),
+                      (common, b"old auth\n"), (here / "fixture_handler.py", b"old fixture\n")]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", *args], cwd=root).decode().strip()
+
+    git("init", "--quiet")
+    git("add", ".")
+    git("commit", "--quiet", "-m", "original fixture")
+    artifact_sha = git("rev-parse", "HEAD")
+    operation = tmp_path / "operation"
+    operation.mkdir()
+    life = lifecycle(operation, source_sha=artifact_sha, control_endpoint="https://edge.example.test/dev/internal/v1/agent",
+                     queue_url="https://queue.example.test/queue", queue_arn="arn:queue")
+    package = life.directory / "producer.zip"
+    with zipfile.ZipFile(package, "w") as archive:
+        for path, name in [(handler, "handler.py"), (common, "common/auth.py"), (here / "fixture_handler.py", "fixture_handler.py")]:
+            archive.write(path, name)
+    producer.private_json(life.directory / "prepared.json", {"config_sha256": life.config_sha, "package_sha256": producer.digest(package)})
+    token = life.directory / "webhook-token"
+    token.write_text("t" * 43)
+    token.chmod(0o600)
+    handler.write_bytes(b"new handler, not the deployed artifact\n")
+    git("add", ".")
+    git("commit", "--quiet", "-m", "new operator revision")
+    operator_sha = git("rev-parse", "HEAD")
+    monkeypatch.setattr(producer, "ROOT", root)
+    monkeypatch.setattr(producer, "HERE", here)
+    return life, git, handler, infra, operator_sha
+
+
+def test_new_cleanup_operator_preserves_original_source_package_config_and_ledger(tmp_path, monkeypatch):
+    life, _, _, _, operator_sha = original_cleanup_artifact(tmp_path, monkeypatch)
+    preserved = {p: p.read_bytes() for p in [life.config, life.ledger_path, life.directory / "producer.zip"]}
+    output = life.inputs("cleanup")
+    assert life.cleanup_provenance["operator_source_sha"] == operator_sha
+    assert life.cleanup_provenance["artifact_source_sha"] == life.b["source_sha"] != operator_sha
+    assert producer.read_json(output)["source_sha"] == life.b["source_sha"]
+    assert all(p.read_bytes() == raw for p, raw in preserved.items())
+    with pytest.raises(producer.Refused, match="canonical source"):
+        producer.verify_package(life.directory / "producer.zip")
+    for stage in ("container", "full"):
+        with pytest.raises(producer.Refused, match="checkout changed"):
+            life.inputs(stage)
+
+
+@pytest.mark.parametrize("change", ["dirty", "terraform", "package", "missing-source"])
+def test_new_cleanup_operator_refuses_changed_or_unprovable_original_artifacts(tmp_path, monkeypatch, change):
+    life, git, handler, infra, _ = original_cleanup_artifact(tmp_path, monkeypatch)
+    if change == "dirty":
+        handler.write_bytes(b"uncommitted")
+    elif change == "terraform":
+        infra.write_text(infra.read_text() + "\n# changed Terraform\n")
+        git("add", ".")
+        git("commit", "--quiet", "-m", "different Terraform")
+    elif change == "package":
+        path = life.directory / "producer.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("handler.py", "forged")
+        producer.private_json(life.directory / "prepared.json", {"config_sha256": life.config_sha, "package_sha256": producer.digest(path)})
+    else:
+        life.b["source_sha"] = "0" * 40
+    with pytest.raises(producer.Refused):
+        life.inputs("cleanup")
+
+
+@pytest.mark.parametrize("changed", [None, "operator_source_sha", "artifact_source_sha", "package_sha256"])
+def test_cleanup_apply_requires_fresh_plan_operator_and_artifact_provenance(tmp_path, monkeypatch, changed):
+    life, _, _, _, _ = original_cleanup_artifact(tmp_path, monkeypatch)
+    life.inputs("cleanup")
+    original_ledger = life.ledger_path.read_bytes()
+    path = life.directory / "cleanup.plan"
+    path.write_bytes(b"saved destroy plan")
+    provenance = copy.deepcopy(life.cleanup_provenance)
+    if changed:
+        provenance[changed] = "different"
+    producer.private_json(path.with_suffix(".receipt.json"), {"cleanup_provenance": provenance} if changed else {})
+    for method in ("cloud", "live_fixture", "verify_generations", "no_retained_consumers", "initialize"):
+        monkeypatch.setattr(life, method, Mock())
+    life.tf = Mock(side_effect=AssertionError("unreviewed plan must never be applied"))
+    with pytest.raises(producer.Refused, match="provenance changed"):
+        life.apply("cleanup", producer.digest(path))
+    life.tf.assert_not_called()
+    assert life.ledger_path.read_bytes() == original_ledger

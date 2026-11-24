@@ -40,6 +40,7 @@ ADDRESSES = IAM | {
     "aws_api_gateway_deployment.producer[0]", "aws_api_gateway_stage.producer[0]",
 }
 NATIVE_WRITE_SETTLE_SECONDS = 90
+CLEANUP_CHECKED_INFRA_SHA256 = "c6544814d8215b945ecb7257028b286c2d7f73445df993cb3f458b3c0059fa8d"
 CLEARED_ROOT_ENV = {"ADP_MODEL_ROOT_BINDINGS_PARAMETER", "ADP_GITLAB_AUTOMATION_TABLE"}
 ROOT_ENV = CLEARED_ROOT_ENV | {"ADP_MODEL_ROOT_BINDINGS"}
 
@@ -305,18 +306,78 @@ def package(source_sha, destination):
     verify_package(destination)
 
 
-def verify_package(path):
+def verify_package(path, *, source_sha=None):
+    """Compare cleanup artifacts to their original commit, never relabel them."""
     source = ROOT / "modules/agent-factory/webhook-ingress/lambda"
+    if source_sha is not None:
+        require(re.fullmatch(r"[0-9a-f]{40}", source_sha) and
+                run(["git", "cat-file", "-t", source_sha], cwd=ROOT).strip() == b"commit",
+                "original artifact source commit is unavailable")
+
+    def contents(file):
+        return (run(["git", "show", f"{source_sha}:{file.relative_to(ROOT).as_posix()}"], cwd=ROOT)
+                if source_sha else file.read_bytes())
+
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         require(len(names) == len(set(names)), "duplicate package entries")
         for directory, prefix in [(source / "gitlab", ""), (source / "common", "common/")]:
-            for file in directory.rglob("*.py"):
+            files = ([ROOT / name for name in run(["git", "ls-tree", "-r", "--name-only", source_sha,
+                      "--", directory.relative_to(ROOT).as_posix()], cwd=ROOT).decode().splitlines() if name.endswith(".py")]
+                     if source_sha else directory.rglob("*.py"))
+            require(source_sha is None or files, "original source lacks native handler/auth files")
+            for file in files:
                 if "__pycache__" in file.parts:
                     continue
                 name = prefix + file.relative_to(directory).as_posix()
-                require(name in names and archive.read(name) == file.read_bytes(), "native handler/auth package differs from canonical source")
-        require(archive.read("fixture_handler.py") == (HERE / "fixture_handler.py").read_bytes(), "fixture adapter differs from selected source")
+                require(name in names and archive.read(name) == contents(file), "native handler/auth package differs from canonical source")
+        require(archive.read("fixture_handler.py") == contents(HERE / "fixture_handler.py"), "fixture adapter differs from selected source")
+
+
+def review_cleanup_checks(plan):
+    """Terraform skips these four check groups on destroy; verify their predicates.
+
+    No unknown check is accepted for setup, a partial plan, a failed/instanced
+    check, or another Terraform source. Keep these predicates in sync with the
+    pinned infra/main.tf; a source change requires deliberate review here.
+    """
+    require(digest(HERE / "infra/main.tf") == CLEANUP_CHECKED_INFRA_SHA256,
+            "cleanup predicate verifier does not match Terraform source")
+    expected = [{"kind": "resource", "mode": "managed", "name": "webhook",
+                 "to_display": "aws_secretsmanager_secret.webhook", "type": "aws_secretsmanager_secret"}]
+    expected += [{"kind": "var", "name": name, "to_display": "var." + name}
+                 for name in ("run_nonce", "source_sha", "webhook_token")]
+    checks = plan.get("checks")
+    require(isinstance(checks, list) and len(checks) == len(expected)
+            and all(isinstance(item, dict) and item.get("address") in expected
+                    and set(item) <= {"address", "status", "instances"} for item in checks)
+            and len({canonical(item["address"]) for item in checks}) == len(expected),
+            "cleanup check groups are missing, extra or malformed")
+    require(plan.get("complete") is True and plan.get("errored") is False
+            and isinstance(plan.get("resource_changes"), list) and plan["resource_changes"]
+            and all(row.get("mode", "managed") == "managed" and row.get("change", {}).get("actions") == ["delete"]
+                    for row in plan["resource_changes"]), "cleanup checks require a complete delete-only plan")
+    for item in checks:
+        instances = item.get("instances", [])
+        require(isinstance(instances, list) and (
+            item.get("status") == "unknown" and not instances or
+            item.get("status") == "pass" and all(isinstance(instance, dict) and instance.get("status") == "pass"
+                                                for instance in instances)), "cleanup has failed or instanced unknown checks")
+    names = ("run_nonce", "source_sha", "webhook_token", "account_id", "aws_region", "environment",
+             "control_endpoint", "queue_arn", "queue_url", "lambda_zip", "lambda_zip_sha256")
+    variables = plan.get("variables", {})
+    require(isinstance(variables, dict) and all(isinstance(variables.get(name), dict)
+            and isinstance(variables[name].get("value"), str) for name in names), "cleanup inputs are unknown or malformed")
+    v = {name: variables[name]["value"] for name in names}
+    require(re.fullmatch(r"[0-9a-f]{16}", v["run_nonce"]) and re.fullmatch(r"[0-9a-f]{40}", v["source_sha"])
+            and len(v["webhook_token"]) >= 43, "cleanup nonce, source or token predicate failed")
+    region, account, environment = (re.escape(v[key]) for key in ("aws_region", "account_id", "environment"))
+    edge = re.fullmatch(rf"https://[a-z0-9]+\.execute-api\.{region}\.amazonaws\.com/{environment}/internal/v1/agent", v["control_endpoint"])
+    queue = re.fullmatch(rf"arn:aws:sqs:{region}:{account}:(adp-.*-w2-fixture-.*\.fifo)", v["queue_arn"])
+    require(edge and queue and v["queue_url"] == f"https://sqs.{v['aws_region']}.amazonaws.com/{v['account_id']}/{queue[1]}",
+            "cleanup same-account fixture edge/FIFO predicate failed")
+    require(Path(v["lambda_zip"]).is_file() and digest(v["lambda_zip"]) == v["lambda_zip_sha256"],
+            "cleanup reviewed producer package changed")
 
 
 def root_binding(binding):
@@ -341,8 +402,11 @@ def clone_patch(deployment, binding):
 def review_plan(plan, stage, owned=None):
     require(not plan.get("errored") and plan.get("complete", True) and not plan.get("deferred_changes"),
             "Terraform plan is errored, incomplete or deferred")
-    require(all(check.get("status") == "pass" and all(instance.get("status") == "pass" for instance in check.get("instances", []))
-                for check in plan.get("checks", [])), "Terraform plan has unresolved or failed checks")
+    if stage == "cleanup":
+        review_cleanup_checks(plan)
+    else:
+        require(all(check.get("status") == "pass" and all(instance.get("status") == "pass" for instance in check.get("instances", []))
+                    for check in plan.get("checks", [])), "Terraform plan has unresolved or failed checks")
     require(all(resource.get("change", {}).get("actions") == ["no-op"] for resource in plan.get("resource_drift", [])),
             "unexplained provider refresh drift; reconcile original ownership before execution")
     changes = {c["address"]: c for c in plan.get("resource_changes", []) if c.get("mode", "managed") == "managed"}
@@ -600,14 +664,28 @@ class Lifecycle:
     def inputs(self, stage):
         prepared = read_json(self.directory / "prepared.json")
         require(prepared["config_sha256"] == self.config_sha and prepared["package_sha256"] == digest(self.directory / "producer.zip"), "prepared source/config/package changed")
-        require(run(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip() == self.b["source_sha"], "checkout changed after preparation")
+        operator_sha = run(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
+        require(re.fullmatch(r"[0-9a-f]{40}", operator_sha), "invalid operator source commit")
+        if stage != "cleanup":
+            require(operator_sha == self.b["source_sha"], "checkout changed after preparation")
         require(not run(["git", "status", "--porcelain", "--untracked-files=all", "--", "modules/source-control/gitlab/qualification",
                          "modules/agent-factory/webhook-ingress", "platform/scripts/operator/wave2/lib/ownership.py", "platform/scripts/operator/wave2/11-gitlab-producer.py"], cwd=ROOT), "selected source is dirty")
         allowed_tf = {str(HERE / "infra/main.tf")}
         live_tf = {str(p) for p in (HERE / "infra").iterdir() if p.is_file() and not p.name.startswith(".")
                    and p.name.endswith((".tf", ".tf.json", ".tfvars", ".tfvars.json"))}
         require(live_tf == allowed_tf, "producer root has unreviewed Terraform overlays")
-        verify_package(self.directory / "producer.zip")
+        if stage == "cleanup":
+            # A corrected cleanup operator can retire an older artifact without
+            # rewriting its config, package, source tags, backend or ledger.
+            # Terraform must still be byte-identical to that artifact's source.
+            original_infra = run(["git", "show", f"{self.b['source_sha']}:modules/source-control/gitlab/qualification/infra/main.tf"], cwd=ROOT)
+            require(original_infra == (HERE / "infra/main.tf").read_bytes(), "cleanup Terraform differs from original artifact source")
+            verify_package(self.directory / "producer.zip", source_sha=self.b["source_sha"])
+            self.cleanup_provenance = {"operator_source_sha": operator_sha, "artifact_source_sha": self.b["source_sha"],
+                                       "terraform_source_sha256": digest(HERE / "infra/main.tf"),
+                                       "package_sha256": prepared["package_sha256"], "config_sha256": self.config_sha}
+        else:
+            verify_package(self.directory / "producer.zip")
         values = {k: self.b[k] for k in ("account_id", "aws_region", "environment", "run_nonce", "source_sha", "instance", "project_id", "human_id", "issue_iid", "expires_at", "control_endpoint", "queue_url", "queue_arn")}
         values.update(container_only=stage == "container", lambda_zip=str(self.directory / "producer.zip"), lambda_zip_sha256=prepared["package_sha256"], webhook_token=private_token(self.directory / "webhook-token"))
         path = self.directory / "producer.tfvars.json"
@@ -645,6 +723,8 @@ class Lifecycle:
         receipt = {"stage": stage, "config_sha256": self.config_sha, "plan_sha256": digest(path),
                    "inputs_sha256": digest(values), "source_sha": self.b["source_sha"], "state_sha256": hashlib.sha256(canonical(state).encode()).hexdigest(),
                    "backend": {"bucket": self.b["state_bucket"], "key": self.key}, "iam_noop": all(c["change"]["actions"] == ["no-op"] for a, c in changes.items() if a in IAM)}
+        if stage == "cleanup":
+            receipt["cleanup_provenance"] = self.cleanup_provenance
         private_json(path.with_suffix(".receipt.json"), receipt)
         if stage == "full":
             prerequisites = {a: {"values": changes[a]["change"]["after"], "import_id": f"arn:aws:iam::{self.b['account_id']}:policy/{self.name}" if a.startswith("aws_iam_policy.") else self.name + (":fixture" if a.startswith("aws_iam_role_policy.") else "")} for a in sorted(IAM)}
@@ -708,6 +788,9 @@ class Lifecycle:
         values = self.inputs(stage)
         path = self.directory / f"{stage}.plan"
         receipt = read_json(path.with_suffix(".receipt.json"))
+        if stage == "cleanup":
+            require(receipt.get("cleanup_provenance") == self.cleanup_provenance,
+                    "cleanup operator/artifact provenance changed; make a fresh plan")
         require(receipt["plan_sha256"] == reviewed_hash == digest(path) and receipt["config_sha256"] == self.config_sha
                 and receipt["inputs_sha256"] == digest(values) and receipt["state_sha256"] == hashlib.sha256(canonical(self.state()).encode()).hexdigest(), "reviewed plan/config/inputs/original state changed; make a fresh plan")
         changes = review_plan(json.loads(self.tf("show", "-json", path)), stage, self.owned.get("resources"))
