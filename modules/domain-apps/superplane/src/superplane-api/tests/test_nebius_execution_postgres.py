@@ -37,7 +37,9 @@ pytest_plugins = ("tests.test_controller_deployment_postgres",)
 @pytest.fixture
 async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     c = registered
-    aws_hybrid = getattr(request, "param", "nebius") == "aws"
+    prejoin_recovery = getattr(request, "param", "nebius") == "aws-prejoin"
+    aws_hybrid = getattr(request, "param", "nebius") in {"aws", "aws-prejoin"}
+    count = 1 if prejoin_recovery else 2
     c.aws_hybrid = aws_hybrid
     from app.services.provisioning import get_operation_facade
 
@@ -56,7 +58,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         "approved-model"
     ]
     previous = installed["plan"]
-    plan = nebius_profile(count=2)
+    plan = nebius_profile(count=count)
     for key in (
         "cluster_id",
         "cluster_arn",
@@ -71,7 +73,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         provider="nebius",
         bootstrap_mode="skypilot-hybrid",
         physical_gpus=1,
-        batch_parallelism=2,
+        batch_parallelism=count,
     )
     if aws_hybrid:
         from tests.test_controller_deployment_plan import regional_profile_fixture
@@ -120,7 +122,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         join_path_by_region={"eu-north1": "hybrid"},
     )
     body.planning["task"].update(
-        num_nodes=2,
+        num_nodes=count,
         resources={
             "cloud": "nebius",
             "region": "eu-north1",
@@ -404,7 +406,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                     "state": "READY",
                 }
             ]
-            for i in range(2):
+            for i in range(count):
                 iid = f"computeinstance-fixture000{i}"
                 did = f"computedisk-fixture000{i}"
                 name = names + f"-{i:04x}-" + ("head" if i == 0 else "worker")
@@ -457,7 +459,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         names = body["cloud_cluster_name"]
         current = {key: [] for key in IssueAWSHybridProvider.kinds}
         if cloud.exists:
-            for i in range(2):
+            for i in range(count):
                 iid, did = f"i-{i:017x}", f"vol-{i:017x}"
                 common = {"name": names, "parent_id": account, "region": compute_region}
                 current["instances"].append(
@@ -474,6 +476,13 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                     }
                 )
                 current["disks"].append({**common, "id": did, "state": "IN_USE"})
+                if prejoin_recovery:
+                    current["network_interfaces"].append(
+                        {**common, "id": "eni-00000000000000003", "state": "IN_USE"}
+                    )
+                    current["spot_requests"].append(
+                        {**common, "id": "sir-abcdefgh", "state": "ACTIVE"}
+                    )
         leaked = getattr(c, "leaked_collection", None)
         if leaked:
             current[leaked] = [

@@ -985,6 +985,16 @@ async def _recover_one(
             state = plan_result  # SUCCEEDED or UNKNOWN
         elif all(d is BudgetDisposition.RELEASE for _, d in dispositions):
             state = OperationState.FAILED
+        elif (
+            not cancelled
+            and cleanup_complete
+            and await confirmed_plan_progress(connection, operation_id)
+            is PlanProgress.RESOLVED_FAILURE
+        ):
+            # A succeeded launch followed by resolved failed setup is a failed
+            # workflow after fresh complete cleanup, never a completed workload.
+            # Keep per-call dispositions; the domain owns aggregate accounting.
+            state = OperationState.FAILED
         else:
             state = OperationState.UNKNOWN
         detail = (

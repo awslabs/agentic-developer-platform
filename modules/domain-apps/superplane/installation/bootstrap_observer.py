@@ -61,9 +61,10 @@ def render(worker, receipt, owner, attempt):
     spec = copy.deepcopy(worker["spec"]["jobTargetRef"])
     pod = spec["template"]["spec"]
     primary = container(pod, "paid-worker")
-    native_controller = (
-        receipt.get("observer_kind") == "cancelled-registered-controller"
-    )
+    native_controller = receipt.get("observer_kind") in {
+        "cancelled-registered-controller",
+        "failed-aws-prejoin",
+    }
     sidecars = pod.get("initContainers", [])
     if native_controller and sidecars:
         template = yaml.safe_load(
@@ -103,7 +104,7 @@ def render(worker, receipt, owner, attempt):
         ]
         require(
             modes == ["native-controller"] and not mounts,
-            "Cancelled controller observer requires the original native-controller worker",
+            "Controller observer requires the original native-controller worker",
         )
     else:
         require(len(mounts) == 1, "Original lifecycle state must remain mounted")

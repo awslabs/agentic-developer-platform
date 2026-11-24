@@ -7,6 +7,8 @@ from app.adapters.bootstrap_observer import (
     publish_lifecycle,
     cancelled_controller_admission,
     publish_cancelled_controller,
+    publish_failed_prejoin,
+    validate_prejoin,
 )
 from app.services.operation_approvals import ApprovalDenied, ApprovalService
 
@@ -34,6 +36,13 @@ class LifecycleObservationService(ApprovalService):
                 "only the original requester can observe this admission"
             )
         original = dict(row)
+        from superplane_executor.aws_prejoin_recovery import selected
+
+        if original["cancel_requested_at"] is None and selected(
+            decode_payload(original["request_payload"]).parameters
+        ):
+            await validate_prejoin(self.composition.dispatcher, original)
+            return principal, original
         if cancelled_controller and decode_payload(
             original["request_payload"]
         ).parameters.get("controller_deployment_id"):
@@ -54,6 +63,19 @@ class LifecycleObservationService(ApprovalService):
         _, original = await self.original(
             workspace_id, operation_id, cancelled_controller=True
         )
+        from superplane_executor.aws_prejoin_recovery import selected
+
+        if original["cancel_requested_at"] is None and selected(
+            decode_payload(original["request_payload"]).parameters
+        ):
+            if observation_continuation is not None:
+                raise ApprovalDenied("prejoin observation does not accept continuation")
+            return await publish_failed_prejoin(
+                self.composition.dispatcher,
+                original,
+                expected_version=expected_version,
+                expected_fence=expected_fence,
+            )
         if decode_payload(original["request_payload"]).parameters.get(
             "controller_deployment_id"
         ):

@@ -21,6 +21,48 @@ LIFECYCLE_PHASES = frozenset(
     {"apply-infrastructure", "bootstrap-workspace", "prepare-partial-apply"}
 )
 
+# Explicit owner observation only. The background _RECOVERABLE exclusion for
+# issue-agent is deliberately unchanged; an expired issue cannot enqueue itself.
+_EXPIRED_PREJOIN = """
+SELECT o.*,a.approval_id,a.reservation_id,a.reservation_state,
+       a.max_resource_units,a.max_runtime_seconds,a.max_cost_micros,'recovery' AS mode
+FROM harness_operations o JOIN harness_approval_consumption a USING(operation_id)
+JOIN harness_operation_leases l USING(operation_id)
+WHERE o.operation_id=$1 AND o.org_id=$2 AND o.workspace_id=$3
+ AND a.org_id=o.org_id AND a.workspace_id=o.workspace_id AND a.plan_digest=o.plan_digest
+ AND a.reservation_state IN ('confirmed','retained')
+ AND l.org_id=o.org_id AND l.workspace_id=o.workspace_id
+ AND l.closed_at IS NULL AND l.holder IS NOT NULL
+ AND (l.attempts IS NULL OR l.max_attempts IS NULL OR l.attempts<l.max_attempts)
+ AND (l.expires_at<=clock_timestamp() OR l.runtime_deadline<=clock_timestamp())
+ AND o.request_payload::jsonb->'parameters'->>'registered_execution_mode'='issue-agent'
+"""
+
+
+async def validate_prejoin(dispatcher, original):
+    from superplane_executor.aws_prejoin_recovery import read
+
+    return await read(
+        **{k: original[k] for k in ("operation_id", "org_id", "workspace_id")},
+        operation_connect=dispatcher.connect,
+        domain_connect=dispatcher.domain_connect,
+    )
+
+
+async def publish_failed_prejoin(
+    dispatcher, original, *, expected_version, expected_fence
+):
+    await validate_prejoin(dispatcher, original)
+    result = await _publish(
+        dispatcher,
+        original,
+        expected_version=expected_version,
+        expected_fence=expected_fence,
+        phases=None,
+        failed_prejoin=True,
+    )
+    return {**result, "observer_kind": "failed-aws-prejoin"}
+
 
 def lifecycle_admission(original):
     """Recognize an admitted recipe, never caller-supplied recovery parameters.
@@ -135,12 +177,15 @@ async def _publish(
     phases,
     observation_continuation=None,
     cancelled_controller=False,
+    failed_prejoin=False,
 ):
     if dispatcher is None or dispatcher.enabled or dispatch_enabled():
         raise ApprovalDenied("bounded observer requires paused paid dispatch")
     async with dispatcher.connect() as connection:
         row = await connection.fetchrow(
-            _RECOVERABLE
+            _EXPIRED_PREJOIN
+            if failed_prejoin
+            else _RECOVERABLE
             + " AND o.operation_id=$1 AND o.org_id=$2 AND o.workspace_id=$3",
             original["operation_id"],
             original["org_id"],
@@ -176,6 +221,7 @@ async def _publish(
         request.action != "provision"
         or (
             not cancelled_controller
+            and not failed_prejoin
             and request.parameters.get("lifecycle_phase") not in phases
         )
         or payload_digest(request) != row["plan_digest"]
@@ -199,6 +245,8 @@ async def _publish(
             )
     if phases == LIFECYCLE_PHASES:
         lifecycle_admission(row)
+    if failed_prejoin:
+        await validate_prejoin(dispatcher, row)
     registration = await dispatcher._domain_registration(row)
     policy = await dispatcher._policy(row["org_id"])
     if (

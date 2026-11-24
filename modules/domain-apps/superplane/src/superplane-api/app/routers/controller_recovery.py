@@ -290,10 +290,17 @@ async def inventory(
         return await claim_context(request, body.claim)
 
     operation, _, _ = await claim_context(request, body.claim)
-    async with observation_provider(request, body.claim) as provider:
-        result = await ProviderInventory(provider=provider, context=context).snapshot(
-            operation.grant.lease, body.allocation_id, body.query_id
-        )
+    from superplane_executor.aws_prejoin_recovery import selected_uncancelled
+
+    if await selected_uncancelled(operation, composition(request).operation_connect):
+        from app.services.aws_prejoin_recovery import inventory as prejoin_inventory
+
+        result = await prejoin_inventory(request, body)
+    else:
+        async with observation_provider(request, body.claim) as provider:
+            result = await ProviderInventory(
+                provider=provider, context=context
+            ).snapshot(operation.grant.lease, body.allocation_id, body.query_id)
     await claim_context(request, body.claim)
     permitted(await _authenticated_submitter(request), body.claim.org_id)
     return {

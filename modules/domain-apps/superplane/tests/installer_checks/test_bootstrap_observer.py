@@ -439,7 +439,10 @@ def test_known_job_write_intent_refuses_before_any_network_create(
     assert not events
 
 
-def test_cancelled_controller_observer_preserves_worker_without_lifecycle_mount():
+@pytest.mark.parametrize(
+    "kind", ["cancelled-registered-controller", "failed-aws-prejoin"]
+)
+def test_cancelled_controller_observer_preserves_worker_without_lifecycle_mount(kind):
     worker, dispatch = inputs()
     container = worker["spec"]["jobTargetRef"]["template"]["spec"]["containers"][0]
     container["env"] = [
@@ -448,7 +451,7 @@ def test_cancelled_controller_observer_preserves_worker_without_lifecycle_mount(
     container["volumeMounts"] = [
         {"name": "policy", "mountPath": "/run/policy", "readOnly": True}
     ]
-    dispatch["observer_kind"] = "cancelled-registered-controller"
+    dispatch["observer_kind"] = kind
     before = deepcopy(worker)
     rendered = render(worker, dispatch, "owner", "a" * 24)["spec"]["template"]["spec"]
     assert worker == before
@@ -471,7 +474,12 @@ def test_cancelled_controller_observer_preserves_worker_without_lifecycle_mount(
         render(worker, dispatch, "owner", "a" * 24)
 
 
-def test_controller_observer_accepts_native_installed_structure_and_preserves_sidecar():
+@pytest.mark.parametrize(
+    "kind", ["cancelled-registered-controller", "failed-aws-prejoin"]
+)
+def test_controller_observer_accepts_native_installed_structure_and_preserves_sidecar(
+    kind,
+):
     import yaml
     from installation.config import MODULE
 
@@ -492,7 +500,7 @@ def test_controller_observer_accepts_native_installed_structure_and_preserves_si
         m for m in primary["volumeMounts"] if m["name"] not in {"state", "policy"}
     ]
     pod["initContainers"][0]["image"] = "controller@sha256:" + "c" * 64
-    dispatch["observer_kind"] = "cancelled-registered-controller"
+    dispatch["observer_kind"] = kind
     original = deepcopy(worker)
     rendered = render(worker, dispatch, "owner", "a" * 24)["spec"]["template"]["spec"]
     assert worker == original

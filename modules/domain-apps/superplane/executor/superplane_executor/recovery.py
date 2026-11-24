@@ -7,6 +7,7 @@ receipt commits with the operation and the owning receiver deduplicates budget e
 
 import hashlib
 import json
+from dataclasses import replace
 
 from harness_jobs.identity import OperationRefused, ResolvedPrincipal, decode_payload
 from harness_jobs.recovery import sweep_scoped_expired_leases
@@ -275,6 +276,38 @@ class ScopedRecovery:
         accounting = self.prepared.get((lease.operation_id, lease.fence_token))
         if accounting is None:
             raise OperationRefused("fresh allocation finalization missing")
+        from .aws_prejoin_recovery import read, selected
+
+        original = await connection.fetchrow(
+            "SELECT request_payload,cancel_requested_at FROM harness_operations WHERE operation_id=$1",
+            lease.operation_id,
+        )
+        if (
+            result.action == "failed"
+            and original["cancel_requested_at"] is None
+            and selected(decode_payload(original["request_payload"]).parameters)
+        ):
+            await read(
+                operation_id=lease.operation_id,
+                org_id=lease.org_id,
+                workspace_id=lease.workspace_id,
+                operation_connect=self.provider.execution_pool.acquire,
+                domain_connect=self.provider.domain_pool.acquire,
+            )
+            if not (
+                result.action == "failed"
+                and accounting.get("inventory_complete") is True
+                and accounting.get("may_mark_released") is True
+                and accounting.get("release_permitted") is True
+                and accounting.get("exposure") == "none"
+                and accounting.get("unresolved_resources") == []
+                and len(accounting.get("resource_dispositions", {})) == 4
+                and set(accounting["resource_dispositions"].values()) == {"release"}
+            ):
+                raise OperationRefused(
+                    "resolved prejoin settlement lacks fresh complete absence"
+                )
+            result = replace(result, budget_disposition="release")
         from .terminal_settlement import record_settlement
 
         await record_settlement(connection, lease, result, accounting)
