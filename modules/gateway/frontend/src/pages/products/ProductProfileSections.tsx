@@ -9,6 +9,7 @@ import ProductGitlabHome from './ProductGitlabHome';
 import ProductGitlabCi from './ProductGitlabCi';
 import ProductAddResource from './ProductAddResource';
 import ProductAwsAccess from './ProductAwsAccess';
+import ProductInsightsPolicy from './ProductInsightsPolicy';
 import { workspacePath } from './productWorkspaceNavigation';
 
 const sectionNames = { details: 'Product details', repositories: 'Code repositories', environments: 'Environments', backlog: 'Backlog', knowledge: 'Knowledge' };
@@ -28,9 +29,9 @@ const linkSections = {
 type LinkKind = keyof typeof linkSections;
 const providerName = (provider: string) => ({ github: 'GitHub', aws: 'AWS', 'atlassian-mcp': 'Jira', gitlab: 'GitLab' })[provider] ?? provider;
 
-type Props = { productId: string; projectId: string; revision: number; projects: Record<string, string>; productProfile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'>; onSaved: () => void; children: ReactNode };
+type Props = { productId: string; projectId: string; revision: number; projects: Record<string, string>; isOwner: boolean; productProfile?: Pick<ProductProfile, 'delivery_home_repository' | 'delivery_home_implied'>; onSaved: () => void; children: ReactNode };
 
-export default function ProductProfileSections({ productId, projectId, revision, projects, productProfile, onSaved, children }: Props) {
+export default function ProductProfileSections({ productId, projectId, revision, projects, isOwner, productProfile, onSaved, children }: Props) {
   const [profile, setProfile] = useState<SharedProductProfile | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -210,6 +211,7 @@ export default function ProductProfileSections({ productId, projectId, revision,
       </div>
     </section>}
     {children}
+    {profile?.can_edit && isOwner && <ProductInsightsPolicy productId={productId} projectId={projectId} />}
     <section id="product-repositories" className="blueprint-card product-card space-y-3" aria-label="Code repositories">
       <div className="product-section-heading"><div><h2>Code repositories</h2><p className="product-muted">Identify product code and reference repositories. Choose a default when useful.</p></div>
         <Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'repository')}>Add repository</Button></div>

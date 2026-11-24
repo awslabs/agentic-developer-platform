@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from itertools import count
 
 import pytest
 from sqlalchemy import select
@@ -9,6 +10,13 @@ from sqlalchemy import select
 from src.products.models import ProductChange, ProductSourceBinding, Project
 from src.shared.models.vault import ChannelTenantMap
 from tests.products.test_i08_api import mutation, setup_source
+
+
+@pytest.fixture
+def colliding_product_id(monkeypatch):
+    identifiers = count(35)
+    monkeypatch.setattr("src.products.routes.new_uuid", lambda: f"00000000-0000-4000-8000-{next(identifiers):012d}")
+    return "00000000-0000-4000-8000-000000000035"
 
 
 async def saved_source(test_client, db_session, source_member, *, verified=True):
@@ -96,8 +104,9 @@ async def test_expired_binding_degrades_profile_session_and_export(test_client, 
 
 
 @pytest.mark.asyncio
-async def test_revoked_binding_redacts_profile_session_export_and_receipt(test_client, db_session, source_member, monkeypatch):
+async def test_revoked_binding_redacts_profile_session_export_and_receipt(test_client, db_session, source_member, monkeypatch, colliding_product_id):
     root, path, created, binding, observed_at = await saved_source(test_client, db_session, source_member)
+    assert root.split("/")[3] == colliding_product_id
     clock = observed_at + timedelta(minutes=1)
     monkeypatch.setattr("src.products.routes.utcnow", lambda: clock)
     monkeypatch.setattr("src.product_onboarding.routes.utcnow", lambda: clock)
@@ -114,7 +123,7 @@ async def test_revoked_binding_redacts_profile_session_export_and_receipt(test_c
         await test_client.post(path, json=created.json()["selection"], headers=mutation(1, "create_downstream_12345")),
     ):
         assert response.status_code == 200, response.text
-        assert "0035" not in response.text and "private-revision" not in response.text
+        assert '"0035"' not in response.text and "private-revision" not in response.text
         if "progress" in response.json():
             check = next(item for item in response.json()["progress"]["checks"] if item["id"] == "repository")
             assert check["status"] != "complete"
@@ -125,13 +134,15 @@ async def test_revoked_binding_redacts_profile_session_export_and_receipt(test_c
 
 
 @pytest.mark.asyncio
-async def test_cached_profile_receipt_rechecks_current_source_access(test_client, db_session, source_member, monkeypatch):
+async def test_cached_profile_receipt_rechecks_current_source_access(test_client, db_session, source_member, monkeypatch, colliding_product_id):
     root, _, _, binding, observed_at = await saved_source(test_client, db_session, source_member)
+    assert root.split("/")[3] == colliding_product_id
     monkeypatch.setattr("src.products.routes.utcnow", lambda: observed_at + timedelta(minutes=1))
     headers = mutation(2, "update_cached_source_123")
     edit = await test_client.patch(root + "/configuration", json={"name": "Updated project"}, headers=headers)
     assert edit.status_code == 200, edit.text
-    assert "0035" in edit.text and edit.json()["revision"] == 3
+    assert edit.json()["configuration"]["basic"]["repositories"][0]["record_id"] == "0035"
+    assert edit.json()["revision"] == 3
     mapping = await db_session.get(ChannelTenantMap, binding.installation_id)
     mapping.ownership_disputed = True
     await db_session.commit()
@@ -139,5 +150,5 @@ async def test_cached_profile_receipt_rechecks_current_source_access(test_client
     assert replay.status_code == 200, replay.text
     assert replay.json()["revision"] == 3
     assert replay.json()["configuration"]["basic"]["repositories"] == []
-    assert "0035" not in replay.text and "private-revision" not in replay.text
+    assert '"0035"' not in replay.text and "private-revision" not in replay.text
     assert next(check for check in replay.json()["progress"]["checks"] if check["id"] == "repository")["status"] != "complete"

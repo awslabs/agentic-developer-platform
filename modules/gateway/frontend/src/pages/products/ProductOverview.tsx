@@ -447,7 +447,7 @@ export default function ProductOverview() {
         <CompactServiceJourney capability={new URLSearchParams(location.search).get('capability')} onNavigate={hash => navigate({ pathname: location.pathname, search: location.search, hash })}><ProductServices key={`${server.tenant_id}:${productId}:${projectId}:${activeService}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={activeService} compact /></CompactServiceJourney>
       </section>}
       <div hidden={tab !== 'profile'} className="product-profile-cards space-y-5">
-        {productId && projectId && <ProductProfileSections key={productId} productId={productId} projectId={projectId} revision={server.revision} projects={scopeNames} productProfile={server} onSaved={refresh}>
+        {productId && projectId && <ProductProfileSections key={productId} productId={productId} projectId={projectId} revision={server.revision} projects={scopeNames} productProfile={server} isOwner={isOwner} onSaved={refresh}>
         <section id="product-details" className="blueprint-card product-card space-y-5" aria-label="Product details and team">
           <div className="product-section-heading"><h2>Product details &amp; team</h2>
             <Button variant="secondary" aria-expanded={editingDetails} aria-controls="product-details-editor" onClick={() => setEditingDetails(value => !value)}>{editingDetails ? 'Close details editor' : 'Edit information'}</Button>

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.internal.l5_credential_routes import CredentialSessionRequest, L5WorkPermit, WorkAuthorizer
-from src.products.models import ConnectorCollectionGrant, ProductOperation, ProductSourceBinding
+from src.products.models import ConnectorCollectionGrant, ProductInsightsPolicy, ProductOperation, ProductSourceBinding
 from src.shared.database import get_db
 from src.shared.models.base import utcnow
 
@@ -58,8 +58,23 @@ def get_connector_work_authorizer(db: AsyncSession = Depends(get_db)) -> WorkAut
             or operation.request.get("source_ref") != requested.connection_ref.model_dump()
         ):
             raise HTTPException(409, detail={"code": "stale_collection_work"})
+        job_id = operation.request.get("job_id")
+        job = await db.get(ProductOperation, (delegation.tenant_id, job_id), populate_existing=True) if job_id is not None else None
+        if job_id is not None and (job is None or job.product_id != operation.product_id or job.project_id != operation.project_id):
+            raise HTTPException(409, detail={"code": "stale_collection_work"})
+        policy_revision = job.request.get("insights_policy_revision") if job is not None else None
+        if policy_revision is not None:
+            policy = await db.get(ProductInsightsPolicy, (delegation.tenant_id, job.product_id, job.project_id), populate_existing=True)
+            binding = await db.get(ProductSourceBinding, (delegation.tenant_id, operation.binding_id), populate_existing=True)
+            if (
+                policy is None
+                or not policy.enabled
+                or policy.revision != policy_revision
+                or binding is None
+                or {"feed": binding.provider, "binding_id": binding.id, "binding_generation": binding.generation} not in policy.feeds
+            ):
+                raise HTTPException(409, detail={"code": "stale_insights_policy"})
         if operation.operation == "exportConnectorSource":
-            job = await db.get(ProductOperation, (delegation.tenant_id, operation.request.get("job_id")), populate_existing=True)
             original_grant = await db.get(
                 ConnectorCollectionGrant, (delegation.tenant_id, operation.request.get("collection_grant_id")), populate_existing=True
             )

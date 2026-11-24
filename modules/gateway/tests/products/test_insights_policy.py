@@ -1,0 +1,314 @@
+"""SCN-CONT-01/02/03: Product policy is durable, scoped, and revisioned."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi import Request
+from sqlalchemy import func, select
+
+from src.internal.auth_deps import verify_internal_or_irsa
+from src.products.models import ConnectorCollectionGrant, ConnectorOperationContext, ProductInsightsPolicy, ProductOperation, ProductSourceBinding
+from src.shared.models.vault import CredentialServiceDelegation, UserCredential
+from tests.products.test_collection_jobs import two_sources  # noqa: F401
+from tests.products.test_connector_grants import make_native_collection_selection, make_registered_selection
+from tests.products.test_managed_gitlab_source import managed_gitlab_source, managed_source_setup  # noqa: F401
+
+
+@pytest.mark.asyncio
+async def test_ci_01_01_policy_defaults_off_and_persists_supported_source(test_client, db_session, source_member):
+    selection = await make_registered_selection(test_client, db_session, source_member)
+    path = selection["path"].replace("collection-grants", "insights-policy")
+    initial = await test_client.get(path)
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["enabled"] is False
+    assert initial.json()["revision"] == 0
+    assert initial.json()["interval_seconds"] == 600
+    assert initial.json()["feeds"] == []
+    assert await db_session.scalar(select(func.count()).select_from(ProductInsightsPolicy)) == 0
+
+    binding = await db_session.get(ProductSourceBinding, (source_member.org_id, selection["body"]["binding_id"]))
+    binding.provider, binding.kind = "jira", "tracker"
+    credential = await db_session.get(UserCredential, binding.credential_id)
+    credential.provider, credential.service = "jira", "jira"
+    await db_session.commit()
+    feed = {"feed": "jira", "binding_id": binding.id, "binding_generation": binding.generation}
+    saved = await test_client.put(path, json={"expected_revision": 0, "enabled": True, "feeds": [feed], "interval_seconds": 300})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["revision"] == 1
+    assert saved.json()["enabled"] is True
+    assert saved.json()["feeds"] == [feed]
+    assert saved.json()["setup_gaps"] == []
+    assert (await test_client.get(path)).json()["feeds"] == [feed]
+    assert (await db_session.get(ProductInsightsPolicy, (source_member.org_id, saved.json()["product_id"], selection["project_id"]))).feeds == [feed]
+
+    binding.status = "revoked"
+    await db_session.commit()
+    assert (await test_client.get(path)).json()["setup_gaps"] == [{"binding_id": binding.id, "reason": "source_not_ready"}]
+    binding.status = "healthy"
+    binding.generation += 1
+    await db_session.commit()
+    assert (await test_client.get(path)).json()["setup_gaps"] == [{"binding_id": binding.id, "reason": "source_changed"}]
+    binding.generation -= 1
+    credential.provider, credential.service = "document", "document"
+    await db_session.commit()
+    assert (await test_client.get(path)).json()["setup_gaps"] == [{"binding_id": binding.id, "reason": "credential_or_scope_unavailable"}]
+
+
+@pytest.mark.asyncio
+async def test_ci_01_03_revision_conflicts_are_explicit_and_durable(test_client, db_session, source_member):
+    selection = await make_registered_selection(test_client, db_session, source_member)
+    path = selection["path"].replace("collection-grants", "insights-policy")
+    first = {"expected_revision": 0, "enabled": True, "feeds": [], "interval_seconds": 600}
+    assert (await test_client.put(path, json=first)).status_code == 200
+    replay = await test_client.put(path, json=first)
+    assert replay.status_code == 409 and replay.json()["detail"]["code"] == "stale_insights_policy"
+    assert (await test_client.get(path)).json()["revision"] == 1
+    saved = await test_client.put(path, json={**first, "expected_revision": 1, "enabled": False})
+    assert saved.status_code == 200 and saved.json()["revision"] == 2
+    assert saved.json()["enabled"] is False
+    assert (await test_client.put(path, json={**first, "expected_revision": 1})).status_code == 409
+    assert await db_session.scalar(select(func.count()).select_from(ProductInsightsPolicy)) == 1
+    assert (await test_client.get(path)).json()["revision"] == 2
+
+
+@pytest.mark.asyncio
+async def test_ci_01_02_policy_rejects_unsupported_foreign_and_changed_sources(test_client, db_session, source_member):
+    selection = await make_registered_selection(test_client, db_session, source_member)
+    path = selection["path"].replace("collection-grants", "insights-policy")
+    foreign = await make_registered_selection(test_client, db_session, source_member, suffix="-foreign")
+    body = {"expected_revision": 0, "enabled": True, "feeds": [], "interval_seconds": 600}
+    foreign_feed = {"feed": "jira", "binding_id": foreign["body"]["binding_id"], "binding_generation": 1}
+    denied = await test_client.put(path, json={**body, "feeds": [foreign_feed]})
+    assert denied.status_code == 422 and denied.json()["detail"]["code"] == "invalid_source_selection"
+    bad_feed = await test_client.put(path, json={**body, "feeds": [{**foreign_feed, "feed": "sonarqube"}]})
+    assert bad_feed.status_code == 422
+    own_feed = {**foreign_feed, "binding_id": selection["body"]["binding_id"]}
+    binding = await db_session.get(ProductSourceBinding, (source_member.org_id, own_feed["binding_id"]))
+    binding.provider, binding.kind = "jira", "tracker"
+    await db_session.commit()
+    changed = await test_client.put(path, json={**body, "feeds": [{**own_feed, "binding_generation": 2}]})
+    assert changed.status_code == 409 and changed.json()["detail"]["code"] == "source_changed"
+    assert (await test_client.get(path)).json()["revision"] == 0
+    assert await db_session.scalar(select(func.count()).select_from(ProductInsightsPolicy)) == 0
+
+
+async def configured_workload(test_client, db_session, selected):
+    grant = await db_session.get(ConnectorCollectionGrant, (selected["tenant"], selected["body"]["grant_ids"][0]))
+    binding = await db_session.get(ProductSourceBinding, (selected["tenant"], grant.binding_id))
+    policy_path = selected["path"].replace("collection-jobs", "insights-policy")
+    feed = {"feed": binding.provider, "binding_id": binding.id, "binding_generation": binding.generation}
+    body = {"expected_revision": 0, "enabled": True, "feeds": [feed], "interval_seconds": 600}
+    admission = {
+        "product_id": selected["path"].split("/")[3],
+        "project_id": binding.project_id,
+        "binding_id": binding.id,
+        "binding_generation": binding.generation,
+        "cell_id": grant.cell_id,
+        "cutoff": (datetime.now(UTC) - timedelta(days=1)).isoformat(),
+    }
+    return policy_path, body, admission, binding
+
+
+async def job_count(db_session):
+    return await db_session.scalar(select(func.count()).select_from(ProductOperation).where(ProductOperation.operation == "collectConnectorSources"))
+
+
+@pytest.mark.asyncio
+async def test_ci_01_01_renewed_workload_creates_one_bounded_job(test_client, db_session, two_sources, app):  # noqa: F811
+    policy_path, body, admission, binding = await configured_workload(test_client, db_session, two_sources)
+    endpoint = "/internal/v1/collection-jobs/insights-admission"
+    headers = {"Idempotency-Key": "continuous_fixture_run_1234"}
+    initial_grants = await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant))
+    initial_jobs = await job_count(db_session)
+    disabled = await test_client.post(endpoint, json=admission, headers=headers)
+    assert disabled.status_code == 404
+    assert await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant)) == initial_grants
+    assert (await test_client.put(policy_path, json=body)).status_code == 200
+
+    created = await test_client.post(endpoint, json=admission, headers=headers)
+    assert created.status_code == 201, created.text
+    assert await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant)) == initial_grants + 1
+    assert await job_count(db_session) == initial_jobs + 1
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created.json()["job_id"]))
+    assert job.request["insights_admission"]["binding_id"] == binding.id
+    assert job.request["page_limit"] == 5 and job.request["page_size"] == 100
+
+    async def renewed_token(request: Request):
+        request.state.token_context = two_sources["service"].model_copy()
+
+    app.dependency_overrides[verify_internal_or_irsa] = renewed_token
+    replay = await test_client.post(endpoint, json=admission, headers=headers)
+    assert replay.status_code == 200 and replay.json()["job_id"] == created.json()["job_id"], replay.text
+    assert await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant)) == initial_grants + 1
+    assert await job_count(db_session) == initial_jobs + 1
+    job_path = f"/internal/v1/collection-jobs/{two_sources['tenant']}/{created.json()['job_id']}"
+    claim = await test_client.post(job_path + "/claim", json={"claim_key": "renewed_workload_claim_1234"})
+    assert claim.status_code == 200, claim.text
+    assert len(claim.json()["contexts"]) == 1
+    lease = {key: claim.json()[key] for key in ("attempt_id", "lease_fence")}
+    assert (await test_client.post(job_path + "/renew", json=lease)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_ci_01_02_workload_denies_foreign_stale_and_unselected_source(test_client, db_session, two_sources, app):  # noqa: F811
+    policy_path, body, admission, binding = await configured_workload(test_client, db_session, two_sources)
+    assert (await test_client.put(policy_path, json=body)).status_code == 200
+    endpoint = "/internal/v1/collection-jobs/insights-admission"
+    headers = {"Idempotency-Key": "continuous_fixture_denied_12"}
+    initial_grants = await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant))
+    initial_jobs = await job_count(db_session)
+    foreign = await test_client.post(endpoint, json={**admission, "product_id": "other-product"}, headers=headers)
+    assert foreign.status_code == 404
+    original_verifier = app.dependency_overrides[verify_internal_or_irsa]
+
+    async def foreign_worker(request: Request):
+        request.state.token_context = two_sources["service"].model_copy(update={"agent_registry_id": "other-product-worker"})
+
+    app.dependency_overrides[verify_internal_or_irsa] = foreign_worker
+    denied_worker = await test_client.post(endpoint, json=admission, headers=headers)
+    assert denied_worker.status_code == 404
+    app.dependency_overrides[verify_internal_or_irsa] = original_verifier
+    stale = await test_client.post(endpoint, json={**admission, "binding_generation": binding.generation + 1}, headers=headers)
+    assert stale.status_code == 409 and stale.json()["detail"]["code"] == "stale_insights_policy"
+    other = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], two_sources["body"]["grant_ids"][1]))
+    unselected = await test_client.post(endpoint, json={**admission, "binding_id": other.binding_id}, headers=headers)
+    assert unselected.status_code == 409
+    assert await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant)) == initial_grants
+    assert await job_count(db_session) == initial_jobs
+
+
+@pytest.mark.asyncio
+async def test_ci_01_03_policy_revocation_denies_replay_and_pickup(test_client, db_session, two_sources):  # noqa: F811
+    policy_path, body, admission, _ = await configured_workload(test_client, db_session, two_sources)
+    assert (await test_client.put(policy_path, json=body)).status_code == 200
+    endpoint = "/internal/v1/collection-jobs/insights-admission"
+    headers = {"Idempotency-Key": "continuous_fixture_replay_123"}
+    created = await test_client.post(endpoint, json=admission, headers=headers)
+    assert created.status_code == 201, created.text
+    job_path = f"/internal/v1/collection-jobs/{two_sources['tenant']}/{created.json()['job_id']}"
+    claim = await test_client.post(job_path + "/claim", json={"claim_key": "revocation_claim_fixture_12"})
+    assert claim.status_code == 200, claim.text
+    before = await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant))
+    revoked = await test_client.put(policy_path, json={**body, "expected_revision": 1, "enabled": False})
+    assert revoked.status_code == 200 and revoked.json()["revision"] == 2
+    denied = await test_client.post(endpoint, json=admission, headers=headers)
+    assert denied.status_code == 404
+    lease = {key: claim.json()[key] for key in ("attempt_id", "lease_fence")}
+    renewal = await test_client.post(job_path + "/renew", json=lease)
+    assert renewal.status_code == 409 and renewal.json()["detail"]["code"] == "stale_insights_policy"
+    context = await test_client.post("/internal/v1/connector-contexts/resolve", json=claim.json()["contexts"][0])
+    assert context.status_code == 409
+    assert (await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": admission["cell_id"]})).json() == {"job": None}
+    assert await db_session.scalar(select(func.count()).select_from(ConnectorCollectionGrant)) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("two_sources")
+@pytest.mark.parametrize("claimed", [False, True], ids=["pending", "running"])
+@pytest.mark.parametrize("expired", [False, True], ids=["unexpired", "expired"])
+@pytest.mark.parametrize("policy_change", ["interval", "disable"])
+async def test_ci_01_03_pickup_retires_stale_policy_work(test_client, db_session, request, monkeypatch, claimed, expired, policy_change):
+    selected = request.getfixturevalue("two_sources")
+    policy_path, body, admission, _ = await configured_workload(test_client, db_session, selected)
+    now = datetime.now(UTC)
+    monkeypatch.setattr("src.products.collection_jobs.utcnow", lambda: now)
+    assert (await test_client.put(policy_path, json=body)).status_code == 200
+    endpoint = "/internal/v1/collection-jobs/insights-admission"
+    created = await test_client.post(endpoint, json=admission, headers={"Idempotency-Key": "stale_policy_pickup_old_1234"})
+    assert created.status_code == 201, created.text
+    job_id = created.json()["job_id"]
+    job_path = f"/internal/v1/collection-jobs/{selected['tenant']}/{job_id}"
+    if claimed:
+        claim = await test_client.post(job_path + "/claim", json={"claim_key": "stale_policy_pickup_claim_1234"})
+        assert claim.status_code == 200, claim.text
+        context = await test_client.post("/internal/v1/connector-contexts/resolve", json=claim.json()["contexts"][0])
+        assert context.status_code == 201, context.text
+
+    job = await db_session.get(ProductOperation, (selected["tenant"], job_id))
+    job.created_at = now - timedelta(minutes=5)
+    if expired:
+        job.expires_at = now - timedelta(seconds=1)
+    if claimed:
+        job.lease_until = now - timedelta(seconds=1)
+    await db_session.commit()
+    changed = await test_client.put(
+        policy_path, json={**body, "expected_revision": 1, "enabled": policy_change != "disable", "interval_seconds": 300}
+    )
+    assert changed.status_code == 200 and changed.json()["revision"] == 2
+
+    if expired:
+        if policy_change == "disable":
+            assert (await test_client.put(policy_path, json={**body, "expected_revision": 2})).status_code == 200
+        next_job = await test_client.post(endpoint, json=admission, headers={"Idempotency-Key": "stale_policy_pickup_next_1234"})
+        assert next_job.status_code == 201, next_job.text
+
+    pickup_path = "/internal/v1/collection-jobs/pickup"
+    pickup_body = {"cell_id": admission["cell_id"]}
+    retired = await test_client.post(pickup_path, json=pickup_body)
+    assert retired.status_code == 200 and retired.json() == {"job": None}
+    assert retired.headers["Cache-Control"] == "no-store"
+    await db_session.refresh(job)
+    assert job.state == ("expired" if expired else "failed")
+    assert job.completed_at is not None
+    for child_id in job.request["children"]:
+        child = await db_session.get(ProductOperation, (selected["tenant"], child_id), populate_existing=True)
+        assert child.state == job.state
+        delegation = await db_session.get(CredentialServiceDelegation, child.request["delegation_id"], populate_existing=True)
+        assert delegation.revoked_at is not None
+        contexts = (await db_session.scalars(select(ConnectorOperationContext).where(ConnectorOperationContext.operation_id == child_id))).all()
+        assert len(contexts) == int(claimed)
+        assert all(context.revoked_at is not None for context in contexts)
+
+    if not expired:
+        if policy_change == "disable":
+            assert (await test_client.put(policy_path, json={**body, "expected_revision": 2})).status_code == 200
+        next_job = await test_client.post(endpoint, json=admission, headers={"Idempotency-Key": "stale_policy_pickup_next_1234"})
+        assert next_job.status_code == 201, next_job.text
+    pickup = await test_client.post(pickup_path, json=pickup_body)
+    assert pickup.status_code == 200
+    assert pickup.json() == {"job": {"job_id": next_job.json()["job_id"], "tenant_id": selected["tenant"]}}
+    next_path = f"/internal/v1/collection-jobs/{selected['tenant']}/{next_job.json()['job_id']}"
+    next_claim = await test_client.post(next_path + "/claim", json={"claim_key": "stale_policy_pickup_next_claim"})
+    assert next_claim.status_code == 200, next_claim.text
+
+
+@pytest.mark.asyncio
+async def test_ci_01_01_managed_gitlab_admission_reuses_current_home(test_client, db_session, source_member, managed_gitlab_source, app, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+    monkeypatch.setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+    binding, product, _, _, _ = await make_native_collection_selection(db_session, source_member, managed_gitlab_source)
+    policy_path = f"{managed_gitlab_source['root']}/insights-policy"
+    feed = {"feed": "gitlab", "binding_id": binding.id, "binding_generation": binding.generation}
+    saved = await test_client.put(policy_path, json={"expected_revision": 0, "enabled": True, "feeds": [feed], "interval_seconds": 600})
+    assert saved.status_code == 200, saved.text
+    service = source_member.model_copy(
+        update={
+            "user_id": "iam-agent:native-collector",
+            "agent_registry_id": "native-collector",
+            "org_id": "platform-service",
+            "account_type": "service",
+            "auth_source": "iam",
+            "scope": "internal",
+        }
+    )
+
+    async def verified(request: Request):
+        request.state.token_context = service
+
+    app.dependency_overrides[verify_internal_or_irsa] = verified
+    body = {
+        "product_id": product.id,
+        "project_id": binding.project_id,
+        "binding_id": binding.id,
+        "binding_generation": binding.generation,
+        "cell_id": "native-collection-cell",
+        "cutoff": (datetime.now(UTC) - timedelta(days=1)).isoformat(),
+    }
+    created = await test_client.post(
+        "/internal/v1/collection-jobs/insights-admission", json=body, headers={"Idempotency-Key": "managed_gitlab_workload_1234"}
+    )
+    assert created.status_code == 201, created.text
+    job = await db_session.get(ProductOperation, (source_member.org_id, created.json()["job_id"]))
+    grant = await db_session.get(ConnectorCollectionGrant, (source_member.org_id, job.request["grant_ids"][0]))
+    assert grant.source_selections[0]["source_connection_id"] == product.id
+    assert job.request["insights_admission"]["policy_revision"] == saved.json()["revision"]

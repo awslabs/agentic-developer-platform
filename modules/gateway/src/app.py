@@ -168,6 +168,7 @@ UNIT_MODULES = [
     "src.admin.onboarding.handler",  # Issue #538: Self-serve onboarding flow
     "src.pool.routes",
     "src.products.routes",
+    "src.products.insights_policy",
     "src.products.shared_profile_routes",
     # #10058: read-only Product AWS environments, each with a named availability reason.
     "src.products.aws_environment_routes",
