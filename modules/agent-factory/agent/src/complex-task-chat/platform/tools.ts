@@ -49,6 +49,7 @@ const callResultSchema = z.object({
 /** Client-side input contracts for the first-party tools this build knows (mirrors tools_platform.py). */
 export const PLATFORM_TOOL_INPUTS: Record<string, z.ZodRawShape> = {
   knowledge___explain: {
+    view: z.enum(['answer', 'architecture']).optional().describe('Use architecture to show an interactive diagram of the Product repositories; answer for cited questions.'),
     question: z.string().trim().min(1).max(4096).describe('Question to answer from current Product evidence.'),
     source_filters: z.array(z.string().min(1).max(128)).max(50).optional(),
     max_items: z.number().int().min(1).max(50).optional(),

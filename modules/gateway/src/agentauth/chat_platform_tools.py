@@ -63,6 +63,11 @@ KNOWLEDGE_SCHEMA = {
         "max_items": {"type": "integer", "minimum": 1, "maximum": 50},
         "max_tokens": {"type": "integer", "minimum": 1, "maximum": 16000},
         "freshness_policy": {"type": "string", "enum": ["current", "include_stale"]},
+        "view": {
+            "type": "string",
+            "enum": ["answer", "architecture"],
+            "description": "Use architecture to display an interactive Product architecture view.",
+        },
     },
     "required": ["question"],
     "additionalProperties": False,
@@ -161,7 +166,7 @@ def tool_listing(tools: OwnerTools) -> dict:
             {
                 "name": name,
                 "description": (
-                    "Answer with cited evidence from the Product attached to this Chat session."
+                    "Answer with cited Product evidence; view=architecture displays an interactive repository diagram."
                     if permission_name(name) == KNOWLEDGE_TOOL
                     else PLATFORM_TOOLS[permission_name(name)]["description"]
                 ),

@@ -99,9 +99,24 @@ class ProductMixedRevision(BaseModel):
     revisions: list[str] = Field(max_length=50)
 
 
+class ArchitectureView(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    product_id: str = Field(pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")
+    source_ids: list[str] = Field(default_factory=list, max_length=50)
+
+    @field_validator("source_ids")
+    @classmethod
+    def bounded_sources(cls, values):
+        if any(not value or len(value) > 128 for value in values):
+            raise ValueError("Invalid architecture source reference")
+        return values
+
+
 class ProductAnswerEvidence(BaseModel):
     model_config = ConfigDict(extra="allow", strict=True)
 
+    architecture_view: ArchitectureView | None = None
     sections: list[ProductSection] = Field(min_length=1, max_length=1)
     coverage: ProductCoverage
     mixed_revisions: list[ProductMixedRevision] = Field(default_factory=list, max_length=50)

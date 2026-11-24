@@ -493,3 +493,29 @@ async def test_product_evidence_numbers_survive_dynamodb_finalization(client, ru
         assert response.json()["outcome"] == "completed"
         assert (await request(client, runtime)).json() == response.json()
         assert results.turn(runtime)["result_candidate"]["evidence"] == stored
+
+
+async def test_architecture_view_reference_survives_durable_finalization(client, runtime, ready):
+    evidence = {
+        "status": "partial",
+        "coverage": [],
+        "sources": [],
+        "has_more": False,
+        "product_answer": {
+            "sections": [{"claims": []}],
+            "architecture_view": {"product_id": "10000000-0000-4000-8000-000000000001", "source_ids": []},
+            "coverage": {"status": "partial", "missing_sources": ["architecture_pending_read"], "unavailable_services": []},
+            "mixed_revisions": [],
+            "truncation": {"truncated": False},
+        },
+    }
+    message_id = (await history.append(client, ready)).json()["message_id"]
+    committed = await results.commit(client, ready, outcome="completed", message_id=message_id, evidence=evidence)
+    assert committed.status_code == 200, committed.text
+    response = await request(client, runtime)
+    assert response.status_code == 200, response.text
+    assert response.json()["outcome"] == "completed"
+    assert (
+        results.turn(runtime)["result_candidate"]["evidence"]["product_answer"]["architecture_view"]
+        == evidence["product_answer"]["architecture_view"]
+    )

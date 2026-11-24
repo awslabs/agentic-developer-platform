@@ -22,6 +22,11 @@ DESCRIPTOR = {
             "max_items": {"type": "integer"},
             "max_tokens": {"type": "integer"},
             "freshness_policy": {"type": "string", "enum": ["current", "include_stale"]},
+            "view": {
+                "type": "string",
+                "enum": ["answer", "architecture"],
+                "description": "Use architecture to display an interactive Product architecture view.",
+            },
         },
         "required": ["product_id", "question"],
     },

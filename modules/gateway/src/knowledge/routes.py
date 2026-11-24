@@ -35,6 +35,7 @@ from src.knowledge.accessibility import (
     AccessibilityResult,
     validate_repo_accessibility,
 )
+from src.knowledge.architecture_views import router as architecture_views_router
 from src.knowledge.bulk_parser import MAX_FILE_SIZE_BYTES, MAX_LINES, parse_bulk_file
 from src.knowledge.capability_routes import router as capability_router
 from src.knowledge.dispatch import (
@@ -1376,6 +1377,7 @@ _router.include_router(product_explain_router)
 _router.include_router(product_prepare_router)
 _router.include_router(product_impact_router)
 _router.include_router(product_map_router)
+_router.include_router(architecture_views_router)
 _router.include_router(product_trace_router)
 _router.include_router(guide_router)
 _router.include_router(understanding_router)

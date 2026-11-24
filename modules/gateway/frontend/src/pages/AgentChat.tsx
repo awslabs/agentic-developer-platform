@@ -789,10 +789,10 @@ function EmptyState({ onChipClick, productScoped }: { onChipClick: (chip: string
         </svg>
       </div>
       <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-2">
-        {productScoped ? 'Ask about this Product' : 'Start a conversation'}
+        {productScoped ? 'Ask about this Product' : 'Ask about ADP or your Product'}
       </h2>
       <p className="text-sm text-gray-500 dark:text-gray-400 mb-6 max-w-sm">
-        {productScoped ? 'Ask questions about your Product and its indexed knowledge. Review the cited sources and their dates to judge freshness.' : 'Chat with the agent to get help with your codebase, debug issues, write tests, and more.'}
+        {productScoped ? 'Ask questions about your Product and its indexed knowledge. Review the cited sources and their dates to judge freshness.' : 'Ask about your repositories, architecture, Product knowledge and delivery, or plan something new.'}
       </p>
 
       {/* Suggestion chips */}

@@ -147,3 +147,13 @@ describe('first-party platform tools (#8113)', () => {
     expect(ok.compose()).toEqual({ status: 'ok', has_more: false, observed_at: stamp, sources: [], coverage: [{ source: 'platform___my_budget:budget.me', status: 'available' }] });
   });
 });
+
+
+test('architecture view references survive the Product evidence contract', () => {
+  const result = productAnswerSchema.parse({
+    sections: [{ claims: [] }], architecture_view: { product_id: '10000000-0000-4000-8000-000000000001' },
+    coverage: { status: 'partial', missing_sources: ['architecture_pending_read'] }, truncation: { truncated: false },
+  });
+  expect(result.architecture_view?.product_id).toBe('10000000-0000-4000-8000-000000000001');
+  expect(productAnswerSchema.safeParse({ ...result, architecture_view: { product_id: '../other' } }).success).toBe(false);
+});

@@ -32,6 +32,7 @@ class ExplainRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
 
     question: str = Field(min_length=1, max_length=4096)
+    view: Literal["answer", "architecture"] = "answer"
     source_filters: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(default_factory=list, max_length=50)
     max_items: int = Field(default=20, ge=1, le=50)
     max_tokens: int = Field(default=4000, ge=1, le=16000)
@@ -366,6 +367,13 @@ def _bound_claims(claims, body, model_token_limit):
 async def verify_answer_current(answer, context_db, gateway_db, actor, product_id, *, allow_optional_unavailable=False):
     """Fence the exact cited claims, without a second search or a second budget admission."""
     await require_product_access(gateway_db, actor, product_id, lock=True)
+    view = getattr(answer, "architecture_view", None)
+    if view is not None and view.product_id != product_id:
+        raise HTTPException(404, "Product architecture scope changed")
+    if view is not None and not any(section.claims for section in answer.sections):
+        # This is a view reference, not cached source content. The UI reads the map
+        # through its own current Product/source authorization on every opening.
+        return
     passages = [
         cited if isinstance(cited, dict) else cited.model_dump(exclude_unset=True)
         for section in answer.sections
@@ -405,6 +413,21 @@ async def verify_answer_current(answer, context_db, gateway_db, actor, product_i
 
 async def assemble_answer(body, context_db, gateway_db, actor, product_id, request, *, before_release: Callable[[], Awaitable[None]] | None = None):
     await require_product_access(gateway_db, actor, product_id, lock=True)
+    if body.view == "architecture":
+        if before_release is not None:
+            await before_release()
+        await require_product_access(gateway_db, actor, product_id, lock=True)
+        return {
+            "sections": [{"title": "Architecture view", "claims": []}],
+            "architecture_view": {"product_id": product_id, "source_ids": body.source_filters},
+            "message": (
+                "Display the Product architecture view. It loads current authorized structural evidence and reports indexing gaps. "
+                "Do not claim a diagram was saved; the user can save it from the view."
+            ),
+            "coverage": {"status": "partial", "missing_sources": ["architecture_pending_read"], "unavailable_services": []},
+            "mixed_revisions": [],
+            "truncation": {"truncated": False},
+        }
     _, configuration = await capability_configuration.load(context_db, actor.org_id, product_id)
     if not configuration.capabilities.search:
         raise HTTPException(503, "Product search is unavailable")

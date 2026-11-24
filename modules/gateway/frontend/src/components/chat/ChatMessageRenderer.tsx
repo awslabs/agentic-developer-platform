@@ -8,6 +8,7 @@
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
+import { ProductExplore } from '@/components/knowledge/ProductExplore';
 import { CodeBlock } from './CodeBlock';
 import { TypingIndicator } from './TypingIndicator';
 import type { ChatMessage } from '@/types/chat';
@@ -148,6 +149,13 @@ export function ChatMessageRenderer({ message }: ChatMessageRendererProps) {
             </ReactMarkdown>
           </div>
         ) : null}
+
+        {!isUser && message.status === 'complete' && productAnswer?.architecture_view &&
+          <div className="mt-3 min-w-0" aria-label="Product architecture answer">
+            <ProductExplore key={productAnswer.architecture_view.product_id} productId={productAnswer.architecture_view.product_id}
+              sourceIds={productAnswer.architecture_view.source_ids?.length ? productAnswer.architecture_view.source_ids : undefined}
+              emptyState={<p>Open this Product’s Knowledge tab to check repository connections and architecture indexing.</p>} />
+          </div>}
 
         {/* Streaming indicator */}
         {isStreaming && !message.content && (
