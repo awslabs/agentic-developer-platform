@@ -7,8 +7,11 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import boto3
+import pytest
 
-from src.agentauth.gitlab_pending_cancellation import GitlabPendingCancellation
+from src.agentauth.bootstrap import envelope_digest
+from src.agentauth.gitlab_pending_cancellation import GitlabExitedCancellation, GitlabPendingCancellation
+from src.agentauth.workload import VerifiedPod
 from tests.agentauth.test_external_roots import post
 from tests.agentauth.test_gitlab_product_execution import product_root as product_root_fixture
 from tests.agentauth.test_gitlab_product_execution import root_client as root_client_fixture
@@ -28,7 +31,8 @@ def load(name, path):
     return module
 
 
-async def test_real_admitted_message_without_note_id_can_be_retired(product_root, root_client, store, monkeypatch):
+@pytest.mark.parametrize("exited", [False, True])
+async def test_real_admitted_message_without_note_id_can_be_retired(product_root, root_client, store, monkeypatch, exited):
     modules = Path(__file__).resolve().parents[3]
     handler = load("native_gitlab_handler_contract", modules / "agent-factory/webhook-ingress/lambda/gitlab/handler.py")
     publisher = load("native_sqs_publisher_contract", modules / "agent-factory/webhook-ingress/lambda/common/sqs_publisher.py")
@@ -71,7 +75,17 @@ async def test_real_admitted_message_without_note_id_can_be_retired(product_root
     monkeypatch.setitem(sys.modules, "common.model_root_client", root_transport)
     message_id = publisher.publish_envelope(original, model_root={"source": "gitlab"})
     assert message_id
-    service = GitlabPendingCancellation(store, table.name)
+    if exited:
+        pod = VerifiedPod("retained-pod-uid", "retained-worker", "adp-agents", "agent-authority-worker-sa", "10.1.1.1")
+        store.bind(invocation_id=original["message_id"], digest=envelope_digest(final["envelope"]), pod=pod, now=datetime.now(UTC))
+
+        def has_exited(*, name, uid):
+            assert (name, uid) == (pod.name, pod.uid)
+            return True
+
+        service = GitlabExitedCancellation(store, table.name, SimpleNamespace(has_exited=has_exited))
+    else:
+        service = GitlabPendingCancellation(store, table.name)
     captured = service.capture("tenant", original["message_id"], "human")
     command = "d74a0f6a-f587-45cd-bd9c-303f0a6b2176"
     receipt = service.cancel(captured, {"command_id": command, "reason": "owned test stop"}, before_commit=lambda: None)
@@ -89,3 +103,4 @@ async def test_real_admitted_message_without_note_id_can_be_retired(product_root
     }
     lifecycle.check_cancellation_receipt(binding, receipt, invocation=original["message_id"], command_id=command, note_id=3)
     lifecycle.check_retirement_envelope(binding, receipt, message, note_id=3, note_body=note)
+    assert receipt["runtime_authority_issued"] is (None if exited else False)

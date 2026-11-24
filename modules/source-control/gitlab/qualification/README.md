@@ -201,11 +201,24 @@ This uses the original producer backend, ownership ledger, fixture digest,
 native note and queue nonce. It reads the authoritative cancellation receipt
 through the existing ordinary `gateway_origin`; that gateway may have been
 updated while the original fixture/artifact bindings remain unchanged. With
-the hook stopped and no configured worker/queue consumer, it receives at most
+the hook stopped and no active worker/queue consumer, it receives at most
 one message and compares the invocation, protected envelope digest, Product,
 Project, human, note and nonce before acknowledging it. An unknown message is
 left unacknowledged to become visible after 30 seconds. It never purges a queue,
 starts a worker or changes IAM.
+
+The original `cancelled_before_bootstrap` receipt remains supported. A receipt
+of `cancelled_after_workload_exit_before_registration` instead requires the
+exact retained Pod name/UID from protected cancellation state and its original
+Wave2 ledger-owned Job. Both must still carry the fixture nonce; every worker
+container must have exited, and the standalone Job must be terminal with
+`backoffLimit: 0` and `restartPolicy: Never`. Missing or replaced resources,
+another Pod, a retry-capable Job, or a ScaledJob consuming this queue blocks
+retirement. The full live ownership/consumer inventory and cancellation receipt
+are checked again immediately before the single acknowledgement. This path
+preserves `runtime_authority_issued: null`: exit before registration does not
+prove that no runtime authority was issued. It leaves the Pod and Job in place
+for the subsequent canonical fixture cleanup.
 
 A lost delete response retains its exact verified receive intent. After the
 recorded visibility timeout expires, a retry either verifies the same message

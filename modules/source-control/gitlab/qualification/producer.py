@@ -302,17 +302,93 @@ def check_cancellation_receipt(binding, receipt, *, invocation, command_id, note
     require(isinstance(receipt, dict) and invocation == expected_invocation
             and all(receipt.get(k) == v for k, v in {
                 "schema_version": "1.0", "run_id": invocation, "command_id": command_id,
-                "status": "cancelled_before_bootstrap", "tenant_id": binding["tenant_id"],
+                "tenant_id": binding["tenant_id"],
                 "product_id": binding["product_id"], "project_id": binding["adp_project_id"],
                 "provider": "gitlab", "provider_instance": binding["instance"],
                 "provider_project_id": binding["project_id"], "provider_human_id": str(binding["human_id"]),
                 "repo": binding["repo"], "issue_number": binding["issue_iid"],
             }.items()) and type(receipt.get("attempt")) is int and receipt["attempt"] == 1
-            and receipt.get("bootstrap_fenced") is True and receipt.get("runtime_authority_issued") is False
+            and receipt.get("bootstrap_fenced") is True
             and receipt.get("queue_settled") is False and receipt.get("workload_absence_verified") is False
             and all(isinstance(receipt.get(k), str) and receipt[k] for k in ("human_id", "arrived_at", "completed_at"))
             and all(re.fullmatch(r"[a-f0-9]{64}", receipt.get(k, "")) for k in ("envelope_digest", "body_digest")),
-            "exact authoritative pre-bootstrap cancellation receipt required")
+            "exact authoritative cancellation receipt required")
+    pending = receipt.get("status") == "cancelled_before_bootstrap" and receipt.get("runtime_authority_issued") is False
+    exited = (receipt.get("status") == "cancelled_after_workload_exit_before_registration"
+              and "runtime_authority_issued" in receipt and receipt["runtime_authority_issued"] is None
+              and receipt.get("workload_exit_verified") is True
+              and all(isinstance(receipt.get(k), str) and receipt[k] for k in ("workload_binding", "pod_name")))
+    require(pending or exited, "exact authoritative pending or exited cancellation receipt required")
+
+
+def check_retirement_consumers(binding, receipt, resources, ledger=None):
+    """Only the cancellation's retained, non-retrying Pod/Job may remain."""
+    require(isinstance(resources, dict) and isinstance(resources.get("items"), list)
+            and isinstance(resources.get("metadata", {}), dict) and not resources.get("metadata", {}).get("continue"),
+            "complete worker/consumer inventory required")
+    items = resources["items"]
+    require(all(isinstance(r, dict) and isinstance(r.get("metadata", {}), dict)
+                and isinstance(r.get("spec", {}), dict) for r in items), "invalid worker/consumer inventory")
+    allowed = []
+    bindings = [binding["run_id"], binding["run_nonce"], binding["queue_url"], binding["queue_arn"], receipt["run_id"]]
+    if receipt["status"] == "cancelled_after_workload_exit_before_registration":
+        require(isinstance(ledger, dict) and isinstance(ledger.get("k8s"), list)
+                and all(isinstance(e, dict) for e in ledger["k8s"]), "original worker ownership ledger required")
+
+        def owned(kind, name, uid):
+            require(isinstance(name, str) and name and isinstance(uid, str) and uid, "retained worker identity missing")
+            entries = [e for e in ledger["k8s"] if e.get("kind", "").lower() == kind.lower()
+                       and e.get("name") == name and e.get("namespace") == "adp-agents"]
+            require(len(entries) == 1 and entries[0].get("created_by_this_run") is True and entries[0].get("uid") == uid,
+                    "retained worker UID lacks original ledger ownership")
+            matches = [r for r in items if r.get("kind") == kind and r.get("metadata", {}).get("name") == name
+                       and r.get("metadata", {}).get("namespace") == "adp-agents"]
+            require(len(matches) == 1 and matches[0]["metadata"].get("uid") == uid, "retained worker missing or replaced")
+            resource = matches[0]
+            labels = resource["metadata"].get("labels", {})
+            require(not resource["metadata"].get("deletionTimestamp")
+                    and labels.get("adp.io/w2-fixture") == binding["run_id"]
+                    and labels.get("adp.io/w2-nonce") == binding["run_nonce"], "retained worker ownership changed")
+            allowed.append(resource)
+            bindings.extend((name, uid))
+            return resource
+
+        pod = owned("Pod", receipt["pod_name"], receipt["workload_binding"])
+        owners = pod["metadata"].get("ownerReferences", [])
+        require(len(owners) == 1 and owners[0].get("kind") == "Job" and owners[0].get("apiVersion") == "batch/v1"
+                and owners[0].get("controller") is True, "retained Pod lacks its exact Job controller")
+        job = owned("Job", owners[0].get("name"), owners[0].get("uid"))
+        ps, js = pod.get("status", {}), job.get("status", {})
+        containers = pod["spec"].get("containers", [])
+        statuses = ps.get("containerStatuses", [])
+        require(ps.get("phase") in ("Failed", "Succeeded") and pod["spec"].get("restartPolicy") == "Never"
+                and pod["spec"].get("serviceAccountName") == "agent-authority-worker-sa"
+                and len(containers) == len(statuses) == 1 and containers[0].get("name") == statuses[0].get("name") == "agent-worker"
+                and not pod["spec"].get("ephemeralContainers") and not ps.get("ephemeralContainerStatuses"),
+                "retained Pod is not the exited canonical worker")
+        for spec_key, status_key in (("containers", "containerStatuses"), ("initContainers", "initContainerStatuses")):
+            states = ps.get(status_key, [])
+            require(sorted(c["name"] for c in pod["spec"].get(spec_key, [])) == sorted(c.get("name", "") for c in states)
+                    and all(set(c.get("state", {})) == {"terminated"}
+                            and type(c["state"]["terminated"].get("exitCode")) is int
+                            and isinstance(c["state"]["terminated"].get("finishedAt"), str)
+                            and c["state"]["terminated"].get("finishedAt") for c in states), "retained worker containers have not exited")
+        terminal = "Failed" if ps["phase"] == "Failed" else "Complete"
+        require(not job["metadata"].get("ownerReferences")
+                and type(job["spec"].get("backoffLimit")) is int and job["spec"]["backoffLimit"] == 0
+                and all(type(job["spec"].get(k)) is int and job["spec"][k] == 1 for k in ("parallelism", "completions"))
+                and job["spec"].get("template", {}).get("spec", {}).get("restartPolicy") == "Never"
+                and all(type(js.get(k, 0)) is int and js.get(k, 0) == 0 for k in ("active", "ready", "terminating"))
+                and all(not values for values in js.get("uncountedTerminatedPods", {}).values())
+                and [c.get("type") for c in js.get("conditions", []) if c.get("type") in ("Failed", "Complete") and c.get("status") == "True"] == [terminal]
+                and all(type(js.get(k, 0)) is int and js.get(k, 0) == count for k, count in
+                        (("failed", 1 if terminal == "Failed" else 0), ("succeeded", 1 if terminal == "Complete" else 0))),
+                "retained Job is not terminal with retries disabled")
+    for resource in items:
+        if any(resource is item for item in allowed):
+            continue
+        document = canonical({"metadata": resource.get("metadata", {}), "spec": resource.get("spec", {})})
+        require(not any(value in document for value in bindings), "owned worker or queue consumer remains; no message retirement")
 
 
 def check_retirement_envelope(binding, receipt, message, *, note_id, note_body):
@@ -1040,23 +1116,26 @@ class Lifecycle:
                 and hashlib.sha256(note["body"][:-len(marker)].encode()).hexdigest() == self.owned["note_body_sha256"], "owned native note changed")
         sqs = self.session.client("sqs")
 
-        def quiescent():
+        def consumers_stopped():
+            if receipt["status"] == "cancelled_after_workload_exit_before_registration":
+                self.ledger = ownership.load_ledger(self.ledger_path, run_id=self.b["run_id"], account_id=self.b["account_id"])
+                require(self.ledger.get("region") == self.b["aws_region"] and self.ledger.get("run_nonce") == self.b["run_nonce"],
+                        "ledger region/nonce mismatch")
             self.live_fixture()
             check_hooks(native.pages(f"/api/v4/projects/{self.b['project_id']}/hooks"))
             resources = json.loads(run(["kubectl", "--context", self.b["kube_context"], "-n", "adp-agents", "get",
                                        "jobs,pods,scaledjobs.keda.sh", "-o", "json"], env=self.env))
-            require(isinstance(resources.get("items"), list), "complete worker/consumer inventory required")
-            for resource in resources["items"]:
-                document = canonical({"metadata": resource.get("metadata", {}), "spec": resource.get("spec", {})})
-                require(not any(value in document for value in (self.b["run_id"], self.b["run_nonce"], self.b["queue_url"], invocation)),
-                        "owned worker or queue consumer remains; no message retirement")
+            check_retirement_consumers(self.b, receipt, resources, getattr(self, "ledger", None))
             mappings = self.session.client("lambda").list_event_source_mappings(EventSourceArn=self.b["queue_arn"])
             require(not mappings.get("EventSourceMappings") and not mappings.get("NextMarker"), "queue has an event source consumer")
+            require(api.call("GET", receipt_path) == receipt, "authoritative cancellation receipt changed")
+
+        def quiescent():
+            consumers_stopped()
             attrs = sqs.get_queue_attributes(QueueUrl=self.b["queue_url"], AttributeNames=["All"])["Attributes"]
             require(attrs.get("FifoQueue") == "true" and int(attrs.get("ApproximateNumberOfMessagesNotVisible", "-1")) == 0
                     and int(attrs.get("ApproximateNumberOfMessagesDelayed", "-1")) == 0
                     and 0 <= int(attrs.get("ApproximateNumberOfMessages", "-1")) <= 1, "queue is not a single quiescent owned delivery")
-            require(api.call("GET", receipt_path) == receipt, "authoritative cancellation receipt changed")
             return attrs
 
         attrs = quiescent()
@@ -1125,8 +1204,9 @@ class Lifecycle:
         self.record(queue_retirement=verified)
         # Reauthorize after receive. A failed check leaves the message untouched
         # until its short visibility timeout; no receipt handle is persisted.
-        require(api.call("GET", receipt_path) == receipt, "cancellation reauthorization failed; message left unacknowledged")
-        check_hooks(native.pages(f"/api/v4/projects/{self.b['project_id']}/hooks"))
+        consumers_stopped()
+        require(native.call("GET", f"/api/v4/projects/{self.b['project_id']}/issues/{self.b['issue_iid']}/notes/{note_id}") == note,
+                "owned native note changed; message left unacknowledged")
         sqs.delete_message(QueueUrl=self.b["queue_url"], ReceiptHandle=message["ReceiptHandle"])
         self.record(queue_retirement={**verified, "status": "delete_acknowledged", "delete_acknowledged": True})
         final = quiescent()

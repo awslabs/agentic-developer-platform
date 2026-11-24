@@ -69,6 +69,217 @@ def counts(case):
     return case.sqs.get_queue_attributes(QueueUrl=case.url, AttributeNames=["All"])["Attributes"]
 
 
+@pytest.fixture
+def exited_retirement(retirement, monkeypatch, tmp_path):
+    case = retirement
+    case.receipt.update(status="cancelled_after_workload_exit_before_registration", runtime_authority_issued=None,
+                        workload_exit_verified=True, workload_binding="pod-owned-uid", pod_name="owned-worker-pod")
+    case.life.b.update(account_id="123456789012", aws_region="us-east-1")
+    case.life.ledger_path = tmp_path / "original-ledger.json"
+    labels = {"adp.io/w2-fixture": case.life.b["run_id"], "adp.io/w2-nonce": case.life.b["run_nonce"]}
+    case.pod = {"kind": "Pod", "metadata": {"name": "owned-worker-pod", "namespace": "adp-agents", "uid": "pod-owned-uid",
+                "labels": dict(labels), "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": "owned-worker-job",
+                                                             "uid": "job-owned-uid", "controller": True}]},
+                "spec": {"restartPolicy": "Never", "serviceAccountName": "agent-authority-worker-sa", "containers": [{"name": "agent-worker"}]},
+                "status": {"phase": "Failed", "containerStatuses": [{"name": "agent-worker",
+                            "state": {"terminated": {"exitCode": 1, "finishedAt": "2026-11-23T20:00:59Z"}}}]}}
+    case.job = {"kind": "Job", "metadata": {"name": "owned-worker-job", "namespace": "adp-agents", "uid": "job-owned-uid", "labels": dict(labels)},
+                "spec": {"backoffLimit": 0, "parallelism": 1, "completions": 1, "template": {"spec": {"restartPolicy": "Never"}}},
+                "status": {"failed": 1, "conditions": [{"type": "Failed", "status": "True"}]}}
+    case.inventory = {"items": [case.pod, case.job]}
+    case.ledger = {"ledger_version": 2, "run_id": case.life.b["run_id"], "run_nonce": case.life.b["run_nonce"],
+                   "account_id": case.life.b["account_id"], "region": case.life.b["aws_region"],
+                   "k8s": [{"kind": r["kind"], **{k: r["metadata"][k] for k in ("name", "namespace", "uid")},
+                            "created_by_this_run": True, "delete": True} for r in case.inventory["items"]]}
+    case.write_ledger = lambda: case.life.ledger_path.write_text(json.dumps(case.ledger))
+    case.write_ledger()
+    monkeypatch.setattr(producer, "run", Mock(side_effect=lambda *a, **kw: json.dumps(case.inventory).encode()))
+    case.delete = Mock(wraps=case.sqs.delete_message)
+    monkeypatch.setattr(case.sqs, "delete_message", case.delete)
+    return case
+
+
+@pytest.mark.parametrize("phase", ["Failed", "Succeeded"])
+def test_exact_exited_worker_retirement_keeps_resources_and_nullable_authority(exited_retirement, phase):
+    case = exited_retirement
+    if phase == "Succeeded":
+        case.pod["status"]["phase"] = phase
+        case.pod["status"]["containerStatuses"][0]["state"]["terminated"]["exitCode"] = 0
+        case.job["status"] = {"succeeded": 1, "conditions": [{"type": "Complete", "status": "True"}]}
+    original = copy.deepcopy(case.inventory)
+    message = case.publish()
+    result = execute(case)
+    assert result["status"] == "settled" and result["message_id"] == message
+    assert result["cancellation_sha256"] == hashlib.sha256(producer.canonical(case.receipt).encode()).hexdigest()
+    assert case.receipt["runtime_authority_issued"] is None and case.inventory == original
+    assert execute(case) == result and case.delete.call_count == 1
+    assert counts(case)["ApproximateNumberOfMessages"] == "0"
+    assert all(call.args[0][0] == "kubectl" and "get" in call.args[0] for call in producer.run.call_args_list)
+
+
+@pytest.mark.parametrize("field,value", [("runtime_authority_issued", False), ("runtime_authority_issued", True),
+    ("workload_exit_verified", False), ("workload_exit_verified", 1), ("workload_binding", ""),
+    ("workload_binding", "replaced"), ("pod_name", "replaced"), ("status", "cancelled_before_bootstrap")])
+def test_exited_receipt_must_keep_exact_exit_and_unknown_authority(exited_retirement, field, value):
+    case = exited_retirement
+    case.receipt[field] = value
+    case.publish()
+    with pytest.raises(producer.Refused):
+        execute(case)
+    case.delete.assert_not_called()
+    assert counts(case)["ApproximateNumberOfMessages"] == "1"
+
+
+def test_missing_authority_field_is_not_explicit_unknown(exited_retirement):
+    del exited_retirement.receipt["runtime_authority_issued"]
+    with pytest.raises(producer.Refused):
+        execute(exited_retirement)
+
+
+def test_pending_receipt_never_adopts_a_retained_exited_worker(exited_retirement):
+    c = exited_retirement
+    c.receipt.update(status="cancelled_before_bootstrap", runtime_authority_issued=False)
+    c.publish()
+    with pytest.raises(producer.Refused, match="worker"):
+        execute(c)
+    c.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["truncated", "duplicate_pod", "duplicate_job"])
+def test_exited_inventory_must_be_complete_and_unique(exited_retirement, change):
+    c = exited_retirement
+    if change == "truncated":
+        c.inventory["metadata"] = {"continue": "next-page"}
+    else:
+        c.inventory["items"].append(copy.deepcopy(c.pod if change == "duplicate_pod" else c.job))
+    c.publish()
+    with pytest.raises(producer.Refused):
+        execute(c)
+    c.delete.assert_not_called()
+
+
+def test_exited_empty_observation_retains_unknown_absence_and_workload(exited_retirement, monkeypatch):
+    c = exited_retirement
+    original = copy.deepcopy(c.inventory)
+    polls = empty_polls(c, monkeypatch)
+    result = execute(c)
+    assert len(polls) == 2 and result["status"] == "empty_observed_without_verified_receive"
+    assert result["delete_attempted"] is False and result["absence_cause"] == "unknown"
+    assert c.receipt["runtime_authority_issued"] is None and c.inventory == original
+    c.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["missing_pod", "missing_job", "pod_uid", "job_uid", "pod_namespace", "job_namespace",
+    "pod_nonce", "job_nonce", "ledger_uid", "ledger_created", "ledger_missing", "ledger_duplicate", "ledger_nonce",
+    "running", "terminating", "no_exit", "exit_code_boolean", "running_sidecar", "extra_container", "ephemeral_container",
+    "retry", "restart", "parallel", "nonterminal", "active_job", "uncounted", "scaledjob_owner", "other_owner"])
+def test_exited_retirement_rejects_unproven_or_retryable_workload(exited_retirement, change):
+    c = exited_retirement
+    if change.startswith("missing_"):
+        c.inventory["items"].remove(c.pod if change == "missing_pod" else c.job)
+    elif change in {"pod_uid", "job_uid", "pod_namespace", "job_namespace", "pod_nonce", "job_nonce"}:
+        resource, field = change.split("_")
+        meta = (c.pod if resource == "pod" else c.job)["metadata"]
+        if field == "nonce":
+            meta["labels"]["adp.io/w2-nonce"] = "another"
+        else:
+            meta[field] = "another"
+    elif change.startswith("ledger_"):
+        if change == "ledger_uid":
+            c.ledger["k8s"][0]["uid"] = "other"
+        elif change == "ledger_created":
+            c.ledger["k8s"][0]["created_by_this_run"] = False
+        elif change == "ledger_missing":
+            c.ledger["k8s"] = []
+        elif change == "ledger_duplicate":
+            c.ledger["k8s"].append(copy.deepcopy(c.ledger["k8s"][0]))
+        else:
+            c.ledger["run_nonce"] = "other"
+        c.write_ledger()
+    elif change == "running":
+        c.pod["status"]["phase"] = "Running"
+    elif change == "terminating":
+        c.pod["metadata"]["deletionTimestamp"] = "2026-11-23T20:01:59Z"
+    elif change == "no_exit":
+        c.pod["status"]["containerStatuses"][0]["state"] = {"running": {}}
+    elif change == "exit_code_boolean":
+        c.pod["status"]["containerStatuses"][0]["state"]["terminated"]["exitCode"] = True
+    elif change == "running_sidecar":
+        c.pod["spec"]["initContainers"] = [{"name": "sidecar"}]
+        c.pod["status"]["initContainerStatuses"] = [{"name": "sidecar", "state": {"running": {}}}]
+    elif change == "extra_container":
+        c.pod["spec"]["containers"].append({"name": "extra"})
+    elif change == "ephemeral_container":
+        c.pod["spec"]["ephemeralContainers"] = [{"name": "debug"}]
+    elif change == "retry":
+        c.job["spec"]["backoffLimit"] = 1
+    elif change == "restart":
+        c.job["spec"]["template"]["spec"]["restartPolicy"] = "OnFailure"
+    elif change == "parallel":
+        c.job["spec"]["parallelism"] = 2
+    elif change == "nonterminal":
+        c.job["status"]["conditions"] = [{"type": "FailureTarget", "status": "True"}]
+    elif change == "active_job":
+        c.job["status"]["active"] = 1
+    elif change == "uncounted":
+        c.job["status"]["uncountedTerminatedPods"] = {"failed": ["unobserved-uid"]}
+    elif change == "scaledjob_owner":
+        c.job["metadata"]["ownerReferences"] = [{"kind": "ScaledJob", "uid": "other"}]
+    elif change == "other_owner":
+        c.pod["metadata"]["ownerReferences"][0]["uid"] = "other"
+    c.publish()
+    with pytest.raises((producer.Refused, ValueError)):
+        execute(c)
+    c.delete.assert_not_called()
+    assert counts(c)["ApproximateNumberOfMessages"] == "1"
+
+
+@pytest.mark.parametrize("kind,reference", [("Pod", "queue_url"), ("Job", "queue_arn"), ("ScaledJob", "queue_url"),
+    ("Pod", "pod_uid"), ("Pod", "job_uid")])
+def test_exited_retirement_rejects_other_bound_consumers(exited_retirement, kind, reference):
+    c = exited_retirement
+    value = c.pod["metadata"]["uid"] if reference == "pod_uid" else c.job["metadata"]["uid"] if reference == "job_uid" else c.life.b[reference]
+    c.inventory["items"].append({"kind": kind, "metadata": {"name": "unrelated"}, "spec": {"reference": value}})
+    c.publish()
+    with pytest.raises(producer.Refused, match="consumer"):
+        execute(c)
+    c.delete.assert_not_called()
+    assert counts(c)["ApproximateNumberOfMessages"] == "1"
+
+
+@pytest.mark.parametrize("change", ["pod", "job", "ledger", "consumer", "lambda", "receipt", "note", "ownership"])
+def test_exited_retirement_rechecks_after_receive_before_single_ack(exited_retirement, monkeypatch, change):
+    c = exited_retirement
+    receive = c.sqs.receive_message
+    def changed(**kwargs):
+        result = receive(**kwargs)
+        if change == "pod":
+            c.pod["metadata"]["uid"] = "replacement"
+        elif change == "job":
+            c.job["status"]["active"] = 1
+        elif change == "ledger":
+            c.ledger["k8s"] = []
+            c.write_ledger()
+        elif change == "consumer":
+            c.inventory["items"].append({"kind": "ScaledJob", "spec": {"queue": c.url}})
+        elif change == "lambda":
+            c.lam.list_event_source_mappings.return_value = {"EventSourceMappings": [{"UUID": "new"}]}
+        elif change == "receipt":
+            c.receipt["completed_at"] = "changed"
+        elif change == "note":
+            c.native.call.return_value = {**c.native.call.return_value, "body": "edited"}
+        elif change == "ownership":
+            c.life.live_fixture.side_effect = producer.Refused("fixture replaced")
+        return result
+    monkeypatch.setattr(c.sqs, "receive_message", changed)
+    c.publish()
+    with pytest.raises(producer.Refused):
+        execute(c)
+    c.delete.assert_not_called()
+    assert counts(c)["ApproximateNumberOfMessagesNotVisible"] == "1"
+    assert c.life.owned["queue_retirement"]["status"] == "delete_pending"
+
+
 def test_exact_envelope_deleted_once_and_replay_reauthenticates(retirement):
     message = retirement.publish()
     result = execute(retirement)
