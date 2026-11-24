@@ -2,12 +2,12 @@
 
 import json
 from copy import deepcopy
-from typing import Literal
+from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from l5_services.models.setup_draft import SetupDraft
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import update
 from starlette.concurrency import run_in_threadpool
 
@@ -22,13 +22,22 @@ from src.shared.database import get_db
 router = APIRouter(prefix="/internal/v1/agent/task", dependencies=[Depends(require_agent_transport)])
 
 
-class Inspection(BaseModel):
+InspectionKind = Literal["repository_tree", "repository_file", "repository_search", "deployment", "alarms", "reader"]
+
+
+class InspectionCandidate(BaseModel):
+    """Bound the transport; validate the proposed read after current authority."""
+
     model_config = ConfigDict(extra="forbid", strict=True)
-    kind: Literal["repository_tree", "repository_file", "repository_search", "deployment", "alarms", "reader"]
+    kind: str = Field(min_length=1, max_length=64)
     path: str = Field(default="", max_length=512)
     query: str = Field(default="", max_length=100)
     offset: int = Field(default=0, ge=0, le=262144)
     target_id: str | None = Field(default=None, max_length=64)
+
+
+class Inspection(InspectionCandidate):
+    kind: InspectionKind
 
     @model_validator(mode="after")
     def selected_read(self):
@@ -54,7 +63,7 @@ class ReadBody(BaseModel):
     attempt: TaskAttemptBody
     operation_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
     operation: Literal["inspect"]
-    payload: Inspection
+    payload: InspectionCandidate
 
 
 async def execute_read(scope, query):
@@ -90,7 +99,33 @@ async def inspect_setup(body: ReadBody, request: Request, db=Depends(get_db)):
         return scope
 
     scope = await current()
-    query = body.payload.model_dump()
+    try:
+        query = Inspection.model_validate(body.payload.model_dump()).model_dump()
+    except ValidationError:
+        # A confirmed argument rejection is safe to correct in the same Task.
+        # Do not execute a read, consume a successful inspection, or retain
+        # model-supplied text as evidence. Native scope/admission errors above
+        # remain errors and are never converted into correction receipts.
+        return {
+            "evidence": [
+                {
+                    "id": "setup_inspection_validation",
+                    "kind": "setup_inspection_validation",
+                    "value": {
+                        "valid": False,
+                        "code": "setup_inspection_values_invalid",
+                        "reads_performed": False,
+                        "changes_made": False,
+                        "allowed_kinds": list(get_args(InspectionKind)),
+                        "message": (
+                            "Use a supported inspection kind. For deployment, alarms or reader, supply kind and the workload evidence target_id. "
+                            "For repository reads, use a permitted relative path and no target_id. "
+                            "investigation_target is an evidence kind, not an inspection operation."
+                        ),
+                    },
+                }
+            ]
+        }
     if not query["query"]:
         query.pop("query")
     discovery = scope.context["discovery"]

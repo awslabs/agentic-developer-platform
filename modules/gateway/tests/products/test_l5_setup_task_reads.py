@@ -104,6 +104,26 @@ async def test_inspection_persists_replayable_evidence_without_configuration_wri
         operation="inspect",
         payload=routes.Inspection(kind="deployment", target_id="saved_workload"),
     )
+    for candidate in (
+        {"kind": "investigation_target", "target_id": "saved_workload"},
+        {"kind": "apply", "target_id": "saved_workload"},
+        {"kind": "repository_file", "path": "../secret"},
+        {"kind": "deployment", "target_id": "saved_workload", "path": "infra/main.tf"},
+    ):
+        body.payload = routes.InspectionCandidate(**candidate)
+        rejected = await routes.inspect_setup(body, Mock(), db_session)
+        validation = rejected["evidence"][0]
+        assert validation["kind"] == "setup_inspection_validation"
+        assert validation["value"]["valid"] is False
+        assert validation["value"]["reads_performed"] is False
+        assert validation["value"]["changes_made"] is False
+        assert "deployment" in validation["value"]["allowed_kinds"]
+        assert "apply" not in validation["value"]["allowed_kinds"]
+        assert read.await_count == 0
+    public = (await test_client.get(form.path + "/investigation")).json()
+    assert public["task"]["discovery_evidence"] == []
+    assert public["revision"] == 1
+    body.payload = routes.InspectionCandidate(kind="deployment", target_id="saved_workload")
     first = await routes.inspect_setup(body, Mock(), db_session)
     assert first["evidence"][0]["value"] == {"exists": True}
     assert await routes.inspect_setup(body, Mock(), db_session) == first
@@ -115,6 +135,12 @@ async def test_inspection_persists_replayable_evidence_without_configuration_wri
     public = (await test_client.get(form.path + "/investigation")).json()
     assert public["task"]["discovery_evidence"] == first["evidence"]
     assert public["revision"] == 1
+    body.payload = routes.InspectionCandidate(kind="investigation_target", target_id="saved_workload")
+    monkeypatch.setattr(routes, "authorize_tool", Mock(side_effect=HTTPException(403, "Native authority revoked")))
+    with pytest.raises(HTTPException) as denied:
+        await routes.inspect_setup(body, Mock(), db_session)
+    assert denied.value.status_code == 403
+    assert read.await_count == 1
 
 
 async def test_deployment_permission_failure_is_not_absence(monkeypatch):

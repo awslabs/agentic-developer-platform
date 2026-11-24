@@ -13,6 +13,16 @@ export interface Evidence { id: string; kind: string; value: unknown }
 export interface Context { schema_version: string; context_id: string; capability: string; evidence: Evidence[]; current_values: Record<string, unknown>; discovery?: { version: number; max_reads?: number }; execution?: { mode: string; expires_at: string } }
 export interface Document { schema_version: string; context_id: string; capability: string; values: Record<string, unknown>; sources: Record<string, string>; notes: string[] }
 
+/** Confirmed argument rejections never count as discovery in either host. */
+export function inspectionWasRejected(evidence: readonly Evidence[]): boolean {
+  if (!evidence.some(item => item?.kind === 'setup_inspection_validation')) return false;
+  const item = evidence[0];
+  const value = item?.value as Record<string, unknown> | undefined;
+  if (evidence.length !== 1 || item?.id !== 'setup_inspection_validation' || value?.valid !== false
+    || value?.reads_performed !== false || value?.changes_made !== false) throw new InvalidAgentOutputError('Invalid inspection correction receipt');
+  return true;
+}
+
 export function validateSetupDocument(raw: unknown, context: Context): Document {
   const fail = () => { throw new InvalidAgentOutputError('Setup output must contain typed, evidence-backed values for the selected capability'); };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return fail();

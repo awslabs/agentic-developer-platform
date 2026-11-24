@@ -39,3 +39,17 @@ test('execution completion uses the host journal and retains native gates withou
   assert.match(setup.report(JSON.stringify(document)).summary, /is ready/);
   assert.throws(() => setup.report(JSON.stringify({ ...document, notes: ['changed after execution'] })), /plan differs/);
 });
+
+test('rejected inspections cannot supply evidence or satisfy required discovery', async () => {
+  const { SetupTask } = await import(modulePath);
+  const setup = new SetupTask({ inputs: { l5_setup: context } }, [{ permission: 'l5_setup.inspect' }]);
+  const rejected = receipt('setup_inspection_validation', { valid: false, reads_performed: false, changes_made: false });
+  for (const kind of ['deployment', 'alarms', 'reader']) setup.observe('l5_setup.inspect', { kind, target_id: 'selected' }, rejected);
+  assert.equal(setup.context.evidence.length, context.evidence.length);
+  assert.throws(() => setup.report(JSON.stringify(document)), /Inspect/);
+  assert.throws(() => setup.observe('l5_setup.inspect', {}, receipt('setup_inspection_validation', {
+    valid: false, reads_performed: true, changes_made: false,
+  })), /Invalid inspection correction receipt/);
+  for (const kind of ['deployment', 'alarms', 'reader']) setup.observe('l5_setup.inspect', { kind, target_id: 'selected' }, receipt(kind, {}));
+  assert.deepEqual(JSON.parse(setup.report(JSON.stringify(document)).documents[0].content), document);
+});

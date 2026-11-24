@@ -182,7 +182,14 @@ threshold silently becomes permission to create an alarm. The existing daily
 investigation allowance must have room; this operation never writes a budget.
 
 Version 2 inspection supports pinned repository path search and verified reader
-capabilities. The separately admitted `l5_setup.execute` tool accepts typed plans
+capabilities. Inspection proposals are validated under the current prepared
+authority before any source or AWS read. Invalid proposals return
+`setup_inspection_validation` with `valid=false`, `reads_performed=false` and
+`changes_made=false`, allowing correction within the same Task. Rejected reads
+add no discovery evidence. The supported operations remain `repository_tree`,
+`repository_file`, `repository_search`, `deployment`, `alarms` and `reader`;
+`investigation_target` identifies an evidence type, not another operation.
+The separately admitted `l5_setup.execute` tool accepts typed plans
 and advances retained backend operations. Native Codex calls `action=run` with
 the typed document; the trusted host validates and advances the same journal,
 streaming phase updates while it waits for AWS. A pending result continues with

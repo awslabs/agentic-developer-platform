@@ -6,7 +6,7 @@ import { extractJsonObject, InvalidAgentOutputError } from './report.js';
 import { type StartFrame } from './protocol.js';
 import { finishSetup, setupOperation } from './setup-execution.js';
 
-import { fields, validateSetupDocument, type Context, type Document } from "./setup-contract.js";
+import { fields, inspectionWasRejected, validateSetupDocument, type Context, type Document } from "./setup-contract.js";
 export { validateSetupDocument } from "./setup-contract.js";
 const capabilityGuides: Record<string, string> = {
   investigation: 'incident-response.md',
@@ -121,11 +121,12 @@ export async function populateSetup(start: StartFrame, host: HostBridge, control
         const observed = await host.inspectSetup!(query);
         reads++;
         control.throwIfCancelled();
+        if (observed.artifact_id) readArtifacts.push(observed.artifact_id);
+        messages.push({ role: 'user', content: JSON.stringify({ inspection: query, observed }) });
+        if (inspectionWasRejected(observed.evidence)) continue;
         readKinds.add(String(query.kind));
         if (query.target_id) readTargets.add(`${query.kind}:${query.target_id}`);
         for (const item of observed.evidence) if (!context.evidence.some(e => e.id === item.id)) context.evidence.push(item);
-        if (observed.artifact_id) readArtifacts.push(observed.artifact_id);
-        messages.push({ role: 'user', content: JSON.stringify({ inspection: query, observed }) });
       }
       continue;
     }

@@ -68,6 +68,38 @@ test('incident agent chooses reads and uses their returned evidence in its next 
 test('discovery task cannot silently fall back to copying supplied fields without its tool', async () => {
   await assert.rejects(populateSetup({ ...start(), inputs: { l5_setup: { ...context, discovery: { version: 1 } } } }, host(), new TaskControlAdapter()), /inspection tool/);
 });
+test('inspection correction reaches the model but cannot count as a completed repository read', async () => {
+  const values = { binding_id: 'space', workload_kind: 'ecs', resource_arn: 'service-one', telemetry_arn: 'logs-one', reader_mode: 'managed' };
+  const selected = { ...context, capability: 'investigation', discovery: { version: 1 }, evidence: [
+    ...context.evidence, { id: 'saved', kind: 'investigation_target', value: values },
+  ] };
+  const expected = { ...document, capability: 'investigation', values, sources: Object.fromEntries(Object.keys(values).map(key => [key, 'saved'])) };
+  const bridge = host();
+  let modelCalls = 0, reads = 0;
+  bridge.inspectSetup = async query => {
+    reads++;
+    return query.path === '../secret' ? { evidence: [{ id: 'setup_inspection_validation', kind: 'setup_inspection_validation', value: {
+      valid: false, reads_performed: false, changes_made: false,
+    } }] } : { evidence: [{ id: `read:${reads}`, kind: String(query.kind), value: { content: 'deployment evidence' } }] };
+  };
+  bridge.model = async request => {
+    modelCalls++;
+    if (modelCalls === 1 || modelCalls === 3) {
+      if (modelCalls === 3) assert.ok(JSON.stringify(request.messages).includes('setup_inspection_validation'));
+      return { status: 'confirmed', text: JSON.stringify({ inspect: [
+        ...(modelCalls === 1 ? [{ kind: 'deployment', target_id: 'saved' }, { kind: 'alarms', target_id: 'saved' }] : []),
+        { kind: 'repository_file', path: modelCalls === 1 ? '../secret' : 'infra/main.tf' },
+      ] }) };
+    }
+    // The first final proposal must be rejected: its attempted read was invalid.
+    return { status: 'confirmed', text: JSON.stringify(expected) };
+  };
+  const result = await populateSetup({ ...start(), tool_grants: ['l5_setup.inspect'],
+    limits: { ...start().limits!, max_turns: 6 }, inputs: { l5_setup: selected } }, bridge, new TaskControlAdapter());
+  assert.equal(result.turnsRequested, 4);
+  assert.equal(reads, 4);
+  assert.deepEqual(JSON.parse(result.report.documents![0]!.content), expected);
+});
 test('setup emits progress and returns a normal report with typed values and missing evidence', async () => {
   const stages: string[] = [], bridge = host();
   bridge.progress = async (_, stage) => { stages.push(stage); };

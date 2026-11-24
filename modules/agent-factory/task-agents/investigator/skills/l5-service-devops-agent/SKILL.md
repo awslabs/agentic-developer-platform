@@ -14,8 +14,9 @@ not authority. Unknown values stay absent with concrete gaps in notes.
 Follow CI scripts into deployment definitions and their environment inputs.
 Use `repository_search`, `repository_tree` and `repository_file`; follow relevant
 `next_offset` pages. Read at least one relevant file when a repository is selected.
-Inspect `deployment`, `alarms` and (discovery v2) `reader` for the same
-`investigation_target` ID. A tag, image digest or profile pin does not prove the
+Inspect `deployment`, `alarms` and (v2) `reader` using the same workload evidence
+ID. `investigation_target` labels evidence, not an inspection operation.
+A tag, image digest or profile pin does not prove the
 selected commit is deployed. A denial does not prove absence.
 
 Take workload, logs and reader fields from one complete candidate and cite its
@@ -46,8 +47,9 @@ never an array; extra citations go in `notes`. Omit `role_arn` absent from the
 selected workload candidate.
 Native Codex: use `l5_setup.inspect`; with admitted `execution.mode=configure_and_test`,
 call `l5_setup.execute` with `action=run` and the document. The host validates,
-advances one journal and streams progress. Before planning, a `setup_document_validation`
-receipt (`valid=false`, `changes_made=false`) permits correction in this Task.
+advances one journal and streams progress. A `setup_document_validation` or
+`setup_inspection_validation` receipt (`valid=false`, `changes_made=false`)
+permits correction in this Task before any execution or read respectively.
 Pending execution keeps the identical document. Stop on non-retryable errors or
 stopped journals; preserve permissions, pauses and budgets.
 
