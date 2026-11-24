@@ -21,6 +21,7 @@ from src.products.models import Product, ProductProjectBinding, Project, Project
 
 GITLAB_PERSONAS = frozenset(
     {
+        "aidlc",
         "agent-codex-developer",
         "agent-codex-architect",
         "agent-codex-product",
@@ -84,6 +85,9 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
     if envelope["persona"] == "agent-codex-operations":
         if binding.operations is None or binding.operations.issue != issue or binding.operations.expires_at <= datetime.now(UTC):
             raise BootstrapRefusedError("An unexpired registered GitLab CI recovery scope is required")
+    note_id = (envelope.get("payload", {}).get("source") or {}).get("note_id")
+    if note_id is not None and (type(note_id) is not int or note_id < 1):
+        raise BootstrapRefusedError("GitLab trigger note identity must be a positive integer")
     invocation = envelope["message_id"]
     attribution = dict(
         product_id=product.id, project_id=relation.project_id, owner_user_id=human.id, relationship_revision=relation.relationship_revision
@@ -104,6 +108,7 @@ async def admit_product(db, binding, subject: str, envelope: dict) -> tuple[str,
         "relationship_revision": relation.relationship_revision,
         "issue": issue,
         "persona": envelope["persona"],
+        "trigger_note_id": note_id,
         **({"work_claim_version": 1} if work_claims_enabled() else {}),
     }
     if source.get("pr") is not None:

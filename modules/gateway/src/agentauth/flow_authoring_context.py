@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse
 
 from src.agentauth.bootstrap import BootstrapRefusedError
 from src.agentauth.execution import ExecutionStateError
-from src.agentauth.grants import AUTHORITY_GITHUB_EVENT
+from src.agentauth.grants import AUTHORITY_GITHUB_EVENT, AUTHORITY_GITLAB_EVENT
 from src.agentauth.routes import AgentRuntime, get_agent_runtime, require_agent_transport
 from src.agentauth.run_credential import CredentialError
 from src.agentauth.store import AuthorityStoreError
@@ -50,11 +50,30 @@ def launch_scope(execution, grant):
         if (
             execution["persona"]["S"] != "aidlc"
             or execution.get("parent_principal")
-            or grant.authority.kind != AUTHORITY_GITHUB_EVENT
+            or grant.authority.kind not in {AUTHORITY_GITHUB_EVENT, AUTHORITY_GITLAB_EVENT}
             or grant.authority.org_id != grant.tenant_id
             or repo not in grant.repo_scope
         ):
             raise ValueError()
+        if grant.authority.kind == AUTHORITY_GITLAB_EVENT:
+            import json
+
+            binding = json.loads(execution["gitlab_binding"]["S"])
+            if binding["repo"] != repo or binding["human_id"] != grant.authority.human_id:
+                raise ValueError()
+            return {
+                "tenant_id": grant.tenant_id,
+                "human_id": grant.authority.human_id,
+                "source": {
+                    "provider": "gitlab",
+                    "instance": binding["instance"],
+                    "repository_id": binding["project_id"],
+                    "repository": repo,
+                    "issue": binding["issue"],
+                },
+                "admitted_project": {key: binding[key] for key in ("product_id", "relationship_revision")}
+                | {"project_id": binding["adp_project_id"]},
+            }
         return {
             "tenant_id": grant.tenant_id,
             "human_id": grant.authority.human_id,

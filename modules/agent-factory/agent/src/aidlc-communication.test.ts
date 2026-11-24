@@ -61,7 +61,7 @@ it('does not post a different issue’s pending gate', async () => {
 });
 
 // Execute the actual workflow script against a fake GitHub API; no external writes.
-it.each(['requirements-analysis', 'loop-proposal', 'unknown-stage'])('reminder for %s links its gate and preserves approval scope', async stage => {
+it.each([...Object.keys(GATE_APPROVAL_EFFECTS), 'unknown-stage'])('reminder for %s links its gate and preserves approval scope', async stage => {
   const workflow = fs.readFileSync(path.resolve(__dirname, '../../../../.github/workflows/aidlc-gate-nudge.yml'), 'utf8');
   const script = workflow.split('          script: |\n')[1].split('\n').map(line => line.slice(12)).join('\n');
   const gateUrl = 'https://github.com/org/repo/issues/42#issuecomment-10';

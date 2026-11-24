@@ -121,3 +121,28 @@ def test_reviewer_result_survives_real_subprocess_handoff(worker, monkeypatch, t
     assert run(worker) == 0
     worker.finish.assert_called_once()
     worker.entry._delete_message.assert_called_once()
+
+
+def test_aidlc_runs_host_with_claude_gateway_and_uses_native_planning_result(worker, monkeypatch):
+    from pathlib import Path
+    from lib import gitlab_aidlc, gitlab_flow_delivery
+    worker.envelope['persona'] = 'aidlc'
+    monkeypatch.setattr(gitlab_flow_delivery, 'prepare', lambda _: None)
+    def agent(command, **kwargs):
+        assert command == ['node', '/app/dist/gitlab-aidlc-entry.js']
+        env = kwargs['env']
+        assert env['CLAUDE_CODE_USE_BEDROCK'] == '1'
+        assert env['CLAUDE_CODE_SKIP_BEDROCK_AUTH'] == '1'
+        assert env['ANTHROPIC_BEDROCK_BASE_URL'].startswith('http://127.0.0.1:')
+        assert json.loads(kwargs['input']) == {'prompt': 'Plan'}
+        Path(env['ADP_AIDLC_STAGE_OUTPUT']).write_text('{"report":"Plan"}')
+        return SimpleNamespace(returncode=0)
+    worker.agent.side_effect = agent
+    def planning(workspace, env, generate):
+        assert generate('Plan') == {'report': 'Plan'}
+        return 'https://gitlab.example.test/group/planning/-/issues/3#note_1'
+    monkeypatch.setattr(gitlab_aidlc, 'run', planning)
+    assert run(worker) == 0
+    worker.finish.assert_not_called()
+    worker.agent.assert_called_once()
+    assert '#note_1' in worker.entry.update_invocation_status.call_args.kwargs['summary']
