@@ -18,8 +18,8 @@ const explain = (e: unknown) => {
   return value.detail?.message || value.detail?.code?.replace(/_/g, ' ') || value.message || 'The operation could not be confirmed. Retry the same request.';
 };
 
-export default function DevOpsIncidentSetup({ productId, projectId, tenantId, configuration, onSaved, onManageAccess }: {
-  productId: string; projectId: string; tenantId: string; configuration: Versioned<DevOpsConfiguration>; onSaved: () => void; onManageAccess: () => void;
+export default function DevOpsIncidentSetup({ productId, projectId, tenantId, configuration, onSaved, onSetupComplete, onManageAccess }: {
+  productId: string; projectId: string; tenantId: string; configuration: Versioned<DevOpsConfiguration>; onSaved: () => void; onSetupComplete?: () => Promise<void>; onManageAccess: () => void;
 }) {
   const config = configuration.value, settings = config.settings;
   const sources = (settings.devops.incident_sources || []) as Source[];
@@ -50,7 +50,14 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
     return () => { active = false; clearInterval(timer); };
   }, [productId, projectId, config.configuration_id, config.revision, config.hash, manual?.binding_id]);
   const edited = useRef(new Set<string>());
-  const pending = useRef<{ key: string; body: typeof settings } | null>(null);
+  useEffect(() => {
+    const currentSources = (settings.devops.incident_sources || []) as Source[];
+    if (!edited.current.has('alarms')) setSelected(currentSources.map(source => source.alarm_arn));
+    if (!edited.current.has('guidance')) setGuidance(currentSources[0]?.investigation_guidance || '');
+    if (!edited.current.has('enabled')) setEnabled(currentSources.length > 0
+      && (settings.devops.trigger_policies as Trigger[]).some(trigger => trigger.kind === 'native_event' && !trigger.paused));
+  }, [settings.devops]);
+  const pending = useRef<{ key: string; etag: string; body: typeof settings } | null>(null);
   const createKey = useRef<string | null>(null), testKey = useRef<{ key: string; arn: string } | null>(null);
   useEffect(() => {
     if (!manual || !settings.enabled) return;
@@ -59,7 +66,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
       .then(data => { if (!controller.signal.aborted) setDiscovery(data); })
       .catch(e => { if (!controller.signal.aborted) setError(explain(e)); });
     return () => controller.abort();
-  }, [productId, projectId, manual?.binding_id, config.revision]);
+  }, [productId, projectId, manual, settings.enabled, config.revision]);
   useEffect(() => {
     let active = true;
     apiClient.requestWithOptionalEtag<Budget>(`${devOpsPath(productId, projectId)}/budget/daily`).then(value => {
@@ -100,11 +107,11 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
         const automatic = alarms.map(source => ({ ...manual, kind: 'native_event', trigger_id: source.trigger_id,
           enabled: true, paused: !enabled, severities: ['high'], environment_refs: [settings.source_refs[0]],
           maintenance_windows: (settings.devops.trigger_policies as Trigger[]).find(t => t.trigger_id === source.trigger_id)?.maintenance_windows || [] }));
-        pending.current = { key: crypto.randomUUID(), body: { ...settings,
+        pending.current = { key: crypto.randomUUID(), etag: configuration.etag, body: { ...settings,
           ...(selectedBudget?.value.policy_ref ? { limits: { ...(settings as typeof settings & { limits: object }).limits, policy_ref: selectedBudget.value.policy_ref } } : {}), devops: { ...settings.devops,
           incident_sources: alarms, trigger_policies: [manual, ...automatic] } } };
       }
-      await saveDevOpsConfiguration(productId, projectId, pending.current.body, configuration.etag, pending.current.key);
+      await saveDevOpsConfiguration(productId, projectId, pending.current.body, pending.current.etag, pending.current.key);
       pending.current = null; setMessage('Alarm routing saved. Review investigation access for this new revision before alarms can start investigations.'); onSaved();
     } catch (e) { setError(explain(e)); }
     finally { setBusy(false); }
@@ -142,7 +149,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
     {!manual || !settings.enabled ? <p>Complete workload setup above to connect alarms.</p> : <>
       <p className="product-muted">Workload and AWS account filled from your saved Product setup.</p>
       <ReleaseForm productId={productId} projectId={projectId} tenantId={tenantId} capability="investigation" incident={{ values,
-        canExecute: !settings.devops.paused && !manual.paused, onSetupComplete: async () => { await onSaved(); }, onAutofill: document => {
+        canExecute: !settings.devops.paused && !manual.paused, onSetupComplete: onSetupComplete || (async () => { await onSaved(); }), onAutofill: document => {
         if (document.values.resource_arn !== manual.resource_refs[0]?.record_id || document.values.binding_id !== manual.binding_id) {
           setMessage('ADP Agent found a different workload. Review and change the common workload setup before connecting its alarms.'); return false;
         }
@@ -160,7 +167,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
         <button type="button" disabled={busy} onClick={() => void alarmOperation(false)}>{alarmPreset.label}</button>
       </details>}
       <label>Investigation guidance <textarea aria-label="Investigation guidance" value={guidance} maxLength={2000} onChange={e => { edited.current.add('guidance'); setGuidance(e.target.value); }} /></label>
-      <label><input type="checkbox" checked={enabled} disabled={busy} onChange={e => setEnabled(e.target.checked)} /> Automatically investigate selected alarms</label>
+      <label><input type="checkbox" checked={enabled} disabled={busy} onChange={e => { edited.current.add('enabled'); setEnabled(e.target.checked); }} /> Automatically investigate selected alarms</label>
       <details><summary>Advanced: investigation allowance</summary>
         <label>Daily allowance (USD) <input type="number" min="0.01" step="0.01" value={allowance} onChange={e => setAllowance(e.target.value)} /></label>
         <p>This allowance covers automatic DevOps investigations for this Product and project. Existing exposure: ${budget?.value.exposure_usd ?? 'Checking…'}.</p>

@@ -85,3 +85,33 @@ it('shows missing permission and keeps the controlled alarm test unavailable unt
   await userEvent.click(screen.getByText('Test alarm delivery'));
   expect(screen.getByRole('button', { name: 'Send controlled test alarm' })).toBeDisabled();
 });
+
+it('refreshes saved routing on a new configuration revision while retaining user edits', async () => {
+  const props = { productId: 'p', projectId: 'j', tenantId: 't', onSaved: vi.fn(), onManageAccess: vi.fn() };
+  const { rerender } = render(<DevOpsIncidentSetup {...props} configuration={{ value, etag: 'etag' }} />);
+  await screen.findByLabelText(/Application errors/);
+  await userEvent.type(screen.getByLabelText('Investigation guidance'), 'Keep my guidance');
+  const saved = { ...value, revision: 2, settings: { ...value.settings, devops: { ...value.settings.devops,
+    trigger_policies: [manual, { ...manual, kind: 'native_event', paused: false }],
+    incident_sources: [{ alarm_arn: arn, investigation_guidance: 'Agent guidance' }] } } } as unknown as DevOpsConfiguration;
+  rerender(<DevOpsIncidentSetup {...props} configuration={{ value: saved, etag: 'new' }} />);
+  await waitFor(() => expect(screen.getByLabelText('Automatically investigate selected alarms')).toBeChecked());
+  expect(screen.getByLabelText(/Application errors/)).toBeChecked();
+  expect(screen.getByLabelText('Investigation guidance')).toHaveValue('Keep my guidance');
+});
+
+it('retains original save preconditions when configuration refreshes after a lost response', async () => {
+  vi.mocked(saveDevOpsConfiguration).mockRejectedValue(new Error('Response lost'));
+  const props = { productId: 'p', projectId: 'j', tenantId: 't', onSaved: vi.fn(), onManageAccess: vi.fn() };
+  const { rerender } = render(<DevOpsIncidentSetup {...props} configuration={{ value, etag: 'original-etag' }} />);
+  await userEvent.click(await screen.findByLabelText(/Application errors/));
+  await userEvent.click(screen.getByLabelText('Automatically investigate selected alarms'));
+  await userEvent.click(screen.getByRole('button', { name: 'Save alarm routing' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Response lost');
+  vi.mocked(apiClient.get).mockResolvedValue({ configuration_revision: 2, receiver: { state: 'ready' },
+    alarms: [{ alarm_arn: arn, name: 'Application errors', state: 'OK', alarm_revision: 'revision' }] });
+  rerender(<DevOpsIncidentSetup {...props} configuration={{ value: { ...value, revision: 2 }, etag: 'new-etag' }} />);
+  await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
+  await userEvent.click(screen.getByRole('button', { name: 'Retry save' }));
+  expect(vi.mocked(saveDevOpsConfiguration).mock.calls[1]).toEqual(vi.mocked(saveDevOpsConfiguration).mock.calls[0]);
+});
