@@ -145,12 +145,16 @@ run "gateway_backend_profile_is_bounded" {
         "arn:aws:s3:::adp-test-deployment-evidence-123456789012",
         "arn:aws:s3:::adp-test-deployment-evidence-123456789012/deployment-evidence/v1/*",
         "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/release/*",
+        "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/parser/*",
         "arn:aws:cloudfront::123456789012:distribution/E1234567890",
       ]) &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherEvidencePrefixes"]).Condition.StringNotLike["s3:prefix"] == "deployment-evidence/v1/*" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Deny" && try(s.Action, "") == "s3:ListBucket"]).Condition.StringNotLike["s3:prefix"] == "deployment-evidence/v1/*" &&
       one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "execute-api:Invoke"]).Resource == local.gateway_observer_api &&
       one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:ListBucket"]).Condition.StringLike["s3:prefix"] == "deployment-evidence/v1/*" &&
-      one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:GetObject"]).Resource == "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/release/*"
+      toset(one([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s if s.Action == "s3:GetObject"]).Resource) == toset([
+        "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/release/*",
+        "arn:aws:s3:::adp-test-deployment-evidence-123456789012/product-context/parser/*",
+      ])
     )
     error_message = "Release observation must read only this gateway proof, distribution and evidence prefix."
   }
@@ -171,8 +175,8 @@ run "gateway_backend_profile_is_bounded" {
   assert {
     condition = (
       contains([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s.Resource if s.Action == "codebuild:BatchGetBuilds"], "arn:aws:codebuild:us-east-1:123456789012:project/adp-test-gateway-build") &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherBuilds"]).NotResource == "arn:aws:codebuild:us-east-1:123456789012:project/adp-test-gateway-build" &&
-      toset(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherBuilds"]).Action) == toset(["codebuild:StartBuild", "codebuild:BatchGetBuilds"])
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Deny" && try(toset(s.Action), toset([])) == toset(["codebuild:StartBuild", "codebuild:BatchGetBuilds"])]).NotResource == "arn:aws:codebuild:us-east-1:123456789012:project/adp-test-gateway-build" &&
+      toset(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Deny" && try(toset(s.Action), toset([])) == toset(["codebuild:StartBuild", "codebuild:BatchGetBuilds"])]).Action) == toset(["codebuild:StartBuild", "codebuild:BatchGetBuilds"])
     )
     error_message = "Polling a build ID requires access to the exact CodeBuild project ARN."
   }
@@ -197,7 +201,7 @@ run "gateway_backend_profile_is_bounded" {
   assert {
     condition = (
       contains(jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement[1].NotAction, "kms:DescribeKey") &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "AllowLambdaKeyDescription"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/87654321-4321-4321-4321-210987654321" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Allow" && try(s.Action, "") == "kms:DescribeKey"]).Resource == "arn:aws:kms:us-east-1:123456789012:key/87654321-4321-4321-4321-210987654321" &&
       contains([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : s.Resource if s.Action == "kms:DescribeKey"], "arn:aws:kms:us-east-1:123456789012:key/87654321-4321-4321-4321-210987654321")
     )
     error_message = "Updating the orchestration image may describe only the AWS-managed Lambda key."

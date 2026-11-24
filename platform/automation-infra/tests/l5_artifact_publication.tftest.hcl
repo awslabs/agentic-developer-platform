@@ -94,7 +94,7 @@ run "artifact_publication_has_exact_storage_scope" {
     condition = (
       toset(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherObservations"]).NotResource) == toset(concat(local.gateway_observer_resources, ["arn:aws:s3:::adp-test-deployment-evidence-123456789012/l5/security/*"])) &&
       contains(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherUploads"]).NotResource, "arn:aws:s3:::adp-test-deployment-evidence-123456789012/l5/security/*") &&
-      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherEvidencePrefixes"]).Condition.StringNotLike["s3:prefix"] == "deployment-evidence/v1/*" &&
+      one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if s.Effect == "Deny" && try(s.Action, "") == "s3:ListBucket"]).Condition.StringNotLike["s3:prefix"] == "deployment-evidence/v1/*" &&
       length(aws_iam_policy.gateway_backend_ceiling[0].policy) <= 6144
     )
     error_message = "The ceiling must admit L5 object access without granting bucket enumeration or exceeding IAM limits."
@@ -145,8 +145,9 @@ run "receipt_and_l5_boundary_fit_with_distinct_secret_arns" {
       length(toset(local.gateway_backend_secret_arns)) == 3 &&
       length(aws_iam_policy.gateway_backend_ceiling[0].policy) <= 6144 &&
       contains(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherObservations"]).NotResource, "arn:aws:s3:::adp-dev-deployment-evidence-123456789012/product-context/release/*") &&
+      contains(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherObservations"]).NotResource, "arn:aws:s3:::adp-dev-deployment-evidence-123456789012/product-context/parser/*") &&
       contains(one([for s in jsondecode(aws_iam_policy.gateway_backend_ceiling[0].policy).Statement : s if try(s.Sid, "") == "DenyOtherUploads"]).NotResource, "arn:aws:s3:::adp-dev-deployment-evidence-123456789012/l5/security/*")
     )
-    error_message = "Real-length distinct secret ARNs, release receipts and retained L5 scope must fit the managed-policy limit."
+    error_message = "Real-length distinct secret ARNs, release and parser receipts and retained L5 scope must fit the managed-policy limit."
   }
 }
