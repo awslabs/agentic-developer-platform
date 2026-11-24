@@ -404,13 +404,14 @@ async def test_out_of_scope_repository_refused_before_child_creation(graph_conte
         await session.commit()
 
     await enroll(ctx)
-    if excluded_by == "policy":
-        ctx.store.client.update_item(
-            TableName=ctx.store.table,
-            Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": f"GRANT#{ctx.child.invocation}#1"}},
-            UpdateExpression="SET repo_scope = :scope",
-            ExpressionAttributeValues={":scope": {"SS": ["org/repo", target_repo]}},
-        )
+    # Enrollment now derives repository scope from the accepted graph. Model an
+    # explicit subsequent grant reduction for the parent-scope refusal case.
+    ctx.store.client.update_item(
+        TableName=ctx.store.table,
+        Key={"pk": {"S": "TENANT#tenant"}, "sk": {"S": f"GRANT#{ctx.child.invocation}#1"}},
+        UpdateExpression="SET repo_scope = :scope",
+        ExpressionAttributeValues={":scope": {"SS": ["org/repo", target_repo] if excluded_by == "policy" else ["org/repo"]}},
+    )
     body = {**ctx.body, "target": {"repo": target_repo, "issue": 43}, "request_id": "out-of-scope"}
     assert (await send(ctx, body)).status_code == 404
     reservation = envelope_digest({"principal": f"{ctx.child.invocation}#1", "request_id": body["request_id"]})
