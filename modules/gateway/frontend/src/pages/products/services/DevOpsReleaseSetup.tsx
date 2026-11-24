@@ -78,7 +78,10 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
   const taskId = task?.task_id;
   const status = (snapshot?.task_id === taskId ? snapshot?.status : null) || task?.status || '';
   const running = Boolean(taskId && !terminalSetupTask(status));
-  const continuing = isIncident && status === 'failed' && task?.execution?.phase === 'configuring';
+  const reportOnly = isIncident && status === 'failed' && task?.execution?.phase === 'ready' && !task.execution.error;
+  const refreshReader = isIncident && status === 'completed' && task?.execution?.phase === 'discovering'
+    && task.execution.error?.code === 'setup_reader_verification_required';
+  const continuing = refreshReader || isIncident && status === 'failed' && (task?.execution?.phase === 'configuring' || reportOnly);
   const pollContext = useRef({ task, draft }); pollContext.current = { task, draft };
 
   useEffect(() => {
@@ -176,7 +179,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
           if (preview.prior_task_id !== taskId || preview.expected_revision !== draft.revision) throw new Error('The saved setup changed. Reload its latest progress.');
           prepared.current = { key: crypto.randomUUID(), continuation: true, body: {
             prior_task_id: preview.prior_task_id, snapshot: preview.snapshot, expected_revision: preview.expected_revision,
-            expires_at: new Date(Date.now() + hours * 3600000).toISOString(), reason: 'Continue the saved configuration phase from the DevOps setup card.',
+            expires_at: new Date(Date.now() + hours * 3600000).toISOString(), reason: reportOnly ? 'Finish the report for the completed DevOps setup.' : 'Continue the saved configuration phase from the DevOps setup card.',
           } };
         }
         prepared.current ??= { key: crypto.randomUUID(), body: { expected_revision: draft.revision, selection, values: incidentRef.current?.values ?? values, instructions,
@@ -193,7 +196,8 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
       if (!mounted.current) return;
       setSnapshot(null); applied.current = null; setNotes([]);
       setDraft({ ...current, task: { ...current.task, task_id: accepted.task_id, status: accepted.status } });
-      setOpen(true); setMessage(continuing ? 'ADP Agent is continuing the saved configuration phase. Completed discovery is retained.'
+      setOpen(true); setMessage(reportOnly ? 'ADP Agent is finishing the report for the completed setup. The existing investigation is retained.'
+        : continuing ? 'ADP Agent is continuing the saved setup. Completed discovery is retained.'
         : execute ? 'ADP Agent is discovering, configuring and testing the selected setup.' : 'ADP Agent is populating your setup. You can continue editing.');
     } catch (err) { if (mounted.current) setError(explain(err)); }
     finally { if (mounted.current) setBusy(false); }
@@ -230,7 +234,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
 
   const stage = [...events].reverse().find(event => typeof event.data.message === 'string')?.data.message;
   const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? applied.current === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Ready' : 'Needs attention' : 'Completed' : 'Reading result…'
-    : status === 'failed' ? 'Needs attention' : status === 'cancelled' ? 'Cancelled' : busy ? 'Reading setup evidence…' : 'Fill missing setup values';
+    : reportOnly ? 'Setup complete · summary needs attention' : status === 'failed' ? 'Needs attention' : status === 'cancelled' ? 'Cancelled' : busy ? 'Reading setup evidence…' : 'Fill missing setup values';
   return <>
     {error && <p role="alert">{error}</p>}
     {!draft ? <button type="button" onClick={() => setReload(n => n + 1)}>{isIncident ? 'Load incident setup' : 'Load release setup'}</button> : <>
@@ -251,7 +255,7 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
         <div className="l5-disclosure-content">
           <label>Instructions for ADP Agent (optional)<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={4000}
             placeholder={isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy || continuing} /></label>
-          {isIncident && incident?.canExecute && <>
+          {isIncident && incident?.canExecute && !reportOnly && <>
             <label><input type="checkbox" checked={execute || continuing} disabled={running || busy || continuing} onChange={e => setExecute(e.target.checked)} /> Configure and test automatically</label>
             {(execute || continuing) && <>
               <p>Apply routing for this workload and verify one controlled alarm investigation. Existing pause and budget settings apply.</p>
@@ -269,9 +273,11 @@ export function ReleaseForm({ productId, projectId, capability, incident }: Prop
               </details>}
             </>}
           </>}
-          {continuing && <p>Continue the saved plan from configuration using its original repository, AWS workload and instructions, then verify its alarm investigation. ADP checks the failed operation before proceeding.</p>}
+          {reportOnly ? <p>Setup and its investigation completed. Finish the agent summary using the saved report and findings.</p>
+            : refreshReader ? <p>Reader verification expired before configuration. Continue with the saved discovery; ADP verifies current access before configuring and testing.</p>
+              : continuing && <p>Continue the saved plan from configuration using its original repository, AWS workload and instructions, then verify its alarm investigation. ADP checks the failed operation before proceeding.</p>}
           <button type="button" onClick={() => void start()} disabled={busy || running || !continuing && execute && createAlarm && !alarmThreshold.trim() || status === 'unavailable' || (!isIncident && !selection.repository_binding_id) || !selection.environment_binding_id}>
-            {task && !taskId && status === 'prepared' ? 'Retry Task submission' : continuing ? 'Continue setup' : execute ? 'Set up and test' : 'Populate setup'}</button>
+            {task && !taskId && status === 'prepared' ? 'Retry Task submission' : reportOnly ? 'Finish report' : continuing ? 'Continue setup' : execute ? 'Set up and test' : 'Populate setup'}</button>
           {running && <>
             {snapshot?.input_request && <p>{snapshot.input_request.prompt}</p>}
             <label>Send an update<textarea value={updateText} onChange={e => setUpdateText(e.target.value)} maxLength={4000} /></label>

@@ -126,3 +126,53 @@ async def test_cleanup_never_adopts_another_execution(db_session, lease_draft, c
     assert not await execution.release_execution_lease(db_session, tenant="tenant", draft_id="draft", request=original_request, lease_id="original")
     await db_session.refresh(draft)
     assert draft.task == saved
+
+
+@pytest.mark.parametrize("action", ["plan", "advance", "status", "stop"])
+@pytest.mark.parametrize("change", [None, "phase", "pending", "error", "stopped", "lease", "document"])
+async def test_report_continuation_is_read_only_even_if_journal_changes(db_session, lease_draft, monkeypatch, action, change):
+    draft, context = lease_draft
+    document = {"values": {"resource_arn": "workload"}}
+    context["continuation"] = {"phase": "ready", "document": document}
+    saved = deepcopy(draft.task)
+    saved["execution"] = {"phase": "ready", "plan": {"document": deepcopy(document)}, "effects": {"test": "completed"}}
+    if change == "phase":
+        saved["execution"]["phase"] = "testing"
+    elif change == "document":
+        saved["execution"]["plan"]["document"] = {}
+    elif change:
+        saved["execution"][change] = True
+    draft.task = saved
+    await db_session.commit()
+    identity = SimpleNamespace(tenant="tenant", canonical_principal="human:owner")
+
+    async def scope(*args, **kwargs):
+        await db_session.refresh(draft)
+        return SimpleNamespace(db=db_session, draft=draft, context=context)
+
+    monkeypatch.setattr(execution, "authenticate_task_attempt", AsyncMock(return_value=identity))
+    monkeypatch.setattr(execution, "require_body_attempt", Mock())
+    monkeypatch.setattr(execution, "get_task_agent_runtime", lambda: None)
+    monkeypatch.setattr(execution, "task_runtime", lambda _: SimpleNamespace(repository=SimpleNamespace(authority_table_name="table", _client=None)))
+    monkeypatch.setattr(execution, "TaskServicePolicyStore", lambda **kwargs: None)
+    monkeypatch.setattr(execution, "authorize_tool", lambda *args: {"task": {"input_payload": draft.task["request"]}})
+    monkeypatch.setattr(execution, "prepared_scope", scope)
+    monkeypatch.setattr(execution, "SetupExecutionBackend", lambda *args: SimpleNamespace(require_setup_owner=AsyncMock()))
+    mutations = {
+        name: AsyncMock(side_effect=AssertionError("Report continuation must not mutate or invoke providers"))
+        for name in ("plan", "advance", "persist", "release_execution_lease")
+    }
+    for name, mock in mutations.items():
+        monkeypatch.setattr(execution, name, mock)
+    body = SimpleNamespace(attempt=None, payload=SimpleNamespace(action=action, document=document))
+    if change:
+        with pytest.raises(HTTPException) as error:
+            await execution.execute_setup(body, None, db_session)
+        assert error.value.detail["code"] == "setup_completed_result_changed"
+    else:
+        result = await execution.execute_setup(body, None, db_session)
+        assert result["evidence"][0]["value"] == saved["execution"]
+    await db_session.refresh(draft)
+    assert draft.task == saved
+    for mock in mutations.values():
+        mock.assert_not_awaited()

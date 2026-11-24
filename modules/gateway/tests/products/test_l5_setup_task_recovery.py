@@ -216,8 +216,12 @@ async def test_native_no_edit_proof_requires_exact_plan_identity_and_absent_comm
     assert revoked.value.detail["code"] == "owner_revoked"
 
 
-@pytest.mark.parametrize("expired_lease", [False, True])
-async def test_public_continuation_preserves_journal_and_uses_new_idempotent_task(test_client, db_session, setup_form, monkeypatch, expired_lease):
+@pytest.mark.parametrize(
+    "expired_lease,report_only,expired_reader", [(False, False, False), (True, False, False), (False, True, False), (False, False, True)]
+)
+async def test_public_continuation_preserves_journal_and_uses_new_idempotent_task(
+    test_client, db_session, setup_form, monkeypatch, expired_lease, report_only, expired_reader
+):
     form = setup_form
     # Public preparation, followed by a simulated stopped host journal. Native
     # recovery proof is tested above and Task/accounting fences in agentauth.
@@ -236,24 +240,41 @@ async def test_public_continuation_preserves_journal_and_uses_new_idempotent_tas
         "configuration_hash": "a" * 64,
         "configuration_revision": 1,
     }
-    document = {"context_id": context["context_id"], "values": {}}
+    document = {"context_id": context["context_id"], "values": {}, "sources": {"investigation_guidance": "reader-proof"}}
     old["execution"] = {"phase": "configuring", "effects": {}, "plan": {"document": document, "alarm_arn": "alarm"}}
+    if report_only:
+        old["execution"].update(phase="ready", effects={"configuration": {"revision": 2}}, run_id="completed-run")
     if expired_lease:
         old["execution"]["lease"] = {
             "id": "10000000-0000-4000-8000-000000000001",
             "expires_at": (datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
         }
+    if expired_reader:
+        old["execution"] = {"phase": "discovering", "effects": {}, "error": {"code": "setup_reader_verification_required", "retryable": False}}
     expected_execution = deepcopy(old["execution"])
+    if expired_reader:
+        expected_execution.pop("error")
     expected_execution.pop("lease", None)
     old["inspections"] = [
         {"query": {"kind": "reader"}, "evidence": [{"id": "reader-proof", "kind": "reader_capabilities", "value": {"verified": True}}]}
     ]
+    if expired_reader:
+        old["inspections"].extend(
+            {
+                "query": {"kind": "repository_file", "path": f"file-{i}.tf"},
+                "evidence": [{"id": f"page-{i}", "kind": "repository_file", "value": {"content": "x" * 4000}}],
+            }
+            for i in range(20)
+        )
     draft.task = deepcopy(old)
     await db_session.commit()
     task_id = "tsk_10000000-0000-4000-8000-000000000001"
     receipt = {"prior_task_id": task_id, "snapshot": "b" * 64, "proof": {"setup_reconciliation": {"configuration_effect": "not_committed"}}}
     if expired_lease:
         receipt["proof"]["setup_reconciliation"]["expired_execution_lease"] = deepcopy(old["execution"]["lease"])
+
+    if expired_reader:
+        receipt["proof"]["setup_reconciliation"].update(contract="l5-setup-expired-reader-before-plan-v1", document=document)
 
     async def preview(request, backend, product_id, project_id):
         member, product, project = await recovery.owner(backend, product_id, project_id, "devops", "investigation")
@@ -267,7 +288,7 @@ async def test_public_continuation_preserves_journal_and_uses_new_idempotent_tas
         "prior_task_id": task_id,
         "expected_revision": draft.revision,
         "snapshot": receipt["snapshot"],
-        "expires_at": expires,
+        "expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat() if report_only else expires,
         "reason": "Continue after the backend fix",
     }
     path = form.path + "/investigation/continue"
@@ -281,8 +302,16 @@ async def test_public_continuation_preserves_journal_and_uses_new_idempotent_tas
     assert new["idempotency_key"] != old["idempotency_key"]
     assert new["request"]["inputs"]["l5_setup"]["context_id"] == context["context_id"]
     assert new["request"]["inputs"]["l5_setup"]["continuation"]["document"] == document
+    if report_only:
+        recovery.prepare_execution.assert_not_awaited()
+        assert new["request"]["inputs"]["l5_setup"]["execution"]["expires_at"] == expires
+        assert new["request"]["inputs"]["l5_setup"]["continuation"]["phase"] == "ready"
     assert new["execution"] == expected_execution
-    assert new["discovery_evidence"] == old["inspections"][0]["evidence"]
+    assert new["discovery_evidence"] == [e for r in old["inspections"] for e in r["evidence"]]
+    prepared_context = new["request"]["inputs"]["l5_setup"]
+    assert any(e["id"] == "reader-proof" for e in prepared_context["evidence"])
+    assert not any(e["id"].startswith("page-") for e in prepared_context["evidence"])
+    assert len(prepared_context["continuation"]["completed_reads"]) == len(old["inspections"])
     assert new["previous_task_ids"] == [task_id]
     replay = await test_client.post(path, json=payload, headers=headers)
     assert replay.status_code == 200 and replay.json() == continued.json()

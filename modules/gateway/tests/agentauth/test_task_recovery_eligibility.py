@@ -144,6 +144,29 @@ async def test_setup_continuation_requires_stable_native_proof_and_preserves_unk
     state.budget._initialize.assert_not_awaited()
 
 
+async def test_completed_setup_still_requires_stable_native_proof_and_original_accounting(state):
+    proof = {"contract": "l5-setup-completed-report-v1", "provider_operations_permitted": False}
+    reconciler = AsyncMock(return_value=proof)
+    accepted = await inspect(state, setup_reconciler=reconciler)
+    assert accepted["allowed"] and accepted["proof"]["setup_reconciliation"] == proof
+    assert reconciler.await_count == 2 and reconciler.await_args.args[0]["unresolved_setup"] == []
+    reconciler.side_effect = [proof, {**proof, "changed": True}]
+    assert (await inspect(state, setup_reconciler=reconciler))["blocker"]["code"] == "task_recovery_changed"
+    state.budget.verify_settlement.side_effect = TaskBudgetError("unsettled")
+    assert not (await inspect(state, setup_reconciler=AsyncMock(return_value=proof)))["allowed"]
+
+
+async def test_completed_task_requires_explicit_setup_host_and_its_native_proof(state):
+    state.task.update(state="completed", persona="agent-task-gpt-l5-service-setup")
+    assert (await inspect(state))["blocker"]["code"] == "task_not_failed"
+    missing = AsyncMock(return_value=None)
+    assert not (await inspect(state, setup_reconciler=missing))["allowed"]
+    proof = AsyncMock(return_value={"contract": "l5-setup-expired-reader-before-plan-v1"})
+    assert (await inspect(state, setup_reconciler=proof))["allowed"]
+    state.task["persona"] = "agent-task-codex-developer"
+    assert (await inspect(state, setup_reconciler=proof))["blocker"]["code"] == "task_not_failed"
+
+
 @pytest.mark.parametrize("gate", ["refusal", "unsettled", "active_validation", "other_tool"])
 async def test_setup_native_proof_cannot_override_task_gates(state, gate):
     tool = {**state.operation, "arrived_at": "TOOL#setup", "tool": "l5_setup.execute", "operation_status": "unknown"}

@@ -60,7 +60,7 @@ it('continues a failed configuration with its reviewed snapshot and retains the 
     prior_task_id: task.task_id, snapshot: 'a'.repeat(64), expected_revision: 3,
   }), expect.any(String));
   expect(api.prepareSetupTask).not.toHaveBeenCalled();
-  expect(screen.getByText('ADP Agent is continuing the saved configuration phase. Completed discovery is retained.')).toBeVisible();
+  expect(screen.getByText('ADP Agent is continuing the saved setup. Completed discovery is retained.')).toBeVisible();
 });
 it('keeps continuation stopped when native recovery is not eligible', async () => {
   vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation', selection, task: { ...task, status: 'failed', execution: { phase: 'configuring' } } });
@@ -72,6 +72,37 @@ it('keeps continuation stopped when native recovery is not eligible', async () =
   expect(api.continueSetupTask).not.toHaveBeenCalled();
   expect(api.prepareSetupTask).not.toHaveBeenCalled();
   expect(api.submitSetupTask).not.toHaveBeenCalled();
+});
+it('finishes only the report when the native setup and investigation already completed', async () => {
+  const failed = { ...task, status: 'failed', execution: { phase: 'ready', run_id: 'existing-investigation' } };
+  const current = { ...draft, capability: 'investigation' as const, revision: 3, selection, task: failed };
+  vi.mocked(api.readSetupDraft).mockResolvedValue(current);
+  vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status: 'failed' });
+  vi.mocked(api.readSetupContinuation).mockResolvedValue({ prior_task_id: task.task_id!, expected_revision: 3, snapshot: 'b'.repeat(64) });
+  vi.mocked(api.continueSetupTask).mockResolvedValue({ ...current, revision: 4, task: { ...failed, status: 'prepared', task_id: null } });
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" incident={{ values: {}, canExecute: true, onAutofill: vi.fn() }} />);
+  expect(await screen.findByText('Setup complete · summary needs attention')).toBeVisible();
+  expect(screen.queryByLabelText('Configure and test automatically')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Finish report' }));
+  await waitFor(() => expect(api.submitSetupTask).toHaveBeenCalledTimes(1));
+  expect(api.continueSetupTask).toHaveBeenCalledWith('product', 'project', expect.objectContaining({
+    prior_task_id: task.task_id, reason: 'Finish the report for the completed DevOps setup.',
+  }), expect.any(String));
+  expect(api.prepareSetupTask).not.toHaveBeenCalled();
+});
+it('retains discovery when reader verification expired before configuration', async () => {
+  const stopped = { ...task, status: 'completed', execution: { phase: 'discovering', error: { code: 'setup_reader_verification_required', retryable: false } } };
+  const current = { ...draft, capability: 'investigation' as const, revision: 3, selection, task: stopped };
+  vi.mocked(api.readSetupDraft).mockResolvedValue(current);
+  vi.mocked(api.readSetupTask).mockResolvedValue({ ...snapshot, status: 'completed' });
+  vi.mocked(api.readSetupContinuation).mockResolvedValue({ prior_task_id: task.task_id!, expected_revision: 3, snapshot: 'b'.repeat(64) });
+  vi.mocked(api.continueSetupTask).mockResolvedValue({ ...current, revision: 4, task: { ...stopped, status: 'prepared', task_id: null } });
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" incident={{ values: {}, canExecute: true, onAutofill: vi.fn() }} />);
+  expect(await screen.findByText(/Reader verification expired before configuration/)).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'Continue setup' }));
+  await waitFor(() => expect(api.submitSetupTask).toHaveBeenCalledTimes(1));
+  expect(api.prepareSetupTask).not.toHaveBeenCalled();
+  expect(api.continueSetupTask).toHaveBeenCalledTimes(1);
 });
 it('does not continue the saved plan under a different visible branch selection', async () => {
   vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation', selection, task: { ...task, status: 'failed', execution: { phase: 'configuring' } } });
