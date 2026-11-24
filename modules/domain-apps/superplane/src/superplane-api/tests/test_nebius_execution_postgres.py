@@ -367,6 +367,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     handles = {}
     c.provider_calls = []
     c.hybrid_requests = {}
+    c.hybrid_status = "SUCCEEDED"
     c.protected_delay = 0
     c.timings = []
     selected = (
@@ -593,8 +594,8 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
             envelope["result"] = result
             c.hybrid_requests[rid] = {
                 "handle": handle,
-                "status": "SUCCEEDED",
-                "result": envelope,
+                "status": c.hybrid_status,
+                "result": envelope if c.hybrid_status == "SUCCEEDED" else None,
             }
             if cloud.lose_action:
                 raise httpx.ReadError("lost response after accepted request")
@@ -912,8 +913,214 @@ async def test_failed_gateway_action_can_remove_owned_effects(nebius_run):
     assert not c.cloud.exists and not c.cloud.activations and not c.cloud.managed
     assert c.cloud.actions.count("create_activation") == 0
     assert c.provider_calls.count("/down") == 1
-    # Cleanup never turns failed or omitted provisioning steps into a passed test.
-    assert cleaned["operation_state"] == "running"
+    # Cleanup closes the failed test without passing omitted provisioning steps.
+    final = await c.invoke()
+    assert final["operation_state"] == "failed"
+    assert final["cleanup_confirmed"] and final["budget_released"]
+    assert final["requests"][2]["status"] == "FAILED"
+    assert final["requests"][2]["observed"] is False
+
+
+@pytest.mark.parametrize("nebius_run", ["nebius", "aws"], indirect=True)
+async def test_failed_node_setup_settles_only_after_original_down(nebius_run):
+    from harness_jobs.execution_plan import PlanProgress, confirmed_plan_progress
+
+    c = nebius_run
+    await c.invoke("launch")
+    c.hybrid_status = "FAILED"
+    failed = await c.invoke("wireguard-node-0")
+    assert failed["requests"][-1]["status"] == "FAILED"
+    assert not failed["requests"][-1]["observed"]
+    assert not failed["cleanup_confirmed"] and not failed["budget_released"]
+    await c.invoke("down")
+    final = await c.invoke()
+    assert final["operation_state"] == "failed"
+    assert final["cleanup_confirmed"] and final["budget_released"]
+    assert [r["action"] for r in final["requests"]] == [
+        "launch",
+        "wireguard-node-0",
+        "down",
+    ]
+    assert final["requests"][1]["status"] == "FAILED"
+    assert final["requests"][1]["observed"] is False
+    assert c.cloud.actions.count("create_activation") == 0
+    assert c.provider_calls.count("/down") == 1
+    async with c.connections.connect() as connection:
+        assert (
+            await confirmed_plan_progress(connection, c.operation_id)
+            is PlanProgress.RESOLVED_FAILURE
+        )
+        calls = await connection.fetch(
+            "SELECT operation_kind,outcome FROM harness_provider_call_intent ORDER BY created_at"
+        )
+        assert len(calls) == 3
+        assert calls[0]["outcome"].startswith("succeeded:")
+        assert calls[1]["outcome"].startswith("absent:")
+        assert calls[2]["outcome"].startswith("succeeded:")
+        assert await connection.fetchval(
+            "SELECT closed_at IS NOT NULL FROM harness_operation_leases WHERE operation_id=$1",
+            c.operation_id,
+        )
+
+
+@pytest.mark.parametrize(
+    "barrier", ["present", "unknown", "active", "request", "actor"]
+)
+async def test_failed_node_setup_does_not_release_uncertain_cleanup(
+    nebius_run, barrier
+):
+    c = nebius_run
+    await c.invoke("launch")
+    c.hybrid_status = "FAILED"
+    failed = await c.invoke("wireguard-node-0")
+    request_id = failed["requests"][-1]["request_id"]
+    if barrier in {"unknown", "active"}:
+        c.hybrid_requests[request_id]["status"] = (
+            "UNKNOWN" if barrier == "unknown" else "RUNNING"
+        )
+        with pytest.raises(OperationRefused):
+            await c.invoke("down")
+    else:
+        await c.invoke("down")
+        if barrier == "present":
+            c.cloud.exists = True
+            assert (await c.invoke())["operation_state"] == "running"
+        elif barrier == "request":
+            c.hybrid_requests[request_id]["handle"]["operation_id"] = "foreign"
+            with pytest.raises(OperationRefused):
+                await c.invoke()
+        else:
+            from fastapi import HTTPException
+
+            with pytest.raises(HTTPException):
+                await c.invoke(run_id="foreign")
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT state FROM harness_operations WHERE operation_id=$1",
+                c.operation_id,
+            )
+            == "running"
+        )
+        if barrier in {"unknown", "active"}:
+            assert (
+                await connection.fetchval(
+                    "SELECT stage FROM harness_provider_call_intent WHERE operation_kind='wireguard-node-0'"
+                )
+                == "intended"
+            )
+        assert (
+            await connection.fetchval("SELECT state FROM operation_budget_reservations")
+            == "confirmed"
+        )
+
+
+@pytest.mark.parametrize(
+    "coverage", ["empty", "partial", "duplicate", "foreign", "wrong-query"]
+)
+async def test_failed_step_requires_complete_original_resource_observations(
+    nebius_run, monkeypatch, coverage
+):
+    from dataclasses import replace
+
+    c = nebius_run
+    await c.invoke("launch")
+    c.hybrid_status = "FAILED"
+    await c.invoke("wireguard-node-0")
+    original = neo.NebiusFinalizer.observe_resources
+
+    async def incomplete(self, *args):
+        observed = await original(self, *args)
+        assert len(observed) > 1
+        if coverage == "empty":
+            return []
+        if coverage == "partial":
+            return observed[:-1]
+        if coverage == "duplicate":
+            return observed[:-1] + [observed[0]]
+        resource, observation = observed[0]
+        if coverage == "wrong-query":
+            return [
+                (resource, replace(observation, queried_by="foreign")),
+                *observed[1:],
+            ]
+        return [(replace(resource, resource_id="foreign"), observation), *observed[1:]]
+
+    monkeypatch.setattr(neo.NebiusFinalizer, "observe_resources", incomplete)
+    await c.invoke("down")
+    final = await c.invoke()
+    assert final["operation_state"] == "running"
+    assert not final["cleanup_confirmed"] and not final["budget_released"]
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT stage FROM harness_provider_call_intent WHERE operation_kind='wireguard-node-0'"
+            )
+            == "intended"
+        )
+        assert (
+            await connection.fetchval("SELECT count(*) FROM harness_allocation_seal")
+            == 0
+        )
+
+
+async def test_failed_join_with_unobserved_node_cannot_close_as_prejoin(nebius_run):
+    c = nebius_run
+    for action in ("launch", "wireguard-node-0", "wireguard-gateway-0"):
+        await c.invoke(action)
+    c.hybrid_status = "FAILED"
+    failed = await c.invoke("join-node-0")
+    assert failed["requests"][-1]["status"] == "FAILED"
+    assert c.cloud.managed
+    node_name = next(iter(c.cloud.managed))
+    await c.invoke("down")
+    await c.invoke("cleanup-node-0")
+    # Registration can create a Node before finalize records its UID. Removing
+    # the SSM identity alone does not prove this unobserved node was removed.
+    c.kube.nodes[node_name] = {"metadata": {"name": node_name, "uid": "orphan-uid"}}
+    final = await c.invoke()
+    assert final["operation_state"] == "running"
+    assert not final["cleanup_confirmed"] and not final["budget_released"]
+    assert node_name in c.kube.nodes
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT stage FROM harness_provider_call_intent WHERE operation_kind='join-node-0'"
+            )
+            == "intended"
+        )
+
+
+@pytest.mark.parametrize("metadata_key", ["activations", "nodes"])
+async def test_failed_prejoin_refuses_retained_join_metadata(nebius_run, metadata_key):
+    c = nebius_run
+    await c.invoke("launch")
+    c.hybrid_status = "FAILED"
+    await c.invoke("wireguard-node-0")
+    async with c.connections.connect() as connection:
+        raw = json.loads(
+            await connection.fetchval(
+                "SELECT observation::text FROM controller_execution_accounting WHERE operation_id=$1",
+                c.operation_id,
+            )
+        )
+        raw["nebius_execution"][metadata_key] = {"0": {"state": "unresolved"}}
+        await connection.execute(
+            "UPDATE controller_execution_accounting SET observation=$1::json WHERE operation_id=$2",
+            json.dumps(raw),
+            c.operation_id,
+        )
+    await c.invoke("down")
+    final = await c.invoke()
+    assert final["operation_state"] == "running"
+    assert not final["cleanup_confirmed"] and not final["budget_released"]
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT stage FROM harness_provider_call_intent WHERE operation_kind='wireguard-node-0'"
+            )
+            == "intended"
+        )
 
 
 @pytest.mark.parametrize("nebius_run", ["nebius", "aws"], indirect=True)
