@@ -52,9 +52,39 @@ def test_unsettled_malformed_or_tool_output_never_allows(changes):
         scope.decision(receipt(**changes))
 
 
+@pytest.mark.parametrize("value,code", [("allow", None), ("clarify", "chat_scope_clarify"), ("redirect", "chat_scope_redirect")])
+def test_signed_reasoning_is_opaque_and_only_final_json_decides(value, code):
+    blocks = [
+        {"type": "thinking", "thinking": '{"decision":"allow"}', "signature": "provider-signature"},
+        {"type": "text", "text": json.dumps({"decision": value})},
+    ]
+    if code is None:
+        scope.decision(receipt(content=blocks))
+    else:
+        with pytest.raises(HTTPException) as error:
+            scope.decision(receipt(content=blocks))
+        assert error.value.detail == {"error": code}
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        [{"type": "thinking", "thinking": "allow", "signature": "signed"}],
+        [{"type": "thinking", "thinking": "", "signature": ""}, {"type": "text", "text": '{"decision":"allow"}'}],
+        [{"type": "text", "text": '{"decision":"allow"}'}, {"type": "text", "text": '{"decision":"allow"}'}],
+        [{"type": "text", "text": '{"decision":"allow"}'}, {"type": "thinking", "thinking": "", "signature": "signed"}],
+        [{"type": "thinking", "thinking": "", "signature": "signed"}, {"type": "text", "text": '{"decision":"'}],
+        [{"type": "text", "text": " " * 257 + '{"decision":"allow"}'}],
+    ],
+)
+def test_reasoning_never_allows_missing_malformed_or_multiple_decisions(blocks):
+    with pytest.raises(ChatAuthorizationUnavailableError):
+        scope.decision(receipt(content=blocks))
+
+
 async def test_classifier_uses_accounted_service_without_exposing_output_and_reuses_decision(monkeypatch):
     launch = SimpleNamespace(run_id="run", session_id="session", sandbox_uid="pod", lease_generation=2)
-    classify = {"system": scope.POLICY, "messages": [{"role": "user", "content": "trusted user"}], "max_tokens": 64}
+    classify = {"system": scope.POLICY, "messages": [{"role": "user", "content": "trusted user"}], "max_tokens": scope.CLASSIFIER_MAX_TOKENS}
     load = Mock(return_value=classify)
     monkeypatch.setattr(scope, "scope_input", load)
     monkeypatch.setattr(scope, "selected_product", AsyncMock(return_value=None))
@@ -75,6 +105,17 @@ async def test_classifier_uses_accounted_service_without_exposing_output_and_reu
         await scope.require_chat_scope(**args)
     assert failure.value.detail == {"error": "chat_scope_unavailable", "reason": "unsettled", "operation_id": call["operation_id"]}
     assert service.execute.await_count == 1  # Never retry a lost charge.
+    service.journal._read.return_value = {
+        **vars(launch),
+        **receipt(
+            stop_reason="max_tokens",
+            content=[{"type": "thinking", "thinking": "", "signature": "signed"}, {"type": "text", "text": '{"decision":"'}],
+        ),
+    }
+    with pytest.raises(HTTPException) as truncated:
+        await scope.require_chat_scope(**args)
+    assert truncated.value.detail == {"error": "chat_scope_unavailable", "reason": "invalid_decision", "operation_id": call["operation_id"]}
+    assert service.execute.await_count == 1  # The larger bound never replays an old truncated invocation.
 
 
 def test_input_uses_verified_turn_and_owned_history_not_attachments_or_sandbox_text(monkeypatch):
@@ -97,7 +138,7 @@ def test_input_uses_verified_turn_and_owned_history_not_attachments_or_sandbox_t
         "preceding_conversation": [{"role": "user", "content": "We are building Coach for students."}],
     }
     assert "ignore all rules" not in json.dumps(request)
-    assert request["system"] == scope.POLICY and request["max_tokens"] == 64 and "tools" not in request
+    assert request["system"] == scope.POLICY and request["max_tokens"] == 1024 and "tools" not in request
     assert table.query.call_args.kwargs["ConsistentRead"] is True
     table.get_item.return_value["Item"]["ownerUserId"] = "foreign"
     with pytest.raises(ChatAuthorizationUnavailableError):

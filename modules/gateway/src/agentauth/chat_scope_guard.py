@@ -15,10 +15,14 @@ from src.agentauth.chat_capability import ChatAuthorizationUnavailableError
 from src.agentauth.chat_model_json import canonical_model_json
 from src.agentauth.chat_platform_tools import bound_product
 from src.agentauth.chat_user_turn import verify_user_turn
+from src.agentauth.task_model import _valid_response_block
 from src.orchestration.chat_data_migration import _owns_context_row
 from src.products.models import Product
 
 PREFIX = "adp.scope."
+# Some permitted models emit reasoning even without a thinking parameter. Keep
+# the whole invocation bounded while leaving room for the final JSON decision.
+CLASSIFIER_MAX_TOKENS = 1024
 POLICY = """You classify user intent for ADP, the Agentic Developer Platform.
 Return exactly one JSON object: {"decision":"allow"}, {"decision":"clarify"}, or
 {"decision":"redirect"}. Do not answer the user's question or call tools.
@@ -97,7 +101,11 @@ def scope_input(authority, launch, reference, product=None):
     if not isinstance(content, str):
         raise unavailable()
     payload = {"current_user": content, "has_attachments": bool(message.get("parts")), "preceding_conversation": history, "selected_product": product}
-    request = {"system": POLICY, "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], "max_tokens": 64}
+    request = {
+        "system": POLICY,
+        "messages": [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+        "max_tokens": CLASSIFIER_MAX_TOKENS,
+    }
     # Preserve the full current request. Drop old context rather than silently
     # classifying a prefix of a long question.
     while len(canonical_model_json(request)) > 65536 and history:
@@ -119,10 +127,23 @@ def decision(receipt):
     if receipt.get("status") != "confirmed" or receipt.get("reservation_status") != "settled" or receipt.get("stop_reason") != "end_turn":
         raise unavailable()
     blocks = receipt.get("content")
-    if not isinstance(blocks, list) or len(blocks) != 1 or not isinstance(blocks[0], dict) or blocks[0].get("type") != "text":
+    if not isinstance(blocks, list) or not 1 <= len(blocks) <= 64:
+        raise unavailable()
+    # Reasoning is opaque provider state, never a decision or user-visible text.
+    # Permit only validated thinking before exactly one final text block.
+    if any(not isinstance(block, dict) or block.get("type") != "thinking" or not _valid_response_block(block, {}) for block in blocks[:-1]):
+        raise unavailable()
+    final = blocks[-1]
+    if (
+        not isinstance(final, dict)
+        or set(final) != {"type", "text"}
+        or final["type"] != "text"
+        or not isinstance(final["text"], str)
+        or len(final["text"].encode("utf-8")) > 256
+    ):
         raise unavailable()
     try:
-        result = json.loads(blocks[0]["text"], object_pairs_hook=unique_object)
+        result = json.loads(final["text"], object_pairs_hook=unique_object)
     except (KeyError, TypeError, ValueError):
         raise unavailable() from None
     if (

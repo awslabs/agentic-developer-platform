@@ -869,17 +869,21 @@ async def test_ephemeral_assistant_reads_same_owner_memory_through_mounted_gatew
 
 
 @pytest.mark.parametrize("scope_decision", ["allow", "clarify", "redirect", "malformed"])
-async def test_real_scope_gate_accounts_once_before_answer_or_tools(model, monkeypatch, scope_decision):
+@pytest.mark.parametrize("reasoning", [False, True])
+async def test_real_scope_gate_accounts_once_before_answer_or_tools(model, monkeypatch, scope_decision, reasoning):
     from src.agentauth.chat_scope_guard import PREFIX, require_chat_scope
 
     monkeypatch.setattr(chat_model, "require_chat_scope", require_chat_scope)
     monkeypatch.setattr("src.agentauth.chat_scope_guard.selected_product", AsyncMock(return_value=None))
     classifier = deepcopy(model.provider.return_value)
     classifier["content"] = [{"type": "text", "text": json.dumps({"decision": scope_decision})}]
+    if reasoning:
+        classifier["content"].insert(0, {"type": "thinking", "thinking": "private classifier reasoning", "signature": "signed"})
     model.provider.side_effect = [classifier, deepcopy(model.provider.return_value)]
     first = await invoke(model)
     expected_status = 200 if scope_decision == "allow" else 503 if scope_decision == "malformed" else 403
     assert first.status_code == expected_status, first.text
+    assert "private classifier reasoning" not in first.text
     if scope_decision in {"clarify", "redirect"}:
         assert first.json()["detail"] == {"error": "chat_scope_" + scope_decision}
     else:
@@ -892,7 +896,7 @@ async def test_real_scope_gate_accounts_once_before_answer_or_tools(model, monke
     calls = 2 if scope_decision == "allow" else 1
     assert model.provider.await_count == model.service.usage_writer.await_count == calls
     first_request = model.provider.await_args_list[0].kwargs["request"]
-    assert first_request["max_tokens"] == 64 and "tools" not in first_request
+    assert first_request["max_tokens"] == 1024 and "tools" not in first_request
     assert "current_user" in first_request["messages"][0]["content"]
     again = await invoke(model)
     assert again.status_code == expected_status
