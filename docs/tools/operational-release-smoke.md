@@ -66,3 +66,13 @@ protected token and configuration, and restore the qualification variable to
 `native` (or remove it). Preserve existing users, targets and audit history. The
 native policy, its original approval clocks and all-in funding guarantees remain
 unchanged whenever that policy is selected.
+
+
+For a saved MCP operation rejected before dispatch, a reference-only
+`adp___operation_retry` reads the rejection without submitting work. After the
+owner explicitly requests retry and the cause has been fixed, supply the saved
+`operation_ref`, exact `tool`, and exact client `arguments`. The bridge rechecks
+the original login/deployment binding and submits through ordinary admission with
+the original request ID. It records uncertainty before sending and retains a
+retry count. An unknown outcome or a received execution ID uses only the existing
+recovery path; changing arguments or identity never authorizes another dispatch.
