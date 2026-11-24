@@ -4,12 +4,31 @@ import pytest
 from pydantic import ValidationError
 
 from adp_platform_common.understanding import (
+    MAX_UNDERSTANDING_RECORDS,
     IndexReceipt,
     IndexRequest,
     L5UnderstandingAdmission,
     UnderstandingAdmission,
     UnderstandingRecord,
 )
+
+
+def test_inline_publication_supports_small_repositories_and_retains_a_hard_cap():
+    records = [record(product="product-a", source="repo-one", native=f"symbol-{index}", revision="r1", version="v1")
+               for index in range(MAX_UNDERSTANDING_RECORDS + 1)]
+    payload = {
+        "source_revision": "r1", "source_hash": "a" * 64, "binding_generation": 1,
+        "producer": "structure", "producer_version": "1", "configuration_revision": 1,
+        "artifacts": [{key: records[0]["evidence_refs"][0][key]
+                       for key in ("bucket", "object_key", "version_id", "sha256")}],
+        "records": records[:1307],
+    }
+    assert len(UnderstandingAdmission.model_validate(payload).records) == 1307
+    payload["records"] = records[:MAX_UNDERSTANDING_RECORDS]
+    assert len(UnderstandingAdmission.model_validate(payload).records) == MAX_UNDERSTANDING_RECORDS
+    payload["records"] = records
+    with pytest.raises(ValidationError):
+        UnderstandingAdmission.model_validate(payload)
 
 
 def record(*, product, source, native, revision, version):

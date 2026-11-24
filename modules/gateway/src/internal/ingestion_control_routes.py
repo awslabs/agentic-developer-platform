@@ -145,20 +145,22 @@ async def prepare_source(db, authority, gateway_db=None, *, source_revision=None
 
 @router.post("/ingestion-control")
 async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(get_agent_context_db), gateway_db: AsyncSession = Depends(get_db)):
-    authority = await authorize_ingestion(body.callback_grant, db, terminal=body.operation in {"ack", "understanding.admit", "bootstrap"})
-    if authority.product_source and body.operation != "ack":
+    authority = await authorize_ingestion(
+        body.callback_grant, db, terminal=body.operation in {"ack", "understanding.admit", "bootstrap", "parser.cancel"}
+    )
+    if authority.product_source and body.operation not in {"ack", "parser.cancel"}:
         from src.knowledge.product_sources import current_grant
 
         await current_grant(gateway_db, authority.tenant_id, authority.product_id, authority.product_source)
     from src.knowledge import product_storage
 
-    if authority.product_id and product_storage.configured() and body.operation != "ack":
+    if authority.product_id and product_storage.configured() and body.operation not in {"ack", "parser.cancel"}:
         await product_storage.require_service_product(gateway_db, authority.tenant_id, authority.product_id)
     if len(json.dumps(body.arguments)) > 8 * 1024 * 1024:
         raise HTTPException(413, "Ingestion command is too large")
     op, args = body.operation, body.arguments
     try:
-        if op != "bootstrap":
+        if op not in {"bootstrap", "parser.cancel"}:
             await repository(db, authority)
         if op == "bootstrap":
             if set(args) != {"receipt_handle"}:
@@ -278,6 +280,10 @@ async def ingestion_control(body: IngestionCommand, db: AsyncSession = Depends(g
                     AND EXISTS (SELECT 1 FROM index_runs WHERE id=CAST(:run AS uuid) AND status='complete')"""),
                     {"asset": authority.asset_id, "attempt": authority.attempt_id, "run": authority.run_id},
                 )
+        elif op.startswith("parser."):
+            from src.knowledge.structural_parser_commands import command
+
+            result = await command(db, gateway_db, authority, op.removeprefix("parser."), args)
         elif op == "understanding.admit":
             from src.knowledge.understanding_admission import admit
 

@@ -17,6 +17,7 @@ import re
 from typing import Any
 
 from adp_platform_common.product_trace import trace_product_records
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
 from fastapi import HTTPException
 
 from .acl import SearchHit, _normalize_repo_name
@@ -81,8 +82,8 @@ def read_product_structure(pool, acl_store, principal, product_id: str, asset_id
                 JOIN understanding_records AS r ON r.publication_id=p.id
                 WHERE p.tenant_id=%s AND p.product_id=%s AND p.asset_id=%s::uuid
                   {revision_clause} AND p.producer='structure' AND r.kind!='annotation'
-                ORDER BY r.record_id LIMIT 1001""",
-                (principal.tenant_id, product_id, asset_id, source_revision if archive else attempt_id))
+                ORDER BY r.record_id LIMIT %s""",
+                (principal.tenant_id, product_id, asset_id, source_revision if archive else attempt_id, MAX_UNDERSTANDING_RECORDS + 1))
             columns = [column.name for column in cursor.description]
             rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
     except Exception:
@@ -91,7 +92,7 @@ def read_product_structure(pool, acl_store, principal, product_id: str, asset_id
         pool.putconn(connection)
     if not rows:
         raise HTTPException(404, "Product structure not found")
-    if len(rows) > 1000 or len({row["id"] for row in rows}) != 1:
+    if len(rows) > MAX_UNDERSTANDING_RECORDS or len({row["id"] for row in rows}) != 1:
         raise HTTPException(503, "Product structure publication exceeds limits")
     publication = rows[0]
     artifact_attempt = publication["artifact_attempt"] if source_revision is not None else attempt_id

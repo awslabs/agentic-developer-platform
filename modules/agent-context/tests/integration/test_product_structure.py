@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "images" / "ingesti
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from product_structure import source_bundle, structure_records
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
 from scip_proto.scip_pb2 import ROLE_DEFINITION, ROLE_IMPORT, Document, Index, Occurrence
 
 from tests.unit.test_door_auth import identity, token  # noqa: F401
@@ -48,6 +49,20 @@ def records_for(snapshot, index, *, product="product-one", tenant="tenant-one", 
     return bundle, records
 
 
+def test_producer_supports_inline_cap_and_refuses_overflow(tmp_path):
+    index = Index()
+    for number in range(MAX_UNDERSTANDING_RECORDS):
+        name = f"module_{number}.py"
+        (tmp_path / name).write_text("value = 1\n")
+        index.documents.append(Document(relative_path=name))
+    _, records = records_for(tmp_path, index)
+    assert len(records) == MAX_UNDERSTANDING_RECORDS
+    (tmp_path / "overflow.py").write_text("value = 2\n")
+    index.documents.append(Document(relative_path="overflow.py"))
+    with pytest.raises(ValueError, match="record count exceeds"):
+        records_for(tmp_path, index)
+
+
 class PublishedPool:
     def __init__(self, publications):
         self.publications = publications
@@ -73,7 +88,8 @@ class PublishedPool:
         assert "asset.ingestion_attempt_id=p.attempt_id" in sql
         assert "asset.product_source IS NOT NULL" in sql
         assert "p.state='current'" in sql and "p.producer='structure'" in sql
-        tenant, product, asset, attempt = parameters
+        tenant, product, asset, attempt, record_limit = parameters
+        assert record_limit == MAX_UNDERSTANDING_RECORDS + 1
         self.rows = [row for row in self.publications
                      if (row["tenant"], row["product"], row["asset"], row["attempt"])
                      == (tenant, product, asset, attempt) and row["current"]]
@@ -158,13 +174,15 @@ def test_typescript_and_javascript_definition_spans(tmp_path):
             if record["payload"]["type"] == "symbol" for ref in record["evidence_refs"]] == [b"parse", b"send"]
 
 
-def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fault", [None, "failed", "omitted", "missing-manifest", "missing-output", "duplicate"])
+def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monkeypatch, fault):
     import job_client
     from config import settings
     import product_structure_producer as producer
     from adp_platform_common.understanding import UnderstandingAdmission
     from capability_plan import hash_source
     from isolated_runner import IsolatedParseResult
+    from parser_manifest import LanguageResult, ParseOutputManifest
 
     (tmp_path / "src").mkdir()
     (tmp_path / "src/a.py").write_text(
@@ -178,7 +196,21 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
     monkeypatch.setenv("INGESTION_SCOPE_TENANT_ID", "tenant-one")
     monkeypatch.setenv("INGESTION_SCOPE_PRODUCT_ID", "product-one")
     monkeypatch.setattr(producer, "decode_scip_file", lambda path: fixture_index(tmp_path))
-    parsed = IsolatedParseResult(status="complete", scip_files={"python": "validated.scip"})
+    manifest = ParseOutputManifest(invocation_id="attempt-one", asset_id="asset-one", attempt_id="attempt-one",
+                                   languages=[LanguageResult(language="python", success=True, scip_path="python.scip")])
+    parsed = IsolatedParseResult(status="complete", scip_files={"python": "validated.scip"}, output_manifest=manifest)
+    if fault in {"failed", "omitted"}:
+        (tmp_path / "src/b.ts").write_text("export const value = 1;\n")
+        if fault == "failed":
+            manifest.languages.append(LanguageResult(language="typescript", success=False, error="exited -9"))
+    elif fault == "missing-manifest":
+        parsed.output_manifest = None
+    elif fault == "missing-output":
+        parsed.scip_files = {"typescript": "wrong.scip"}
+    elif fault == "duplicate":
+        manifest.languages.append(manifest.languages[0])
+    cleaned = []
+    monkeypatch.setattr(parsed, "cleanup", lambda: cleaned.append(True))
     monkeypatch.setattr(producer.IsolatedParserRunner, "run", lambda self, *args, **kwargs: parsed)
     writes = {}
 
@@ -190,7 +222,7 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
             return {"ContentLength": len(writes["Body"]), "VersionId": "version-one"}
 
     monkeypatch.setattr(job_client, "ObjectClient", Objects)
-    monkeypatch.setattr(producer, "DockerBackend", lambda **kwargs: object())
+    monkeypatch.setattr(producer, "ProductParserBackend", lambda **kwargs: object())
     monkeypatch.setattr(producer, "hash_source", hash_source)
     admitted = []
 
@@ -203,6 +235,14 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
         return {"publication_id": "publication-one"}
 
     monkeypatch.setattr(job_client, "call", call)
+    if fault is not None:
+        with pytest.raises(ValueError, match="Incomplete Product structural language coverage"):
+            producer.produce_structure(
+                snapshot=str(tmp_path), configuration_revision=7, producer_version="scip-v1",
+                source_hash=hash_source(str(tmp_path)), dependencies={}, budget_seconds=100, checkpoint=None)
+        assert not writes and not admitted
+        assert cleaned == [True]
+        return
     receipt = producer.produce_structure(
         snapshot=str(tmp_path), configuration_revision=7, producer_version="scip-v1",
         source_hash=hash_source(str(tmp_path)), dependencies={}, budget_seconds=100, checkpoint=None)
@@ -213,7 +253,8 @@ def test_product_producer_admits_only_versioned_attempt_artifact(tmp_path, monke
     assert hashlib.sha256(writes["Body"]).hexdigest() == admitted[0].artifacts[0].sha256
 
 
-def test_independent_registrations(tmp_path):
+@pytest.mark.parametrize("record_count", [5, 1307, MAX_UNDERSTANDING_RECORDS, MAX_UNDERSTANDING_RECORDS + 1])
+def test_independent_registrations(tmp_path, record_count):
     from door.acl import CallerPrincipal
     from door.structural_backend import read_product_structure
 
@@ -228,6 +269,8 @@ def test_independent_registrations(tmp_path):
     for product, asset, attempt, revision in zip(products, assets, attempts, ("r1", "r2")):
         bundle, records = records_for(tmp_path, fixture_index(tmp_path, revision), product=product,
                                       asset=asset, revision=revision)
+        records.extend({**records[0], "record_id": f"{records[0]['record_id']}-{index}"}
+                       for index in range(record_count - len(records)))
         artifact = scoped_artifact("tenant-one", product, asset, attempt, revision, "a" * 64, bundle)
         objects[(artifact["bucket"], artifact["object_key"], artifact["version_id"])] = bundle
         for record in records:
@@ -251,10 +294,14 @@ def test_independent_registrations(tmp_path):
 
     for product, asset, revision in zip(products, assets, ("r1", "r2")):
         principal = CallerPrincipal(owner_sub="member", tenant_id="tenant-one", product_id=product, run_bound=True)
+        if record_count > MAX_UNDERSTANDING_RECORDS:
+            with pytest.raises(HTTPException, match="exceeds limits"):
+                read_product_structure(pool, ACL(), principal, product, asset, s3_client=s3_client, bucket="fixture-bucket")
+            continue
         result = read_product_structure(pool, ACL(), principal, product, asset,
                                         s3_client=s3_client, bucket="fixture-bucket")
         assert result["source_revision"] == revision
-        assert len(result["records"]) == 5
+        assert len(result["records"]) == record_count
         assert all(record["native_ref"]["product_id"] == product for record in result["records"])
         assert all(record["native_ref"]["native_revision"] == revision for record in result["records"])
 

@@ -74,8 +74,9 @@ the protected Gateway deployment role reads the same approved receipt from its
 own `ADP_CONTEXT_RELEASE_RECEIPT_URI`, verifies the Gateway image and live
 Gateway schema head, then applies the `adp-product-context-engines` ConfigMap.
 The Gateway environment supplies `ADP_CONTEXT_AVAILABLE_ENGINES` with only
-installed `search-v1` and/or `markdown-v1`; `scip-v1` remains unavailable without
-independent graph proof. The job rolls the main Gateway once, and uses a
+installed `search-v1`, `markdown-v1` and/or `scip-v1`. Structural declaration
+requires a fresh digest-bound [runtime qualification receipt](../../modules/agent-context/docs/parser-isolation-acceptance.md#structural-engine-declaration)
+and live isolation readback; a configuration flag alone is refused. The job rolls the main Gateway once, and uses a
 UID-guarded container-only patch to add the reference to an installed optional
 Chat listener or explicitly registered auxiliary Gateway writer. It does not
 create an absent listener or change TLS, sidecars, or registration. The image

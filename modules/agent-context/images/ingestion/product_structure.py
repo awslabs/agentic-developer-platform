@@ -12,7 +12,9 @@ import tree_sitter_python
 import tree_sitter_typescript
 
 MAX_EVIDENCE_BYTES = 4 * 1024 * 1024
-MAX_RECORDS = 1000
+# Keep aligned with the shared inline UnderstandingAdmission contract. The
+# credential-free ingestion image deliberately does not import Gateway code.
+MAX_RECORDS = 2048
 CALLABLE_TYPES = {"function_definition", "function_declaration", "function_expression",
                   "generator_function", "generator_function_declaration", "method_definition",
                   "arrow_function", "lambda"}

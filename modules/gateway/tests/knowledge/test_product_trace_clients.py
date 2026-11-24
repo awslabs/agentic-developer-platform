@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -84,7 +85,7 @@ async def test_trace_http_mcp_cli_parity(bridge, monkeypatch, scenario):
     class ContextDatabase:
         async def execute(self, statement, parameters):
             assert "p.state='current'" in str(statement)
-            assert parameters == {"tenant": actor.org_id, "product": PRODUCT, "assets": [ASSET]}
+            assert parameters == {"tenant": actor.org_id, "product": PRODUCT, "assets": [ASSET], "record_limit": MAX_UNDERSTANDING_RECORDS + 1}
             return Query()
 
     context_db = ContextDatabase()

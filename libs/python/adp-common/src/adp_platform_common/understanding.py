@@ -4,6 +4,10 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+# Bounded inline publication. Source artifacts remain capped at 4 MiB and the
+# ingestion callback at 8 MiB; larger repositories need paged publication.
+MAX_UNDERSTANDING_RECORDS = 2048
+
 
 class WireModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -101,7 +105,7 @@ class UnderstandingAdmission(WireModel):
     producer_version: str = Field(min_length=1, max_length=128)
     configuration_revision: int = Field(ge=1)
     artifacts: list[ArtifactReference] = Field(min_length=1, max_length=32)
-    records: list[UnderstandingRecord] = Field(min_length=1, max_length=1000)
+    records: list[UnderstandingRecord] = Field(min_length=1, max_length=MAX_UNDERSTANDING_RECORDS)
 
     @model_validator(mode="after")
     def unique_records_and_artifacts(self):

@@ -1,5 +1,6 @@
 """Bounded architecture view of current, source-qualified Product publications."""
 
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import text
 
@@ -162,8 +163,8 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
             JOIN understanding_records AS r ON r.publication_id=p.id
             WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.asset_id=CAST(:asset AS uuid)
               AND p.state='current' AND p.producer='structure' AND r.kind!='annotation'
-            ORDER BY r.record_id LIMIT 1001"""),
-                    {"tenant": actor.org_id, "product": product_id, "asset": candidate["asset_id"]},
+            ORDER BY r.record_id LIMIT :record_limit"""),
+                    {"tenant": actor.org_id, "product": product_id, "asset": candidate["asset_id"], "record_limit": MAX_UNDERSTANDING_RECORDS + 1},
                 )
             )
             .mappings()
@@ -172,7 +173,7 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
         if not rows:
             omitted += 1
             continue
-        if len(rows) > 1000 or len({row["publication_id"] for row in rows}) != 1:
+        if len(rows) > MAX_UNDERSTANDING_RECORDS or len({row["publication_id"] for row in rows}) != 1:
             omitted += 1
             continue
         manifest = rows[0]["artifact_manifest"]

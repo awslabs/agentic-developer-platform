@@ -982,7 +982,9 @@ def index_repo(clone_path: str, repo: str, languages: list[str] | None = None) -
         dep_ok = False
         dep_detail = "no resolver"
 
-        if dep_resolver:
+        if os.environ.get("SCIP_SOURCE_ONLY") == "1":
+            dep_detail = "source-only parsing; external dependencies are not installed"
+        elif dep_resolver:
             dep_ok, dep_detail = dep_resolver(clone_path)
             if dep_ok:
                 log.info("Dep resolution for %s (%s): %s", repo, lang, dep_detail)

@@ -1,11 +1,13 @@
 """Real migrated PostgreSQL checks for the #4720 ingestion capability boundary."""
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -236,6 +238,62 @@ async def test_refresh_uses_only_registered_canonical_assets_and_does_not_requeu
     assert dispatcher.call_args.args[:5] == (asset, "repo", "https://github.com/fixture/service", "tenant-a", None)
     assert (await client.post("/internal/v1/knowledge-assets/refresh", json={})).json()["queued"] == 0
     assert (await client.post("/internal/v1/knowledge-assets/refresh", json={"tenant_id": "other"})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_parser_cleanup_after_terminal_attempt_preserves_uid_and_cannot_read(assets, monkeypatch):
+    from src.knowledge import product_sources
+    from src.knowledge import structural_parser_runtime as runtime
+
+    factory, client, app = assets
+    asset, token = await seed(factory, status="failed")
+    attempt = verify_ingestion_grant(token).attempt_id
+    plan = {"attempt_id": attempt, "operation_id": str(uuid.uuid4()), "parser_runtime": {"state": "created", "uid": "original-job"}}
+    async with factory() as db:
+        await db.execute(
+            text("""UPDATE knowledge_assets SET product_id=:product, refresh_enabled=false,
+        metadata=CAST(:metadata AS jsonb), product_source=CAST(:source AS jsonb)
+        WHERE id=CAST(:asset AS uuid)"""),
+            {
+                "asset": asset,
+                "product": str(uuid.uuid4()),
+                "metadata": json.dumps({"context_plan": plan}),
+                "source": json.dumps({"binding_generation": 1}),
+            },
+        )
+        await db.commit()
+    gateway = AsyncMock()
+    gateway.scalar.return_value = SimpleNamespace(state="failed")
+
+    async def gateway_session():
+        yield gateway
+
+    app.dependency_overrides[get_db] = gateway_session
+    revoked = AsyncMock(side_effect=AssertionError("cleanup must not require a revoked source grant"))
+    monkeypatch.setattr(product_sources, "current_grant", revoked)
+    monkeypatch.setattr(runtime.KubernetesParser, "__init__", lambda self: None)
+    calls = []
+    job = {"metadata": {"uid": "replacement-job"}}
+    monkeypatch.setattr(runtime.KubernetesParser, "request", lambda *a, **kw: (200, job))
+    monkeypatch.setattr(runtime.KubernetesParser, "remove", lambda self, authority, uid: calls.append(uid))
+    assert (await post(client, token, "parser.cancel")).status_code == 409
+    assert not calls
+    job["metadata"]["uid"] = "original-job"
+    response = await post(client, token, "parser.cancel")
+    assert response.status_code == 200, response.text
+    assert response.json()["result"] == {"status": "deleting"}
+    assert calls == ["original-job"]
+    async with factory() as db:
+        persisted = await db.scalar(
+            text("SELECT metadata->'context_plan'->'parser_runtime' FROM knowledge_assets WHERE id=CAST(:asset AS uuid)"), {"asset": asset}
+        )
+    assert persisted == {"state": "deleting", "uid": "original-job"}
+    monkeypatch.setattr(runtime.KubernetesParser, "request", lambda *a, **kw: (404, {}))
+    assert (await post(client, token, "parser.cancel")).json()["result"] == {"status": "deleted"}
+    assert (await post(client, token, "parser.read", {"offset": 0})).status_code == 403
+    assert (await post(client, token, "parser.start")).status_code == 403
+    revoked.assert_not_awaited()
+    assert calls == ["original-job"]
 
 
 @pytest.mark.asyncio

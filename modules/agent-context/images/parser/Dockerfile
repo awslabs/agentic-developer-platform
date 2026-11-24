@@ -89,6 +89,7 @@ RUN mkdir -p /app /input /output /source \
 # Copy ONLY the parser entrypoint and required modules
 COPY --chown=root:root isolated_parser.py /app/isolated_parser.py
 COPY --chown=root:root parser_manifest.py /app/parser_manifest.py
+COPY --chown=root:root parser_transport.py /app/parser_transport.py
 COPY --chown=root:root scip_indexer.py /app/scip_indexer.py
 COPY --chown=root:root scip_proto/ /app/scip_proto/
 COPY --chown=root:root lang_go.py /app/lang_go.py

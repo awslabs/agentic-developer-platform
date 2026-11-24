@@ -1027,16 +1027,28 @@ jobs:
           RECEIPT_SHA256: ${{ inputs.release_receipt_sha256 }}
           RECEIPT_URI: ${{ vars.ADP_CONTEXT_RELEASE_RECEIPT_URI }}
           AVAILABLE_ENGINES: ${{ vars.ADP_CONTEXT_AVAILABLE_ENGINES }}
+          PARSER_QUALIFICATION_URI: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_URI }}
+          PARSER_QUALIFICATION_SHA256: ${{ vars.ADP_PRODUCT_PARSER_QUALIFICATION_SHA256 }}
           ADP_GATEWAY_WRITER_INVENTORY: ${{ vars.ADP_GATEWAY_WRITER_INVENTORY || '[]' }}
         run: |
           set -euo pipefail
           test "$(aws sts get-caller-identity --query Account --output text)" = "$ACCOUNT_ID"
           aws eks update-kubeconfig --name "adp-${ENVIRONMENT}-eks-cluster" --region "$AWS_REGION"
           RECEIPT_FILE="$RUNNER_TEMP/product-context-release.json"
-          trap 'rm -f "$RECEIPT_FILE"' EXIT
+          PARSER_RECEIPT_FILE="$RUNNER_TEMP/product-parser-qualification.json"
+          trap 'rm -f "$RECEIPT_FILE" "$PARSER_RECEIPT_FILE"' EXIT
           aws s3 cp "$RECEIPT_URI" "$RECEIPT_FILE" --only-show-errors
+          PARSER_ARGS=()
+          if [[ ",$AVAILABLE_ENGINES," == *",scip-v1,"* ]]; then
+            RECEIPT_BUCKET="${RECEIPT_URI#s3://}"
+            RECEIPT_BUCKET="${RECEIPT_BUCKET%%/*}"
+            [[ "$PARSER_QUALIFICATION_SHA256" =~ ^[0-9a-f]{64}$ ]]
+            [[ "$PARSER_QUALIFICATION_URI" == "s3://${RECEIPT_BUCKET}/product-context/parser/"*.json ]]
+            aws s3 cp "$PARSER_QUALIFICATION_URI" "$PARSER_RECEIPT_FILE" --only-show-errors
+            PARSER_ARGS=(--parser-qualification "$PARSER_RECEIPT_FILE" --parser-qualification-sha256 "$PARSER_QUALIFICATION_SHA256")
+          fi
           python3 modules/agent-context/scripts/product-context-gateway.py \
-            --receipt "$RECEIPT_FILE" --sha256 "$RECEIPT_SHA256" --engines "$AVAILABLE_ENGINES"
+            --receipt "$RECEIPT_FILE" --sha256 "$RECEIPT_SHA256" --engines "$AVAILABLE_ENGINES" "${PARSER_ARGS[@]}"
 
   promote-deepwiki:
     name: Promote DeepWiki image only

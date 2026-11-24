@@ -171,6 +171,7 @@ RUN crawl4ai-setup && python -m playwright install chromium
 # needless one — they are listed here and asserted by the smoke check below.
 COPY config.py telemetry.py tracing.py metrics.py s3_store.py wiki_store.py guide_adapters.py code_embedder.py sbom_parser.py db.py stage_tracker.py capability_plan.py github_auth.py scope.py status_callback.py ingestion_result.py registry_reader.py lang_go.py url_denylist.py url_fetch.py browser_fetch.py s3_source_guard.py source_admission.py repo_acl.py job_client.py gitlab_snapshot.py receive-job.py queue-refresh.py stored_code_index.py /app/
 COPY scip_ingester.py scip_indexer.py scip_neptune_csv.py scip_neptune_loader.py product_structure.py product_structure_producer.py /app/
+COPY product_parser_backend.py parser_transport.py /app/
 COPY iac_terraform_parser.py iac_neptune_csv.py /app/
 COPY source_snapshot.py isolated_runner.py isolated_parser.py dep_preparation.py \
      parser_capability.py parser_manifest.py parser_publisher.py /app/

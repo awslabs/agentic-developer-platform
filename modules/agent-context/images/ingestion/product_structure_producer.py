@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import time
-import uuid
 
 from capability_plan import ProducerReceipt, hash_source
-from isolated_runner import DockerBackend, IsolatedParserRunner
+from isolated_runner import IsolatedParserRunner
 from parser_capability import Authorizer, FetchCapability, ParseCapability, PublishCapability
 from product_structure import source_bundle, structure_records
+from product_parser_backend import ProductParserBackend
 from scip_ingester import decode_scip_file
+from scip_indexer import _consolidate_languages, detect_languages
 from scope import asset_storage_prefix, parse_scope_from_env
 
 
@@ -21,7 +21,7 @@ class ProductJobAuthorizer(Authorizer):
     def __init__(self, job):
         self.asset = job["registry_asset_id"]
         self.attempt = job["ingestion_attempt_id"]
-        self.invocation = str(uuid.uuid4())
+        self.invocation = self.attempt
         self.expires = time.time() + 600
 
     def _bind(self, asset_id, attempt_id):
@@ -56,14 +56,26 @@ def produce_structure(*, snapshot, configuration_revision, producer_version, sou
         raise ValueError("Product structural source is not the admitted snapshot")
     if budget_seconds <= 0:
         raise ValueError("Product structural budget exhausted")
-    backend = DockerBackend(image=os.environ.get("PRODUCT_STRUCTURE_PARSER_IMAGE", ""),
-                            timeout=min(int(budget_seconds), 600))
+    backend = ProductParserBackend(timeout=min(int(budget_seconds), 600))
     runner = IsolatedParserRunner(backend=backend, authorizer=ProductJobAuthorizer(job))
     parsed = runner.run(snapshot, job["source"], allowed_languages=["python", "typescript", "javascript"],
                         asset_id=job["registry_asset_id"], attempt_id=job["ingestion_attempt_id"])
     try:
         if parsed.status != "complete" or not parsed.scip_files:
             raise ValueError("Isolated Product structural parsing unavailable: " + parsed.status)
+        # Recompute expected families from the admitted source. An old parser's
+        # overall status can incorrectly report complete after one indexer dies.
+        expected = set(_consolidate_languages([
+            language for language in detect_languages(snapshot)
+            if language in {"python", "typescript", "javascript"}
+        ]))
+        manifest = parsed.output_manifest
+        if (not expected or manifest is None or manifest.status != "complete"
+                or len(manifest.languages) != len(expected)
+                or {result.language for result in manifest.languages} != expected
+                or set(parsed.scip_files) != expected
+                or not all(result.success and result.scip_path for result in manifest.languages)):
+            raise ValueError("Incomplete Product structural language coverage")
         indexes = [decode_scip_file(path) for path in parsed.scip_files.values()]
         bundle, offsets = source_bundle(snapshot, indexes)
         if hash_source(snapshot) != source_hash:

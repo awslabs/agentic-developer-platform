@@ -5,12 +5,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
 
 from src.knowledge import product_map
 
 
 @pytest.mark.asyncio
-async def test_map_exposes_publication_date_with_qualified_revision(monkeypatch):
+@pytest.mark.parametrize("count", [1, 1307, MAX_UNDERSTANDING_RECORDS, MAX_UNDERSTANDING_RECORDS + 1])
+async def test_map_exposes_publication_date_with_qualified_revision(monkeypatch, count):
     actor = SimpleNamespace(org_id="tenant", user_id="user")
     source = {
         "asset_id": "asset",
@@ -39,7 +41,8 @@ async def test_map_exposes_publication_date_with_qualified_revision(monkeypatch)
         value.mappings.return_value.all.return_value = rows
         return value
 
-    context = SimpleNamespace(execute=AsyncMock(side_effect=[result([source]), result([row])]))
+    rows = [{**row, "record_id": f"file-{index}"} for index in range(count)]
+    context = SimpleNamespace(execute=AsyncMock(side_effect=[result([source]), result(rows)]))
     monkeypatch.setattr(product_map, "require_product_access", AsyncMock())
     monkeypatch.setattr(
         product_map,
@@ -47,8 +50,14 @@ async def test_map_exposes_publication_date_with_qualified_revision(monkeypatch)
         AsyncMock(return_value=SimpleNamespace(binding=SimpleNamespace(generation=2, observed={"source_revision": "revision"}))),
     )
     value = await product_map.read_product_map(context, object(), actor, "product")
+    assert context.execute.call_args.args[1]["record_limit"] == MAX_UNDERSTANDING_RECORDS + 1
+    if count > MAX_UNDERSTANDING_RECORDS:
+        assert not value["groups"] and not value["components"]
+        assert "unavailable_sources" in value["coverage"]["omissions"]
+        return
     assert value["groups"][0]["name"] == "example/repository"
     assert value["groups"][0]["indexed_at"] == "2026-01-02T00:00:00+00:00"
     assert value["groups"][0]["analyzed_revision"] == "revision"
     assert "p.created_at AS indexed_at" in str(context.execute.call_args_list[1].args[0])
     assert value["components"][0]["file"] == "app.py"
+    assert value["coverage"]["truncated"] == (count > 200)

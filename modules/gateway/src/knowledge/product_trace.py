@@ -5,6 +5,7 @@ from typing import Annotated
 from uuid import UUID
 
 from adp_platform_common.product_trace import trace_product_records
+from adp_platform_common.understanding import MAX_UNDERSTANDING_RECORDS
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -102,12 +103,12 @@ async def assemble_trace(context_db, gateway_db, actor, product_id, target, *, s
             JOIN understanding_records r ON r.publication_id=p.id AND r.kind IN ('entity','edge')
             WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.state='current'
                 AND p.producer='structure' AND p.asset_id=ANY(CAST(:assets AS uuid[]))
-            ORDER BY p.asset_id, r.record_id LIMIT 1001 FOR SHARE OF p, asset"""),
-        {"tenant": actor.org_id, "product": product_id, "assets": source_filters},
+            ORDER BY p.asset_id, r.record_id LIMIT :record_limit FOR SHARE OF p, asset"""),
+        {"tenant": actor.org_id, "product": product_id, "assets": source_filters, "record_limit": MAX_UNDERSTANDING_RECORDS + 1},
     )
     fetched = list(rows.mappings())
     grouped = defaultdict(list)
-    for row in fetched[:1000]:
+    for row in fetched[:MAX_UNDERSTANDING_RECORDS]:
         grouped[row["asset_id"]].append(row)
     publications = []
     admitted_assets = []
@@ -148,7 +149,7 @@ async def assemble_trace(context_db, gateway_db, actor, product_id, target, *, s
         )
         admitted_assets.append(asset_id)
     result = trace_product_records(publications, target, destination=destination, max_depth=max_depth, max_nodes=max_nodes)
-    if len(fetched) > 1000:
+    if len(fetched) > MAX_UNDERSTANDING_RECORDS:
         result["truncated"] = True
     await require_product_access(gateway_db, actor, product_id, lock=True)
     for asset_id in admitted_assets:

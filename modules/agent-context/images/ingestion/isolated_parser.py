@@ -159,6 +159,7 @@ def run_parser(
     # Import the SCIP indexer functions (these are the only external imports)
     try:
         from scip_indexer import (
+            _consolidate_languages,
             cleanup_indexing_artifacts,
             detect_languages,
             index_repo,
@@ -263,7 +264,7 @@ def run_parser(
         lang_results.append(
             LanguageResult(
                 language=idx_result.language,
-                success=idx_result.success,
+                success=idx_result.success and scip_rel_path is not None,
                 scip_path=scip_rel_path,
                 dep_resolution=idx_result.dep_resolution,
                 error=idx_result.error,
@@ -296,7 +297,11 @@ def run_parser(
         log.warning("Import discipline violation after parse (non-fatal): %s", violations)
 
     # Write output manifest
-    status = "complete" if any(r.success for r in lang_results) else "indexing_failed"
+    expected = set(_consolidate_languages(list(detected)))
+    complete = (bool(expected) and len(lang_results) == len(expected)
+                and {r.language for r in lang_results} == expected
+                and all(r.success for r in lang_results))
+    status = "complete" if complete else "indexing_failed"
     _write_output_manifest(
         output_dir,
         invocation_id=manifest.invocation_id,
