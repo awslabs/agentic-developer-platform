@@ -77,6 +77,7 @@ async def forward(path: str, request: Request):
         return identity
     if (request.method, path) not in {
         ("POST", "internal/aws-hybrid/identity"),
+        ("POST", "internal/aws-hybrid/placement"),
         ("POST", "internal/aws-hybrid/inventory"),
         ("POST", "internal/aws-hybrid/hybrid-action"),
         ("POST", "internal/aws-hybrid/hybrid-action-status"),

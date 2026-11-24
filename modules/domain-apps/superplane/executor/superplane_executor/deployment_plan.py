@@ -95,6 +95,9 @@ REGIONAL_BINDING_TUPLE = (
 REGIONAL_BINDING_FIELDS = frozenset(REGIONAL_BINDING_TUPLE)
 REGIONAL_PROFILE_FIELDS = (GPU_PROFILE_FIELDS - REGIONAL_BINDING_FIELDS) | {"regions"}
 AWS_HYBRID_PROFILE_FIELDS = REGIONAL_PROFILE_FIELDS | {"hybrid"}
+NATIVE_AWS_PROFILE_FIELDS = (AWS_HYBRID_PROFILE_FIELDS - {"regions"}) | {
+    "aws_native_placement"
+}
 NEBIUS_PROFILE_FIELDS = (
     GPU_PROFILE_FIELDS - {"image_id", "instance_profile", "vpc_name", "security_group"}
 ) | {"compute_connection", "spot", "hybrid"}
@@ -221,6 +224,8 @@ def build_deployment_preview(
             REGIONAL_PROFILE_FIELDS,
             AWS_HYBRID_PROFILE_FIELDS,
             AWS_HYBRID_PROFILE_FIELDS | {"batch_parallelism"},
+            NATIVE_AWS_PROFILE_FIELDS,
+            NATIVE_AWS_PROFILE_FIELDS | {"batch_parallelism"},
             NEBIUS_PROFILE_FIELDS,
             NEBIUS_PROFILE_FIELDS | {"batch_parallelism"},
             REGIONAL_PROFILE_FIELDS | {"network"},
@@ -318,7 +323,8 @@ def build_deployment_preview(
                 target=target,
             )
         is_nebius = "compute_connection" in profile
-        is_regional = "regions" in profile
+        is_native_aws = "aws_native_placement" in profile
+        is_regional = "regions" in profile or is_native_aws
         shared_fields = (
             "cluster_arn",
             "endpoint",
@@ -338,7 +344,9 @@ def build_deployment_preview(
         if (is_nebius or "hybrid" in profile) and "batch_parallelism" in profile:
             data["batch_parallelism"] = profile["batch_parallelism"]
         if is_regional:
-            data["regions_sha256"] = document_digest(profile["regions"])
+            data["regions_sha256"] = document_digest(profile.get("regions", []))
+        if is_native_aws:
+            data["aws_native_placement"] = profile["aws_native_placement"]
         data.update(
             version=5
             if is_nebius
@@ -415,7 +423,7 @@ def build_deployment_preview(
 
             parameters[PARAMETER] = compact(validate(profile["node_bootstrap"]))
         if is_regional:
-            parameters["controller_regions"] = compact(profile["regions"])
+            parameters["controller_regions"] = compact(profile.get("regions", []))
         if "network" in profile:
             if set(profile["network"]) != {"cluster", "regions"}:
                 raise ValueError("closed network profile required")

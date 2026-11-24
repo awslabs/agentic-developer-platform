@@ -450,6 +450,123 @@ def verify_selected_binding(client, parameters):
         raise ValueError("explicit encrypted bounded root disk required")
 
 
+def verify_native_placement(client, parameters):
+    """Check native SkyPilot placement without a user-selected region or AMI.
+
+    The approved request fixes ownership, shared node identity and resource
+    limits. SkyPilot resolves its GPU image and default account network; verify
+    these observed values before using the existing complete binding checks.
+    """
+    pairs = [
+        tag
+        for spec in parameters.get("TagSpecifications", [])
+        if spec["ResourceType"] == "instance"
+        for tag in spec.get("Tags", [])
+    ]
+    labels = {tag["Key"]: tag["Value"] for tag in pairs}
+    if "superplane-placement" not in labels:
+        return
+    if labels["superplane-placement"] != "native-aws-v1" or len(pairs) != len(labels):
+        raise ValueError("unknown or ambiguous native placement contract")
+    if any(
+        key in labels
+        for key in (
+            "superplane-approved-regions",
+            "superplane-binding-version",
+            "superplane-region",
+            "superplane-image",
+            "superplane-vpc",
+            "superplane-subnets",
+            "superplane-security-group",
+        )
+    ):
+        raise ValueError("native placement cannot contain a fixed regional binding")
+    for name, pattern in {
+        "account": r"\d{12}",
+        "profile": r"[A-Za-z0-9+=,.@_-]{1,128}",
+        "node-count": r"[1-8]",
+        "disk-gb": r"[1-9][0-9]{1,3}",
+        "max-gpus-per-node": r"[1-8]",
+        "spot-only": r"true",
+    }.items():
+        if not isinstance(labels.get("superplane-" + name), str) or not re.fullmatch(
+            pattern, labels["superplane-" + name]
+        ):
+            raise ValueError("native placement requires complete approved limits")
+    if not 20 <= int(labels["superplane-disk-gb"]) <= 2048:
+        raise ValueError("native root disk bound invalid")
+    region = client.meta.region_name
+    instance_type = parameters.get("InstanceType")
+    from sky.clouds import AWS
+    from sky.provision.aws import adp_fallback_cleanup
+
+    if getattr(adp_fallback_cleanup, "NATIVE_SECURITY_GROUPS", False) is not True:
+        raise ValueError("native AWS placement requires synchronous fallback cleanup")
+
+    image = parameters.get("ImageId")
+    if not isinstance(instance_type, str) or image != AWS._get_default_ami(
+        region, instance_type
+    ):
+        raise ValueError("native placement must use SkyPilot's selected default image")
+    images = client.describe_images(ImageIds=[image])["Images"]
+    if len(images) != 1 or any(
+        images[0].get(key) != value
+        for key, value in {
+            "ImageId": image,
+            "State": "available",
+            "Architecture": "x86_64",
+            "Public": True,
+            "RootDeviceType": "ebs",
+        }.items()
+    ):
+        raise ValueError("native image is not a public available x86 GPU image")
+    interfaces = parameters.get("NetworkInterfaces")
+    if interfaces is not None:
+        if not isinstance(interfaces, list) or len(interfaces) != 1:
+            raise ValueError("one native network interface required")
+        subnet = interfaces[0].get("SubnetId")
+        groups = interfaces[0].get("Groups")
+    else:
+        subnet, groups = parameters.get("SubnetId"), parameters.get("SecurityGroupIds")
+    if not isinstance(subnet, str) or not isinstance(groups, list) or len(groups) != 1:
+        raise ValueError("native subnet and one SkyPilot security group required")
+    subnets = client.describe_subnets(SubnetIds=[subnet])["Subnets"]
+    security = client.describe_security_groups(GroupIds=groups)["SecurityGroups"]
+    if len(subnets) != 1 or len(security) != 1:
+        raise ValueError("native network identity unavailable")
+    vpc = subnets[0].get("VpcId")
+    vpcs = client.describe_vpcs(VpcIds=[vpc])["Vpcs"]
+    if len(vpcs) != 1 or vpcs[0].get("VpcId") != vpc or not vpcs[0].get("IsDefault"):
+        raise ValueError("native placement requires an existing default VPC")
+    if {tag["Key"]: tag["Value"] for tag in security[0].get("Tags", [])}.get(
+        "skypilot"
+    ) != "true":
+        raise ValueError("native security group is not managed by SkyPilot")
+    # Do not rewrite the task or persist a fabricated approval. This local copy
+    # reuses the existing ownership/profile/network/disk/count validation only.
+    import copy
+
+    checked = copy.deepcopy(parameters)
+    tags = next(
+        spec["Tags"]
+        for spec in checked["TagSpecifications"]
+        if spec["ResourceType"] == "instance"
+    )
+    tags.extend(
+        {"Key": "superplane-" + key, "Value": value}
+        for key, value in {
+            "approved-regions": json.dumps([[region, image]], separators=(",", ":")),
+            "binding-version": "1",
+            "region": region,
+            "image": image,
+            "vpc": vpc,
+            "subnets": subnet,
+            "security-group": groups[0],
+        }.items()
+    )
+    verify_selected_binding(client, checked)
+
+
 def install():
     from botocore.client import BaseClient
 
@@ -467,6 +584,7 @@ def install():
                 verify_gpu_limit(client, api_params)
                 verify_region_binding(client, api_params)
                 verify_selected_binding(client, api_params)
+                verify_native_placement(client, api_params)
                 prepare_native_file_transfer(client, api_params)
             elif operation_name in {
                 "AllocateAddress",
@@ -482,6 +600,7 @@ def install():
     guarded._superplane_gpu_limit = True
     guarded._superplane_regional_binding = True
     guarded._superplane_spot_guard = True
+    guarded._superplane_native_placement = True
     BaseClient._make_api_call = guarded
 
 

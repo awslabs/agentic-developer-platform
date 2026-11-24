@@ -158,21 +158,21 @@ def valid_nebius_capacity(plan):
     )
 
 
-def valid_aws_hybrid_capacity(plan):
-    """One installed compute-region candidate; target region stays independently bound."""
-    regions = plan.get("regions")
-    cluster_arn = plan.get("cluster_arn", "")
+def valid_native_aws_policy(value):
+    return (
+        isinstance(value, dict)
+        and set(value) == {"version", "instance_profile"}
+        and type(value["version"]) is int
+        and value["version"] == 1
+        and isinstance(value["instance_profile"], str)
+        and bool(re.fullmatch(r"[A-Za-z0-9+=,.@_-]{1,128}", value["instance_profile"]))
+    )
+
+
+def valid_hybrid_resources(plan):
     accelerators = plan.get("accelerators")
     return (
-        isinstance(regions, list)
-        and len(regions) == 1
-        and isinstance(regions[0], dict)
-        and isinstance(regions[0].get("region"), str)
-        and bool(re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", regions[0]["region"]))
-        and isinstance(cluster_arn, str)
-        and len(cluster_arn.split(":")) == 6
-        and regions[0]["region"] != cluster_arn.split(":")[3]
-        and isinstance(plan.get("hybrid"), dict)
+        isinstance(plan.get("hybrid"), dict)
         and bool(plan["hybrid"])
         and "compute_connection" not in plan
         and "node_bootstrap" not in plan
@@ -190,6 +190,51 @@ def valid_aws_hybrid_capacity(plan):
     )
 
 
+def valid_native_aws_capacity(plan):
+    return (
+        valid_native_aws_policy(plan.get("aws_native_placement"))
+        and not any(
+            key in plan
+            for key in (
+                "regions",
+                "region",
+                "image_id",
+                "instance_type",
+                "vpc_name",
+                "vpc_id",
+                "subnet_ids",
+                "security_group",
+                "security_group_id",
+                "instance_profile",
+                "provider_probe",
+                "network",
+                "node_bootstrap",
+                "compute_connection",
+            )
+        )
+        and valid_hybrid_resources(plan)
+    )
+
+
+def valid_aws_hybrid_capacity(plan):
+    """Existing regional bindings or an explicitly approved native Sky policy."""
+    if "aws_native_placement" in plan:
+        return valid_native_aws_capacity(plan)
+    regions = plan.get("regions")
+    cluster_arn = plan.get("cluster_arn", "")
+    return (
+        isinstance(regions, list)
+        and len(regions) == 1
+        and isinstance(regions[0], dict)
+        and isinstance(regions[0].get("region"), str)
+        and bool(re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", regions[0]["region"]))
+        and isinstance(cluster_arn, str)
+        and len(cluster_arn.split(":")) == 6
+        and regions[0]["region"] != cluster_arn.split(":")[3]
+        and valid_hybrid_resources(plan)
+    )
+
+
 def valid_profile(profile):
     if not isinstance(profile, dict) or set(profile) not in (
         {"binding", "plan"},
@@ -204,6 +249,14 @@ def valid_profile(profile):
             else valid_binding(profile["binding"])
         )
         and isinstance(plan, dict)
+        and (
+            "aws_native_placement" not in plan
+            or (
+                plan.get("provider") == "aws"
+                and plan.get("bootstrap_mode") == "skypilot-hybrid"
+                and valid_native_aws_capacity(plan)
+            )
+        )
         and (
             (
                 plan.get("provider") == "aws"
@@ -243,7 +296,11 @@ def valid_profile(profile):
             if plan["workload"].get("kind") == "batch"
             else bool(plan["model_options"])
         )
-        and (bool(plan.get("regions")) or isinstance(plan.get("region"), str))
+        and (
+            bool(plan.get("regions"))
+            or isinstance(plan.get("region"), str)
+            or valid_native_aws_capacity(plan)
+        )
         and (
             "provider_probe" not in plan
             or valid_provider_probe(

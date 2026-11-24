@@ -141,10 +141,63 @@ def build_profiles(base, hybrid, bindings, *, prefix, selections=None):
     return result
 
 
+def build_native_profile(base, hybrid, *, prefix):
+    """Keep existing connection/workload policy and delegate AWS placement to Sky."""
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,40}", prefix):
+        raise ValueError("Use a bounded profile prefix")
+    profile = deepcopy(base)
+    plan = profile["plan"]
+    target = profile.get("binding", profile.get("selector", {}))
+    if target.get("aws_account_id") != plan.get("provider_account_id"):
+        raise ValueError("Native placement must retain the registered AWS account")
+    names = {binding["instance_profile"] for binding in plan.get("regions", [])}
+    if "instance_profile" in plan:
+        names.add(plan["instance_profile"])
+    if "aws_native_placement" in plan:
+        names.add(plan["aws_native_placement"]["instance_profile"])
+    if len(names) != 1:
+        raise ValueError(
+            "Native placement needs one existing shared EC2 instance profile"
+        )
+    for key in (
+        "regions",
+        "region",
+        "image_id",
+        "instance_type",
+        "instance_profile",
+        "vpc_name",
+        "vpc_id",
+        "subnet_ids",
+        "security_group",
+        "security_group_id",
+        "provider_probe",
+        "network",
+        "node_bootstrap",
+    ):
+        plan.pop(key, None)
+    plan.update(
+        provider="aws",
+        spot=True,
+        bootstrap_mode="skypilot-hybrid",
+        aws_native_placement={"version": 1, "instance_profile": names.pop()},
+        hybrid=deepcopy(hybrid),
+    )
+    validate_hybrid(hybrid, plan["node_count"], plan["cluster_arn"])
+    if not valid_profile(profile):
+        raise ValueError("Native AWS profile is invalid")
+    return {f"{prefix}-native": profile}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("base-profile", "hybrid", "terraform-outputs"):
+    for name in ("base-profile", "hybrid"):
         parser.add_argument(f"--{name}-json", required=True, type=Path)
+    parser.add_argument("--terraform-outputs-json", type=Path)
+    parser.add_argument(
+        "--native",
+        action="store_true",
+        help="Delegate region, AMI and networking selection to native SkyPilot",
+    )
     parser.add_argument("--selections-json", type=Path)
     parser.add_argument("--prefix", required=True)
     args = parser.parse_args()
@@ -154,6 +207,25 @@ def main():
             raise ValueError("Configuration input exceeds bound")
         return json.loads(path.read_text())
 
+    if args.native:
+        if args.selections_json or args.terraform_outputs_json:
+            parser.error(
+                "Native placement does not accept regional image/network selections"
+            )
+        print(
+            json.dumps(
+                build_native_profile(
+                    read(args.base_profile_json),
+                    read(args.hybrid_json),
+                    prefix=args.prefix,
+                ),
+                sort_keys=True,
+                indent=2,
+            )
+        )
+        return
+    if args.terraform_outputs_json is None:
+        parser.error("Regional profiles require --terraform-outputs-json")
     outputs = read(args.terraform_outputs_json)
     profiles = build_profiles(
         read(args.base_profile_json),

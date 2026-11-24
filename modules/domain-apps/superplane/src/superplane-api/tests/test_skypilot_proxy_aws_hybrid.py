@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from app import skypilot_proxy
 
-ROUTES = ("identity", "inventory", "hybrid-action", "hybrid-action-status")
+ROUTES = ("identity", "inventory", "hybrid-action", "hybrid-action-status", "placement")
 SERVICE = {"Authorization": "Bearer " + "s" * 48}
 HEALTH = {"Authorization": "Bearer " + "h" * 48}
 
@@ -50,6 +50,24 @@ def test_service_can_forward_only_the_exact_aws_post_route(transport, route):
         "binding": {"region": "us-east-1"},
         "input": {"activation_code": "private-fixture"},
     }
+    if route == "placement":
+        body = {
+            "org_id": "org",
+            "workspace_id": "workspace",
+            "allocation_id": "allocation",
+            "operation_id": "operation",
+            "cluster_name": "original-allocation",
+            "policy": {
+                "account_id": "000000000002",
+                "instance_profile": "existing-node",
+                "node_count": 1,
+                "disk_size": 80,
+                "accelerators": ["H100:1"],
+                "max_gpus_per_node": 1,
+            },
+            "launch_request_id": "original-launch",
+            "down_request_id": "original-down",
+        }
     headers = {**SERVICE, "X-Skypilot-Auth-Mode": "token", "X-Forwarded-User": "forged"}
     with TestClient(skypilot_proxy.app) as client:
         response = client.post(path, json=body, headers=headers)
@@ -127,3 +145,31 @@ def test_aws_body_bound_and_upstream_failure_behavior(transport):
         options["timeout"] == 20 and options["follow_redirects"] is False
         for options in transport.options
     )
+
+
+def test_native_launch_exact_public_override_crosses_authenticated_proxy(transport):
+    body = {
+        "task": json.dumps(
+            {
+                "num_nodes": 1,
+                "resources": {
+                    "cloud": "aws",
+                    "accelerators": "H100:1",
+                    "use_spot": True,
+                },
+            }
+        ),
+        "cluster_name": "native-allocation",
+        "retry_until_up": False,
+        "down": True,
+        "idle_minutes_to_autostop": 0,
+        "env_vars": {"SKYPILOT_USER_ID": "original-user"},
+        "override_skypilot_config": {
+            "aws": {"remote_identity": "existing-node", "disk_encrypted": True}
+        },
+    }
+    with TestClient(skypilot_proxy.app) as client:
+        response = client.post("/launch", json=body, headers=SERVICE)
+    assert response.status_code == 200
+    assert len(transport.requests) == 1
+    assert json.loads(transport.requests[0].content) == body

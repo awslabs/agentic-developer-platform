@@ -89,6 +89,14 @@ class IssueNebiusProvider(Provider):
             }
         }
 
+    def retained_resources(self):
+        for _, (ids_key, kind) in self.kinds.items():
+            for provider_id in self.meta["retention"][ids_key]:
+                yield kind, provider_id, self.compute_region
+
+    async def capture_before_down(self, rows, statuses):
+        await capture_failed_launch_membership(self, rows, statuses)
+
     async def reconcile_failure(self, observations):
         resolved, changed = await reconcile_failed_launch(self, observations)
         if resolved:
@@ -425,17 +433,14 @@ class NebiusFinalizer(Finalizer):
         )
         bykind = {c["operation_kind"]: c["idempotency_key"] for c in calls}
         launch = frozenset({bykind["launch"]}) if "launch" in bykind else frozenset()
-        for collection, (ids_key, kind) in self.provider.kinds.items():
-            for provider_id in self.provider.meta["retention"][ids_key]:
-                ref = plan.resource_reference(
-                    kind, provider_id, self.provider.compute_region
-                )
-                resources.setdefault(
-                    ref,
-                    AllocationResource(
-                        ref, self.provider.compute_provider, ref, kind, launch
-                    ),
-                )
+        for kind, provider_id, region in self.provider.retained_resources():
+            ref = plan.resource_reference(kind, provider_id, region)
+            resources.setdefault(
+                ref,
+                AllocationResource(
+                    ref, self.provider.compute_provider, ref, kind, launch
+                ),
+            )
         for i, a in self.provider.meta.get("activations", {}).items():
             if a.get("activation_id"):
                 ref = f"arn:aws:ssm:{plan.cluster_region}:{plan.data['provider_account_id']}:activation/{a['activation_id']}"
@@ -1003,7 +1008,7 @@ async def submit(provider, action):
                 status not in ACTIVE and status != "UNKNOWN",
                 "An original provider request is still active or unresolved",
             )
-        await capture_failed_launch_membership(provider, rows, statuses)
+        await provider.capture_before_down(rows, statuses)
     if kind == "launch":
         await provider.cloud(context.operation, plan)
         await provider.workspace.verify(context.operation, context.target)
@@ -1012,6 +1017,10 @@ async def submit(provider, action):
             not any(inventory[k] for k in provider.kinds),
             "Original compute allocation already exists",
         )
+    elif kind == "delete_cluster" and plan.native_aws:
+        # The exact native Sky handle owns teardown even before EC2 discovery
+        # can return instance metadata. This path proves no resource absence.
+        inventory = None
     else:
         inventory = await provider.inventory()
     index = (

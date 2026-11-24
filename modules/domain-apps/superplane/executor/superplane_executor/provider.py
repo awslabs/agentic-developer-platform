@@ -17,6 +17,13 @@ from .plan import Plan
 
 def launch_overrides(plan):
     """Keep single-region AWS binding on the API surface SkyPilot preserves."""
+    if plan.native_aws:
+        return {
+            "aws": {
+                "remote_identity": plan.native_aws["instance_profile"],
+                "disk_encrypted": True,
+            }
+        }
     binding = plan.data
     if binding["version"] == 4:
         if not (plan.spot_only and plan.node_bootstrap is None):

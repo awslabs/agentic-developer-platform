@@ -93,11 +93,13 @@ region for **every** acceptable GPU alternative. Never replace an unavailable
 Spot choice with on-demand or another provider. For the synthetic example:
 
 For registered AWS hybrid execution, use the
-[AWS regional execution path](references/aws-hybrid-issue-execution.md): discover
-the installed regional profiles, select one per attempt and try another only
-after the original attempt settles. The multi-region YAML below is capacity
-planning output; it does not override the installed path's regional network
-bindings or transfer an earlier plan's approval.
+[AWS execution path](references/aws-hybrid-issue-execution.md). For unrestricted
+AWS Spot requests, prefer the installed `native-aws-v1` profile and omit region,
+AMI and networking inputs; SkyPilot chooses placement. Use regional profiles
+only when the user explicitly imposes a hard regional restriction. The
+multi-region YAML below illustrates explicitly restricted capacity planning;
+it does not override installed profile constraints or transfer an earlier
+plan's approval. Any new attempt follows settlement of the original attempt.
 
 ```sh
 python /app/skills/skypilot/scripts/capacity_task.py \
@@ -336,8 +338,10 @@ upstream nodeadm/NVIDIA and WireGuard/DNAT steps for one approved existing
 allocation. Keep the original agent as sequencer, select the exact existing
 gateway and use private stdin for activation material. These scripts do not add
 Nebius support to an AWS-only execution profile or prove a live hybrid deployment.
-The executor selects native EKS joining for same-region EC2 or the authorized
-hybrid path for cross-region EC2; Kubernetes schedules the workload. SkyServe and a command run
+Existing regional profiles select native EKS joining for same-region EC2 or the
+authorized hybrid path for cross-region EC2. The `native-aws-v1` placement profile
+uses its installed hybrid path in whichever region SkyPilot selects, including
+the EKS region. Kubernetes schedules the workload. SkyServe and a command run
 directly on the VM do not prove that a requested EKS workload ran.
 
 Keep the SkyPilot cluster/request identity, original EKS node/Pod IDs and issue/run
@@ -353,8 +357,10 @@ from `sky down` submission alone. Distinguish estimates from provider bills.
 
 ## Current installation boundary
 
-The direct issue-agent path supports installed AWS-native EKS and Nebius hybrid
-profiles. Nebius/WireGuard requires its installed hybrid profile and current
+The direct issue-agent path supports installed AWS-native EKS, AWS hybrid and
+Nebius hybrid profiles. AWS hybrid includes native SkyPilot placement when the
+`native-aws-v1` profile and matching runtime capability are installed.
+Nebius/WireGuard requires its installed hybrid profile and current
 personal-credential consent; selecting direct execution does not install
 credentials or networking. Use only the capabilities
 actually installed for the run. If a requested hybrid path is unavailable,

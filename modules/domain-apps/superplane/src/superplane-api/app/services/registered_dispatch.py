@@ -45,6 +45,8 @@ def registered_handoff_digest(handoff):
 
 
 def _regions(plan):
+    if "aws_native_placement" in plan:
+        return []
     regions = plan.get("regions")
     if regions is None:
         return [plan["region"]]
@@ -72,6 +74,7 @@ def approved_request(
     try:
         now = now or datetime.now(UTC)
         plan = profile["plan"]
+        native_aws = "aws_native_placement" in plan
         nebius = plan.get("provider") == "nebius"
         hybrid = plan.get("bootstrap_mode") == "skypilot-hybrid"
         intended = handoff["operation"]
@@ -134,7 +137,11 @@ def approved_request(
             )
             or not isinstance(choices, list)
             or not choices
-            or {choice["region"] for choice in choices} != set(regions)
+            or (
+                any("region" in choice for choice in choices)
+                if native_aws
+                else {choice["region"] for choice in choices} != set(regions)
+            )
             or any(
                 choice.get("cloud") != plan["provider"]
                 or ("use_spot" in choice and choice["use_spot"] is not plan["spot"])
@@ -179,6 +186,7 @@ def approved_request(
             or (
                 hybrid
                 and not nebius
+                and not native_aws
                 and (len(regions) != 1 or regions[0] == binding["region"])
             )
             or intended["retention"] != "cleanup"
@@ -289,6 +297,7 @@ def execution_profile(profile, binding, cluster_id):
         "serving_auth_contract",
         "hybrid",
         "batch_parallelism",
+        "aws_native_placement",
     }
     bootstrap = plan.get("bootstrap_mode", "ssm-prepared")
     if bootstrap == "skypilot-native":
@@ -301,8 +310,10 @@ def execution_profile(profile, binding, cluster_id):
     elif bootstrap == "skypilot-hybrid":
         regions = _regions(plan)
         if (
-            len(regions) != 1
-            or regions[0] == binding["region"]
+            (
+                "aws_native_placement" not in plan
+                and (len(regions) != 1 or regions[0] == binding["region"])
+            )
             or "node_bootstrap" in plan
             or not isinstance(plan.get("hybrid"), dict)
         ):
@@ -330,8 +341,13 @@ def execution_profile(profile, binding, cluster_id):
             "network" in plan
             and plan["network"]["cluster"]["cluster_id"] != plan["cluster_id"]
         )
-        or not isinstance(plan["regions"], list)
-        or any(not isinstance(region, dict) for region in plan["regions"])
+        or (
+            "aws_native_placement" not in plan
+            and (
+                not isinstance(plan.get("regions"), list)
+                or any(not isinstance(region, dict) for region in plan["regions"])
+            )
+        )
     ):
         raise ValueError("registered execution profile identity changed")
     controller_profile["cluster_id"] = str(cluster_id)
@@ -396,7 +412,9 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
     binding = scope["binding"]
     nebius = plan.get("provider") == "nebius"
     regions = (
-        [{"region": name} for name in _regions(plan)] if nebius else plan["regions"]
+        [{"region": name} for name in _regions(plan)]
+        if nebius
+        else plan.get("regions", [])
     )
     try:
         kind = plan["workload"]["kind"]
@@ -413,12 +431,16 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
             or any(not isinstance(region, dict) for region in regions)
             or not isinstance(plan["accelerators"], list)
             or {
-                (region["region"], accelerator)
-                for region in regions
+                (region, accelerator)
+                for region in (
+                    [None]
+                    if "aws_native_placement" in plan
+                    else [r["region"] for r in regions]
+                )
                 for accelerator in plan["accelerators"]
             }
             != {
-                (choice["region"], f"{gpu}:{count}")
+                (choice.get("region"), f"{gpu}:{count}")
                 for choice in handoff["task"]["resources"].get(
                     "any_of", [handoff["task"]["resources"]]
                 )

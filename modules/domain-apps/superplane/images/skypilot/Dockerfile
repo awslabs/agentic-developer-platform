@@ -97,6 +97,7 @@ RUN --network=none python /opt/adp-system-ca-security/distrust_system_root.py
 # Bounded native SkyPilot plugin: provider metadata and reviewed hybrid steps.
 COPY nebius_backend.py /opt/adp-skypilot/nebius_backend.py
 COPY aws_hybrid_backend.py /opt/adp-skypilot/aws_hybrid_backend.py
+COPY aws_native_placement.py /opt/adp-skypilot/aws_native_placement.py
 COPY hybrid/ /opt/adp-skypilot/hybrid/
 COPY plugins.yaml /opt/adp-skypilot/plugins.yaml
 RUN --network=none python - <<'PYTHON'

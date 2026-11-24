@@ -137,6 +137,9 @@ def main():
         )
         if args.expected_version == "0.12.3":
             execute(
+                Path(__file__).with_name("verify_aws_native_cleanup.py").read_text()
+            )
+            execute(
                 "import inspect; "
                 "from sky.provision.nebius import instance,utils,adp_nebius_cleanup; "
                 "assert '_adp_cleanup.wait_instances(terminated_ids)' in inspect.getsource(instance.terminate_instances); "

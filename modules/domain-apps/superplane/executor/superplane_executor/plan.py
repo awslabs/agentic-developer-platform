@@ -128,6 +128,8 @@ class Plan:
                     }
                 if data["version"] == 4:
                     fields = (fields - REGIONAL_BINDING_FIELDS) | {"regions_sha256"}
+                    if "aws_native_placement" in data:
+                        fields |= {"aws_native_placement"}
                     if (
                         "registered_hybrid" in request.parameters
                         and "batch_parallelism" in data
@@ -176,9 +178,25 @@ class Plan:
                 ).hexdigest() != data.pop("regions_sha256"):
                     raise ValueError("regional binding digest mismatch")
                 regions = data["regions"] = json.loads(encoded)
+                native_aws = data.get("aws_native_placement")
+                if "aws_native_placement" in data:
+                    from superplane_contracts.registered_profiles import (
+                        valid_native_aws_policy,
+                    )
+
+                    if (
+                        not valid_native_aws_policy(native_aws)
+                        or regions != []
+                        or "registered_hybrid" not in request.parameters
+                    ):
+                        raise ValueError("native AWS placement policy differs")
                 if (
                     not isinstance(regions, list)
-                    or not 1 <= len(regions) <= 4
+                    or not (
+                        regions == []
+                        if native_aws is not None
+                        else 1 <= len(regions) <= 4
+                    )
                     or any(set(entry) != REGIONAL_BINDING_FIELDS for entry in regions)
                     or any(
                         not re.fullmatch(
@@ -336,10 +354,19 @@ class Plan:
 
                 hybrid = json.loads(request.parameters["registered_hybrid"])
                 validate_hybrid(hybrid, data["node_count"], data["cluster_arn"])
-                if aws_hybrid and (
-                    len(data["regions"]) != 1
-                    or data["node_count"] > 8
-                    or data["regions"][0]["region"] == data["cluster_arn"].split(":")[3]
+                if aws_hybrid and data["node_count"] > 8:
+                    raise ValueError(
+                        "AWS hybrid node count exceeds the supported bound"
+                    )
+                if (
+                    aws_hybrid
+                    and not data.get("aws_native_placement")
+                    and (
+                        len(data["regions"]) != 1
+                        or data["node_count"] > 8
+                        or data["regions"][0]["region"]
+                        == data["cluster_arn"].split(":")[3]
+                    )
                 ):
                     raise ValueError(
                         "AWS hybrid requires one explicit remote compute region"
@@ -623,6 +650,10 @@ class Plan:
             ) from None
 
     @property
+    def native_aws(self):
+        return self.data.get("aws_native_placement")
+
+    @property
     def region_bindings(self):
         """Every approved region binding, uniformly, regardless of plan version.
 
@@ -660,7 +691,14 @@ class Plan:
             return f"nebius://{self.data['compute_connection']['project_id']}/{region}/{kind}/{reference}"
         if self.data["version"] != 4:
             return reference
-        if region not in {binding["region"] for binding in self.region_bindings}:
+        if (
+            (
+                not isinstance(region, str)
+                or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", region)
+            )
+            if self.native_aws
+            else region not in {binding["region"] for binding in self.region_bindings}
+        ):
             raise OperationRefused("resource region is outside approval")
         resource_type = "elastic-ip" if kind == "address" else kind.replace("_", "-")
         return f"arn:aws:ec2:{region}:{self.data['provider_account_id']}:{resource_type}/{reference}"
@@ -671,7 +709,21 @@ class Plan:
         return self.data["cluster_arn"].split(":")[3]
 
     def join_path(self, region):
-        if region not in {binding["region"] for binding in self.region_bindings}:
+        native_aws = self.data.get("aws_native_placement")
+        if (
+            native_aws
+            and isinstance(region, str)
+            and re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", region)
+        ):
+            return "hybrid"
+        if (
+            (
+                not isinstance(region, str)
+                or not re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", region)
+            )
+            if native_aws
+            else region not in {binding["region"] for binding in self.region_bindings}
+        ):
             raise OperationRefused("compute region is outside approval")
         return (
             "native"
@@ -820,7 +872,29 @@ class Plan:
             )
         if self.spot_only:
             task["resources"]["labels"]["superplane-spot-only"] = "true"
-        if data["version"] == 4:
+        if self.native_aws:
+            task["resources"]["labels"].update(
+                {
+                    "superplane-placement": "native-aws-v1",
+                    "superplane-account": data["provider_account_id"],
+                    "superplane-profile": self.native_aws["instance_profile"],
+                    "superplane-disk-gb": str(data["disk_size"]),
+                    "superplane-node-count": str(data["node_count"]),
+                    "superplane-max-gpus-per-node": str(data["max_gpus_per_node"]),
+                }
+            )
+            task["resources"].update(
+                cpus=f"{data['cpus']}+", memory=f"{data['memory_gb']}+"
+            )
+            if len(data["accelerators"]) == 1:
+                task["resources"]["accelerators"] = data["accelerators"][0]
+            else:
+                labels = task["resources"].pop("labels")
+                task["resources"]["any_of"] = [
+                    {"accelerators": gpu, "labels": dict(labels)}
+                    for gpu in data["accelerators"]
+                ]
+        elif data["version"] == 4:
             # Eligible region x GPU alternatives for this allocation. SkyPilot
             # performs the actual selection; every candidate retains its own
             # approved region's image, VPC, security group and node identity.

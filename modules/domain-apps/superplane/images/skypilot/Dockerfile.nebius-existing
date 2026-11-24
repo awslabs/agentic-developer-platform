@@ -8,8 +8,11 @@ USER root
 RUN --network=none python3 -c "from importlib.metadata import version; assert version('skypilot') == '0.12.3'"
 COPY install_nebius_cleanup.py nebius_cleanup.py /opt/adp-skypilot/
 RUN --network=none python3 /opt/adp-skypilot/install_nebius_cleanup.py
+COPY install_aws_fallback_cleanup.py aws_fallback_cleanup.py /opt/adp-skypilot/
+RUN --network=none python3 /opt/adp-skypilot/install_aws_fallback_cleanup.py
 COPY nebius_backend.py /opt/adp-skypilot/nebius_backend.py
 COPY aws_hybrid_backend.py /opt/adp-skypilot/aws_hybrid_backend.py
+COPY aws_native_placement.py /opt/adp-skypilot/aws_native_placement.py
 COPY hybrid/ /opt/adp-skypilot/hybrid/
 COPY plugins.yaml /opt/adp-skypilot/plugins.yaml
 RUN --network=none python3 - <<'PYTHON'

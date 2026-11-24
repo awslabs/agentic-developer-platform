@@ -134,7 +134,10 @@ def operation_handoff(
         and resources["use_spot"] is True
         and all(
             choice.get("cloud") == "aws"
-            and re.fullmatch(r"[a-z]{2}-[a-z]+-\d", choice.get("region", ""))
+            and (
+                "region" not in choice
+                or re.fullmatch(r"[a-z]{2}-[a-z]+-\d", choice["region"])
+            )
             for choice in choices
         )
     )
@@ -153,7 +156,11 @@ def operation_handoff(
             "operation handoff requires AWS Spot and allowed regions, "
             "or one explicitly selected Nebius region"
         )
-    regions = list(dict.fromkeys(choice["region"] for choice in choices))
+    regions = list(
+        dict.fromkeys(choice["region"] for choice in choices if "region" in choice)
+    )
+    if regions and any("region" not in choice for choice in choices):
+        raise InvalidRequest("Do not mix unrestricted and region-restricted choices")
     handoff = {
         "status": "planned-not-submitted",
         "task": task,
@@ -257,7 +264,7 @@ def capacity_task(
             raise InvalidRequest("regions must be distinct AWS regions")
     if model_requirements is not None:
         validate_model_requirements(model_requirements)
-        aws_model = tuple(clouds) == ("aws",) and spot and (region or regions)
+        aws_model = tuple(clouds) == ("aws",) and spot
         nebius_model = (
             tuple(clouds) == ("nebius",)
             and isinstance(region, str)

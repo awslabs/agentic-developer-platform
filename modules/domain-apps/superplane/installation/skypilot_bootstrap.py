@@ -80,6 +80,14 @@ def provider_identity():
             value["capacity_constraints"] = ["physical_gpu_limit"]
         if getattr(BaseClient._make_api_call, "_superplane_spot_guard", False):
             value["spot_guard"] = 1
+        if getattr(BaseClient._make_api_call, "_superplane_native_placement", False):
+            try:
+                from sky.provision.aws import adp_fallback_cleanup
+            except ImportError:
+                adp_fallback_cleanup = None
+
+            if getattr(adp_fallback_cleanup, "NATIVE_SECURITY_GROUPS", False) is True:
+                value["native_placement_guard"] = 1
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(value))
     temporary.chmod(0o644)

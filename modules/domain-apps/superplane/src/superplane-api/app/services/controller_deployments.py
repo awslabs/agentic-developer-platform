@@ -197,11 +197,20 @@ async def registered_catalog(request, db, org_id, workspace_id, *, workload_kind
                     and plan["provider"] != "nebius"
                 ):
                     modes.append("managed")
-                regions = plan.get("regions", [plan.get("region")])
+                regions = (
+                    []
+                    if "aws_native_placement" in plan
+                    else plan.get("regions", [plan.get("region")])
+                )
                 result["profiles"].append(
                     {
                         "profile_id": profile_id,
                         "provider": plan["provider"],
+                        **(
+                            {"placement": "native-aws-v1"}
+                            if "aws_native_placement" in plan
+                            else {}
+                        ),
                         "spot": plan["spot"],
                         "regions": [
                             item["region"] if isinstance(item, dict) else item

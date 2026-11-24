@@ -37,8 +37,13 @@ pytest_plugins = ("tests.test_controller_deployment_postgres",)
 @pytest.fixture
 async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     c = registered
+    native_aws = getattr(request, "param", "nebius") == "aws-native"
     prejoin_recovery = getattr(request, "param", "nebius") == "aws-prejoin"
-    aws_hybrid = getattr(request, "param", "nebius") in {"aws", "aws-prejoin"}
+    aws_hybrid = getattr(request, "param", "nebius") in {
+        "aws",
+        "aws-prejoin",
+        "aws-native",
+    }
     count = 1 if prejoin_recovery else 2
     c.aws_hybrid = aws_hybrid
     from app.services.provisioning import get_operation_facade
@@ -82,6 +87,14 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         plan.pop("region")
         plan["regions"] = [regional_profile_fixture(uuid.uuid4())["regions"][1]]
         plan.update(provider="aws", spot=True, accelerators=["A10G:1"])
+    observed_binding = plan["regions"][0] if aws_hybrid else None
+    if native_aws:
+        observed_binding["region"] = "ap-south-2"
+        plan.pop("regions")
+        plan["aws_native_placement"] = {
+            "version": 1,
+            "instance_profile": observed_binding["instance_profile"],
+        }
     account = plan["provider_account_id"]
     plan["hybrid"]["role_arn"] = f"arn:aws:iam::{account}:role/hybrid-node"
     trust = {
@@ -132,7 +145,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         run="sleep 600",
     )
     if aws_hybrid:
-        compute_region = plan["regions"][0]["region"]
+        compute_region = observed_binding["region"]
         body.planning["operation"].update(
             provider="aws",
             spot=True,
@@ -145,6 +158,9 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
             use_spot=True,
             accelerators={"A10G": 1},
         )
+    if native_aws:
+        body.planning["operation"].update(allowed_regions=[], join_path_by_region={})
+        body.planning["task"]["resources"].pop("region")
     for key, value in {
         "superplane_direct_execution_enabled": True,
         "superplane_operation_dispatch_enabled": False,
@@ -219,6 +235,8 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     data = json.loads(preview["approval_request"]["parameters"]["controller_plan"])
     data["certificate_authority"] = plan["certificate_authority"]
     cloud = Cloud(data)
+    if native_aws:
+        cloud.launched_region = compute_region
     cloud.sky_tasks = []
     cloud.actions = []
     cloud.activations = {}
@@ -377,7 +395,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
             "provider": "aws",
             "account_id": account,
             "region": compute_region,
-            "binding": plan["regions"][0],
+            "binding": observed_binding,
             **{
                 key: plan[key]
                 for key in (
@@ -516,6 +534,22 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         path = request.url.path
         c.provider_calls.append(path)
         prefix = "/internal/aws-hybrid" if aws_hybrid else "/internal/nebius"
+        if path == "/internal/provider-identity":
+            return httpx.Response(
+                200,
+                json={
+                    "version": 1,
+                    "provider": "aws",
+                    "account_id": account,
+                    "role_arn": cloud._superplane_role_arn,
+                    "credential_source": "web_identity",
+                    "allocation_tags": ["instance", "volume", "network-interface"],
+                    "regional_binding_guard": 1,
+                    "spot_guard": 1,
+                    "capacity_constraints": ["physical_gpu_limit"],
+                    "native_placement_guard": 1,
+                },
+            )
         if path == prefix + "/identity":
             return httpx.Response(200, json={**selected, "configured": True})
         if path == "/api/status":
@@ -524,6 +558,28 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                 200, json=[{"request_id": rid, "status": states[rid]}]
             )
         body = json.loads(request.content)
+        if native_aws and path == prefix + "/placement":
+            assert body["launch_request_id"] == handles["/launch"]
+            assert (
+                body["policy"]["instance_profile"]
+                == observed_binding["instance_profile"]
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "provider": "aws",
+                    "account_id": account,
+                    "operation_id": body["operation_id"],
+                    "cluster_name": body["cluster_name"],
+                    "cloud_cluster_name": body["cluster_name"]
+                    + "-"
+                    + hashlib.sha256(body["cluster_name"].encode()).hexdigest()[:8],
+                    "region": compute_region,
+                    "binding": observed_binding,
+                    "proof": None,
+                    "state": "selected" if cloud.exists else "empty",
+                },
+            )
         if path == prefix + "/inventory":
             return httpx.Response(
                 200, json=(make_aws_nodes(body) if aws_hybrid else make_nodes(body))
@@ -707,7 +763,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         await domain.aclose()
 
 
-@pytest.mark.parametrize("nebius_run", ["nebius", "aws"], indirect=True)
+@pytest.mark.parametrize("nebius_run", ["nebius", "aws", "aws-native"], indirect=True)
 @pytest.mark.parametrize("interrupt_listing", [False, True])
 async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(
     nebius_run, monkeypatch, interrupt_listing

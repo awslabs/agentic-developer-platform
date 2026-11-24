@@ -28,6 +28,10 @@ def main():
     names = [
         provider + name for name in ("instance.py", "utils.py", "adp_nebius_cleanup.py")
     ]
+    names += [
+        "sky/provision/aws/instance.py",
+        "sky/provision/aws/adp_fallback_cleanup.py",
+    ]
     package = wheel_utils.SKY_PACKAGE_PATH
     with zipfile.ZipFile(wheel) as archive:
         for name in names:
@@ -70,6 +74,9 @@ remote = pathlib.Path(sys.argv[1])
 sys.path.insert(0, str(remote))
 assert importlib.util.find_spec('adp_nebius_cleanup') is None
 from sky.provision.nebius import instance, utils, adp_nebius_cleanup
+from sky.provision.aws import adp_fallback_cleanup
+assert pathlib.Path(adp_fallback_cleanup.__file__).is_relative_to(remote)
+assert adp_fallback_cleanup.NATIVE_SECURITY_GROUPS is True
 for module in (instance, utils, adp_nebius_cleanup):
     assert pathlib.Path(module.__file__).is_relative_to(remote)
 assert instance._adp_cleanup is adp_nebius_cleanup

@@ -370,7 +370,7 @@ def test_installed_batch_handoff_needs_no_model_but_preserves_limits(
         ({"--gpu": ["H100:1", "A100-80GB:2"]}, "H100 needs at least 2 GPUs"),
         ({"--cloud": ["nebius"]}, "requires AWS, allowed regions and Spot"),
         ({"--spot": []}, "requires AWS, allowed regions and Spot"),
-        ({"--region": []}, "requires AWS, allowed regions and Spot"),
+        ({"--cloud": []}, "a region requires exactly one selected cloud"),
         ({"--region": ["us-east-1", "us-east-1"]}, "regions must be distinct"),
     ],
 )
@@ -727,3 +727,83 @@ def test_cli_emits_task_json_without_provider_clients(tmp_path):
         "use_spot": False,
     }
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("workload_kind", ["serving", "batch"])
+def test_installed_cli_native_aws_spot_handoff_has_no_placement_override(
+    tmp_path, workload_kind
+):
+    installed = staged_skill(tmp_path)
+    handoff_path = tmp_path / "native-handoff.json"
+    arguments = [
+        sys.executable,
+        "-I",
+        str(installed / "scripts/capacity_task.py"),
+        "--name",
+        "native-spot",
+        "--gpu",
+        "H100:2",
+        "--gpu",
+        "A100-80GB:2",
+        "--nodes",
+        "1",
+        "--disk-gb",
+        "100",
+        "--hold-seconds",
+        "600",
+        "--cloud",
+        "aws",
+        "--spot",
+        "--workload-kind",
+        workload_kind,
+        "--handoff-output",
+        str(handoff_path),
+        "--workspace",
+        "fixture-workspace",
+        "--target",
+        "fixture-cluster",
+        "--eks-region",
+        "us-east-1",
+        "--budget-usd",
+        "20.00",
+        "--deadline-utc",
+        "2030-01-01T00:00:00Z",
+        "--retention",
+        "cleanup",
+    ]
+    if workload_kind == "serving":
+        arguments.extend(
+            ["--model-requirements", str(installed / "references/model-workload.json")]
+        )
+    result = subprocess.run(
+        arguments, cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    capacity = json.loads(result.stdout)
+    handoff = json.loads(handoff_path.read_text())
+    assert handoff["status"] == "planned-not-submitted"
+    assert handoff["task"] == capacity
+    assert capacity["resources"]["use_spot"] is True
+    assert capacity["resources"]["any_of"] == [
+        {"accelerators": {gpu: 2}, "cloud": "aws"} for gpu in ("H100", "A100-80GB")
+    ]
+    assert (
+        not {"region", "image_id", "instance_type", "_cluster_config_overrides"}
+        & capacity["resources"].keys()
+    )
+    assert handoff["operation"] == {
+        "workspace": "fixture-workspace",
+        "target": "fixture-cluster",
+        "eks_region": "us-east-1",
+        "provider": "aws",
+        "spot": True,
+        "allowed_regions": [],
+        "join_path_by_region": {},
+        "budget_usd": "20.00",
+        "deadline_utc": "2030-01-01T00:00:00Z",
+        "retention": "cleanup",
+    }
+    if workload_kind == "serving":
+        assert handoff["sizing"]["required_gpu_memory_gb"] == 158
+        assert handoff["model_requirements"]["context_tokens"] == 4096
+    else:
+        assert set(handoff) == {"status", "task", "operation"}

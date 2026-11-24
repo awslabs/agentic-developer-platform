@@ -1,26 +1,37 @@
 # AWS Spot capacity outside the EKS region
 
-A request such as "Run this workload on AWS Spot wherever you find capacity"
-does not restrict compute to the workspace cluster's region. Discover the
-installed AWS hybrid profiles for that workspace, intersect their regions with
-the user's constraints, and choose a candidate that meets the workload's GPU
-memory, CPU and runtime requirements. Keep the user's request in plain language;
-profile IDs and generated handoff files are agent implementation details.
+For "Run this workload on AWS Spot wherever you find capacity", prefer the
+registered profile whose `placement` is `native-aws-v1`. The user does not need
+to name a region, AMI, VPC or instance type. Build one AWS/Spot resource request
+with no region restriction. SkyPilot selects the instance, region, native GPU
+image and default networking, and performs its own capacity fallback. The agent
+does not run a manual sequence of regional launches.
 
-The cluster remains the same. SkyPilot provisions EC2 in the selected compute
-region. The existing WireGuard gateway and nodeadm scripts join it to the
-registered EKS cluster. SSM activation and EKS operations use the **cluster
-region**, while EC2 inventory and deletion use the **compute region**. Never
-replace one with the other in API requests or evidence.
+The registered EKS cluster remains fixed. After SkyPilot launches capacity, the
+execution API records its actual compute region and owned instance/network
+binding, then uses the existing WireGuard and nodeadm scripts. EKS and SSM
+activation continue to use the cluster region. Never substitute it for the actual
+compute region in evidence or cleanup.
 
-Each installed profile names one compute region, its pinned NVIDIA Ubuntu image,
-VPC/subnets/security group and a minimal EC2 instance profile. It also carries
-the existing hybrid descriptor, generic accelerator requirements and workload
-bounds. The EC2 profile has no SSM/EKS permissions: the node joins through the
-existing hybrid activation. This avoids automatic EC2 SSM registration competing
-with the nodeadm identity. SkyPilot chooses the instance within the selected
-resource constraints; the agent does not create instances with a parallel EC2
-launcher.
+The native profile keeps the existing minimal global EC2 instance profile. Node
+credentials still come from the existing hybrid activation. The API requires the
+native guard and cleanup capability before launch; missing capability or AWS
+permission is an execution prerequisite failure, not a reason to fall back to a
+parallel EC2 launcher.
+
+## Interpret regional preferences
+
+"Prefer Europe, allow elsewhere" is a soft preference. Keep other regions
+eligible, explain that SkyPilot optimizes available choices, and report whether
+the actual placement matches that preference. Ordering `any_of` does not promise
+Europe-first attempts. Do not silently turn a preference into a hard restriction.
+
+"Only Europe" is a hard restriction. Use an available regional profile that
+satisfies it and retain that restriction in the approved handoff. If no such
+profile is available, report the prerequisite gap rather than use unrestricted
+native placement. Existing regional profiles remain valid alternatives when the
+user explicitly limits placement. With no region requirement, use native AWS
+placement; do not restrict it to the older installed regional profiles.
 
 ## Discover installed choices
 
@@ -46,15 +57,18 @@ The catalog's `target` object identifies the registered EKS cluster. In CLI JSON
 it is under `detail.target`. Set `handoff.operation.target` to
 `target.cluster_name` and `handoff.operation.eks_region` to `target.region`.
 Use these returned values exactly; a workspace name or alias is not the cluster
-name. The selected profile's `regions` describes compute placement and may differ
-from `target.region`. Derive `join_path_by_region` using the cluster region:
-AWS compute in that region uses `native`; remote compute uses `hybrid`.
+name. For native placement, set `allowed_regions` to `[]` and
+`join_path_by_region` to `{}`: the compute region is unknown before launch, and
+the native profile always uses the existing hybrid joining path, including when
+SkyPilot happens to select the cluster region. For existing regional profiles,
+retain their regional restrictions and joining paths; those compute regions may
+differ from `target.region`.
 If the catalog does not return target metadata, stop and report the discovery gap
 rather than guessing cluster identity or its region.
 
 ## Plan and execute
 
-Post the selected compute region, target cluster, GPU requirements, Spot choice,
+Post the placement policy, target cluster, GPU requirements, Spot choice,
 workload test, allowance and cleanup deadline before provisioning. Use the
 ordinary registered preview/approval/create flow with the selected profile.
 Do not rewrite a previously approved same-region plan to make it hybrid.
@@ -74,25 +88,25 @@ the shared regional network, gateway and other allocations intact. A launch
 that never obtained capacity still needs its original failure/cleanup receipt;
 an empty SkyPilot list alone is not settlement proof.
 
-## Try another region when capacity is unavailable
+## Observe one native request
 
-The deployed SkyPilot version does not reliably retain different network
-overrides for alternatives inside one launch. Select one installed regional
-profile per attempt. Do not generate a multi-region `any_of` task for this
-registered hybrid execution path. SkyPilot may try eligible AZs in that region.
+The native profile reports `regions: []` and `placement: native-aws-v1`; this
+means SkyPilot chooses AWS placement, not that a regional prerequisite map is
+missing. Use the normal helper without `--region`, then the ordinary registered
+preview, approval, create and execution actions. Preserve the original launch
+request ID after response loss and poll it; never submit another launch while
+that request is active.
 
-If the provider reports insufficient capacity, post that result, let the original
-attempt finish its cleanup and settlement, then prepare the next installed
-regional profile through the same issue agent. Keep the request's remaining
-allowance and deadline across attempts: a new profile does not reset either.
-Obtain the normal approval for the new concrete plan when required; a previous
-plan's approval cannot be transferred. Never fall back to on-demand, another
-provider or a different GPU requirement without authority from the request.
+Read the actual compute region from the execution response after placement is
+observed. Continue the same operation's join, GPU/workload checks and cleanup.
+A failed native request must reach its own verified cleanup outcome before any
+new attempt. Keep the request's remaining allowance and deadline; do not change
+provider, GPU requirements or Spot to on-demand without user authorization.
 
 Distinguish capacity failure from IAM denial, missing subnet/image configuration,
 or join failure. Configuration errors need correction rather than repeatedly
-submitting the same request in more regions. If no eligible installed region
-remains, report the specific capacity or installation gap. Region offerings and
+submitting the same request in more regions. If SkyPilot exhausts eligible
+capacity, report its actual capacity or installation failure. Region offerings and
 Spot price listings do not prove current capacity.
 
 Cross-region EC2 hybrid joining has been demonstrated by AISuperPlane, but

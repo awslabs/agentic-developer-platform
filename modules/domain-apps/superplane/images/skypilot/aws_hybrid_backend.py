@@ -485,6 +485,11 @@ class AWSHybridBackendPlugin(BasePlugin):
         async def inventory_route(request: Request):
             return await read(request, lambda body: run_in_threadpool(inventory, body))
 
+        async def placement_route(request: Request):
+            from aws_native_placement import placement
+
+            return await read(request, lambda body: run_in_threadpool(placement, body))
+
         async def action(request: Request):
             return await read(
                 request, lambda body: submit_hybrid_request(body, request)
@@ -496,6 +501,7 @@ class AWSHybridBackendPlugin(BasePlugin):
         for path, handler in (
             ("identity", identity),
             ("inventory", inventory_route),
+            ("placement", placement_route),
             ("hybrid-action", action),
             ("hybrid-action-status", status),
         ):
