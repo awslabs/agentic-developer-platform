@@ -1,0 +1,258 @@
+"""A partial deployment can continue only from its exact retained authority."""
+
+from copy import deepcopy
+import hashlib
+import io
+from pathlib import Path
+import runpy
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+r = runpy.run_path(
+    str(ROOT / "modules/agent-context/scripts/product-context-declaration-recovery.py")
+)
+
+
+def fixtures():
+    original = {
+        "baseline_revision": "a" * 40,
+        "build_revision": "b" * 40,
+        "components": {
+            name: {
+                "source_revision": "b" * 40,
+                "digest": "sha256:" + "c" * 64,
+                "image": "123.dkr.ecr.us-east-1.amazonaws.com/test@sha256:" + "c" * 64,
+            }
+            for name in ("gateway", "door", "ingestion", "task-runtime", "cli", "frontend")
+        },
+        "schema_heads": {"gateway": ["206_previous"], "context": ["021_context"]},
+    }
+    contract = {
+        "schema_version": "product-context-declaration-recovery/v1",
+        "baseline_revision": "a" * 40,
+        "build_revision": "d" * 40,
+        "original": {"run_id": 100, "attempt": 1, "receipt_sha256": "e" * 64},
+        "gateway": {
+            "run_id": 200,
+            "attempt": 1,
+            "workflow_revision": "f" * 40,
+            "source_revision": "f" * 40,
+            "image": "123.dkr.ecr.us-east-1.amazonaws.com/test@sha256:" + "1" * 64,
+            "schema_heads": ["207_current"],
+        },
+        "compatibility": {
+            "gateway_diff_sha256": "2" * 64,
+            "review_reference": "reviewed PR",
+            "rationale": "Additive unrelated schema; Context interfaces preserved",
+        },
+        "reservation_run": 300,
+        "engines": "search-v1,markdown-v1,scip-v1",
+        "parser": {"uri": "s3://bucket/product-context/parser/proof.json", "sha256": "3" * 64},
+    }
+    return original, contract
+
+
+def test_continuation_preserves_service_builds_and_original_receipt():
+    original, contract = fixtures()
+    before = deepcopy(original)
+    result = r["validate_contract"](contract, original)
+    assert original == before
+    for name in ("door", "ingestion", "task-runtime", "cli", "frontend"):
+        assert result["components"][name] == original["components"][name]
+    assert result["schema_heads"]["context"] == original["schema_heads"]["context"]
+    assert result["schema_heads"]["gateway"] == ["207_current"]
+    assert result["build_revision"] == original["build_revision"]
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("baseline_revision", "9" * 40),
+        ("build_revision", "main"),
+        ("engines", "scip-v1"),
+        ("reservation_run", 0),
+        ("compatibility", {}),
+        ("parser", {}),
+    ],
+)
+def test_unscoped_contract_rejected(field, value):
+    original, contract = fixtures()
+    contract[field] = value
+    with pytest.raises((ValueError, KeyError)):
+        r["validate_contract"](contract, original)
+
+
+def api_fixture():
+    return {
+        "actions/runs/300": {
+            "path": ".github/workflows/gateway-release-reservation.yml",
+            "head_branch": "main",
+            "event": "workflow_dispatch",
+            "status": "in_progress",
+            "run_attempt": 1,
+        },
+        "actions/runs/300/jobs?per_page=100": {
+            "jobs": [
+                {
+                    "steps": [
+                        {
+                            "name": "Reserve release lane for guarded external maintenance",
+                            "status": "in_progress",
+                        }
+                    ]
+                }
+            ]
+        },
+        "actions/runs/100": {
+            "path": ".github/workflows/agent-context-deploy.yml",
+            "head_branch": "main",
+            "event": "workflow_dispatch",
+            "status": "completed",
+            "conclusion": "failure",
+            "run_attempt": 1,
+        },
+        "actions/runs/100/attempts/1/jobs?per_page=100": {
+            "total_count": 2,
+            "jobs": [
+                {"name": "Deploy Services", "conclusion": "success"},
+                {
+                    "name": "Declare verified Product engines through Gateway authority",
+                    "conclusion": "failure",
+                },
+            ],
+        },
+    }
+
+
+def test_successful_services_and_only_failed_declaration_required():
+    _, contract = fixtures()
+    r["original_and_lane"](contract, api_fixture().__getitem__)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "services_failed",
+        "completed_declaration",
+        "other_failure",
+        "truncated_jobs",
+        "rerun",
+        "lane_queued",
+        "lane_step_waiting",
+    ],
+)
+def test_replay_and_missing_lane_refused(fault):
+    _, contract = fixtures()
+    api = api_fixture()
+    jobs = api["actions/runs/100/attempts/1/jobs?per_page=100"]
+    if fault == "services_failed":
+        jobs["jobs"][0]["conclusion"] = "failure"
+    if fault == "completed_declaration":
+        jobs["jobs"][1]["conclusion"] = "success"
+    if fault == "other_failure":
+        jobs["jobs"][1]["name"] = "Migrations"
+    if fault == "truncated_jobs":
+        jobs["total_count"] = 3
+    if fault == "rerun":
+        api["actions/runs/100"]["run_attempt"] = 2
+    if fault == "lane_queued":
+        api["actions/runs/300"]["status"] = "queued"
+    if fault == "lane_step_waiting":
+        api["actions/runs/300/jobs?per_page=100"]["jobs"][0]["steps"][0]["status"] = "queued"
+    with pytest.raises(ValueError):
+        r["original_and_lane"](contract, api.__getitem__)
+
+
+def test_actual_s3_read_records_version_and_request_id():
+    raw = b'{"proof": true}'
+
+    class S3:
+        def get_object(self, **kwargs):
+            assert kwargs == {"Bucket": "bucket", "Key": "product-context/parser/proof.json"}
+            return {
+                "Body": io.BytesIO(raw),
+                "VersionId": "version",
+                "ServerSideEncryption": "AES256",
+                "ResponseMetadata": {"RequestId": "real-request"},
+            }
+
+    proof = []
+    r["private_document"](
+        S3(),
+        "s3://bucket/product-context/parser/proof.json",
+        hashlib.sha256(raw).hexdigest(),
+        "bucket",
+        "product-context/parser/",
+        proof,
+    )
+    assert proof[0]["request_id"] == "real-request"
+    with pytest.raises(ValueError):
+        r["private_document"](
+            S3(),
+            "s3://bucket/other/proof.json",
+            hashlib.sha256(raw).hexdigest(),
+            "bucket",
+            "product-context/parser/",
+            [],
+        )
+
+
+def test_recovery_workflow_uses_existing_identity_and_never_deploys_services():
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/agent-context-declaration-recovery.yml").read_text()
+    )
+    assert workflow["concurrency"]["group"] == "agent-context-deploy"
+    assert set(workflow["jobs"]) == {"verify", "reserve", "declare"}
+    jobs = workflow["jobs"]
+    assert jobs["reserve"]["needs"] == "verify"
+    assert jobs["declare"]["needs"] == "reserve"
+    for phase, job in jobs.items():
+        assert "github.run_attempt == 1" in job["if"]
+        assert ("context" if phase == "reserve" else "gateway") in job["environment"]
+        assert not any(
+            "alembic upgrade" in step.get("run", "") or "rerun" in step.get("run", "")
+            for step in job["steps"]
+        )
+
+
+@pytest.mark.parametrize("fault", [None, "diff", "edited_migration", "schema", "checkout"])
+def test_compatibility_checks_exact_diff_and_additive_released_schema(monkeypatch, fault):
+    original, c = fixtures()
+    c["compatibility"]["gateway_diff_sha256"] = hashlib.sha256(b"reviewed diff").hexdigest()
+    function = r["source_compatibility"]
+    namespace = function.__globals__
+
+    def read(args):
+        if args[1] == "rev-parse":
+            return "wrong" if fault == "checkout" else c["build_revision"]
+        if args[1] == "diff":
+            return (
+                "M" if fault == "edited_migration" else "A"
+            ) + "\tmodules/gateway/alembic/versions/207.py"
+        if args[1] == "ls-tree":
+            return "modules/gateway/alembic/versions/207.py"
+        if args[1] == "show":
+            return 'revision = "207_current"\ndown_revision = "206_previous"\n'
+        raise AssertionError(args)
+
+    monkeypatch.setitem(namespace, "read", read)
+    monkeypatch.setattr(namespace["subprocess"], "run", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        namespace["subprocess"],
+        "check_output",
+        lambda *a, **kw: b"changed" if fault == "diff" else b"reviewed diff",
+    )
+    monkeypatch.setattr(
+        namespace["runpy"],
+        "run_path",
+        lambda *a: {
+            "migration_heads": lambda path: ["wrong"] if fault == "schema" else ["207_current"]
+        },
+    )
+    if fault:
+        with pytest.raises(ValueError):
+            function(c, original)
+    else:
+        function(c, original)

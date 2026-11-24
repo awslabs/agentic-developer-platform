@@ -1,0 +1,41 @@
+# Continue a failed engine declaration
+
+Use `agent-context-declaration-recovery.yml` only when a grouped deployment's
+`Deploy Services` job succeeded and its only failure was the Gateway engine
+declaration. The original failed run and immutable release receipt stay intact.
+This workflow never deploys Context services or runs migrations.
+
+A continuation is a protected `product-context-declaration-recovery/v1` JSON
+receipt under the existing `product-context/release/` evidence prefix. It names
+its reviewed helper source, the original release digest/run/attempt, the current
+Gateway signed release and schema, the original qualified parser, and an active
+Gateway release reservation. Review the complete original-to-current Gateway
+source diff and record its SHA-256, review reference and compatibility rationale.
+Existing Gateway migrations cannot change; the current migration heads must
+match the released source. Other component identities and the Context schema
+are inherited unchanged from the original receipt.
+
+Publish a new immutable receipt; never replace the original receipt. Bind its
+URI as `ADP_CONTEXT_DECLARATION_RECOVERY_URI` in both existing protected Context
+and Gateway deployment environments. Keep the original release URI and parser
+bindings intact. Dispatch on main with the reviewed `source_revision`, receipt
+`recovery_sha256`, and environment. Reserve `gateway-release-dev` through the
+existing maintenance workflow before preparing the receipt, and keep that
+reservation active until the continuation has terminated. The continuation
+holds `agent-context-deploy` throughout its three jobs.
+
+1. Gateway authority reads the real parser receipt, verifies its isolation and
+   freshness, the current signed Gateway release, all registered writers, both
+   schemas, and installed Context images.
+2. Context authority verifies the original successful service attempt against
+   the existing activation ledger, then reserves **one additional recovery
+   attempt** using the existing conditional-write budget mechanism.
+3. Gateway authority repeats the live checks and declares the engines. It
+   verifies the configuration and actual environment on every writer replica.
+
+Each phase retains a private proof with the effective principal, S3 request IDs,
+object versions and exact hashes. A failed preflight consumes no activation.
+A failure after reservation remains counted. Rerunning completed jobs is refused;
+reconcile the retained operation before preparing any new approved continuation.
+IAM and Terraform state are not changed by this workflow. Reconcile any external
+IAM fix into its original Terraform state before a later infrastructure apply.
