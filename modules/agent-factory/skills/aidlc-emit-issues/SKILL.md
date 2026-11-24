@@ -506,7 +506,7 @@ explicitly for operational work; do not copy the developer executor into it.
 
 ```json
 {
-  "flow_slug": "<kebab-case slug for this delivery loop, e.g. aidlc-delivery-loop-<N>>",
+  "flow_slug": "aidlc-gh-<verified planning repository numeric ID>-issue-<N>",
   "title": "<the intent's title>",
   "org_id": "",
   "product_id": "<Product id from the intent's verified Product reference>",
@@ -589,6 +589,13 @@ installation and actual intent issue number (the numbers above are examples).
 This qualified reference distinguishes this intent from the same issue number
 in other repositories. Keep it stable on retries; never infer it from the slug.
 
+For a NEW GitHub intent, derive `flow_slug` from that same verified origin:
+`aidlc-gh-<repository_id>-issue-<issue_number>`. Flow slugs are tenant-wide;
+`aidlc-delivery-loop-1` collides when two repositories both have issue #1,
+even within the same Product. Use the qualified slug in every node address,
+edge endpoint and evaluation-policy key. Existing registered flows keep their
+existing slug; do not rename them to adopt this convention.
+
 Bind the flow to the intent's existing **Product id**, or to the Product
 selected in the interview; a Project reference is not a Product id. For every
 story node, set `repository_identity` to the verified target repository's full
@@ -647,6 +654,13 @@ the same plan hash as the preview. On a transient transport error, the worker
 retries the identical document a bounded number of times. On refusal or exhausted
 retries it reports flow creation as incomplete and retains the branch. Resume
 that proposal and existing issues; do not create replacements or change its slug.
+An HTTP 409 explicitly identifying a DIFFERENT origin already using the slug is
+not a transport retry. Preserve that other flow. Report the identity collision
+at the existing authoring gate. Only after the operator confirms this intent has
+never registered and reviews the identity correction, change this unregistered
+proposal to its repository-qualified slug, update every address reference,
+revalidate and re-gate. Reuse its already published issues. Never apply this
+exception to a registered intent or to an ambiguous registration outcome.
 
 **Epic description:** For every epic in a new plan, emit one `epic_metadata`
 entry keyed by its stable `epic_ref`. Write the title and description yourself
