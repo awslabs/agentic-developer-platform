@@ -218,6 +218,7 @@ jobs:
             src/invocability-probe/manifest-parity.test.ts \
             src/invocability-probe/body-debug.test.ts \
             src/invocability-probe/runner.test.ts \
+            src/invocability-probe/single-claude.test.ts \
             src/invocability-probe/capture-proxy.test.ts
       - name: Preserve generated bodies on drift
         if: failure()
