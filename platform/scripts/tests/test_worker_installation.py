@@ -483,6 +483,137 @@ def test_interrupted_preparation_resumes_missing_drain_and_overlays(
     assert values(startup, "platform")["agent_authority_legacy_workers_drained"] is True
 
 
+def interrupted_gateway_configuration(initial_mode="prepared", source="d" * 40):
+    state, job = owned_state(active=True), live_job(active=True)
+    state["serial"] = 103
+    state["outputs"]["release_configuration"]["value"].update(
+        agent_authority_prepared=True, agent_authority_enabled=True,
+        agent_authority_runtime_ready=False, agent_legacy_worker_admin_retired=True,
+        agent_authority_legacy_workers_drained=True, agent_worker_admission_paused=True,
+    )
+    state["resources"].append({
+        "mode": "managed", "type": "kubernetes_config_map", "name": "worker_gateway",
+        "instances": [{"attributes": {
+            "metadata": [{"name": "adp-worker-authority-config", "namespace": "adp-gateway",
+                          "uid": "original-authority-config"}],
+            "data": {"AGENT_AUTHORITY_ENABLED": "true", "ADP_WORK_CLAIMS_ENABLED": "true"},
+        }}],
+    })
+    job["metadata"]["annotations"][installation.INSTALLATION] = json.dumps({
+        "state_lineage": state["lineage"], "scaledjob_uid": job["metadata"]["uid"],
+        "initial_mode": initial_mode, "source_sha": source,
+    })
+    return state, job
+
+
+@pytest.mark.parametrize("mode", ["prepared", "fresh", "serving", "maintenance"])
+def test_next_release_aligns_interrupted_engine_only_after_pause_and_drain(startup, monkeypatch, mode):
+    state, job = interrupted_gateway_configuration(mode)
+    state["outputs"]["release_configuration"]["value"]["agent_task_source_isolation_confirmed"] = True
+    startup.state.update(snapshot=state, job=job)
+    (startup.directory / "webhook-ingress-preflight.tfstate").write_text(json.dumps(state))
+    original_overlay = installation.overlay
+
+    def overlay(directory, module, values):
+        startup.state["events"].append(("overlay", module))
+        original_overlay(directory, module, values)
+
+    monkeypatch.setattr(installation, "overlay", overlay)
+    record = installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev")
+    assert values(startup, "gateway") == {"orchestration_agent_authority_enabled": True}
+    assert record["gateway_authority_recovery"] == {
+        "state_lineage": state["lineage"], "state_serial": 103,
+        "scaledjob_uid": job["metadata"]["uid"], "configmap_uid": "original-authority-config",
+        "interrupted_source_sha": "d" * 40,
+    }
+    assert record["initial_mode"] == mode and record["phase"] == "prepared"
+    assert record["customer_source_enabled"] is True
+    assert values(startup) == {"agent_worker_admission_paused": True, "agent_legacy_upgrade_role_arn": ""}
+    assert values(startup, "platform") == {
+        "agent_legacy_worker_admin_retired": True, "agent_authority_legacy_workers_drained": True,
+    }
+    assert startup.state["events"].index(("drain", job["metadata"]["uid"])) < startup.state["events"].index(("overlay", "gateway"))
+    startup.marker.assert_not_called()
+
+
+@pytest.mark.parametrize("fresh", [False, True])
+def test_same_source_resume_recovers_current_configuration_not_old_preflight(startup, fresh):
+    configure(startup, fresh=fresh)
+    original = installation.read(startup.directory)
+    state, job = interrupted_gateway_configuration(original["initial_mode"], SOURCE)
+    startup.state.update(snapshot=state, job=job)
+    # The preflight still describes the inactive worker before configuration.
+    assert json.loads((startup.directory / "webhook-ingress-preflight.tfstate").read_text())["outputs"]["worker_security_rollout"]["value"]["active"] is False
+    resumed = installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev", fresh=fresh)
+    assert resumed["initial_mode"] == original["initial_mode"]
+    assert resumed["gateway_authority_recovery"]["state_serial"] == 103
+    assert values(startup, "gateway") == {"orchestration_agent_authority_enabled": True}
+
+
+@pytest.mark.parametrize("kind", ["unannotated", "ready", "legacy", "fresh"])
+def test_early_alignment_does_not_reinterpret_unrelated_or_unconfigured_drift(startup, kind):
+    state, job = interrupted_gateway_configuration()
+    if kind == "unannotated":
+        job["metadata"]["annotations"].pop(installation.INSTALLATION)
+    elif kind == "ready":
+        state["outputs"]["release_configuration"]["value"]["agent_authority_runtime_ready"] = True
+    elif kind == "legacy":
+        state, job = owned_state(active=False, paused=False), live_job(active=False, paused=False)
+    startup.state.update(snapshot=state, job=job)
+    (startup.directory / "webhook-ingress-preflight.tfstate").write_text(json.dumps(state))
+    record = installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev", fresh=kind == "fresh")
+    assert "gateway_authority_recovery" not in record
+    assert not (startup.directory / "worker-installation-gateway.tfvars.json").exists()
+
+
+@pytest.mark.parametrize("invalid", [
+    "enabled", "retired", "drained", "ready_type", "paused", "namespace", "name", "uid",
+    "claims", "authority", "duplicate", "unowned", "deposed", "serial", "intent_uid", "intent_lineage",
+])
+def test_early_alignment_rejects_unproven_or_contradictory_canonical_configuration(startup, invalid):
+    state, job = interrupted_gateway_configuration()
+    saved = state["outputs"]["release_configuration"]["value"]
+    resource = state["resources"][-1]
+    attrs = resource["instances"][0]["attributes"]
+    if invalid in ("enabled", "retired", "drained", "paused", "ready_type"):
+        name = {"enabled": "agent_authority_enabled", "retired": "agent_legacy_worker_admin_retired",
+                "drained": "agent_authority_legacy_workers_drained", "paused": "agent_worker_admission_paused",
+                "ready_type": "agent_authority_runtime_ready"}[invalid]
+        saved[name] = "false" if invalid == "ready_type" else False
+    elif invalid in ("namespace", "name", "uid"):
+        attrs["metadata"][0][invalid] = "" if invalid == "uid" else "foreign"
+    elif invalid in ("claims", "authority"):
+        attrs["data"]["ADP_WORK_CLAIMS_ENABLED" if invalid == "claims" else "AGENT_AUTHORITY_ENABLED"] = "false"
+    elif invalid == "duplicate":
+        state["resources"].append(copy.deepcopy(resource))
+    elif invalid == "unowned":
+        resource["module"] = "module.other"
+    elif invalid == "deposed":
+        resource["instances"][0]["deposed"] = "old"
+    elif invalid == "serial":
+        state["serial"] = True
+    else:
+        intent = json.loads(job["metadata"]["annotations"][installation.INSTALLATION])
+        intent["scaledjob_uid" if invalid == "intent_uid" else "state_lineage"] = "foreign"
+        job["metadata"]["annotations"][installation.INSTALLATION] = json.dumps(intent)
+    startup.state.update(snapshot=state, job=job)
+    (startup.directory / "webhook-ingress-preflight.tfstate").write_text(json.dumps(state))
+    with pytest.raises(ValueError):
+        installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev")
+    assert not any(event[0] == "drain" for event in startup.state["events"])
+    assert not (startup.directory / "worker-installation-gateway.tfvars.json").exists()
+
+
+def test_interrupted_gateway_alignment_waits_for_successful_drain(startup, monkeypatch):
+    state, job = interrupted_gateway_configuration()
+    startup.state.update(snapshot=state, job=job)
+    (startup.directory / "webhook-ingress-preflight.tfstate").write_text(json.dumps(state))
+    monkeypatch.setattr(installation, "pause_and_drain", Mock(side_effect=ValueError("drain incomplete")))
+    with pytest.raises(ValueError, match="drain incomplete"):
+        installation.prepare(startup.directory, ACCOUNT, "us-east-1", "dev")
+    assert not (startup.directory / "worker-installation-gateway.tfvars.json").exists()
+
+
 @pytest.mark.parametrize("invalid", ["projection", "image", "runtime", "tick"])
 def test_failed_readiness_never_marks_ready_or_opens_admission(startup, invalid):
     configure(startup)

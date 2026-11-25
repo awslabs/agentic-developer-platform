@@ -87,7 +87,8 @@ def test_fresh_resume_uses_original_worker_journal(tmp_path):
 
 
 @pytest.mark.parametrize("selected", [True, False])
-def test_actual_fresh_gateway_and_alb_passes_hold_engine_until_worker_checks(tmp_path, selected):
+@pytest.mark.parametrize("recovery", [True, False])
+def test_actual_fresh_gateway_and_alb_passes_hold_engine_until_worker_checks(tmp_path, selected, recovery):
     source = (SCRIPTS / "deploy-all.sh").read_text()
     start = source.index("GATEWAY_WORKER_HOLD_ARGS=()")
     hold_setup = source[start:source.index("\nGATEWAY_IMAGE=", start)]
@@ -103,6 +104,12 @@ def test_actual_fresh_gateway_and_alb_passes_hold_engine_until_worker_checks(tmp
         if "GATEWAY_WORKER_HOLD_ARGS" in command:
             commands.append(command)
     assert len(commands) == 2, "Both fresh gateway and ALB Terraform passes must retain the worker hold"
+    retained = tmp_path / "retained installation"
+    retained.mkdir()
+    overlay = retained / "worker-installation-gateway.tfvars.json"
+    if recovery:
+        overlay.write_text(json.dumps({"orchestration_agent_authority_enabled": True,
+                                       "orchestration_tick_upgrade_hold": False}))
     calls = tmp_path / "calls"
     result = shell(
         '''terraform() { printf '%s\\0' __CALL__ "$@" >> "$CALLS"; }
@@ -110,7 +117,7 @@ GATEWAY_PRODUCT_ARGS=()
 GATEWAY_ALB_ARGS=()
 INTERNAL_PLANE_ARGS=()
 ''' + hold_setup + "\n" + "\n".join(commands),
-        tmp_path, CALLS=str(calls), ADP_WORKER_INSTALLATION_DIR="retained" if selected else "",
+        tmp_path, CALLS=str(calls), ADP_WORKER_INSTALLATION_DIR=str(retained) if selected else "",
         ENVIRONMENT="dev", IMAGE_TAG=SOURCE, GATEWAY_INITIAL_ENGINE_DIGEST="sha256:" + "b" * 64,
         GATEWAY_IMAGE="registry/gateway@sha256:" + "b" * 64,
         ALB_ARN="arn:example:alb", ALB_DNS="example.invalid", ALB_SG_IDS='["sg-example"]',
@@ -119,11 +126,17 @@ INTERNAL_PLANE_ARGS=()
     arguments = calls.read_bytes().decode().split("\0")
     assert arguments.count("__CALL__") == 2
     assert arguments.count("orchestration_tick_upgrade_hold=true") == (2 if selected else 0)
+    assert arguments.count(f"-var-file={overlay}") == (2 if selected and recovery else 0)
+    if selected and recovery:
+        for call in calls.read_bytes().decode().split("__CALL__\0")[1:]:
+            args = call.split("\0")
+            assert args.index(f"-var-file={overlay}") < args.index("orchestration_tick_upgrade_hold=true")
 
 
 @pytest.mark.parametrize(
     "module,installation,migration,hold",
     [
+        ("gateway", True, False, True),
         ("gateway-worker-authority", True, False, True),
         ("gateway-final", True, False, True),
         ("gateway-final", False, True, True),

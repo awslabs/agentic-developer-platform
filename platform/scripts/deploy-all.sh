@@ -684,6 +684,12 @@ if [ "$WORKER_MIGRATION" = false ] && [ "$DEPLOY_GATEWAY" = true ] && [ "$DEPLOY
   worker_installation prepare "${WORKER_PREPARE_ARGS[@]}"
 fi
 GATEWAY_WORKER_HOLD_ARGS=()
+if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ] && \
+   [ -f "$ADP_WORKER_INSTALLATION_DIR/worker-installation-gateway.tfvars.json" ]; then
+  # A resumed fresh install can have applied worker authority before its engine
+  # pass. Updates consume the same internal overlay via terraform_update_apply.
+  GATEWAY_WORKER_HOLD_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-gateway.tfvars.json")
+fi
 [ -z "${ADP_WORKER_INSTALLATION_DIR:-}" ] || GATEWAY_WORKER_HOLD_ARGS+=(-var orchestration_tick_upgrade_hold=true)
 GATEWAY_IMAGE="${ADP_RELEASE_GATEWAY_IMAGE:-${REGISTRY}/adp-gateway:${IMAGE_TAG}}"
 GATEWAY_UPDATE_VAR_FILE="$ROOT_DIR/environments/$ENVIRONMENT/modules/gateway.tfvars"

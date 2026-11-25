@@ -155,6 +155,61 @@ def pause_and_drain(directory, record):
         time.sleep(10)
 
 
+def gateway_recovery(snapshot, live, record):
+    """Finish only an interrupted install's already-applied authority cutover.
+
+    Webhook Terraform can enable the gateway ConfigMap before the subsequent
+    engine plan runs. A new release must align that plan before gateway image
+    parity is checked, without treating arbitrary live flag drift as intent.
+    """
+    annotations = live.get('metadata', {}).get('annotations', {})
+    if INSTALLATION not in annotations:
+        return None
+    mode = initial_mode(snapshot, live)
+    require(snapshot['lineage'] == record['state_lineage']
+            and live['metadata']['uid'] == record['scaledjob_uid'] and mode == record['initial_mode'],
+            'Interrupted gateway recovery owner or admission intent changed')
+    rollout = workers.state.output(snapshot, 'worker_security_rollout', {})
+    saved = workers.state.output(snapshot, 'release_configuration', {})
+    if rollout['active'] is not True or saved.get('agent_authority_runtime_ready') is True:
+        return None
+    require(saved.get('agent_authority_runtime_ready') is False
+            and all(saved.get(key) is True for key in (
+                'agent_authority_prepared', 'agent_authority_enabled', 'agent_legacy_worker_admin_retired',
+                'agent_authority_legacy_workers_drained', 'agent_worker_admission_paused'))
+            and all(rollout.get(key) is True for key in ('prepared', 'admission_paused', 'legacy_admin_retired'))
+            and rollout.get('service_account') == 'agent-authority-worker-sa',
+            'Interrupted gateway recovery needs the paused, retired protected worker declaration')
+    owners = [i['attributes'] for r in snapshot.get('resources', [])
+              if r.get('mode') == 'managed' and r.get('type') == 'kubernetes_config_map'
+              and r.get('name') == 'worker_gateway' and not r.get('module')
+              for i in r.get('instances', []) if not i.get('deposed')]
+    require(len(owners) == 1, 'Interrupted gateway recovery needs one canonical authority ConfigMap')
+    metadata = owners[0].get('metadata', [])
+    require(isinstance(metadata, list) and len(metadata) == 1 and isinstance(metadata[0], dict)
+            and metadata[0].get('name') == 'adp-worker-authority-config'
+            and metadata[0].get('namespace') == 'adp-gateway'
+            and isinstance(metadata[0].get('uid'), str) and metadata[0]['uid']
+            and isinstance(owners[0].get('data'), dict)
+            and all(owners[0].get('data', {}).get(key) == 'true' for key in (
+                'AGENT_AUTHORITY_ENABLED', 'ADP_WORK_CLAIMS_ENABLED')),
+            'Interrupted gateway recovery ConfigMap differs from the protected worker declaration')
+    require(type(snapshot.get('serial')) is int and snapshot['serial'] >= 0,
+            'Interrupted gateway recovery state serial is invalid')
+    return {'state_lineage': snapshot['lineage'], 'state_serial': snapshot['serial'],
+            'scaledjob_uid': record['scaledjob_uid'], 'configmap_uid': metadata[0]['uid'],
+            'interrupted_source_sha': json.loads(annotations[INSTALLATION])['source_sha']}
+
+
+def apply_gateway_recovery(directory, record, recovery):
+    if recovery is not None:
+        require(record.get('pause_started') is True, 'Pause and drain workers before gateway recovery')
+        # The ordinary gateway saved plan retains its image and schedule hold.
+        # Do not alter readiness, admission, customer-source or Product settings.
+        overlay(directory, 'gateway', {'orchestration_agent_authority_enabled': True})
+        record['gateway_authority_recovery'] = recovery
+
+
 def prepare(directory, account, region, environment, fresh=False):
     directory = Path(directory)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -167,7 +222,11 @@ def prepare(directory, account, region, environment, fresh=False):
         # Resume incomplete preparation and re-establish the retained pause;
         # never reinterpret our own pause as a new operator maintenance choice.
         if record.get('scaledjob_uid'):
+            # A same-source resume may have applied webhook configuration after
+            # its old preflight snapshot. Read its original backend again.
+            recovery = gateway_recovery(snapshot(directory, record), workers.scaledjob(), record)
             pause_and_drain(directory, record)
+            apply_gateway_recovery(directory, record, recovery)
         overlay(directory, 'webhook-ingress', {'agent_worker_admission_paused': True,
                                                'agent_legacy_upgrade_role_arn': ''})
         overlay(directory, 'platform', {'agent_legacy_worker_admin_retired': True,
@@ -177,6 +236,7 @@ def prepare(directory, account, region, environment, fresh=False):
         return record
     record = dict(binding, phase='preparing', fresh=fresh, initial_mode='fresh' if fresh else None)
     identity(record)
+    recovery = None
     if not fresh:
         original = json.loads((directory / 'webhook-ingress-preflight.tfstate').read_text())
         live = workers.scaledjob()
@@ -185,9 +245,11 @@ def prepare(directory, account, region, environment, fresh=False):
                       customer_source_enabled=workers.state.output(original, 'release_configuration', {}).get(
                           'agent_task_source_isolation_confirmed', False))
         require(type(record['customer_source_enabled']) is bool, 'Invalid retained customer-source selection')
+        recovery = gateway_recovery(original, live, record)
     save(directory, record)
     if not fresh:
         pause_and_drain(directory, record)
+        apply_gateway_recovery(directory, record, recovery)
     overlay(directory, 'webhook-ingress', {'agent_worker_admission_paused': True, 'agent_legacy_upgrade_role_arn': ''})
     # This is the canonical owner of old EKS access. Any actual owned grant is
     # removed by its normal saved plan, never by this helper's Kubernetes calls.
