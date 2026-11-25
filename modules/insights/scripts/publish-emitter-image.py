@@ -72,6 +72,8 @@ WORKER_CONTEXT_PATHS = (
     "modules/insights/emitter/upload_sessions.py",
     "modules/insights/adapters/source.py",
     "modules/insights/adapters/story_history.py",
+    "modules/insights/adapters/jira_snapshot.py",
+    "modules/insights/schemas/tracker-snapshot-v1.json",
     "modules/insights/adapters/deployment_evidence.py",
     "modules/insights/schemas/source-evidence-v1.json",
     "modules/insights/schemas/deployment-evidence-v1.json",

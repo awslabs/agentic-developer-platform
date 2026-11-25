@@ -470,6 +470,7 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
                     or_(
                         ProductOperation.request["pipeline_publication_required"].as_boolean().is_(True),
                         ProductOperation.request["story_publication_required"].as_boolean().is_(True),
+                        ProductOperation.request["jira_publication_required"].as_boolean().is_(True),
                     ),
                     ProductOperation.request["published_version"].as_string().is_(None),
                 ),
@@ -811,6 +812,7 @@ async def _create_job(product_id, project_id, body, response, idempotency_key, e
         "expected_revision": expected_revision,
         "pipeline_publication_required": not body.story_history and all(row[1].provider in ("gitlab", "jenkins", "github") for row in selected),
         "story_publication_required": body.story_history,
+        "jira_publication_required": insights_admission is not None and insights_admission.get("mode") == "backlog.issue_snapshot.v1",
         **(
             {
                 "insights_policy_revision": insights_admission["policy_revision"],
@@ -889,7 +891,11 @@ async def observe_job(
                 "window_end": window_end.isoformat(),
                 **({"feed_mode": feed["feed_mode"], "binding_generation": feed["feed_generation"]} if feed else {}),
             }
-            result["publication_required"] = bool(job.request.get("pipeline_publication_required") or job.request.get("story_publication_required"))
+            result["publication_required"] = bool(
+                job.request.get("pipeline_publication_required")
+                or job.request.get("story_publication_required")
+                or job.request.get("jira_publication_required")
+            )
             if isinstance(job.request.get("published_version"), str):
                 result["published_version"] = job.request["published_version"]
         pins_version = job.request.get("source_pins_version")
@@ -1045,7 +1051,11 @@ async def read_receipt(tenant: str, job_id: str, body: ClaimInput, request: Requ
         "lease_fence": job.attempt_count,
         "receipt": job.receipt if job.state == "succeeded" else None,
         "publication_required": job.state == "succeeded"
-        and (job.request.get("pipeline_publication_required", False) or job.request.get("story_publication_required", False)),
+        and (
+            job.request.get("pipeline_publication_required", False)
+            or job.request.get("story_publication_required", False)
+            or job.request.get("jira_publication_required", False)
+        ),
         "story_history": job.request.get("story_publication_required", False),
         **feed_identity(job),
     }
@@ -1209,7 +1219,7 @@ async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Reque
         await authorize_children(db, actor, job, children)
     await retire_job(db, job, children, body.state, body.content_digest)
     if body.continuation_cursor is not None:
-        job.request = {**job.request, "pipeline_publication_required": False}
+        job.request = {**job.request, "pipeline_publication_required": False, "jira_publication_required": False}
     job.receipt = receipt
     for child, _ in children:
         child.receipt = receipt
@@ -1379,7 +1389,12 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
         **feed_identity(job),
         "publication_token": token,
         "publication_url": os.environ.get(
-            "INSIGHTS_STORY_PUBLISH_URL" if job.request.get("story_publication_required") else "INSIGHTS_PIPELINE_PUBLISH_URL", ""
+            "INSIGHTS_STORY_PUBLISH_URL"
+            if job.request.get("story_publication_required")
+            else "INSIGHTS_JIRA_PUBLISH_URL"
+            if job.request.get("jira_publication_required")
+            else "INSIGHTS_PIPELINE_PUBLISH_URL",
+            "",
         ),
     }
 
@@ -1395,7 +1410,11 @@ async def published_job(tenant: str, job_id: str, body: PublishedInput, request:
         job.state != "succeeded"
         or job.lease_owner != body.attempt_id
         or job.attempt_count != body.lease_fence
-        or not (job.request.get("pipeline_publication_required") or job.request.get("story_publication_required"))
+        or not (
+            job.request.get("pipeline_publication_required")
+            or job.request.get("story_publication_required")
+            or job.request.get("jira_publication_required")
+        )
         or not job.request.get("publication_token_hash")
     ):
         raise HTTPException(409, detail={"code": "stale_export_work"})
@@ -1548,6 +1567,7 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
     return {
         "receipt": job.receipt,
         "story_history": job.request.get("story_publication_required", False),
+        "jira_snapshot": job.request.get("jira_publication_required", False),
         "product_id": job.product_id,
         "consumer": job.request["consumer"],
         "tenant_id": tenant,

@@ -1234,6 +1234,7 @@ async def test_shared_jira_issue_pages_retain_scope_and_opaque_continuation(monk
     "data,token",
     [
         ({"issues": [{"id": "7", "fields": {"project": {"id": "101"}}}]}, None),
+        ({"issues": [{"id": "7", "fields": {"project": {"id": "100", "key": "OTHER"}}}]}, None),
         ({"issues": [], "nextPageToken": "replayed"}, "replayed"),
         ({"issues": [], "isLast": False}, None),
         ({"issues": [], "nextPageToken": "x" * 2049}, None),

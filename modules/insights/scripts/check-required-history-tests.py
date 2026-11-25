@@ -36,6 +36,15 @@ REQUIRED_REFRESH = {
         "test_ci_10_03_byte_page_and_time_limits_preserve_pointer",
     },
 }
+REQUIRED_JIRA = {
+    "SCN-CONT-01": {"test_ci_04_01_initial_and_updated_snapshots_reach_events"},
+    "SCN-CONT-02": {"test_ci_04_02_old_and_duplicate_batches_keep_current_revision"},
+    "SCN-CONT-03": {
+        "test_ci_04_03_foreign_scope_and_revocation_release_no_records",
+        "test_ci_04_03_missing_changelog_never_invents_history_or_links",
+        "test_ci_04_03_source_dates_must_match_sealed_native_issue",
+    },
+}
 
 
 def check(report):
@@ -45,6 +54,8 @@ def check(report):
                     for name in REQUIRED_TRACE.values())
     expected.update("test_publication_refresh.CommittedIndexTest." + name
                     for names in REQUIRED_REFRESH.values() for name in names)
+    expected.update("test_jira_snapshot.JiraSnapshotTest." + name
+                    for names in REQUIRED_JIRA.values() for name in names)
     selection = set(report["selection"])
     passed = {item["test_id"] for item in report["results"] if item["outcome"] == "passed"}
     if not expected <= selection & passed:

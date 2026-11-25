@@ -189,7 +189,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 			return result, err
 		}
-		if (job.StoryHistory || pipelineSelection(job.Sources)) && result.ContinuationCursor == "" {
+		if (job.StoryHistory || pipelineSelection(job.Sources) || jiraSnapshotSelection(job.Sources)) && result.ContinuationCursor == "" {
 			if err := publishCompleted(ctx, config, gateway, open, reader, result); err != nil {
 				return result, err
 			}
@@ -283,13 +283,22 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		}
 		items = append(items, prepared...)
 		checkpoints = append(checkpoints, checkpoint)
-		if gateway.Claim.SourceRefresh && continuation == "" && pipelineSelection(job.Sources) {
+		if gateway.Claim.SourceRefresh && continuation == "" && (pipelineSelection(job.Sources) || jiraSnapshotSelection(job.Sources)) {
 			history, readErr := collection.ReadCollectedDomainHistory(ctx, reader, job.Sources, gateway, job.Cutoff.UTC(), now)
 			if readErr != nil {
 				return result, readErr
 			}
 			items = completedRefreshItems(items, history.Items, current, normalized)
 		}
+	}
+	if jiraSnapshotSelection(job.Sources) && result.ContinuationCursor == "" {
+		issues := items[:0]
+		for _, item := range items {
+			if item.Key.Kind == "issue" {
+				issues = append(issues, item)
+			}
+		}
+		items = issues
 	}
 	batch, err := collection.PrepareSourceBatch(batchID, first.CellID, generation, items, job.Sources)
 	if err != nil {
@@ -319,7 +328,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	if err := gateway.Finish(ctx, "succeeded", result); err != nil {
 		return result, err
 	}
-	if (job.StoryHistory || pipelineSelection(job.Sources)) && result.ContinuationCursor == "" {
+	if (job.StoryHistory || pipelineSelection(job.Sources) || jiraSnapshotSelection(job.Sources)) && result.ContinuationCursor == "" {
 		if err := publishCompleted(ctx, config, gateway, open, reader, result); err != nil {
 			return result, err
 		}
@@ -367,6 +376,10 @@ func fullSourceEnumeration(job collection.Job) bool {
 	return !job.StoryHistory
 }
 
+func jiraSnapshotSelection(sources []collection.Source) bool {
+	return len(sources) == 1 && sources[0].Tool == "jira" && sources[0].FeedMode == "backlog.issue_snapshot.v1"
+}
+
 func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open OpenPool, existing *sql.DB, receipt Result) error {
 	continuation, sources, err := gateway.Export(ctx, receipt)
 	if err != nil {
@@ -378,7 +391,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 				return ErrWork
 			}
 		}
-	} else if !pipelineSelection(sources) {
+	} else if !pipelineSelection(sources) && !jiraSnapshotSelection(sources) {
 		return nil
 	}
 	reader := existing

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -156,6 +157,95 @@ func TestCollectReadsOnlyCurrentSelectedNativePages(t *testing.T) {
 				t.Fatalf("selected native pages lost: pages=%d allowed=%v items=%v err=%v", pages, seen.Allowed, len(items), err)
 			}
 		})
+	}
+}
+
+func TestSelectedJiraIssueWindowsResumeAtPageCap(t *testing.T) {
+	t.Setenv("FEATURE_DEVLAKE_CONNECTORS_ENABLED", "true")
+	t.Setenv("DEVLAKE_COLLECTION_ENABLED", "true")
+	source := collection.Source{Tool: "jira", CellID: "cell", TenantID: "tenant", ProjectID: "project",
+		ConnectionID: "connection", Scope: "100:91", BindingGeneration: 2, FeedMode: "backlog.issue_snapshot.v1"}
+	current := SourceContext{Handle: "selected", Purpose: "collection", Expires: time.Now().Add(5 * time.Minute),
+		Provider: "atlassian-mcp", TenantID: "tenant", PolicyEnvelope: json.RawMessage(`{}`)}
+	window := 0
+	requests := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		response.Header().Set("Content-Type", "application/json")
+		switch request.URL.Path {
+		case "/internal/v1/collection-jobs/tenant/job/renew":
+			_, _ = response.Write([]byte(`{"expires_at":"2099-01-01T00:00:00Z"}`))
+		case "/internal/v1/connector-contexts/selected":
+			_ = json.NewEncoder(response).Encode(current)
+		case "/internal/v1/connector-contexts/selected/page":
+			kind, page := request.URL.Query().Get("kind"), request.URL.Query().Get("page")
+			requests = append(requests, kind+":"+page)
+			if request.URL.Query().Get("limit") != "10" {
+				t.Errorf("unbounded Jira request: %s", request.URL)
+			}
+			var payload string
+			complete := true
+			switch kind + ":" + page {
+			case "board:1":
+				payload = `{"id":91,"name":"Selected board"}`
+			case "issue:1":
+				payload = `{"issues":[{"id":"7","fields":{"project":{"id":"100"},"summary":"First","status":{"name":"To Do"},"security":null,"created":"2026-10-01T00:00:00Z","updated":"2026-10-02T00:00:00Z"}}]}`
+				if window == 1 {
+					payload = `{"issues":[{"id":"7","fields":{"project":{"id":"100"},"summary":"First","status":{"name":"Done"},"security":null,"created":"2026-10-01T00:00:00Z","updated":"2026-10-04T00:00:00Z"}}]}`
+				}
+				complete = false
+			case "issue:2":
+				payload = `{"issues":[{"id":"8","fields":{"project":{"id":"100"},"summary":"Second","status":{"name":"To Do"},"security":null,"created":"2026-10-01T00:00:00Z","updated":"2026-10-03T00:00:00Z"}}]}`
+			default:
+				t.Errorf("unexpected Jira page: %s", request.URL)
+			}
+			_ = json.NewEncoder(response).Encode(map[string]any{"payload": []byte(payload), "complete": complete, "private": false})
+		default:
+			t.Errorf("unexpected Gateway route: %s", request.URL.Path)
+			response.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+	writer := sql.OpenDB(nativeReadConnector{})
+	defer writer.Close()
+	gateway := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil },
+		JobPath: "/internal/v1/collection-jobs/tenant/job", Claim: Claim{AttemptID: "attempt", Fence: 1, PageSize: 10,
+			WindowEnd: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)},
+		Contexts: map[collection.Source]SourceContext{source: current}}
+	job := collection.Job{Sources: []collection.Source{source}, PageSize: 10, PageLimit: 1,
+		Cutoff: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)}
+	cursor := ""
+	for window = 0; window < 2; window++ {
+		for page := 0; page < 3; page++ {
+			seen, items, next, err := collectWindow(t.Context(), gateway, writer, source, job, 7, cursor, true)
+			if err != nil || len(seen.Allowed) != len(items) || next == "" {
+				t.Fatalf("Jira page %d window %d lost continuation: %+v, %v", page, window, seen, err)
+			}
+			if page == 1 {
+				issue := seen.Allowed[0]
+				want := "2026-10-02T00:00:00Z"
+				status := "todo"
+				if window == 1 {
+					want = "2026-10-04T00:00:00Z"
+					status = "done"
+				}
+				if issue.Key.NativeID != "7" || issue.Key.Scope != "100:91" || issue.Revision != want {
+					t.Fatalf("Jira source revision or selected scope lost: %+v", issue)
+				}
+				var normalized collection.CommonIssue
+				if json.Unmarshal(items[issue.Key].NormalizedBytes, &normalized) != nil || normalized.CommonStatus != status ||
+					normalized.CreatedAt == nil || normalized.CreatedAt.Format("2006-01-02") != "2026-10-01" ||
+					normalized.UpdatedAt == nil || normalized.UpdatedAt.Format(time.RFC3339) != want {
+					t.Fatalf("Jira normalized readback lost native state or dates: %+v", normalized)
+				}
+			}
+			if page == 2 && (len(seen.Allowed) != 1 || seen.Allowed[0].Key.NativeID != "8") {
+				t.Fatalf("last issue page was missed: %+v", seen)
+			}
+			cursor = next
+		}
+	}
+	if want := []string{"board:1", "issue:1", "issue:2", "board:1", "issue:1", "issue:2"}; !reflect.DeepEqual(requests, want) {
+		t.Fatalf("page cap skipped issues or restarted wrong page: %v", requests)
 	}
 }
 

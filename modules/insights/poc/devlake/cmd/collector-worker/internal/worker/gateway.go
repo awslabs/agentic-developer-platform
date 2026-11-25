@@ -529,6 +529,9 @@ func (gateway *Gateway) publicationPath() string {
 	if gateway.Claim.StoryHistory {
 		return "/internal/v1/stories/publish"
 	}
+	if gateway.Claim.FeedMode == "backlog.issue_snapshot.v1" {
+		return "/internal/v1/jira-snapshots/publish"
+	}
 	return "/internal/v1/pipelines/publish"
 }
 

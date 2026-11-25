@@ -20,10 +20,11 @@ COPY modules/insights/scripts/publish_ci_evidence.py /app/insights/scripts/publi
 COPY modules/insights/emitter/registry_adapter.py modules/insights/emitter/registry_runtime.py modules/insights/emitter/s3_admission.py /app/
 COPY modules/insights/emitter/upload_sessions.py /app/upload_sessions.py
 COPY modules/insights/schemas/admission-v2.json /app/admission-v2.json
-COPY modules/insights/adapters/source.py modules/insights/adapters/story_history.py modules/insights/adapters/deployment_evidence.py /app/insights/adapters/
+COPY modules/insights/adapters/source.py modules/insights/adapters/story_history.py modules/insights/adapters/jira_snapshot.py modules/insights/adapters/deployment_evidence.py /app/insights/adapters/
 COPY modules/insights/adapters/__init__.py modules/insights/adapters/ci_evidence.py modules/insights/adapters/native_lineage.py modules/insights/adapters/report_evidence.py modules/insights/adapters/requirements.py modules/insights/adapters/usage_lineage.py /app/insights/adapters/
 COPY modules/insights/schemas/source-evidence-v1.json modules/insights/schemas/deployment-evidence-v1.json modules/insights/schemas/report-evidence-v1.json /app/insights/schemas/
 COPY modules/insights/schemas/usage-evidence-v1.json /app/insights/schemas/usage-evidence-v1.json
+COPY modules/insights/schemas/tracker-snapshot-v1.json /app/insights/schemas/tracker-snapshot-v1.json
 COPY modules/insights/schemas/validate.py /app/schemas/validate.py
 COPY modules/insights/schemas/lineage/v1 /app/schemas/lineage/v1
 COPY modules/insights/projection.py modules/insights/results.py /app/insights/

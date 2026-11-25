@@ -28,6 +28,24 @@ func TestPublicationMountPrefix(test *testing.T) {
 	}
 }
 
+func TestJiraSnapshotUsesSelectedPublisherOnly(test *testing.T) {
+	selected := collection.Source{Tool: "jira", FeedMode: "backlog.issue_snapshot.v1"}
+	if !jiraSnapshotSelection([]collection.Source{selected}) || jiraSnapshotSelection([]collection.Source{{Tool: "jira"}}) ||
+		jiraSnapshotSelection([]collection.Source{selected, selected}) {
+		test.Fatal("Jira publisher was not restricted to its selected feed")
+	}
+	gateway := Gateway{Claim: Claim{FeedMode: selected.FeedMode}}
+	if gateway.publicationPath() != "/internal/v1/jira-snapshots/publish" {
+		test.Fatal("selected Jira feed did not reach snapshot admission")
+	}
+	for _, path := range []string{"/internal/v1/stories/publish", "/internal/v1/pipelines/publish"} {
+		endpoint, _ := url.Parse("https://gateway.example" + path)
+		if publicationPathMatches(endpoint, gateway.publicationPath()) {
+			test.Fatalf("Jira feed accepted foreign publisher: %s", path)
+		}
+	}
+}
+
 func TestPublicationTransport(test *testing.T) {
 	for _, address := range []string{"https://gateway.example", "http://bedrockgateway.adp-gateway.svc.cluster.local"} {
 		endpoint, _ := url.Parse(address)

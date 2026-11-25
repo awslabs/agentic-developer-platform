@@ -383,6 +383,7 @@ async def shared_jira_page(db, binding, credential, product_id, page, kind, limi
                     or not isinstance(issue.get("fields"), dict)
                     or not isinstance(issue["fields"].get("project"), dict)
                     or str(issue["fields"]["project"].get("id")) != project_id
+                    or issue["fields"]["project"].get("key", project_key) != project_key
                     for issue in issues
                 )
                 or next_token is not None

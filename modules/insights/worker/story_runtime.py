@@ -12,6 +12,7 @@ from urllib.request import Request as URLRequest, urlopen
 from fastapi import APIRouter, Header, HTTPException, Request
 
 from insights.adapters.story_history import map_records
+from insights.adapters.jira_snapshot import map_records as map_jira_records
 from upload_sessions import ObjectDeclaration, SessionDeclaration, UploadSessions
 
 BASE_SOURCE_FIELDS = {"CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope"}
@@ -21,8 +22,9 @@ def _digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
-def _selected(scope, tenant_id):
-    if (scope.get("tenant_id") != tenant_id or scope.get("story_history") is not True
+def _selected(scope, tenant_id, *, jira=False):
+    if (scope.get("tenant_id") != tenant_id or scope.get("story_history") is jira
+            or bool(scope.get("jira_snapshot")) is not jira
             or not all(isinstance(scope.get(field), str) and scope[field]
                        for field in ("project_id", "product_id", "consumer", "cell_id"))):
         raise PermissionError("story publication scope changed")
@@ -38,19 +40,19 @@ def _selected(scope, tenant_id):
     for key in keys:
         source = json.loads(key)
         feed_fields = BASE_SOURCE_FIELDS | {"FeedMode", "BindingGeneration"}
-        if (set(source) not in (BASE_SOURCE_FIELDS, feed_fields)
+        if (set(source) not in ((feed_fields,) if jira else (BASE_SOURCE_FIELDS, feed_fields))
                 or set(source) == feed_fields and
-                (source["FeedMode"] != "repository.story_history.v1" or
+                (source["FeedMode"] != ("backlog.issue_snapshot.v1" if jira else "repository.story_history.v1") or
                  type(source["BindingGeneration"]) is not int or source["BindingGeneration"] < 1 or
                  not isinstance(scope.get("source_bindings"), dict) or
                  not isinstance(scope["source_bindings"].get(key), dict) or
                  scope["source_bindings"][key].get("generation") != source["BindingGeneration"])
-                or source["Tool"] not in ("github", "gitlab")
+                or source["Tool"] not in (("jira",) if jira else ("github", "gitlab"))
                 or (source["CellID"], source["TenantID"], source["ProjectID"]) !=
                 (scope["cell_id"], tenant_id, scope["project_id"])
                 or not isinstance(source["ConnectionID"], str) or not source["ConnectionID"]
                 or not isinstance(source["Scope"], str)
-                or not re.fullmatch(r"[1-9][0-9]*", source["Scope"])
+                or not re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*" if jira else r"[1-9][0-9]*", source["Scope"])
                 or (source["Tool"], source["ConnectionID"], source["Scope"]) in sources):
             raise PermissionError("foreign story source")
         sources[source["Tool"], source["ConnectionID"], source["Scope"]] = source
@@ -59,7 +61,7 @@ def _selected(scope, tenant_id):
     return sources
 
 
-def _records(pages, scope, sources, generation):
+def _records(pages, scope, sources, generation, *, jira=False):
     if not isinstance(pages, list) or not pages or len(pages) > 1000 or type(generation) is not int or generation < 1:
         raise ValueError("complete bounded sealed export required")
     observed = scope["window"]["end"]
@@ -97,8 +99,8 @@ def _records(pages, scope, sources, generation):
                     or observation["source_snapshot"]["generation"] != generation
                     or observation["source_snapshot"]["manifest_sha256"] != receipt["content_digest"]
                     or observation["source_snapshot"]["item_sha256"] != item["item_sha256"]
-                    or observation.get("raw_data_origin") is None
-                    or observation["field_map_version"] != "story-history/1"):
+                    or not jira and observation.get("raw_data_origin") is None
+                    or observation["field_map_version"] != ("provider-native-v1" if jira else "story-history/1")):
                 raise ValueError("foreign or unsealed story observation")
             for field, value in (("tenant_id", source["TenantID"]), ("project_id", source["ProjectID"]),
                                  ("source_connection_id", source["ConnectionID"]),
@@ -110,17 +112,27 @@ def _records(pages, scope, sources, generation):
             if _digest(raw) != observation["native_sha256"] or _digest(normalized) != observation["normalized_sha256"]:
                 raise ValueError("changed sealed bytes")
             decoded = json.loads(normalized)
-            if (decoded["Kind"] != source_key["Kind"] or decoded["ID"] != source_key["NativeID"]
-                    or decoded["Revision"] != observation["source_revision"]
-                    or base64.b64decode(decoded["Raw"], validate=True) != raw):
+            if jira:
+                if (source_key["Kind"] != "issue" or decoded["Key"] != source_key
+                        or decoded["Revision"] != observation["source_revision"]
+                        or decoded["Native"] != json.loads(raw)):
+                    raise ValueError("decoded Jira origin changed")
+            elif (decoded["Kind"] != source_key["Kind"] or decoded["ID"] != source_key["NativeID"]
+                  or decoded["Revision"] != observation["source_revision"]
+                  or base64.b64decode(decoded["Raw"], validate=True) != raw):
                 raise ValueError("decoded native origin changed")
             policy = policies[policy_index]
             policy_index += 1
             if policy["item_sha256"] != item["item_sha256"] or not policy.get("descriptor_sha256"):
                 raise ValueError("export policy mismatch")
-            record, = map_records([decoded], tenant_id=scope["tenant_id"], project_id=scope["project_id"],
-                                  source_connection_id=source["ConnectionID"], source_system=source["Tool"],
-                                  scope=source["Scope"], observed_at=observed)
+            if jira:
+                record, = map_jira_records([(decoded, raw)], tenant_id=scope["tenant_id"], project_id=scope["project_id"],
+                                           source_connection_id=source["ConnectionID"], scope=source["Scope"],
+                                           observed_at=observed)
+            else:
+                record, = map_records([decoded], tenant_id=scope["tenant_id"], project_id=scope["project_id"],
+                                      source_connection_id=source["ConnectionID"], source_system=source["Tool"],
+                                      scope=source["Scope"], observed_at=observed)
             identity = tuple(record[field] for field in
                              ("source_connection_id", "record_type", "record_id", "record_revision"))
             if identity in seen:
@@ -140,6 +152,7 @@ def story_router(gateway_url, sink, *, enabled, opener=urlopen):
     router = APIRouter()
 
     @router.post("/internal/v1/stories/publish")
+    @router.post("/internal/v1/jira-snapshots/publish")
     async def publish(request: Request, tenant_id: str, job_id: str,
                       authorization: str | None = Header(default=None)):
         if not enabled():
@@ -159,14 +172,15 @@ def story_router(gateway_url, sink, *, enabled, opener=urlopen):
 
         try:
             scope = current()
-            sources = _selected(scope, tenant_id)
+            jira = request.url.path.endswith("/jira-snapshots/publish")
+            sources = _selected(scope, tenant_id, jira=jira)
             payload = bytearray()
             async for chunk in request.stream():
                 payload.extend(chunk)
                 if len(payload) > 100 * 1024 * 1024 + 8192:
                     raise ValueError("sealed export exceeds bound")
             body = json.loads(payload)
-            prepared = _records(body["pages"], scope, sources, body["generation"])
+            prepared = _records(body["pages"], scope, sources, body["generation"], jira=jira)
 
             class AdmissionAuthority:
                 def grant(self, token, actor, tenant, project, product, source):
@@ -201,7 +215,9 @@ def story_router(gateway_url, sink, *, enabled, opener=urlopen):
                         earlier = json.loads(previous)
                         observed = earlier["ingested_at"]
                         record["ingested_at"] = observed
-                        if not any(record[field] for field in ("updated_at", "created_at", "merged_at")):
+                        if jira:
+                            record["history_start"] = earlier["history_start"]
+                        if not any(record.get(field) for field in ("updated_at", "created_at", "merged_at")):
                             record["event_time"] = observed
                         if (json.dumps(record, sort_keys=True, separators=(",", ":")).encode() + b"\n" != previous):
                             raise HTTPException(409, detail="conflicting_session")
@@ -210,7 +226,7 @@ def story_router(gateway_url, sink, *, enabled, opener=urlopen):
                     product_id=scope["product_id"], source_connection_id=record["source_connection_id"],
                     source_revision=record["record_revision"], policy_revision=policy_revision,
                     idempotency_key=key, objects=[ObjectDeclaration(
-                        name="story.jsonl", sha256=_digest(data), size=len(data), record_count=1,
+                        name="tracker.jsonl" if jira else "story.jsonl", sha256=_digest(data), size=len(data), record_count=1,
                         media_type="application/x-ndjson", schema_version="admission-v2")])
                 session = admission.create(authorization, actor, scope["project_id"], declaration)
                 if sink.upload_manifest(tenant_id, scope["project_id"], session["session_id"]) is None:

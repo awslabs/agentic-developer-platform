@@ -649,6 +649,52 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
+    def test_jira_completed_pages_reach_events_and_retain_updates(self):
+        from datetime import datetime
+        from unittest.mock import patch
+
+        from modules.insights.tests.test_jira_snapshot import JiraSnapshotTest
+
+        with tempfile.TemporaryDirectory(prefix="jira-snapshots-") as directory:
+            result = subprocess.run(
+                [os.environ["DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"], "-test.run=^TestPostgresJiraCompletedPagesToAdmission$", "-test.v"],
+                env={**os.environ, "DEVLAKE_S03_WRITER_DSN": self.dsns["writer"],
+                     "DEVLAKE_S03_READER_DSN": self.dsns["reader"], "DEVLAKE_S03_SCHEMA_PATH": str(POC / "schema-manifest.json"),
+                     "DEVLAKE_JIRA_EXPORT_DIR": directory},
+                capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            exports = json.loads((Path(directory) / "jira.json").read_text())
+            self.assertEqual(len(exports), 2)
+            received = patch("modules.insights.tests.test_jira_snapshot.RECEIVED",
+                             datetime.fromisoformat(exports[0]["end"].replace("Z", "+00:00")))
+            received.start()
+            self.addCleanup(received.stop)
+            case = JiraSnapshotTest()
+            case.setUp()
+            self.addCleanup(case.doCleanups)
+            for index, exported in enumerate(exports):
+                source = exported["source"]
+                selected = {field: source[field] for field in
+                            ("CellID", "TenantID", "ProjectID", "Tool", "ConnectionID", "Scope", "FeedMode", "BindingGeneration")}
+                source_key = json.dumps(selected, separators=(",", ":"))
+                case.fixture.scope.update(cell_id=source["CellID"], receipt=exported["receipt"],
+                                          window={"end": exported["end"]}, source_keys=[source_key],
+                                          source_bindings={source_key: {"id": source["BindingID"], "generation": 1, "revision": 1}})
+                body = {"generation": exported["generation"], "pages": exported["pages"]}
+                admitted = case.publish(body)
+                self.assertEqual(admitted.status_code, 200, admitted.text)
+                self.assertEqual(case.publish(body).json(), admitted.json())
+                events = case.read_events(start=exported["start"], end=exported["end"])["items"]
+                expected = {("jira:100:91:issue:7", exported["updated"], "To Do"),
+                            ("jira:100:91:issue:8", exported["updated"], "To Do")}
+                if index == 1:
+                    expected.add(("jira:100:91:issue:7", exported["latest"], "Done"))
+                    self.assertEqual((events[0]["record_id"], events[0]["status"]), ("jira:100:91:issue:7", "Done"))
+                self.assertEqual({(event["record_id"], event["record_revision"], event["status"]) for event in events}, expected)
+                self.assertEqual(len(events), len(expected))
+
+    @unittest.skipUnless(os.environ.get("DEVLAKE_S03_NATIVE_WORKER_TEST_BINARY"), "requires pinned native worker test binary")
     def test_provider_history(self):
         from modules.insights.tests.test_story_runtime import StoryPublicationTest
 

@@ -321,6 +321,25 @@ async def test_ci_02_legacy_jira_selection_remains_collectable(test_client, db_s
     assert admitted.status_code == 201, admitted.text
     job = await db_session.get(ProductOperation, (two_sources["tenant"], admitted.json()["job_id"]))
     assert job.request["insights_sources"] == [{**body["feeds"][0], "mode": "backlog.issue_snapshot.v1"}]
+    assert job.request["jira_publication_required"] is True
+    assert job.request["pipeline_publication_required"] is False
+    claim_path = f"/internal/v1/collection-jobs/{two_sources['tenant']}/{job.id}"
+    claim = await test_client.post(claim_path + "/claim", json={"claim_key": "jira_snapshot_claim_1234"})
+    assert claim.status_code == 200, claim.text
+    finished = await test_client.post(
+        claim_path + "/finish",
+        json={
+            **{field: claim.json()[field] for field in ("attempt_id", "lease_fence")},
+            "state": "succeeded",
+            "content_digest": "a" * 64,
+            "batch_id": "12345678-1234-1234-1234-123456789abc",
+            "items": 2,
+        },
+    )
+    assert finished.status_code == 200, finished.text
+    receipt = await test_client.post(claim_path + "/receipt", json={"claim_key": "jira_snapshot_claim_1234"})
+    assert receipt.status_code == 200, receipt.text
+    assert receipt.json()["publication_required"] is True
     changed = await test_client.put(
         policy_path, json={**body, "expected_revision": 1, "feeds": [body["feeds"][0], {**body["feeds"][0], "mode": "backlog.issue_snapshot.v1"}]}
     )

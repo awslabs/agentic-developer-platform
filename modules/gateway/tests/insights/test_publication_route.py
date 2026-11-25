@@ -52,9 +52,9 @@ async def test_rejected_before_forwarding(setup, monkeypatch, condition, code):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["stories", "pipelines"])
+@pytest.mark.parametrize("kind", ["stories", "pipelines", "jira-snapshots"])
 async def test_forwards_only_selected_job_to_private_worker(setup, monkeypatch, kind):
-    setup.verify.return_value = {"story_history": kind == "stories"}
+    setup.verify.return_value = {"story_history": kind == "stories", "jira_snapshot": kind == "jira-snapshots"}
     seen = {}
 
     class Client:

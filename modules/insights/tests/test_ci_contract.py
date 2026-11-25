@@ -80,6 +80,8 @@ class InsightsCiContractTest(unittest.TestCase):
                       for name in history_check.REQUIRED_TRACE.values()]
         selection += ["test_publication_refresh.CommittedIndexTest." + name
                       for names in history_check.REQUIRED_REFRESH.values() for name in names]
+        selection += ["test_jira_snapshot.JiraSnapshotTest." + name
+                      for names in history_check.REQUIRED_JIRA.values() for name in names]
         report = {"selection": selection,
                   "results": [{"test_id": test_id, "outcome": "passed"} for test_id in selection]}
         history_check.check(report)
@@ -106,6 +108,37 @@ class InsightsCiContractTest(unittest.TestCase):
                         history_check.check({**report, "results": [item for item in report["results"]
                                              if item["test_id"] != test_id] +
                                              [{"test_id": test_id, "outcome": "skipped"}]})
+
+        for scenario, names in history_check.REQUIRED_JIRA.items():
+            for name in names:
+                test_id = "test_jira_snapshot.JiraSnapshotTest." + name
+                with self.subTest(scenario=scenario, name=name):
+                    with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                        history_check.check({**report, "selection": [item for item in selection if item != test_id]})
+                    with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                        history_check.check({**report, "results": [item for item in report["results"]
+                                             if item["test_id"] != test_id] +
+                                             [{"test_id": test_id, "outcome": "skipped"}]})
+
+    def test_jira_go_scenarios_fail_ci_if_missing_or_skipped(self):
+        spec = importlib.util.spec_from_file_location(
+            "collection_check", ROOT / "modules/insights/poc/devlake/scripts/check_collection_contracts.py")
+        collection_check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(collection_check)
+        for expected in collection_check.JIRA_CASES.values():
+            cases = [{"Action": "pass", "Test": name} for name in expected]
+            passed = "\n".join(json.dumps(case) for case in cases)
+            collection_check.require_jira_cases(passed, expected)
+            missing = "\n".join(json.dumps(case) for case in cases[1:])
+            with self.assertRaisesRegex(ValueError, "required Jira Go scenarios"):
+                collection_check.require_jira_cases(missing, expected)
+            skipped = "\n".join(json.dumps({**case, "Action": "skip"}) if index == 0 else json.dumps(case)
+                                for index, case in enumerate(cases))
+            with self.assertRaisesRegex(ValueError, "required Jira Go scenarios"):
+                collection_check.require_jira_cases(skipped, expected)
+            subtest_skip = passed + "\n" + json.dumps({"Action": "skip", "Test": cases[0]["Test"] + "/denial"})
+            with self.assertRaisesRegex(ValueError, "required Jira Go scenarios"):
+                collection_check.require_jira_cases(subtest_skip, expected)
 
     def test_image_build_uses_cloud_free_transport_on_arc(self):
         source = (ROOT / ".github/workflows/insights-ci.yml").read_text()

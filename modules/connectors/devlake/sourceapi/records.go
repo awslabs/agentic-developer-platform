@@ -144,6 +144,17 @@ func DecodePage(tool, kind, scope string, payload []byte, limit int, private boo
 			if json.Unmarshal(fields["fields"], &data) != nil || data == nil {
 				return nil, ErrSource
 			}
+			if projectID, _, selected := strings.Cut(scope, ":"); selected {
+				if SelectedBoardID(scope) == "" {
+					return nil, ErrSource
+				}
+				var project struct {
+					ID json.Number `json:"id"`
+				}
+				if json.Unmarshal(data["project"], &project) != nil || project.ID.String() != projectID {
+					return nil, ErrSource
+				}
+			}
 			if len(data["security"]) == 0 {
 				return nil, ErrSource
 			}

@@ -259,7 +259,8 @@ class EventReader:
         unique = {}
         for row in sorted(self.rows, key=lambda row: (row["received_at"], row["id"])):
             unique.setdefault(row["id"], row)
-        rows = sorted(unique.values(), key=lambda row: (row["received_at"], row["id"]), reverse=True)
+        rows = sorted(unique.values(), key=lambda row: (
+            instant(row["event_time"] if row["event_type"] == "tracker_snapshot" else row["received_at"]), row["id"]), reverse=True)
         snapshot = hashlib.sha256(encoded(rows)).hexdigest()
         scope = [tenant_id, product_id, project_id, viewer_id, start, end, limit, source, event_type, snapshot]
         position = 0
@@ -303,7 +304,8 @@ def events_router(authority, sink, *, enabled):
             raise HTTPException(403, detail="access_denied")
         def allowed(source_id, scope):
             return authority.grant(token, actor, tenant_id, project_id, product_id, source_id,
-                                   {"record_type": "repository", "record_id": scope} if scope else None)
+                                   {"record_type": "tracker" if re.fullmatch(r"[1-9][0-9]*:[1-9][0-9]*", scope)
+                                    else "repository", "record_id": scope} if scope else None)
         try:
             result = EventReader(sink, allowed, os.environ.get("INSIGHTS_PIPELINE_CURSOR_SECRET", "")).read(
                 tenant_id=tenant_id, project_id=project_id, product_id=product_id, viewer_id=actor["user_id"],
