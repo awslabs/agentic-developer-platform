@@ -147,3 +147,34 @@ def test_approval_requires_exact_verified_csr_and_kubelet_serving_signer():
 def test_rejects_implicit_approval_and_nonliteral_csr_names(options):
     with pytest.raises(ValueError):
         manifests("models", GROUP, **options)
+
+
+def test_serving_adds_namespace_access_and_only_selected_secret():
+    before = manifests("models", GROUP, profile="hybrid")
+    docs = manifests(
+        "models", GROUP, profile="hybrid", serving_auth_secret="model-auth"
+    )
+    assert docs[:4] == before
+    assert len(docs) == 6
+    for resource, verb in [
+        ("deployments", "create"),
+        ("deployments", "delete"),
+        ("replicasets", "get"),
+        ("services", "create"),
+        ("services/proxy", "create"),
+        ("services/proxy", "get"),
+        ("endpointslices", "list"),
+    ]:
+        assert allows(docs, resource, verb, namespace="models")
+        assert not allows(docs, resource, verb, namespace="other-workspace")
+    assert allows(docs, "secrets", "get", namespace="models", name="model-auth")
+    assert not allows(docs, "secrets", "get", namespace="models", name="other-secret")
+    for verb in ["list", "create", "update", "patch", "delete"]:
+        assert not allows(docs, "secrets", verb, namespace="models", name="model-auth")
+    assert not allows(docs, "roles", "create", namespace="models")
+
+
+@pytest.mark.parametrize("name", ["", "*", "../secret", 123])
+def test_serving_requires_literal_authentication_secret(name):
+    with pytest.raises(ValueError):
+        manifests("models", GROUP, serving_auth_secret=name)

@@ -11,7 +11,9 @@ import json
 import re
 
 
-def manifests(namespace, group, *, profile="batch", csr_names=()):
+def manifests(
+    namespace, group, *, profile="batch", csr_names=(), serving_auth_secret=None
+):
     if profile not in {"batch", "hybrid"}:
         raise ValueError("Select the batch or hybrid execution profile")
     if csr_names and profile != "hybrid":
@@ -137,6 +139,64 @@ def manifests(namespace, group, *, profile="batch", csr_names=()):
                 },
             ]
         )
+    if serving_auth_secret is not None:
+        if not isinstance(serving_auth_secret, str) or not re.fullmatch(
+            r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", serving_auth_secret
+        ):
+            raise ValueError("Select the existing serving authentication Secret name")
+        docs.extend(
+            pair(
+                "Role",
+                [
+                    {
+                        "apiGroups": ["apps"],
+                        "resources": ["deployments"],
+                        "verbs": [
+                            "create",
+                            "get",
+                            "list",
+                            "watch",
+                            "patch",
+                            "update",
+                            "delete",
+                        ],
+                    },
+                    {
+                        "apiGroups": ["apps"],
+                        "resources": ["replicasets"],
+                        "verbs": ["get", "list"],
+                    },
+                    {
+                        "apiGroups": [""],
+                        "resources": ["services"],
+                        "verbs": ["create", "get", "list", "patch", "update", "delete"],
+                    },
+                    {
+                        "apiGroups": [""],
+                        "resources": ["services/proxy"],
+                        "verbs": ["get", "create"],
+                    },
+                    {
+                        "apiGroups": [""],
+                        "resources": ["endpoints"],
+                        "verbs": ["get", "list"],
+                    },
+                    {
+                        "apiGroups": ["discovery.k8s.io"],
+                        "resources": ["endpointslices"],
+                        "verbs": ["get", "list"],
+                    },
+                    {
+                        "apiGroups": [""],
+                        "resources": ["secrets"],
+                        "resourceNames": [serving_auth_secret],
+                        "verbs": ["get"],
+                    },
+                ],
+                namespace,
+                suffix="-serving",
+            )
+        )
     return docs
 
 
@@ -151,6 +211,10 @@ def main():
         default=[],
         help="Exact previously verified kubelet-serving CSR; repeat for multiple nodes",
     )
+    parser.add_argument(
+        "--serving-auth-secret",
+        help="Opt in to namespace serving access and read this existing authentication Secret",
+    )
     args = parser.parse_args()
     print(
         json.dumps(
@@ -162,6 +226,7 @@ def main():
                     args.group,
                     profile=args.profile,
                     csr_names=args.csr_name,
+                    serving_auth_secret=args.serving_auth_secret,
                 ),
             },
             indent=2,

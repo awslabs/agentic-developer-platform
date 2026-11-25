@@ -311,6 +311,16 @@ workload mutation permission is included. This does not grant serving-workload
 access or create the AWS role/access entry. Verify the selected cluster and
 namespace identities against the registration before applying.
 
+For serving workloads, add `--serving-auth-secret model-auth` to the same
+renderer command, with the actual existing workspace authentication Secret.
+This adds a separate namespace Role/RoleBinding for Deployments, Services,
+ReplicaSet/backend observation, authenticated Service proxy calls and reading
+only that named Secret. Existing batch/hybrid objects keep their identities and
+rules. It creates no Secret and grants no Secret mutation, other namespace
+access or RBAC administration. Select `--profile hybrid` as well when the
+workspace uses hybrid nodes. Apply once as an installation prerequisite and
+verify access with the connected Product role before allocating capacity.
+
 For the stock EKS NVIDIA AMI and the qualified `g4dn.xlarge` profile, the optional
 `k8s/registered-gpu-device-plugin.yaml` supplies GPU device discovery. This optional
 target prerequisite is separate from the management-cluster rollout manifests. Apply
