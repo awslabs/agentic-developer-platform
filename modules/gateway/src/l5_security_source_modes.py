@@ -1,10 +1,19 @@
-"""Expose the existing registered-commit path for managed GitLab sources."""
+"""Security source modes and capability-specific repository filters."""
 
 from copy import deepcopy
 
 from sqlalchemy import select
 
 from src.products.models import ProductSourceBinding
+
+
+def assessment_exclusions(settings, capability):
+    """Repository filters do not apply to a separately selected threat document.
+
+    Document capture requires the entire immutable document and rejects filters.
+    Keep configured repository exclusions intact for both code capabilities.
+    """
+    return [] if capability == "threat_model" else deepcopy(settings.get("exclusions", []))
 
 
 async def registered_revision_sources(db, tenant_id, project_id, sources):

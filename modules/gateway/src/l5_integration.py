@@ -70,6 +70,7 @@ from src.l5_queue_registry import publisher as service_publisher
 from src.l5_readiness import profile_input_gaps, project_readiness
 from src.l5_security_branch import create_router as create_security_branch_router
 from src.l5_security_reuse_authorization import create_router as create_security_reuse_router
+from src.l5_security_source_modes import assessment_exclusions
 from src.l5_service_identity import worker_id
 from src.l5_setup_autofill import create_router as create_setup_autofill_router
 from src.l5_setup_continuations import create_router as create_setup_continuation_router
@@ -1441,7 +1442,11 @@ class GatewayConfigurationBackend:
             "visibility": settings["visibility"],
             "classification": settings["classification"],
             "causal_origin": "manual",
-            "exclusions": verification["exclusions"] if verification else settings.get("exclusions", []),
+            "exclusions": verification["exclusions"]
+            if verification
+            else assessment_exclusions(settings, run_input["capability"])
+            if service_id == "security"
+            else settings.get("exclusions", []),
             **({continuum.CONSENT: verification} if verification else {}),
             **({branch.TARGET: target} if target else {}),
             "monitoring_policy": effective_monitoring(settings),

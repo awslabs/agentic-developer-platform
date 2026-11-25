@@ -222,6 +222,8 @@ async def test_mounted_security_code_review_admission(
             "policy_ref": {**connection_ref, "record_type": "policy", "record_id": "example-budget"},
         },
     }
+    if is_threat:
+        settings["exclusions"] = ["modules", "ARCHITECTURE.md"]
     if is_continuum:
         if provider_boundary == "continuum_mixed":
             settings["capabilities"] = ["code_review", "vulnerability_remediation"]
@@ -777,6 +779,9 @@ async def test_mounted_security_code_review_admission(
         assert work is not None and snapshot is not None and receipt is not None and preparation is not None
         if is_threat:
             assert durable.admission["native_model_ref"] == current_model(binding)
+            assert durable.admission["exclusions"] == []
+            assert capture.await_args.args[2].exclusions == []
+            assert settings["exclusions"] == ["modules", "ARCHITECTURE.md"]
         else:
             assert durable.admission["source_registration"]["bucket"] == "example-source-staging"
         assert durable.admission["source_snapshots"][0]["snapshot_id"] == snapshot.id
