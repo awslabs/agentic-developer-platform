@@ -19,7 +19,7 @@
     "intent_tests": "c7ebb478024005fb2275ac81a4f660d8a240664f52fc3806f5ba5716dd288f75",
     "artifact_tests": "5fd0c24a068692e32c5ec58b5e014773d2f0bd8fb990e5031bb61ce921cff565",
     "finalizer_fixture": "a840dc65557e3293c29427c9667b3fb0244960253f9d07ca09a0a120a4904d1b",
-    "ordinary_tests": "34cc4e02b6784021903d75cf5cde8e38e1ac57d1fa43433c28b91addf57fc295"
+    "ordinary_tests": "aaeea0c6af58d2ce5a3ae28adfb071039201807e842c06c7dfc5cf84cdb02855"
   },
   "checks": [
     "modules.insights.tests.devlake_poc.test_s02_modes.OptionalModeTest.test_absent_and_false_defaults_create_no_selection",

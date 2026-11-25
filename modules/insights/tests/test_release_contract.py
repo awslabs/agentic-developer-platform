@@ -103,7 +103,8 @@ class ReleaseContractTest(unittest.TestCase):
         self.assertIn("adp-release-insights-${{ github.run_attempt }}", workflow)
         self.assertIn("if: env.ADP_MODE == 'apply'", workflow)
         self.assertIn("uses: ./.github/actions/trusted-deployment", workflow)
-        self.assertIn("TF_VAR_deployment_role_boundaries: ${{ vars.ADP_INSIGHTS_ROLE_BOUNDARIES || '{}' }}", workflow)
+        self.assertIn("run: python3 modules/insights/scripts/read_deployment_config.py", workflow)
+        self.assertNotIn("vars.ADP_INSIGHTS_ROLE_BOUNDARIES", workflow)
 
 
 if __name__ == "__main__":

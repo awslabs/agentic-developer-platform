@@ -60,12 +60,27 @@ reviewer gate. Production remains separate and requires its own approval.
 Verify the deployment runner's existing workflow restriction includes
 `insights-deploy.yml`.
 
-Configure these protected environment variables from verified resources:
+Keep only the existing `ADP_INSIGHTS_DEPLOY_ROLE_ARN` and `ADP_DEPLOY_REGION`
+bootstrap selectors in the protected GitHub environment. The workflow needs
+them to obtain its OIDC deployment identity before accessing AWS; they grant no
+ambient credential fallback. All module settings below come from the account's
+SSM Parameter Store entry `/adp/ENV/insights/deployment-config`.
+
+Create that parameter as a nonsecret `String` JSON document with these fields:
+`schema_version` (integer `1`), `account_id`, `region`, `environment`, and
+`settings`. The target fields must match the authenticated account and selected
+environment. The `settings` object must contain exactly the 27 names listed in
+`modules/insights/scripts/read_deployment_config.py`, including the continuous
+image/revision, frontend receipt, workload, source configuration and checks
+references. Values are strings; booleans use `"true"`/`"false"`, and the two maps
+use JSON-encoded object strings. Explicit empty continuous references may be
+stored during preparation, but block the continuous stage. The existing
+preflight still verifies the actual images, source bindings and native evidence.
+
+Use verified resources for these settings:
 
 | Variable | Value to verify |
 | --- | --- |
-| `ADP_INSIGHTS_DEPLOY_ROLE_ARN` | Dedicated role from the automation state |
-| `ADP_DEPLOY_REGION` | Selected cluster and backend region |
 | `ADP_INSIGHTS_ROLE_BOUNDARIES` | Exact emitter/distiller role-to-boundary map; add worker-reader only after its admission |
 | `ADP_INSIGHTS_ENABLE_WORKER_REPOSITORY` | Explicit approval for the optional worker repository |
 | `ADP_INSIGHTS_ENABLE_COLLECTOR_REPOSITORY` | Preserve the separately enabled persistent Go collector image repository |
@@ -75,6 +90,32 @@ Configure these protected environment variables from verified resources:
 | `ADP_INSIGHTS_DATASET_PUBLICATION_ENABLED` | Enable immutable dataset publication; does not start collection |
 | `ADP_INSIGHTS_STORY_TRACE_ENABLED` | Enable the worker story reader after history publication is ready |
 | `ADP_INSIGHTS_WORKER_CURSOR_SECRET_NAME` | Existing `adp-insights` Secret with a random `cursor-signing-key`; no secret values in workflow variables or Terraform |
+
+Keep credentials in their existing secret stores; this parameter contains only
+configuration and secret references. Write from a private configuration file,
+using the authorized operator profile, for example:
+
+```bash
+aws ssm put-parameter --name "/adp/${ENVIRONMENT}/insights/deployment-config" \
+  --type String --value file:///private/insights-deployment-config.json \
+  --region "$AWS_REGION"
+```
+
+Use Standard tier up to 4 KiB, or explicitly select Advanced for a document up
+to 8 KiB. For an existing parameter, review its current version before updating
+with `--overwrite`; retain the previous version for recovery. The automation
+state owner must apply the exact `ssm:GetParameter` resource added to the
+Insights deployment policy. The deployment role gets no parameter write or
+secret access. Verify the live role policy; a merged template alone does not
+install permissions.
+
+After OIDC and the SSM account check, the loader reads one atomic parameter
+snapshot. Missing access, wrong target, duplicate/unknown keys, invalid values,
+or incomplete continuous settings stop deployment. It never falls back to
+GitHub module variables. The workflow retains a receipt containing the parameter
+name, version and SHA-256, including when later preflight fails, without
+publishing the configuration values. Settings are exported only into the
+temporary job environment used by the existing deployment scripts.
 
 The Gateway base URL may include its deployed API prefix, for example
 `https://gateway.example/api`. Profile uses the same base; catalog additionally

@@ -286,6 +286,29 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
         assert found, name
 
 
+def test_insights_aws_configuration_follows_oidc_and_precedes_deployment():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/insights-deploy.yml").read_text())
+    job = workflow["jobs"]["insights"]
+    steps = job["steps"]
+    identity = next(i for i, step in enumerate(steps)
+                    if step.get("uses") == "./.github/actions/trusted-deployment")
+    account = next(i for i, step in enumerate(steps)
+                   if step.get("name") == "Confirm target account from configuration")
+    loader = next(i for i, step in enumerate(steps)
+                  if step.get("run") == "python3 modules/insights/scripts/read_deployment_config.py")
+    preflight = next(i for i, step in enumerate(steps)
+                     if step.get("name") == "Check continuous release bindings before target mutation")
+    deploy = next(i for i, step in enumerate(steps)
+                  if step.get("name") == "Run owning module stage")
+    assert identity < account < loader < preflight < deploy
+    assert "if" not in steps[loader] and not steps[loader].get("continue-on-error", False)
+    assert not any("vars.ADP_INSIGHTS_" in value for value in job["env"].values())
+    assert steps[identity]["with"]["role_arn"] == "${{ vars.ADP_INSIGHTS_DEPLOY_ROLE_ARN }}"
+    receipt = next(step for step in steps if step.get("name") == "Retain AWS configuration version receipt")
+    assert receipt["if"] == "always() && steps.deployment-config.outcome == 'success'"
+    assert receipt["with"]["if-no-files-found"] == "error"
+
+
 def test_native_input_runner_delivery_is_exact_and_deployment_setup_follows_oidc():
     workflow = yaml.safe_load((ROOT / ".github/workflows/tools-platform-deploy.yml").read_text())
     job = workflow["jobs"]["release"]

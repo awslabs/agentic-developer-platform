@@ -72,33 +72,6 @@ jobs:
       ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
       ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest || '' }}
       ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
-      ADP_CONTINUOUS_EMITTER_IMAGE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_EMITTER_IMAGE || '' }}
-      ADP_CONTINUOUS_WORKER_IMAGE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_WORKER_IMAGE || '' }}
-      ADP_CONTINUOUS_COLLECTOR_IMAGE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_COLLECTOR_IMAGE || '' }}
-      ADP_CONTINUOUS_EMITTER_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_EMITTER_REVISION || '' }}
-      ADP_CONTINUOUS_WORKER_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_WORKER_REVISION || '' }}
-      ADP_CONTINUOUS_COLLECTOR_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_COLLECTOR_REVISION || '' }}
-      ADP_CONTINUOUS_GATEWAY_IMAGE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_GATEWAY_IMAGE || '' }}
-      ADP_CONTINUOUS_GATEWAY_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_GATEWAY_REVISION || '' }}
-      ADP_CONTINUOUS_FRONTEND_RUN_ID: ${{ vars.ADP_INSIGHTS_CONTINUOUS_FRONTEND_RUN_ID || '' }}
-      ADP_CONTINUOUS_FRONTEND_RUN_ATTEMPT: ${{ vars.ADP_INSIGHTS_CONTINUOUS_FRONTEND_RUN_ATTEMPT || '' }}
-      ADP_CONTINUOUS_FRONTEND_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_FRONTEND_REVISION || '' }}
-      ADP_CONTINUOUS_FRONTEND_DEFINITION_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_FRONTEND_DEFINITION_REVISION || '' }}
-      ADP_CONTINUOUS_GATEWAY_WORKLOAD: ${{ vars.ADP_INSIGHTS_GATEWAY_WORKLOAD || '' }}
-      ADP_CONTINUOUS_SOURCE_CONFIG: ${{ vars.ADP_INSIGHTS_CONTINUOUS_SOURCE_CONFIG || '' }}
-      ADP_CONTINUOUS_CHECKS_SOURCE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_CHECKS_SOURCE || '' }}
-      TF_VAR_insights_cell_id: ${{ vars.ADP_INSIGHTS_CELL_ID || '' }}
-      TF_VAR_deployment_role_boundaries: ${{ vars.ADP_INSIGHTS_ROLE_BOUNDARIES || '{}' }}
-      TF_VAR_insights_gateway_url: ${{ vars.ADP_INSIGHTS_GATEWAY_URL || '' }}
-      TF_VAR_insights_profile_url: ${{ vars.ADP_INSIGHTS_PROFILE_URL || '' }}
-      TF_VAR_insights_catalog_url: ${{ vars.ADP_INSIGHTS_CATALOG_URL || '' }}
-      TF_VAR_registry_https_addresses: ${{ vars.ADP_INSIGHTS_REGISTRY_HTTPS_ADDRESSES || '{}' }}
-      TF_VAR_enable_worker_repository: ${{ vars.ADP_INSIGHTS_ENABLE_WORKER_REPOSITORY || 'false' }}
-      TF_VAR_enable_collector_repository: ${{ vars.ADP_INSIGHTS_ENABLE_COLLECTOR_REPOSITORY || 'false' }}
-      TF_VAR_insights_admission_enabled: ${{ vars.ADP_INSIGHTS_ADMISSION_ENABLED || 'false' }}
-      TF_VAR_insights_dataset_publication_enabled: ${{ vars.ADP_INSIGHTS_DATASET_PUBLICATION_ENABLED || 'false' }}
-      TF_VAR_insights_story_trace_enabled: ${{ vars.ADP_INSIGHTS_STORY_TRACE_ENABLED || 'false' }}
-      TF_VAR_worker_cursor_secret_name: ${{ vars.ADP_INSIGHTS_WORKER_CURSOR_SECRET_NAME || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,6 +121,17 @@ jobs:
             [[ "$observed_digest" == "$expected_digest" ]]
           fi
           echo "ADP_ACCOUNT_ID=$ADP_ACCOUNT_ID" >> "$GITHUB_ENV"
+      - name: Load Insights deployment configuration from AWS
+        id: deployment-config
+        run: python3 modules/insights/scripts/read_deployment_config.py
+      - name: Retain AWS configuration version receipt
+        if: always() && steps.deployment-config.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: insights-deployment-config-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-deployment-config/receipt.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.9.8'

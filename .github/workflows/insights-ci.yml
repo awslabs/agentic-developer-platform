@@ -20,6 +20,7 @@ on:
       - '.github/ISSUE_TEMPLATE/developer-task.md'
       - '.github/ISSUE_TEMPLATE/engineering-epic.md'
       - '.github/workflows/insights-ci.yml'
+      - '.github/workflows/insights-deploy.yml'
   workflow_dispatch:
 permissions:
   contents: read

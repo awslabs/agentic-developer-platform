@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import httpx
 from fastapi import HTTPException
+from test_deployment_config import config as deployment_config
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -175,16 +176,31 @@ class ContinuousReleaseTest(unittest.TestCase):
         raise AssertionError(arguments)
 
     def test_ci_12_02_exact_bindings_and_independent_observations(self):
+        settings = {source: self.env.get(target, "{}" if source in deployment_config.JSON_SETTINGS
+                    else "false" if source in deployment_config.BOOLEAN_SETTINGS else "")
+                    for target, source in deployment_config.SETTINGS.items()}
+        parameter = {"Name": "/adp/dev/insights/deployment-config", "Version": 1, "Type": "String",
+                     "ARN": "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/deployment-config",
+                     "Value": json.dumps({"schema_version": 1, "account_id": "000000000000",
+                                          "region": "us-east-1", "environment": "dev", "settings": settings})}
+        with tempfile.TemporaryDirectory() as directory:
+            # Prove the loader supplies bindings from AWS without inherited
+            # release settings; keep the independent observations below.
+            environment = {key: value for key, value in self.env.items() if key not in deployment_config.SETTINGS}
+            environment.update({"RUNNER_TEMP": directory, "GITHUB_ENV": directory + "/job-env"})
+            deployment_config.configure(environment, lambda _: json.dumps({"Parameter": parameter}).encode())
+            loaded = dict(line.split("=", 1) for line in pathlib.Path(environment["GITHUB_ENV"]).read_text().splitlines())
+        for component in ("EMITTER", "WORKER", "COLLECTOR"):
+            self.assertEqual(loaded["ADP_CONTINUOUS_" + component + "_REVISION"], "d" * 40)
+        self.assertEqual(loaded["ADP_CONTINUOUS_FRONTEND_RUN_ID"], "11")
         with patch.object(release, "frontend_release", return_value={"source_revision": "a" * 40}):
-            result = release.verify(self.env, self.read)
+            result = release.verify(environment | loaded, self.read)
         self.assertEqual(set(result["observations"]), set(release.CHECKS))
         self.assertEqual(result["images"], {key.lower(): value for key, value in self.images.items()})
         workflow = (ROOT.parent.parent / ".github/workflows/insights-deploy.yml").read_text()
-        for component in ("EMITTER", "WORKER", "COLLECTOR"):
-            self.assertIn("ADP_CONTINUOUS_" + component + "_REVISION:", workflow)
+        self.assertIn("run: python3 modules/insights/scripts/read_deployment_config.py", workflow)
         self.assertIn("verify_continuous_ingestion.py verify", workflow)
-        self.assertIn("ADP_CONTINUOUS_FRONTEND_RUN_ID:", workflow)
-        self.assertNotIn("ADP_CONTINUOUS_FRONTEND_WORKLOAD:", workflow)
+        self.assertNotIn("ADP_CONTINUOUS_FRONTEND_WORKLOAD", loaded)
         deploy = (ROOT / "deploy.sh").read_text()
         self.assertIn('"-var=insights_native_refresh_enabled=true"', deploy)
 

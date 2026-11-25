@@ -303,6 +303,7 @@ class DeployScriptTest(unittest.TestCase):
         ssm_read = next(statement for statement in policy["Statement"] if statement["Action"] == "ssm:GetParameter")
         self.assertEqual(set(ssm_read["Resource"]), {
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/platform/account-id",
+            "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/deployment-config",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-consumer-verification-keys",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-authority-gateway-url",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/gateway/cloudfront-domain",
