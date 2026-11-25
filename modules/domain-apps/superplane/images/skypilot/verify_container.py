@@ -135,6 +135,7 @@ def main():
             "import sky,OpenSSL,cryptography,anyio; assert sky.__version__=="
             + repr(args.expected_version)
         )
+        execute(Path(__file__).with_name("verify_nebius_spot.py").read_text())
         if args.expected_version == "0.12.3":
             execute(
                 Path(__file__).with_name("verify_aws_native_cleanup.py").read_text()
