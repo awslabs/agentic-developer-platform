@@ -7,14 +7,14 @@ before provider I/O so subsequent authority checks cannot lock themselves out.
 """
 
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from src.agentauth.gitlab_execution import resolve_project
 from src.agentauth.root_bindings import root_bindings
 from src.gitlab.managed_source import native_oauth, resolve, validate_repository
 from src.shared.database import get_session_factory
-from src.shared.identity.product_authority import stored_product_actor
 from src.shared.identity.resolver import resolve_root_user_entity_id
+from src.shared.schemas.auth import TokenContext
 
 from .accepted_node import contract_from_plan
 from .execution_policy import Action
@@ -100,7 +100,18 @@ async def owner_authority(binding, *, merge=False):
             principal = await resolve_root_user_entity_id(db, flow.org_id, policy.principal_id)
             if human != principal:
                 refuse()
-            actor = await stored_product_actor(db, user_id=human, tenant_id=flow.org_id)
+            # The persisted acceptance identifies the human; resolve() below
+            # rechecks their current workspace, Product team and native home.
+            # Native home access has no platform-admin exception, so do not
+            # require an unrelated Cognito administrator lookup in the engine.
+            actor = TokenContext(
+                user_id=human,
+                org_id=flow.org_id,
+                team_id="",
+                department_id="",
+                account_type="human",
+                expires_at=datetime.now(UTC) + timedelta(seconds=30),
+            )
             matches = [
                 row
                 for row in root_bindings()
