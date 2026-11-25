@@ -1,0 +1,26 @@
+name: Publish retained Insights CI report
+description: Admit a source-owned report and its metadata after a GitHub Actions job, including failed jobs.
+inputs:
+  report:
+    description: Path to the retained report bytes on this runner
+    required: false
+  metadata:
+    description: Path to source-owned metadata and report descriptor
+    required: false
+  manifest:
+    description: JSON array of local report and metadata paths when publishing multiple reports
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REPORT_PATH: ${{ inputs.report }}
+        METADATA_PATH: ${{ inputs.metadata }}
+        MANIFEST_PATH: ${{ inputs.manifest }}
+      run: |
+        if [ -n "$MANIFEST_PATH" ]; then
+          python3 modules/insights/integrations/ci/github_actions.py --manifest "$MANIFEST_PATH"
+        else
+          python3 modules/insights/integrations/ci/github_actions.py "$REPORT_PATH" --metadata "$METADATA_PATH"
+        fi

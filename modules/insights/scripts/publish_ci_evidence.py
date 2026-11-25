@@ -335,6 +335,23 @@ def publish_ci(report_path, *, environment=os.environ):
                    token=environment["INSIGHTS_CI_TOKEN"], product_id=environment["INSIGHTS_CI_PRODUCT_ID"])
 
 
+def report_runner_identity(environment):
+    provider = environment.get("INSIGHTS_CI_PROVIDER", "gitlab" if environment.get("GITLAB_CI") == "true" else "github")
+    if provider == "github":
+        identity = {"subject_sha": environment["GITHUB_SHA"], "run_id": environment["GITHUB_RUN_ID"],
+                    "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"]), "job_id": environment["GITHUB_JOB"]}
+        scope = environment.get("GITHUB_REPOSITORY_ID")
+    elif provider == "gitlab":
+        identity = {"subject_sha": environment["CI_COMMIT_SHA"], "run_id": environment["CI_PIPELINE_ID"],
+                    "run_attempt": 1, "job_id": environment["CI_JOB_ID"]}
+        scope = environment["CI_PROJECT_ID"]
+    else:
+        raise ValueError("unsupported CI provider")
+    if scope is not None:
+        identity.update(source_system=provider, source_scope=scope)
+    return identity
+
+
 def publish_report(report_path, metadata_path, *, environment=os.environ, client=None):
     with metadata_path.open("rb") as handle:
         metadata = handle.read(report_evidence.MAX_BYTES + 1)
@@ -344,13 +361,11 @@ def publish_report(report_path, metadata_path, *, environment=os.environ, client
     expected = {"tenant_id": environment["INSIGHTS_CI_TENANT_ID"],
                 "project_id": environment["INSIGHTS_CI_PROJECT_ID"],
                 "source_connection_id": environment["INSIGHTS_CI_SOURCE_CONNECTION_ID"],
-                "subject_sha": environment["GITHUB_SHA"], "run_id": environment["GITHUB_RUN_ID"],
-                "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"]), "job_id": environment["GITHUB_JOB"]}
-    if "GITHUB_REPOSITORY_ID" in environment:
-        expected.update(source_system="github", source_scope=environment["GITHUB_REPOSITORY_ID"])
+                **report_runner_identity(environment)}
+    if "source_scope" in expected:
         if any(key in context and context[key] != expected[key] for key in ("source_system", "source_scope")):
             raise ValueError("report repository identity mismatch")
-        context.update(source_system="github", source_scope=environment["GITHUB_REPOSITORY_ID"])
+        context.update(source_system=expected["source_system"], source_scope=expected["source_scope"])
     try:
         with report_path.open("rb") as handle:
             content = handle.read(report_evidence.MAX_BYTES + 1)

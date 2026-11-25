@@ -1,62 +1,77 @@
 {
   "version": 2,
   "issue": 10211,
-  "updated_at": "2026-11-23T05:29:08.546Z",
-  "node_address": "adp-10182/epic-10182/w1/report-capture",
-  "flow_id": "4bc2b7b5-baa3-4296-8587-298e87050d26",
+  "updated_at": "2026-11-25T03:37:56.188Z",
+  "node_address": "adp-10182-continuous/epic-10182/w2/CI-05",
+  "flow_id": "7619e76c-a31b-4a27-aa09-be9ae8656f09",
   "plan": [
     {
-      "id": "capture",
-      "title": "Preserve source revisions and actual test outcomes in admitted evidence",
+      "id": "publisher",
+      "title": "Preserve native identity and exact retained bytes through controlled publication",
       "status": "done",
       "taskIds": [
-        "AC-01-c1",
-        "AC-01-c-wire",
-        "AC-01-t1",
-        "AC-01-t2"
-      ],
-      "completed": 4,
-      "total": 4
-    },
-    {
-      "id": "isolation",
-      "title": "Prevent misleading joins and cross-Project publication",
-      "status": "done",
-      "taskIds": [
-        "AC-02-c1",
-        "AC-02-t1",
-        "AC-02-t2"
-      ],
-      "completed": 3,
-      "total": 3
-    },
-    {
-      "id": "recovery",
-      "title": "Make producer retries safe without rewriting evidence history",
-      "status": "done",
-      "taskIds": [
-        "AC-03-c1",
-        "AC-03-t1"
+        "CI-05-verified-implementation-c1",
+        "CI-05-verified-implementation-t1"
       ],
       "completed": 2,
       "total": 2
     },
     {
-      "id": "ci-manifest",
-      "title": "Make the command inventory accurately describe the shipped CLI",
+      "id": "hooks",
+      "title": "Publish automatically when either CI provider finishes a job",
       "status": "done",
       "taskIds": [
-        "CI-01"
+        "CI-05-verified-implementation-c2",
+        "CI-05-verified-implementation-t2",
+        "CI-05-verified-implementation-c3",
+        "CI-05-verified-implementation-t3",
+        "CI-05-verified-implementation-c-wire",
+        "CI-05-verified-implementation-t4"
       ],
-      "completed": 1,
-      "total": 1
+      "completed": 6,
+      "total": 6
     },
     {
-      "id": "ci-permissions",
-      "title": "Keep the endpoint inventory aligned with the client",
+      "id": "recovery",
+      "title": "Recover publication without hiding failures or duplicating evidence",
       "status": "done",
       "taskIds": [
-        "CI-02"
+        "CI-05-verified-implementation-c4",
+        "CI-05-verified-implementation-t5"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "denial",
+      "title": "Deny unauthorized evidence and show missing reports explicitly",
+      "status": "done",
+      "taskIds": [
+        "CI-05-verified-implementation-c5",
+        "CI-05-verified-implementation-t6",
+        "CI-05-verified-implementation-t7",
+        "CI-05-verified-implementation-t8"
+      ],
+      "completed": 4,
+      "total": 4
+    },
+    {
+      "id": "ci-repair",
+      "title": "Remove incidental timing failures without weakening the tested safeguards",
+      "status": "done",
+      "taskIds": [
+        "CI-05-review-frontend-timeout",
+        "CI-05-review-metering-clock"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "image-verification",
+      "title": "Verify the reported image-build failure without weakening its checks",
+      "status": "done",
+      "taskIds": [
+        "CI-05-review-image-smoke"
       ],
       "completed": 1,
       "total": 1
@@ -64,241 +79,385 @@
   ],
   "tasks": [
     {
-      "id": "AC-01-c1",
+      "id": "CI-05-verified-implementation-c1",
       "kind": "code",
-      "criterion": "AC-01",
-      "title": "Preserve immutable requirement revisions and measured CI attempts",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Publish retained report bytes with explicit provider, run, job, attempt and subject identity",
       "status": "done",
       "covers": [],
-      "files": [],
-      "note": "Prior implementation and passing SCN-01 verification retained; no new source changes.",
+      "files": [
+        "modules/insights/scripts/publish_ci_evidence.py"
+      ],
+      "note": "Prior completion retained; unchanged in this investigation.",
       "planStep": {
-        "id": "capture",
-        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
+        "id": "publisher",
+        "title": "Preserve native identity and exact retained bytes through controlled publication"
       },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
       "attempt": 1,
-      "checkpoint_note": "Prior implementation and passing SCN-01 verification retained; no new source changes."
+      "checkpoint_note": "Prior completion retained; unchanged in this investigation."
     },
     {
-      "id": "AC-01-c-wire",
-      "kind": "code",
-      "criterion": "AC-01",
-      "title": "Reconcile selected CI publication and artifact retention with admission",
-      "status": "done",
-      "covers": [],
-      "files": [],
-      "note": "Prior retention-order verification retained; Insights workflow unchanged.",
-      "planStep": {
-        "id": "capture",
-        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
-      },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
-      "attempt": 1,
-      "checkpoint_note": "Prior retention-order verification retained; Insights workflow unchanged."
-    },
-    {
-      "id": "AC-01-t1",
+      "id": "CI-05-verified-implementation-t1",
       "kind": "test",
-      "criterion": "AC-01",
-      "title": "Run deterministic capture integration fixture for revisions, outcomes and coverage",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Run publisher integration fixture for exact bytes, descriptors and native identity",
       "status": "done",
       "covers": [
-        "AC-01-c1",
-        "AC-01-c-wire"
+        "CI-05-verified-implementation-c1"
       ],
       "files": [
-        "modules/insights/tests/test_capture_contract.py"
+        "modules/insights/tests/test_ci_publishers.py"
       ],
-      "note": "Prior 286-test run and discovered, passing SCN-01 retained; not rerun this pass.",
+      "note": "Prior 428-test verification retained; not rerun. Supplied current-head Insights verify check passed.",
       "planStep": {
-        "id": "capture",
-        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
+        "id": "publisher",
+        "title": "Preserve native identity and exact retained bytes through controlled publication"
       },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
       "attempt": 1,
-      "checkpoint_note": "Prior 286-test run and discovered, passing SCN-01 retained; not rerun this pass."
+      "checkpoint_note": "Prior 428-test verification retained; not rerun. Supplied current-head Insights verify check passed."
     },
     {
-      "id": "AC-01-t2",
-      "kind": "test",
-      "criterion": "AC-01",
-      "title": "Run locally executable CI checks selected by the final capture-test diff",
-      "status": "done",
-      "covers": [
-        "AC-01-c-wire",
-        "CI-01"
-      ],
-      "files": [],
-      "note": "Prior checks retained. This pass verified the three shard-11 cases and Gateway lint/format. Operator confirms passing published-head CI; no duplicate broad sweep or new-head CI claim.",
-      "planStep": {
-        "id": "capture",
-        "title": "Preserve source revisions and actual test outcomes in admitted evidence"
-      },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
-      "attempt": 1,
-      "checkpoint_note": "Prior checks retained. This pass verified the three shard-11 cases and Gateway lint/format. Operator confirms passing published-head CI; no duplicate broad sweep or new-head CI claim."
-    },
-    {
-      "id": "AC-02-c1",
+      "id": "CI-05-verified-implementation-c2",
       "kind": "code",
-      "criterion": "AC-02",
-      "title": "Keep mismatched subjects separate and represent missing evidence as gaps",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Invoke publication at GitHub Actions job completion for retained reports",
       "status": "done",
       "covers": [],
-      "files": [],
-      "note": "Existing behavior and prior passing SCN-02 retained.",
+      "files": [
+        "modules/insights/integrations/ci/github_actions.py",
+        "modules/insights/integrations/ci/github-action/action.yml"
+      ],
+      "note": "Prior completion retained; unchanged in this investigation.",
       "planStep": {
-        "id": "isolation",
-        "title": "Prevent misleading joins and cross-Project publication"
+        "id": "hooks",
+        "title": "Publish automatically when either CI provider finishes a job"
       },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
       "attempt": 1,
-      "checkpoint_note": "Existing behavior and prior passing SCN-02 retained."
+      "checkpoint_note": "Prior completion retained; unchanged in this investigation."
     },
     {
-      "id": "AC-02-t1",
+      "id": "CI-05-verified-implementation-t2",
       "kind": "test",
-      "criterion": "AC-02",
-      "title": "Run integration fixture for mismatched SHA and incomplete sources",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Run real-shaped GitHub Actions hook integration fixture",
       "status": "done",
       "covers": [
-        "AC-02-c1"
+        "CI-05-verified-implementation-c2"
       ],
       "files": [
-        "modules/insights/tests/test_capture_contract.py"
+        "modules/insights/tests/test_ci_publishers.py"
       ],
-      "note": "Prior passing H2-query and incomplete-evidence assertions retained.",
+      "note": "Prior verification retained; not rerun.",
       "planStep": {
-        "id": "isolation",
-        "title": "Prevent misleading joins and cross-Project publication"
+        "id": "hooks",
+        "title": "Publish automatically when either CI provider finishes a job"
       },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
       "attempt": 1,
-      "checkpoint_note": "Prior passing H2-query and incomplete-evidence assertions retained."
+      "checkpoint_note": "Prior verification retained; not rerun."
     },
     {
-      "id": "AC-02-t2",
-      "kind": "test",
-      "criterion": "AC-02",
-      "title": "Run negative admission fixture for forged Project and nested foreign references",
-      "status": "done",
-      "covers": [
-        "AC-02-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_capture_contract.py"
-      ],
-      "note": "Prior denial and absence-of-publication verification retained.",
-      "planStep": {
-        "id": "isolation",
-        "title": "Prevent misleading joins and cross-Project publication"
-      },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
-      "attempt": 1,
-      "checkpoint_note": "Prior denial and absence-of-publication verification retained."
-    },
-    {
-      "id": "AC-03-c1",
+      "id": "CI-05-verified-implementation-c3",
       "kind": "code",
-      "criterion": "AC-03",
-      "title": "Retain stable admission keys and immutable revision and attempt history",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Invoke publication at GitLab CI job completion for retained reports",
       "status": "done",
       "covers": [],
-      "files": [],
-      "note": "Existing replay behavior and prior passing SCN-03 retained.",
+      "files": [
+        "modules/insights/integrations/ci/gitlab_ci.py",
+        "modules/insights/integrations/ci/gitlab-ci.yml"
+      ],
+      "note": "Prior completion retained; unchanged in this investigation.",
+      "planStep": {
+        "id": "hooks",
+        "title": "Publish automatically when either CI provider finishes a job"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained; unchanged in this investigation."
+    },
+    {
+      "id": "CI-05-verified-implementation-t3",
+      "kind": "test",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Run real-shaped GitLab CI hook integration fixture",
+      "status": "done",
+      "covers": [
+        "CI-05-verified-implementation-c3"
+      ],
+      "files": [
+        "modules/insights/tests/test_ci_publishers.py"
+      ],
+      "note": "Prior verification retained; not rerun.",
+      "planStep": {
+        "id": "hooks",
+        "title": "Publish automatically when either CI provider finishes a job"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Prior verification retained; not rerun."
+    },
+    {
+      "id": "CI-05-verified-implementation-c-wire",
+      "kind": "code",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Wire completion publication into the selected Insights workflow",
+      "status": "done",
+      "covers": [],
+      "files": [
+        ".github/workflows/insights-ci.yml",
+        "modules/insights/integrations/ci/github_actions.py"
+      ],
+      "note": "Prior completion retained. Current workflow and complete changed-file set inspected; no workflow changes made.",
+      "planStep": {
+        "id": "hooks",
+        "title": "Publish automatically when either CI provider finishes a job"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion retained. Current workflow and complete changed-file set inspected; no workflow changes made."
+    },
+    {
+      "id": "CI-05-verified-implementation-t4",
+      "kind": "test",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Run workflow discovery and completion-path integration assertions",
+      "status": "done",
+      "covers": [
+        "CI-05-verified-implementation-c-wire"
+      ],
+      "files": [
+        "modules/insights/tests/test_ci_publishers.py",
+        "modules/insights/scripts/check-required-ci-publishers.py"
+      ],
+      "note": "Prior discovery-guard verification retained; not rerun.",
+      "planStep": {
+        "id": "hooks",
+        "title": "Publish automatically when either CI provider finishes a job"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Prior discovery-guard verification retained; not rerun."
+    },
+    {
+      "id": "CI-05-verified-implementation-c4",
+      "kind": "code",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Keep failed job outcomes and report bytes intact across duplicate publication and lost acknowledgement",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/integrations/ci/github_actions.py"
+      ],
+      "note": "Prior completion retained; unchanged in this investigation.",
       "planStep": {
         "id": "recovery",
-        "title": "Make producer retries safe without rewriting evidence history"
+        "title": "Recover publication without hiding failures or duplicating evidence"
       },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
       "attempt": 1,
-      "checkpoint_note": "Existing replay behavior and prior passing SCN-03 retained."
+      "checkpoint_note": "Prior completion retained; unchanged in this investigation."
     },
     {
-      "id": "AC-03-t1",
+      "id": "CI-05-verified-implementation-t5",
       "kind": "test",
-      "criterion": "AC-03",
-      "title": "Run restart and replay integration fixture with committed manifest readback",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Run failed-job duplicate and lost-acknowledgement integration fixture",
       "status": "done",
       "covers": [
-        "AC-03-c1"
+        "CI-05-verified-implementation-c4"
       ],
       "files": [
-        "modules/insights/tests/test_capture_contract.py"
+        "modules/insights/tests/test_ci_publishers.py"
       ],
-      "note": "Prior immutable-manifest and independent R2 readback verification retained.",
+      "note": "Prior recovery verification retained; not rerun.",
       "planStep": {
         "id": "recovery",
-        "title": "Make producer retries safe without rewriting evidence history"
+        "title": "Recover publication without hiding failures or duplicating evidence"
       },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
       "attempt": 1,
-      "checkpoint_note": "Prior immutable-manifest and independent R2 readback verification retained."
+      "checkpoint_note": "Prior recovery verification retained; not rerun."
     },
     {
-      "id": "CI-01",
+      "id": "CI-05-verified-implementation-c5",
       "kind": "code",
-      "criterion": "Required CI",
-      "title": "Restore agreement between the shipped command manifest and CLI parsers",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Reject foreign or revoked reports and expose absent retained bytes as missing evidence",
       "status": "done",
-      "covers": [
-        "AC-01-t2"
-      ],
+      "covers": [],
       "files": [
-        "modules/gateway/cli/command-manifest.json"
+        "modules/insights/integrations/ci/github_actions.py",
+        "modules/insights/integrations/ci/manifest.py"
       ],
-      "note": "Shared correction and prior complete manifest-suite pass retained; supplied published-head shard 1 passed.",
+      "note": "Prior completion retained; unchanged in this investigation.",
       "planStep": {
-        "id": "ci-manifest",
-        "title": "Make the command inventory accurately describe the shipped CLI"
+        "id": "denial",
+        "title": "Deny unauthorized evidence and show missing reports explicitly"
       },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
       "attempt": 1,
-      "checkpoint_note": "Shared correction and prior complete manifest-suite pass retained; supplied published-head shard 1 passed."
+      "checkpoint_note": "Prior completion retained; unchanged in this investigation."
     },
     {
-      "id": "CI-02",
+      "id": "CI-05-verified-implementation-t6",
       "kind": "test",
-      "criterion": "Required CI",
-      "title": "Restore agreement between extracted client endpoints and the permission inventory",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Run mismatched source and SHA negative publication fixture",
       "status": "done",
       "covers": [
-        "AC-01-t2"
+        "CI-05-verified-implementation-c5"
       ],
       "files": [
-        "modules/gateway/tests/auth/test_endpoint_inventory_complete.py"
+        "modules/insights/tests/test_ci_publishers.py"
       ],
-      "note": "Shared correction and prior complete endpoint-inventory suite pass retained; no recurrence identified.",
+      "note": "Prior denial verification retained; not rerun.",
       "planStep": {
-        "id": "ci-permissions",
-        "title": "Keep the endpoint inventory aligned with the client"
+        "id": "denial",
+        "title": "Deny unauthorized evidence and show missing reports explicitly"
       },
-      "started_at": "2026-11-23T05:29:08.546Z",
-      "finished_at": "2026-11-23T05:29:08.546Z",
-      "run_id": "d26ca806-35b7-5a32-9c45-f127eb57791d",
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
       "attempt": 1,
-      "checkpoint_note": "Shared correction and prior complete endpoint-inventory suite pass retained; no recurrence identified."
+      "checkpoint_note": "Prior denial verification retained; not rerun."
+    },
+    {
+      "id": "CI-05-verified-implementation-t7",
+      "kind": "test",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Run missing retained bytes and explicit gap fixture",
+      "status": "done",
+      "covers": [
+        "CI-05-verified-implementation-c5"
+      ],
+      "files": [
+        "modules/insights/tests/test_ci_publishers.py"
+      ],
+      "note": "Prior missing-evidence verification retained; not rerun.",
+      "planStep": {
+        "id": "denial",
+        "title": "Deny unauthorized evidence and show missing reports explicitly"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Prior missing-evidence verification retained; not rerun."
+    },
+    {
+      "id": "CI-05-verified-implementation-t8",
+      "kind": "test",
+      "criterion": "CI-05-verified-implementation",
+      "title": "Run revoked publisher delegation denial fixture",
+      "status": "done",
+      "covers": [
+        "CI-05-verified-implementation-c5"
+      ],
+      "files": [
+        "modules/insights/tests/test_ci_publishers.py"
+      ],
+      "note": "Prior revoked-delegation verification retained; not rerun.",
+      "planStep": {
+        "id": "denial",
+        "title": "Deny unauthorized evidence and show missing reports explicitly"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Prior revoked-delegation verification retained; not rerun."
+    },
+    {
+      "id": "CI-05-review-frontend-timeout",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Keep stale-edit protection reliable within the existing frontend test timeout",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/ProductServices.test.tsx"
+      ],
+      "note": "Prior repair and 5,327-test local pass retained. Supplied current-head Frontend Unit Tests check passed; no additional edits or reruns.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Remove incidental timing failures without weakening the tested safeguards"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and 5,327-test local pass retained. Supplied current-head Frontend Unit Tests check passed; no additional edits or reruns."
+    },
+    {
+      "id": "CI-05-review-metering-clock",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Make delayed-receipt validation independent of incidental permit-clock elapsed time",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/tests/proxy/test_mantle_metering_admission.py"
+      ],
+      "note": "Prior fixture-only repair and 25-test PostgreSQL pass retained. Supplied current-head shard 4 passed; no additional edits or reruns.",
+      "planStep": {
+        "id": "ci-repair",
+        "title": "Remove incidental timing failures without weakening the tested safeguards"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Prior fixture-only repair and 25-test PostgreSQL pass retained. Supplied current-head shard 4 passed; no additional edits or reruns."
+    },
+    {
+      "id": "CI-05-review-image-smoke",
+      "kind": "test",
+      "criterion": "required-checks",
+      "title": "Investigate the image-smoke timeout against the prepared tree",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/ci/smoke-vm.py",
+        "modules/insights/ci/smoke-images.sh",
+        "modules/insights/tests/test_ci_contract.py",
+        "modules/insights/tests/test_worker_image.py"
+      ],
+      "note": "Inspection and bounded reproduction completed without source edits. Python unittest discovery passed 11 smoke-contract and 4 image tests. The unchanged smoke-vm.py command built and cold-started both images in 787 seconds and required VM exit 85. Hosted timeout remains uncleared; local package-network failures limit equivalence with CI.",
+      "planStep": {
+        "id": "image-verification",
+        "title": "Verify the reported image-build failure without weakening its checks"
+      },
+      "started_at": "2026-11-25T03:37:56.188Z",
+      "finished_at": "2026-11-25T03:37:56.188Z",
+      "run_id": "1e899909-e4e8-5fd1-bacc-b13fe1fc5854",
+      "attempt": 1,
+      "checkpoint_note": "Inspection and bounded reproduction completed without source edits. Python unittest discovery passed 11 smoke-contract and 4 image tests. The unchanged smoke-vm.py command built and cold-started both images in 787 seconds and required VM exit 85. Hosted timeout remains uncleared; local package-network failures limit equivalence with CI."
     }
   ]
 }

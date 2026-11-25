@@ -66,6 +66,8 @@ jobs:
         run: python3 -m pip install -r modules/insights/emitter/requirements.txt -r modules/insights/schemas/requirements.txt pytest==9.0.3
       - name: Run isolated Insights contract tests
         run: python3 modules/insights/scripts/publish_ci_evidence.py run-tests "$RUNNER_TEMP/insights-tests.json"
+      - name: Require discovered, passing CI publisher scenarios
+        run: python3 modules/insights/scripts/check-required-ci-publishers.py "$RUNNER_TEMP/insights-tests.json"
       - name: Require discovered, passing history scenarios
         run: python3 modules/insights/scripts/check-required-history-tests.py "$RUNNER_TEMP/insights-tests.json"
       - name: Run required native lineage emitter scenarios
@@ -91,6 +93,34 @@ jobs:
           name: insights-tests-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/insights-tests.json
           if-no-files-found: warn
+      - name: Retain native lineage JUnit report
+        if: always()
+        uses: ./.github/actions/upload-ci-evidence-s3
+        with:
+          name: insights-lineage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-lineage-tests.xml
+          if-no-files-found: warn
+      - name: Prepare retained JUnit publication metadata when authorized
+        if: always() && github.event_name == 'workflow_dispatch' && vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'
+        env:
+          INSIGHTS_CI_TENANT_ID: ${{ vars.INSIGHTS_CI_TENANT_ID }}
+          INSIGHTS_CI_PROJECT_ID: ${{ vars.INSIGHTS_CI_PROJECT_ID }}
+          INSIGHTS_CI_SOURCE_CONNECTION_ID: ${{ vars.INSIGHTS_CI_SOURCE_CONNECTION_ID }}
+          INSIGHTS_CI_POLICY_REVISION: ${{ vars.INSIGHTS_CI_POLICY_REVISION }}
+        run: python3 modules/insights/integrations/ci/github_actions.py --prepare-junit "$RUNNER_TEMP/insights-lineage-tests.xml" --metadata "$RUNNER_TEMP/insights-lineage-metadata.json"
+      - name: Admit retained JUnit report when authorized
+        if: always() && github.event_name == 'workflow_dispatch' && vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'
+        uses: ./modules/insights/integrations/ci/github-action
+        with:
+          report: ${{ runner.temp }}/insights-lineage-tests.xml
+          metadata: ${{ runner.temp }}/insights-lineage-metadata.json
+        env:
+          INSIGHTS_CI_ADMISSION_URL: ${{ vars.INSIGHTS_CI_ADMISSION_URL }}
+          INSIGHTS_CI_TENANT_ID: ${{ vars.INSIGHTS_CI_TENANT_ID }}
+          INSIGHTS_CI_PROJECT_ID: ${{ vars.INSIGHTS_CI_PROJECT_ID }}
+          INSIGHTS_CI_PRODUCT_ID: ${{ vars.INSIGHTS_CI_PRODUCT_ID }}
+          INSIGHTS_CI_SOURCE_CONNECTION_ID: ${{ vars.INSIGHTS_CI_SOURCE_CONNECTION_ID }}
+          INSIGHTS_CI_TOKEN: ${{ secrets.INSIGHTS_CI_TOKEN }}
       - name: Admit actual Insights CI results when authorized
         if: always() && github.event_name == 'workflow_dispatch' && vars.INSIGHTS_CI_PUBLISH_ENABLED == 'true'
         env:
