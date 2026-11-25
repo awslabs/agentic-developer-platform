@@ -166,6 +166,6 @@ async def require_current_security_admission(db, run):
         raise _denied()
 
     if run.input.get(branch.TARGET) is not None and run.input.get("capability") == "vulnerability_remediation":
-        from src.l5_security_remediation import require_target_repair_scope
+        from src.l5_continuum_task_source import require_target_repair_scope
 
         await require_target_repair_scope(db, run)
