@@ -86,6 +86,70 @@ def test_unscoped_contract_rejected(field, value):
         r["validate_contract"](contract, original)
 
 
+@pytest.mark.parametrize("digest", ["f" * 64, "", "../receipt", "f" * 63])
+def test_optional_renewal_digest_is_explicit_and_bounded(digest):
+    original, contract = fixtures()
+    contract["parser"]["renewal_sha256"] = digest
+    if digest == "f" * 64:
+        r["validate_contract"](contract, original)
+    else:
+        with pytest.raises(ValueError):
+            r["validate_contract"](contract, original)
+
+
+@pytest.mark.parametrize(
+    "fault", [None, "image", "source_revision", "cluster_arn", "status", "same_time", "older"]
+)
+def test_renewal_preserves_protected_identity_and_original_evidence(fault):
+    original = {
+        "schema_version": "product-parser-qualification/v1",
+        "status": "qualified",
+        "image": "registry/image@sha256:" + "a" * 64,
+        "source_revision": "b" * 40,
+        "cluster_arn": "original-cluster",
+        "finished_at": 1000,
+    }
+    before = deepcopy(original)
+    renewed = {**original, "finished_at": 2000}
+    if fault in ("image", "source_revision", "cluster_arn", "status"):
+        renewed[fault] = "changed"
+    elif fault == "same_time":
+        renewed["finished_at"] = 1000
+    elif fault == "older":
+        renewed["finished_at"] = 999
+    if fault:
+        with pytest.raises(ValueError, match="Parser renewal"):
+            r["qualification_renewal"](original, renewed)
+    else:
+        assert r["qualification_renewal"](original, renewed) == renewed
+    assert original == before
+
+
+@pytest.mark.parametrize("fault", [None, "expired", "future", "cleanup", "policy"])
+def test_renewal_still_requires_live_freshness_isolation_and_cleanup(fault):
+    tests = runpy.run_path(
+        str(ROOT / "modules/agent-context/tests/test_product_parser_qualification.py")
+    )
+    release, renewed, live, read = tests["fixture"]()
+    original = {**deepcopy(renewed), "finished_at": -100000}
+    if fault == "expired":
+        renewed["finished_at"] = -90000
+    elif fault == "future":
+        renewed["finished_at"] = 2000
+    elif fault == "cleanup":
+        renewed["tests"][0]["deletion_observed"] = False
+    elif fault == "policy":
+        live["policy"]["spec"]["egress"] = [{}]
+    selected = r["qualification_renewal"](original, renewed)
+    if fault:
+        with pytest.raises(ValueError, match="Parser qualification:"):
+            tests["qualification"]["verify"](release, selected, read, now=1001)
+    else:
+        assert (
+            tests["qualification"]["verify"](release, selected, read, now=1001) == original["image"]
+        )
+
+
 def api_fixture():
     return {
         "actions/runs/300": {

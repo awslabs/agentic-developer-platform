@@ -27,6 +27,16 @@ Existing release, parser, engine and activation-ledger bindings remain protected
 workflow inputs and are checked during execution. Operators do not need to read
 those variables through the GitHub API to dispatch this continuation.
 
+If the original parser qualification has expired, perform a fresh qualification
+of the **same image, source revision and cluster**. Preserve the original receipt
+and protected URI/digest. Publish the new receipt immutably at
+`product-context/parser/qualifications/<sha256>.json` in the same evidence bucket,
+and add `renewal_sha256` to the continuation's `parser` object. Recovery reads
+both receipts, requires the same protected identity and a newer completion time,
+then runs all normal freshness, isolation, fixture and cleanup checks against
+the new evidence. A renewal cannot select a different parser build or remove a
+verification requirement. No GitHub variable needs to change for this renewal.
+
 Dispatch on main with the reviewed `source_revision`, receipt `recovery_sha256`,
 and environment. Reserve `gateway-release-dev` through the
 existing maintenance workflow before preparing the receipt, and keep that

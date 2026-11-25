@@ -46,6 +46,33 @@ def continuation_uri(bucket, digest):
     return f"s3://{bucket}/product-context/release/continuations/{digest}.json"
 
 
+def qualification_renewal(original, renewed):
+    """Fresh runtime evidence may renew time, never the protected parser identity."""
+    require(
+        original.get("schema_version")
+        == renewed.get("schema_version")
+        == "product-parser-qualification/v1"
+        and original.get("status") == renewed.get("status") == "qualified",
+        "Parser renewal requires qualified receipts",
+    )
+    require(
+        all(
+            original.get(key) and original[key] == renewed.get(key)
+            for key in ("image", "source_revision", "cluster_arn")
+        ),
+        "Parser renewal changed the protected identity",
+    )
+    require(
+        type(original.get("finished_at")) in (int, float)
+        and type(renewed.get("finished_at")) in (int, float)
+        and renewed["finished_at"] > original["finished_at"],
+        "Parser renewal is not newer than the original evidence",
+    )
+    # The normal live verifier still validates freshness, isolation, fixtures,
+    # cleanup and installed images against the selected renewal.
+    return renewed
+
+
 def read(args):
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=90)
 
@@ -150,7 +177,12 @@ def validate_contract(c, original):
     )
     require(c["engines"] == "search-v1,markdown-v1,scip-v1", "Unexpected engine recovery scope")
     require(
-        set(c["parser"]) == {"uri", "sha256"} and SHA.fullmatch(c["parser"]["sha256"]),
+        set(c["parser"]) in ({"uri", "sha256"}, {"uri", "sha256", "renewal_sha256"})
+        and SHA.fullmatch(c["parser"]["sha256"])
+        and (
+            "renewal_sha256" not in c["parser"]
+            or SHA.fullmatch(c["parser"]["renewal_sha256"] or "")
+        ),
         "Missing qualification",
     )
     candidate = deepcopy(original)
@@ -344,6 +376,18 @@ def main():
                 "product-context/parser/",
                 proof["reads"],
             )
+            if "renewal_sha256" in c["parser"]:
+                renewal_digest = c["parser"]["renewal_sha256"]
+                _, renewed = private_document(
+                    s3,
+                    f"s3://{bucket}/product-context/parser/qualifications/{renewal_digest}.json",
+                    renewal_digest,
+                    bucket,
+                    "product-context/parser/",
+                    proof["reads"],
+                )
+                qualification = qualification_renewal(qualification, renewed)
+                proof["parser_renewal_sha256"] = renewal_digest
             sys.path.insert(0, str(ROOT / "modules/gateway"))
             from deployment_evidence.store import EvidenceStore
 
@@ -382,6 +426,8 @@ def main():
             )
             inventory = os.environ.get("ADP_GATEWAY_WRITER_INVENTORY", "[]")
             installed.update(contract["installed_writers"](candidate, inventory, read))
+            proof["writer_inventory"] = json.loads(inventory)
+            proof["verified_writers"] = sorted(installed)
             pod = installed["bedrockgateway"][1][0]["metadata"]["name"]
             schema = read(
                 [
