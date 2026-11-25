@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from urllib.parse import quote
 
+from .gitlab_owner import owner_client
 from .gitlab_provider import GitlabFlowClient
 from .merge_evidence import (
     CheckEvidence,
@@ -229,10 +230,10 @@ class GitlabMergeObserver:
 
 
 async def observe_gitlab(binding, *, client=None, clock=lambda: datetime.now(UTC)):
-    api = await GitlabFlowClient.for_binding(binding, client=client)
-    observer = GitlabMergeObserver(api, clock)
-    observation = await observer.observe(binding)
-    return observation, observer.evidence(observation)
+    async with owner_client(binding, client=client) as api:
+        observer = GitlabMergeObserver(api, clock)
+        observation = await observer.observe(binding)
+        return observation, observer.evidence(observation)
 
 
 async def read_gitlab(binding, *, client=None, clock=lambda: datetime.now(UTC)):
@@ -279,13 +280,10 @@ async def perform_gitlab(binding, state, *, method, reauthorize, client=None, cl
         True,
     ):
         raise CycleBlockedError("gitlab_merge_assignment_changed")
-    api = await GitlabFlowClient.for_binding(binding, client=client)
-    # The existing controller verifies engine review and full repository evidence
-    # in this callback immediately before the native, expected-head merge.
-    await reauthorize()
-    result, _ = await api.request(
-        "PUT", f"/merge_requests/{binding.pr_number}/merge", body={"sha": state.head_sha, "squash": method == "squash", "auto_merge": False}
-    )
+    async with owner_client(binding, client=client, reauthorize=reauthorize) as api:
+        result, _ = await api.request(
+            "PUT", f"/merge_requests/{binding.pr_number}/merge", body={"sha": state.head_sha, "squash": method == "squash", "auto_merge": False}
+        )
     if (
         not isinstance(result, dict)
         or str(result.get("id")) != binding.provider_pr_node_id
