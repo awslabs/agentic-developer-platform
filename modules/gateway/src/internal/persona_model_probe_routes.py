@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.admin.persona_models.native_probe_contract import NATIVE_PROBE_PERSONAS, native_request_shape
+from src.admin.persona_models.request_shape_manifest import expected_request_shape
 from src.internal.auth_deps import verify_internal_or_irsa
 from src.internal.persona_model_probe_service import (
     ProbeConflictError,
@@ -32,11 +33,20 @@ class StrictBody(BaseModel):
 
 
 class ClaimRequest(StrictBody):
+    claude_model: str | None = Field(default=None, min_length=1, max_length=255)
     native_persona: str | None = Field(default=None, max_length=128)
     native_model: str | None = Field(default=None, min_length=1, max_length=255)
 
     @model_validator(mode="after")
     def native_profile(self):
+        if self.claude_model is not None and (
+            self.native_persona is not None
+            or self.native_model is not None
+            or self.task_persona is not None
+            or self.task_input_transport is not None
+            or expected_request_shape(self.claude_model) is None
+        ):
+            raise ValueError("Choose one registered Claude SDK model without another probe profile")
         if self.native_persona is not None and (self.native_persona not in NATIVE_PROBE_PERSONAS or self.task_persona is not None):
             raise ValueError("Choose one registered native probe profile")
         if self.native_model is not None and self.native_persona is None:
@@ -147,6 +157,7 @@ async def claim(body: ClaimRequest, db: AsyncSession = Depends(get_db)) -> Claim
         task_persona=body.task_persona,
         native_persona=body.native_persona,
         native_model=body.native_model,
+        claude_model=body.claude_model,
         **({"task_input_transport": body.task_input_transport} if body.task_input_transport else {}),
     )
     if not result.claimed or result.slot is None:
