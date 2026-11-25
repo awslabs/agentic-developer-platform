@@ -108,8 +108,10 @@ For an existing SkyPilot 0.12.3 installation, the selected `skypilot-api` build
 also accepts `SKYPILOT_EXISTING_BASE`, an explicitly reviewed digest in the
 target account's existing `adp-superplane-skypilot` repository. This selects
 `images/skypilot/Dockerfile.nebius-existing`, which adds the native Nebius plugin
-and its verified hybrid scripts without installing packages or changing the
-SkyPilot version. The source/base-specific immutable tag and separate
+and its verified hybrid scripts without changing the SkyPilot version. It pins
+the compatible Nebius SDK and backports explicit new-instance Spot pricing as
+described in [Nebius Spot compatibility](../images/skypilot/NEBIUS-SPOT.md).
+The source/base-specific immutable tag and separate
 `skypilot-0.12.3-nebius-existing-v1` label preserve that distinction. This build
 does not qualify an upgrade to 0.14.3 or claim retained request recovery.
 

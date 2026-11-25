@@ -1,5 +1,5 @@
 # Add the native Nebius plugin to a separately reviewed, installed SkyPilot
-# 0.12.3 image without changing its Python/provider packages or database format.
+# 0.12.3 image without changing its SkyPilot version or database format.
 # The exact base is private deployment input, never a floating default.
 ARG SKYPILOT_EXISTING_BASE
 FROM ${SKYPILOT_EXISTING_BASE}
@@ -8,6 +8,14 @@ USER root
 RUN --network=none python3 -c "from importlib.metadata import version; assert version('skypilot') == '0.12.3'"
 COPY install_nebius_cleanup.py nebius_cleanup.py /opt/adp-skypilot/
 RUN --network=none python3 /opt/adp-skypilot/install_nebius_cleanup.py
+# New Spot instances require an explicit pricing model. This is the SDK floor
+# and launch policy already used upstream by SkyPilot 0.14.3.
+ADD --checksum=sha256:954c86cc7420781280053e6885261f7de5ef65a2782e43116f76ecfb22919cac \
+    https://files.pythonhosted.org/packages/f5/72/3ffe22c5eaffa277c4d6f832608c51400d0394f70267226cd24301d168b9/nebius-0.6.12-py3-none-any.whl /tmp/nebius-0.6.12-py3-none-any.whl
+RUN --network=none python3 -m pip install --no-index --no-deps /tmp/nebius-0.6.12-py3-none-any.whl \
+    && rm /tmp/nebius-0.6.12-py3-none-any.whl && python3 -m pip check
+COPY install_nebius_spot.py /opt/adp-skypilot/
+RUN --network=none python3 /opt/adp-skypilot/install_nebius_spot.py
 COPY install_aws_fallback_cleanup.py aws_fallback_cleanup.py /opt/adp-skypilot/
 RUN --network=none python3 /opt/adp-skypilot/install_aws_fallback_cleanup.py
 COPY nebius_backend.py /opt/adp-skypilot/nebius_backend.py
