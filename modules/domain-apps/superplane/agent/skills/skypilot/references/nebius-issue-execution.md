@@ -34,8 +34,8 @@ operation or invent another request ID. Retain the original provider request IDs
    readiness depends on the plugin. Preserve existing labels and taints, and
    never label another node to make a pending workload run.
 4. Continue polling until that original finalization is `observed: true` and its
-   node is Ready with the approved allocatable GPU count. Repeat steps 2–4 with
-   index `1` for two-node capacity. Each receipt binds a provider instance to its
+   node is Ready with the approved allocatable GPU count. Repeat steps 2–4 for
+   every remaining zero-based index in the approved node count. Each receipt binds a provider instance to its
    SSM managed-node name, Kubernetes UID and advertised gateway IP. A two-node
    test requires two distinct instance IDs and Kubernetes UIDs; only after both
    pass these checks may the workload run.
@@ -49,8 +49,7 @@ operation or invent another request ID. Retain the original provider request IDs
    `down` and observe the original request. The API checks provider instances,
    disks, security groups and GPU clusters, not just the SkyPilot job status.
 7. After provider absence, delete only the recorded original Kubernetes nodes,
-   with UID preconditions. Submit and observe `cleanup-node-0` (and `1` for two
-   nodes). These remove the original gateway peer and the operation-owned SSM
+   with UID preconditions. Submit and observe `cleanup-node-0` for every approved node index. These remove the original gateway peer and the operation-owned SSM
    activation/managed registration; they preserve the shared gateway and its
    preconfigured secondary addresses.
 8. Poll with `adp superplane deploy execution --workspace "$WORKSPACE_ID"

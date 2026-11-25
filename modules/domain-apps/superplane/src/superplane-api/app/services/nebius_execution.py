@@ -52,12 +52,37 @@ def require(value, message="Original hybrid execution binding differs"):
         raise OperationRefused(message)
 
 
+def verify_gateway_interfaces(hybrid, interfaces):
+    gateway = hybrid["gateway"]
+    require(
+        len(interfaces)
+        == len({n.get("gateway_interface", gateway)["eni_id"] for n in hybrid["nodes"]})
+    )
+    # Existing single-interface inputs remain valid. New rosters may use
+    # other interfaces on the same gateway, each with its own verified IPs.
+    for node in hybrid["nodes"]:
+        selected = node.get("gateway_interface", gateway)
+        matches = [
+            i for i in interfaces if i["NetworkInterfaceId"] == selected["eni_id"]
+        ]
+        require(len(matches) == 1)
+        interface = matches[0]
+        require(
+            interface["Attachment"]["InstanceId"] == gateway["instance_id"]
+            and interface["MacAddress"] == selected["eni_mac"]
+            and interface["SourceDestCheck"] is False
+            and node["gateway_vpc_ip"]
+            in {p["PrivateIpAddress"] for p in interface["PrivateIpAddresses"]},
+            "Gateway IP/interface prerequisites are not installed",
+        )
+
+
 def allowed_action(action):
     return isinstance(action, str) and (
         action in {"launch", "down"}
         or bool(
             re.fullmatch(
-                r"(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-[0-7]",
+                r"(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*)",
                 action,
             )
         )
@@ -255,24 +280,17 @@ class IssueNebiusProvider(Provider):
             and nodes[0]["PublicIpAddress"] == gateway["endpoint"]
             and nodes[0]["SourceDestCheck"] is False
         )
+        selected_interfaces = {
+            n.get("gateway_interface", gateway)["eni_id"] for n in hybrid["nodes"]
+        }
         interfaces = (
             await self.aws(
                 "ec2",
                 "describe_network_interfaces",
-                NetworkInterfaceIds=[gateway["eni_id"]],
+                NetworkInterfaceIds=sorted(selected_interfaces),
             )
         )["NetworkInterfaces"]
-        require(
-            len(interfaces) == 1
-            and interfaces[0]["Attachment"]["InstanceId"] == gateway["instance_id"]
-            and interfaces[0]["MacAddress"] == gateway["eni_mac"]
-            and interfaces[0]["SourceDestCheck"] is False
-        )
-        require(
-            {n["gateway_vpc_ip"] for n in hybrid["nodes"]}
-            <= {p["PrivateIpAddress"] for p in interfaces[0]["PrivateIpAddresses"]},
-            "Gateway secondary IP prerequisites are not installed",
-        )
+        verify_gateway_interfaces(hybrid, interfaces)
 
     async def inventory(self, *, fresh=False):
         if self.observation is not None and not fresh:
@@ -1173,7 +1191,7 @@ async def node_input(provider, call, index):
             "operation_id": scope["operation_id"],
             "role": "node",
             "action": "add",
-            **node,
+            **{key: node[key] for key in ("gateway_vpc_ip", "node_tunnel_ip")},
             "gateway_vpc_cidr": gateway["vpc_cidr"],
             "gateway_public_key": gateway["public_key"],
             "gateway_tunnel_ip": gateway["tunnel_ip"],
@@ -1277,10 +1295,12 @@ async def gateway_submit(provider, call, index, *, remove):
         "operation_id": provider.scope["operation_id"],
         "role": "gateway",
         "action": "remove" if remove else "add",
-        **h["nodes"][index],
+        **{key: h["nodes"][index][key] for key in ("gateway_vpc_ip", "node_tunnel_ip")},
         "gateway_vpc_cidr": gateway["vpc_cidr"],
         "node_public_key": public_key,
-        "gateway_eni_mac": gateway["eni_mac"],
+        "gateway_eni_mac": h["nodes"][index].get("gateway_interface", gateway)[
+            "eni_mac"
+        ],
     }
     import superplane_executor
 

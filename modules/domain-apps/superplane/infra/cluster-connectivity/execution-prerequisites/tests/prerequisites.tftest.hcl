@@ -214,3 +214,40 @@ run "additional_gateway_interface_only" {
     error_message = "Only the new interface must use the selected gateway's existing subnet/security groups and two explicit addresses."
   }
 }
+
+run "four_slot_gateway_interface" {
+  command = plan
+  variables {
+    hybrid_execution = {
+      product_role_name       = "ADP-Agent-example"
+      workspace_id            = "00000000-0000-4000-8000-000000000001"
+      hybrid_node_role_arn    = "arn:aws:iam::444455556666:role/existing-hybrid-node"
+      hybrid_access_entry_arn = "arn:aws:eks:us-east-1:444455556666:access-entry/example-target/role/444455556666/existing-hybrid-node/entry"
+      gateway_instance_id     = "i-00000000000000001"
+    }
+    hybrid_gateway_interface = {
+      source_eni_id = "eni-00000000000000001"
+      addresses     = ["10.0.0.20", "10.0.0.21", "10.0.0.22", "10.0.0.23"]
+      device_index  = 1
+    }
+  }
+  override_data {
+    target = data.aws_network_interface.hybrid_gateway_source[0]
+    values = {
+      subnet_id       = "subnet-00000000000000001"
+      security_groups = ["sg-00000000000000001"]
+      attachment      = [{ instance_id = "i-00000000000000001", device_index = 0, attachment_id = "eni-attach-example", instance_owner_id = "444455556666", network_card_index = 0 }]
+    }
+  }
+  assert {
+    condition = (
+      aws_network_interface.hybrid_gateway[0].subnet_id == "subnet-00000000000000001" &&
+      aws_network_interface.hybrid_gateway[0].security_groups == toset(["sg-00000000000000001"]) &&
+      aws_network_interface.hybrid_gateway[0].private_ips == toset(["10.0.0.20", "10.0.0.21", "10.0.0.22", "10.0.0.23"]) &&
+      aws_network_interface.hybrid_gateway[0].source_dest_check == false &&
+      aws_network_interface_attachment.hybrid_gateway[0].instance_id == "i-00000000000000001" &&
+      aws_network_interface_attachment.hybrid_gateway[0].device_index == 1
+    )
+    error_message = "Only the new interface must use the selected gateway's existing subnet/security groups and four explicit addresses."
+  }
+}

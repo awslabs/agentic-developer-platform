@@ -217,6 +217,15 @@ async def registered_catalog(request, db, org_id, workspace_id, *, workload_kind
                             for item in regions
                         ],
                         "node_count": plan["node_count"],
+                        **(
+                            {
+                                "request_configurable": True,
+                                "serving_runtime": plan["serving_runtime"],
+                                "max_node_count": plan["node_count"],
+                            }
+                            if "serving_runtime" in plan
+                            else {}
+                        ),
                         "accelerators": list(plan["accelerators"]),
                         "max_gpus_per_node": plan["max_gpus_per_node"],
                         "cpus": plan["cpus"],

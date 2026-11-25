@@ -291,3 +291,54 @@ def test_concurrent_bootstrap_change_cannot_report_success(tmp_path):
             run=changed_source,
             bootstrap_source=bootstrap_files(tmp_path),
         )
+
+
+def test_nebius_guard_updates_with_transport_rollout_preserving_sky_image(tmp_path):
+    calls, run, original = bootstrap_runner()
+    (tmp_path / "skypilot_runtime.py").write_text(original["data"]["sitecustomize.py"])
+    (tmp_path / "skypilot_bootstrap.py").write_text(original["data"]["bootstrap.py"])
+    guard = tmp_path / "skypilot_nebius_guard.py"
+    guard.write_text("new_nebius_guard = True\n")
+
+    def current_image(args, **kwargs):
+        result = run(args, **kwargs)
+        if "configmap/skypilot-config" not in args:
+            value = json.loads(result.stdout)
+            value["spec"]["template"]["spec"]["containers"][0]["image"] = IMAGE
+            value["spec"]["template"]["spec"]["containers"].append(
+                {"name": "authenticated-transport", "image": "old-transport"}
+            )
+            result.stdout = json.dumps(value)
+        return result
+
+    result = module.update(
+        "skypilot",
+        IMAGE,
+        run=current_image,
+        transport_image="example.invalid/api@sha256:" + "b" * 64,
+        bootstrap_source=tmp_path,
+        nebius_guard_source=guard,
+    )
+    assert result["rollout_verified"] and result["previous_image"] == IMAGE
+    source_patch = next(
+        call
+        for call in calls
+        if "patch" in call and "configmap/skypilot-config" in call
+    )
+    changes = [
+        op
+        for op in json.loads(source_patch[source_patch.index("-p") + 1])
+        if op["op"] != "test"
+    ]
+    assert changes == [
+        {
+            "op": "replace",
+            "path": "/data/skypilot_nebius_guard.py",
+            "value": guard.read_text(),
+        }
+    ]
+    assert set(result["bootstrap_sha256"]) == {
+        "bootstrap.py",
+        "sitecustomize.py",
+        "skypilot_nebius_guard.py",
+    }

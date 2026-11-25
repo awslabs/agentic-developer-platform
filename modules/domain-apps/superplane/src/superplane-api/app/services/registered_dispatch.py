@@ -69,11 +69,18 @@ def approved_request(
     adp_org_id,
     now=None,
     execution_mode=None,
+    model_options=None,
 ):
     """Build the exact reviewable request; the facade still authorizes and stores it."""
     try:
         now = now or datetime.now(UTC)
-        plan = profile["plan"]
+        from superplane_contracts.serving import resolve_serving_profile
+
+        plan = (
+            resolve_serving_profile(profile, handoff, model_options)["plan"]
+            if model_options is not None
+            else profile["plan"]
+        )
         native_aws = "aws_native_placement" in plan
         nebius = plan.get("provider") == "nebius"
         hybrid = plan.get("bootstrap_mode") == "skypilot-hybrid"
@@ -407,8 +414,18 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
         validate_request,
     )
 
-    request = approved_request(handoff, now=now, **scope)
-    plan = scope["profile"]["plan"]
+    from superplane_contracts.serving import resolve_serving_profile
+
+    try:
+        selected_profile = resolve_serving_profile(
+            scope["profile"], handoff, model_options
+        )
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        raise RegisteredDispatchRefused(
+            "serving request does not fit installed runtime or capacity"
+        ) from None
+    request = approved_request(handoff, now=now, model_options=model_options, **scope)
+    plan = selected_profile["plan"]
     binding = scope["binding"]
     nebius = plan.get("provider") == "nebius"
     regions = (
@@ -455,7 +472,7 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
         ):
             raise ValueError("registered model or capacity differs")
         controller_profile = execution_profile(
-            scope["profile"], binding, target["cluster_id"]
+            selected_profile, binding, target["cluster_id"]
         )
         controller_profile.update(
             max_cost_micros=int(request.parameters["max_cost_micros"]),

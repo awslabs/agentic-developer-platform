@@ -2188,7 +2188,7 @@ def parser():
         create_deploy.add_argument("--product-run-id", help="Original Product run identity; requires --handoff-file")
         create_deploy.add_argument("--execution-mode", choices=("issue-agent",), help="Bind the approved plan to direct execution by its original issue agent")
         create_deploy.add_argument("--serving-framework", choices=("vllm", "sglang"), help="Defaults to the server's choice")
-        create_deploy.add_argument("--replicas", type=int, help="The current controller supports one replica")
+        create_deploy.add_argument("--replicas", type=int, help="Number of serving replicas; must fit the selected capacity")
         create_deploy.add_argument("--gpu-per-replica", type=int, help="1-8")
         create_deploy.add_argument("--tensor-parallel-size", type=int, help="1-8")
         create_deploy.add_argument("--max-model-len", type=int, help="Maximum context length")

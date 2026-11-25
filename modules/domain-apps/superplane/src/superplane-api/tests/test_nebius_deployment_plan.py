@@ -230,7 +230,7 @@ def test_registered_plan_refuses_changed_approval_bindings(change):
         {"memory_gb": 8},
         {"disk_size": 0},
         {"physical_gpus": 1},
-        {"accelerators": ["A100:1"]},
+        {"accelerators": ["H100:2"]},
         {"region": "us-west-2"},
         {"hybrid": {}},
         {"image_id": "ami-0123456789abcdef0"},
@@ -430,3 +430,38 @@ def test_generated_setup_records_terminal_outcome_without_running_past_failure(
     original = marker.read_bytes()
     subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert marker.read_bytes() == original  # Terminal evidence is never overwritten.
+
+
+@pytest.mark.parametrize("count", [1, 4, 8])
+def test_nebius_serving_replicas_reach_task_workload_and_cleanup(count):
+    from superplane_executor.workspace import Workspace
+
+    profile = nebius_profile(spot=True, count=count)
+    defaults = profile_fixture(uuid4())
+    profile["model_options"] = defaults["model_options"] | {"replicas": count}
+    profile["workload"] = defaults["workload"]
+    profile["serving_auth_contract"] = defaults["serving_auth_contract"]
+    preview, values = build(profile)
+    plan = parsed(preview, values)
+    assert plan.data.get("serving_replicas", 1) == count
+    assert len(plan.hybrid["nodes"]) == count
+    operation = SimpleNamespace(
+        request=preview.request,
+        plan_digest="a" * 64,
+        grant=SimpleNamespace(
+            lease=SimpleNamespace(workspace_id=values["workspace_id"])
+        ),
+    )
+    deployment, service = Workspace.objects(None, operation, values["target"], plan)
+    assert deployment["spec"]["replicas"] == count
+    assert service["spec"]["selector"] == deployment["spec"]["selector"]["matchLabels"]
+    actions = [step["operation_kind"] for step in plan.steps]
+    assert "delete_cluster" in actions
+    assert all(f"cleanup-node-{i}" in actions for i in range(count))
+
+
+def test_nebius_gpu_family_is_a_capacity_choice():
+    profile = nebius_profile()
+    profile["accelerators"] = ["H100:1", "A100:1"]
+    preview, values = preview_for(profile)
+    assert parsed(preview, values).data["accelerators"] == ["H100:1", "A100:1"]

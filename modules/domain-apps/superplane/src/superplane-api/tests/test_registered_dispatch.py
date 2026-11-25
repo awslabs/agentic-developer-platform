@@ -719,3 +719,96 @@ def test_direct_native_batch_seals_only_capacity_effects_and_real_helper_shape(
                 org_id=scope["principal"].org_id,
                 workspace_id=scope["principal"].workspace_id,
             )
+
+
+@pytest.mark.parametrize(
+    "nodes,replicas,model",
+    [(1, 1, "org/model-a"), (2, 2, "org/model-b"), (4, 4, "org/model-c")],
+)
+def test_reusable_nebius_serving_profile_resolves_each_request(
+    tmp_path, nodes, replicas, model
+):
+    from tests.test_nebius_deployment_plan import nebius_profile
+    from tests.test_controller_deployment_plan import profile_fixture
+    from superplane_executor.deployment_plan import validate_request
+
+    handoff, scope = fixture(tmp_path)
+    binding = scope["binding"]
+    defaults = profile_fixture("00000000-0000-0000-0000-000000000003")
+    plan = nebius_profile(spot=True, count=4)
+    plan.update(
+        provider="nebius",
+        bootstrap_mode="skypilot-hybrid",
+        serving_runtime="vllm",
+        physical_gpus=1,
+        model_options=defaults["model_options"],
+        workload=defaults["workload"],
+        serving_auth_contract=defaults["serving_auth_contract"],
+        cluster_arn=binding["cluster_arn"],
+        endpoint=binding["endpoint"],
+        namespace=binding["namespace"],
+        credential_reference={
+            "credential_id": binding["credential_reference_id"],
+            "credential_service": "aws",
+            "credential_label": scope["credential_label"],
+        },
+    )
+    scope["profile"]["plan"] = plan
+    scope["operation_id"] = "62fb8cdb-5671-4aa3-b038-488aece10001"
+    scope["execution_mode"] = "issue-agent"
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"gpu": scope["profile"]})
+    )
+    handoff["task"].update(
+        num_nodes=nodes,
+        resources={
+            "cloud": "nebius",
+            "region": "eu-north1",
+            "accelerators": {"H100": 1},
+            "use_spot": True,
+        },
+    )
+    handoff["operation"].update(
+        provider="nebius",
+        allowed_regions=["eu-north1"],
+        join_path_by_region={"eu-north1": "hybrid"},
+    )
+    options = defaults["model_options"] | {"replicas": replicas, "model_name": model}
+    target = {
+        key: plan[key]
+        for key in (
+            "cluster_id",
+            "cluster_arn",
+            "endpoint",
+            "namespace",
+            "provider_account_id",
+        )
+    }
+    preview = approved_preview(
+        handoff, target=target, name="request-model", model_options=options, **scope
+    )
+    validated = validate_request(
+        preview.request, target, org_id="org-a", workspace_id="workspace-a"
+    )
+    assert validated.data["node_count"] == nodes
+    assert validated.data.get("serving_replicas", 1) == replicas
+    assert validated.data["workload"]["command"] == [
+        "python3",
+        "/opt/adp-serving/serve.py",
+    ]
+    assert validated.data["workload"]["args"][1] == model
+    assert len(validated.hybrid["nodes"]) == nodes
+    assert scope["profile"]["plan"]["node_count"] == 4
+    assert scope["profile"]["plan"]["model_options"]["model_name"] == "fixture/model"
+    # An exact approved model/count change must create a different request digest.
+    changed = approved_preview(
+        handoff,
+        target=target,
+        name="request-model",
+        model_options=options | {"model_name": "org/other"},
+        **scope,
+    )
+    assert (
+        changed.request.parameters["controller_request_sha256"]
+        != preview.request.parameters["controller_request_sha256"]
+    )

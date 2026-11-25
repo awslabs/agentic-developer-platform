@@ -10,12 +10,13 @@ variable "hybrid_gateway_interface" {
   validation {
     condition = var.hybrid_gateway_interface == null ? true : (
       can(regex("^eni-[a-f0-9]{17}$", var.hybrid_gateway_interface.source_eni_id)) &&
-      length(var.hybrid_gateway_interface.addresses) == 2 &&
-      length(distinct(var.hybrid_gateway_interface.addresses)) == 2 &&
+      length(var.hybrid_gateway_interface.addresses) > 0 &&
+      length(distinct(var.hybrid_gateway_interface.addresses)) == length(var.hybrid_gateway_interface.addresses) &&
       alltrue([for ip in var.hybrid_gateway_interface.addresses : can(cidrnetmask("${ip}/32"))]) &&
-      var.hybrid_gateway_interface.device_index == 1
+      var.hybrid_gateway_interface.device_index >= 1 &&
+      floor(var.hybrid_gateway_interface.device_index) == var.hybrid_gateway_interface.device_index
     )
-    error_message = "Select the original gateway ENI, two distinct IPv4 addresses and unused device index 1."
+    error_message = "Select the original gateway ENI, distinct IPv4 addresses and an unused positive device index supported by the gateway."
   }
 }
 

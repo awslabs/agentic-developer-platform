@@ -242,12 +242,13 @@ def build_deployment_preview(
             or batch_options is not None
         ):
             raise ValueError("model options differ from reviewed profile")
-        # The current controller contract emits one serving replica. Do not
-        # approve multiple replicas and silently run fewer than were requested.
         if workload_kind == "serving" and (
-            type(model_options["replicas"]) is not int or model_options["replicas"] != 1
+            type(model_options["replicas"]) is not int
+            or model_options["replicas"] < 1
+            or model_options["replicas"] * model_options["gpu_per_replica"]
+            > profile["physical_gpus"]
         ):
-            raise ValueError("controller supports one serving replica")
+            raise ValueError("serving replicas exceed approved physical capacity")
         if workload_kind == "batch" and (
             model_options != {}
             or profile["model_options"] != {}
@@ -341,6 +342,9 @@ def build_deployment_preview(
         )
         data = {key: profile[key] for key in shared_fields}
         certificate = data.pop("certificate_authority")
+        # Omission preserves the bytes of existing single-replica approvals.
+        if workload_kind == "serving" and model_options["replicas"] != 1:
+            data["serving_replicas"] = model_options["replicas"]
         if (is_nebius or "hybrid" in profile) and "batch_parallelism" in profile:
             data["batch_parallelism"] = profile["batch_parallelism"]
         if is_regional:

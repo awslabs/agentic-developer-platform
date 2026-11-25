@@ -81,9 +81,27 @@ def validate(value, node_count, cluster_arn):
         if (
             not isinstance(nodes, list)
             or len(nodes) != node_count
-            or any(set(n) != {"gateway_vpc_ip", "node_tunnel_ip"} for n in nodes)
+            or any(
+                set(n)
+                not in (
+                    {"gateway_vpc_ip", "node_tunnel_ip"},
+                    {"gateway_vpc_ip", "node_tunnel_ip", "gateway_interface"},
+                )
+                for n in nodes
+            )
         ):
             raise ValueError()
+        for node in nodes:
+            interface = node.get("gateway_interface")
+            if interface is not None and (
+                not isinstance(interface, dict)
+                or set(interface) != {"eni_id", "eni_mac"}
+                or not re.fullmatch(r"eni-[0-9a-f]{17}", interface["eni_id"])
+                or not re.fullmatch(
+                    r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", interface["eni_mac"]
+                )
+            ):
+                raise ValueError()
         if any(
             ipaddress.IPv4Address(n["gateway_vpc_ip"]) not in vpc for n in nodes
         ) or any(

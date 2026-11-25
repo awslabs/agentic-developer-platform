@@ -1,5 +1,13 @@
 # Superplane authoritative design
 
+Serving replicas are part of the approved workload plan and actual Kubernetes
+Deployment. Readiness verifies every original replica and provider placement.
+Nebius capacity supports serving as well as batch; node count follows the selected
+capacity and prepared network roster. Reusable `serving_runtime: vllm` profiles
+accept model and sizing options from each request, preserving the installed
+provider, image, connection and workspace envelope. See the
+[serving runtime](images/serving/README.md) for image and profile setup.
+
 The original issue agent reuses the maintained
 [hybrid node scripts](agent/skills/skypilot/references/hybrid-node-scripts.md)
 for nodeadm, NVIDIA runtime and WireGuard/DNAT configuration on its owned GPU

@@ -77,6 +77,15 @@ def task(plan, operation):
         "superplane-tenant": compute["tenant_id"],
         "superplane-project": compute["project_id"],
         "superplane-region": data["region"],
+        **(
+            {
+                "superplane-accelerators": json.dumps(
+                    data["accelerators"], separators=(",", ":")
+                )
+            }
+            if data["accelerators"] != [f"H100:{data['max_gpus_per_node']}"]
+            else {}
+        ),
         "superplane-node-count": str(data["node_count"]),
         "superplane-max-gpus-per-node": str(data["max_gpus_per_node"]),
         "superplane-disk-gb": str(data["disk_size"]),
@@ -92,7 +101,15 @@ def task(plan, operation):
             "resources": {
                 "cloud": "nebius",
                 "region": data["region"],
-                "accelerators": data["accelerators"][0],
+                **(
+                    {"accelerators": data["accelerators"][0]}
+                    if len(data["accelerators"]) == 1
+                    else {
+                        "any_of": [
+                            {"accelerators": choice} for choice in data["accelerators"]
+                        ]
+                    }
+                ),
                 "cpus": f"{data['cpus']}+",
                 "memory": f"{data['memory_gb']}+",
                 "disk_size": data["disk_size"],

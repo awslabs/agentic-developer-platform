@@ -363,8 +363,8 @@ async def observe(provider, operation, target, plan, call, authorize):
             )
         if (
             row is None
-            or len(placements) != 2
-            or placements[0] != placements[1]
+            or len(placements) != 2 * plan.data.get("serving_replicas", 1)
+            or placements[::2] != placements[1::2]
             or row["pod_uid"] not in pod_uids
             or row["placement_json"] != placement_document(placements[0])
             or row["product_run_id"]

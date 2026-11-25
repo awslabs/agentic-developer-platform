@@ -142,6 +142,8 @@ class Plan:
                     ) | {"compute_connection", "spot"}
                     if "batch_parallelism" in data:
                         fields |= {"batch_parallelism"}
+                if "serving_replicas" in data:
+                    fields |= {"serving_replicas"}
                 if set(data) != fields:
                     raise ValueError("unsupported versioned plan")
                 ca = request.parameters["controller_certificate_authority"]
@@ -454,9 +456,7 @@ class Plan:
                 "auth_secret",
             }:
                 raise ValueError("unsupported workload")
-            if data["version"] == 5 or aws_hybrid:
-                if data["version"] == 5 and workload["kind"] != "batch":
-                    raise ValueError("Nebius currently supports batch workloads")
+            if (data["version"] == 5 or aws_hybrid) and not control:
                 if (
                     type(workload["gpu_count"]) is not int
                     or data.get("batch_parallelism", 1) * workload["gpu_count"]
@@ -534,7 +534,31 @@ class Plan:
                     raise ValueError(
                         "machine CPU and memory minimums must leave room for node services"
                     )
+            if "serving_replicas" in data and workload["kind"] != "serving":
+                raise ValueError("batch cannot declare serving replicas")
             if workload["kind"] == "serving":
+                replicas = data.get("serving_replicas", 1)
+                gpus = workload["gpu_count"]
+                per_node = data.get("max_gpus_per_node")
+                if per_node is not None and data.get("accelerators"):
+                    per_node = min(
+                        [per_node]
+                        + [
+                            int(choice.rsplit(":", 1)[1])
+                            for choice in data["accelerators"]
+                        ]
+                    )
+                if (
+                    type(replicas) is not int
+                    or replicas < 1
+                    or gpus < 1
+                    or (not control and replicas * gpus > max_resource_units)
+                    or (
+                        per_node is not None
+                        and replicas > data["node_count"] * (per_node // gpus)
+                    )
+                ):
+                    raise ValueError("serving replicas do not fit approved nodes")
                 if (
                     type(workload["port"]) is not int
                     or not 1024 <= workload["port"] <= 65535

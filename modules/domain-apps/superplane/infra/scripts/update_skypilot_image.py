@@ -19,7 +19,10 @@ def update(
     run=subprocess.run,
     transport_image=None,
     bootstrap_source=None,
+    nebius_guard_source=None,
 ):
+    if nebius_guard_source is not None and bootstrap_source is None:
+        raise ValueError("Nebius guard maintenance requires bootstrap source")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", namespace):
         raise ValueError("invalid namespace")
     if not re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", image):
@@ -90,6 +93,8 @@ def update(
             "bootstrap.py": source / "skypilot_bootstrap.py",
         }
         wanted = {key: path.read_text() for key, path in files.items()}
+        if nebius_guard_source is not None:
+            wanted["skypilot_nebius_guard.py"] = Path(nebius_guard_source).read_text()
         for key, text in wanted.items():
             compile(text, key, "exec")
         volumes = current["spec"]["template"]["spec"].get("volumes", [])
@@ -112,9 +117,15 @@ def update(
         if not all(key in data for key in wanted):
             raise ValueError("existing bootstrap source keys are required")
         changed = {key: value for key, value in wanted.items() if data[key] != value}
-        if changed and previous == image:
+        guard_with_transport_rollout = (
+            set(changed) == {"skypilot_nebius_guard.py"}
+            and transport_image is not None
+            and transport_image != transport_previous
+        )
+        if changed and previous == image and not guard_with_transport_rollout:
             raise ValueError(
-                "bootstrap source changes require a new qualified SkyPilot image"
+                "bootstrap source changes require a new qualified SkyPilot image; "
+                "a guard-only update may accompany a qualified transport rollout"
             )
         if changed:
             source_patch = [
@@ -221,6 +232,10 @@ if __name__ == "__main__":
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--transport-image")
     parser.add_argument(
+        "--nebius-guard-source",
+        help="Reviewed optional Nebius guard file to update in the existing bootstrap ConfigMap.",
+    )
+    parser.add_argument(
         "--bootstrap-source",
         help="Reviewed installation directory; updates only bootstrap.py and sitecustomize.py. Source is retained if image rollout fails.",
     )
@@ -233,6 +248,7 @@ if __name__ == "__main__":
                 args.dry_run,
                 transport_image=args.transport_image,
                 bootstrap_source=args.bootstrap_source,
+                nebius_guard_source=args.nebius_guard_source,
             )
         )
     )

@@ -133,10 +133,17 @@ def valid_nebius_capacity(plan):
         )
         and type(plan.get("spot")) is bool
         and type(plan.get("node_count")) is int
-        and 1 <= plan["node_count"] <= 2
+        and 1 <= plan["node_count"] <= 8
         and type(plan.get("max_gpus_per_node")) is int
         and 1 <= plan["max_gpus_per_node"] <= 8
-        and plan.get("accelerators") == [f"H100:{plan['max_gpus_per_node']}"]
+        and isinstance(plan.get("accelerators"), list)
+        and bool(plan["accelerators"])
+        and all(
+            isinstance(value, str)
+            and re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}:[1-8]", value)
+            and int(value.rsplit(":", 1)[1]) == plan["max_gpus_per_node"]
+            for value in plan["accelerators"]
+        )
         and type(plan.get("cpus")) is int
         and 1 <= plan["cpus"] <= 1024
         and type(plan.get("memory_gb")) is int
@@ -274,7 +281,7 @@ def valid_profile(profile):
                 plan.get("provider") == "nebius"
                 and valid_nebius_capacity(plan)
                 and isinstance(plan.get("workload"), dict)
-                and plan["workload"].get("kind") == "batch"
+                and plan["workload"].get("kind") in {"batch", "serving"}
                 and isinstance(plan.get("hybrid"), dict)
             )
         )

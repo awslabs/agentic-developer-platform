@@ -11,6 +11,7 @@ from superplane_executor.workspace import Workspace
 from test_workload_boundaries import serving_plan
 
 
+@pytest.mark.parametrize("replicas", [1, 4, 40])
 @pytest.mark.parametrize(
     "change,expected",
     [
@@ -30,10 +31,12 @@ from test_workload_boundaries import serving_plan
     ],
 )
 async def test_registered_serving_requires_original_pod_and_stable_placement(
-    change, expected
+    change, expected, replicas
 ):
     workspace = Workspace("/unused", "https://management.example")
     plan = serving_plan()
+    if replicas != 1:
+        plan.data["serving_replicas"] = replicas
     operation = SimpleNamespace(
         request=SimpleNamespace(
             parameters={
@@ -49,7 +52,7 @@ async def test_registered_serving_requires_original_pod_and_stable_placement(
     for resource in workspace.objects(operation, target, plan):
         resource = deepcopy(resource)
         resource["metadata"].update(uid="original-" + resource["kind"], generation=1)
-        resource["status"] = {"observedGeneration": 1, "availableReplicas": 1}
+        resource["status"] = {"observedGeneration": 1, "availableReplicas": replicas}
         resources[workspace.path(target, resource["kind"], "service")] = resource
     deployment = resources[workspace.path(target, "Deployment", "service")]
     replica = {
@@ -151,6 +154,12 @@ async def test_registered_serving_requires_original_pod_and_stable_placement(
         elif change == "changed_command":
             pod["spec"]["containers"][0]["command"] = ["unapproved"]
 
+    pods = [pod]
+    for index in range(2, replicas + 1):
+        extra = deepcopy(pod)
+        extra["metadata"].update(name=f"pod-{index}", uid=f"pod-{index}")
+        extra["spec"]["nodeName"] = f"gpu-{index}"
+        pods.append(extra)
     reads = 0
 
     async def authorize():
@@ -160,10 +169,12 @@ async def test_registered_serving_requires_original_pod_and_stable_placement(
     async def placement(observed):
         nonlocal reads
         reads += 1
-        if observed["spec"]["nodeName"] != "gpu-1":
+        if observed["spec"]["nodeName"] not in {
+            f"gpu-{i}" for i in range(1, replicas + 1)
+        }:
             raise OperationRefused("foreign GPU node")
         return (
-            "gpu-1",
+            observed["spec"]["nodeName"],
             "i-11111111111111111"
             if reads == 1 or change != "changed_placement"
             else "i-22222222222222222",
@@ -180,18 +191,21 @@ async def test_registered_serving_requires_original_pod_and_stable_placement(
         if "/replicasets?" in path:
             return httpx.Response(200, json={"items": [replica]})
         if "/pods?" in path:
-            return httpx.Response(200, json={"items": [pod]})
-        if change == "replacement" and "/pods/pod-1" in path:
+            return httpx.Response(200, json={"items": pods})
+        if change == "replacement" and path.endswith("/pods/pod-1"):
             replaced = deepcopy(pod)
             replaced["metadata"]["uid"] = "pod-2"
             return httpx.Response(200, json=replaced)
-        if "/pods/pod-1" in path:
+        if path.endswith("/pods/pod-1"):
             if change == "status_update":
                 updated = deepcopy(pod)
                 updated["metadata"]["resourceVersion"] = "2"
                 updated["status"]["additionalStatus"] = "controller-update"
                 return httpx.Response(200, json=updated)
             return httpx.Response(200, json=pod)
+        for extra in pods[1:]:
+            if path.endswith("/pods/" + extra["metadata"]["name"]):
+                return httpx.Response(200, json=extra)
         if "/replicasets/replica-1" in path:
             return httpx.Response(200, json=replica)
         if path in resources:

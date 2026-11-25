@@ -287,6 +287,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     cloud.describe_network_interfaces = lambda **kw: {
         "NetworkInterfaces": [
             {
+                "NetworkInterfaceId": gateway["eni_id"],
                 "Attachment": {"InstanceId": gateway["instance_id"]},
                 "MacAddress": gateway["eni_mac"],
                 "SourceDestCheck": False,

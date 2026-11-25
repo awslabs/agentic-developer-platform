@@ -244,6 +244,22 @@ async def serving_pod(
         }.items():
             if key not in expected["containers"][0] and container.get(key) == value:
                 container.pop(key)
+        for name in ("readinessProbe", "startupProbe", "livenessProbe"):
+            if name in expected["containers"][0] and isinstance(
+                container.get(name), dict
+            ):
+                for key, value in {
+                    "initialDelaySeconds": 0,
+                    "successThreshold": 1,
+                    "timeoutSeconds": 1,
+                    "periodSeconds": 10,
+                    "failureThreshold": 3,
+                }.items():
+                    if (
+                        key not in expected["containers"][0][name]
+                        and container[name].get(key) == value
+                    ):
+                        container[name].pop(key)
         for port in container.get("ports", []):
             if port.get("protocol") == "TCP":
                 port.pop("protocol")
@@ -254,20 +270,25 @@ async def serving_pod(
         container["resources"] = expected["containers"][0]["resources"]
         return observed == expected
 
+    count = plan.data.get("serving_replicas", 1)
+    inventory_limit = max(32, count * 2)
+
     async def inventory(kind):
         await authorize()
         response = await workspace.request(
             operation,
             target,
             "GET",
-            workspace.path(target, kind) + "?limit=32&labelSelector=" + selector,
+            workspace.path(target, kind)
+            + f"?limit={inventory_limit}&labelSelector="
+            + selector,
         )
         if response.status_code != 200:
             return None
         document = response.json()
         if (
             not isinstance(document.get("items"), list)
-            or len(document["items"]) > 32
+            or len(document["items"]) > inventory_limit
             or document.get("metadata", {}).get("continue")
         ):
             raise OperationRefused("serving inventory incomplete")
@@ -290,51 +311,50 @@ async def serving_pod(
                 for owner in replica.get("metadata", {}).get("ownerReferences", [])
             )
         ]
-        if len(owned) != 1 or len(pods) != 1:
-            raise ValueError("ambiguous serving replica")
-        replica, pod = owned[0], pods[0]
-        replica_meta, pod_meta = replica["metadata"], pod["metadata"]
-        owners = pod_meta["ownerReferences"]
-        actual = pod["spec"]
-        if (
-            replica_meta.get("namespace") != namespace
-            or pod_meta.get("namespace") != namespace
-            or not replica_meta.get("uid")
-            or not replica_meta.get("name")
-            or not pod_meta.get("uid")
-            or not pod_meta.get("name")
-            or replica_meta.get("deletionTimestamp") is not None
-            or pod_meta.get("deletionTimestamp") is not None
-            or len(owners) != 1
-            or owners[0].get("controller") is not True
-            or owners[0].get("uid") != replica_meta["uid"]
-            or owners[0].get("name") != replica_meta["name"]
-            or owners[0].get("kind") != "ReplicaSet"
-            or owners[0].get("apiVersion") != "apps/v1"
-            or not approved_spec(replica["spec"]["template"]["spec"])
-            or pod_meta.get("labels", {}).get("superplane.ai/capacity")
-            != plan.cluster_name
-            or pod_meta.get("labels", {}).get("superplane.io/workspace")
-            != operation.grant.lease.workspace_id
-            or not approved_spec(actual, scheduled=True)
-        ):
-            raise ValueError("serving Pod does not match approved replica")
-        status = pod.get("status", {})
-        if status.get("phase") != "Running" or not any(
-            condition.get("type") == "Ready" and condition.get("status") == "True"
-            for condition in status.get("conditions", [])
-        ):
+        if len(owned) != 1 or len(pods) > count:
+            raise ValueError("ambiguous serving replicas")
+        if len(pods) < count:
             return False
+        replica = owned[0]
+        replica_meta = replica["metadata"]
+        if len({pod["metadata"]["uid"] for pod in pods}) != count:
+            raise ValueError("duplicate serving Pod identity")
+        for pod in pods:
+            pod_meta = pod["metadata"]
+            owners = pod_meta["ownerReferences"]
+            if (
+                replica_meta.get("namespace") != namespace
+                or pod_meta.get("namespace") != namespace
+                or not replica_meta.get("uid")
+                or not replica_meta.get("name")
+                or not pod_meta.get("uid")
+                or not pod_meta.get("name")
+                or replica_meta.get("deletionTimestamp") is not None
+                or pod_meta.get("deletionTimestamp") is not None
+                or len(owners) != 1
+                or owners[0].get("controller") is not True
+                or owners[0].get("uid") != replica_meta["uid"]
+                or owners[0].get("name") != replica_meta["name"]
+                or owners[0].get("kind") != "ReplicaSet"
+                or owners[0].get("apiVersion") != "apps/v1"
+                or not approved_spec(replica["spec"]["template"]["spec"])
+                or pod_meta.get("labels", {}).get("superplane.ai/capacity")
+                != plan.cluster_name
+                or pod_meta.get("labels", {}).get("superplane.io/workspace")
+                != operation.grant.lease.workspace_id
+                or not approved_spec(pod["spec"], scheduled=True)
+            ):
+                raise ValueError("serving Pod does not match approved replica")
+            status = pod.get("status", {})
+            if status.get("phase") != "Running" or not any(
+                condition.get("type") == "Ready" and condition.get("status") == "True"
+                for condition in status.get("conditions", [])
+            ):
+                return False
     except (KeyError, TypeError, AttributeError, ValueError):
         raise OperationRefused("original serving Pod evidence invalid") from None
-    placement = await verify_placement(pod)
-    if not placement:
-        raise OperationRefused("serving Pod placement proof unavailable")
-    for kind, name, original in (
-        ("Pod", pod_meta["name"], pod),
-        ("ReplicaSet", replica_meta["name"], replica),
-        ("Deployment", spec["name"], deployment),
-    ):
+
+    async def unchanged(kind, name, original):
         await authorize()
         response = await workspace.request(
             operation, target, "GET", workspace.path(target, kind, name)
@@ -380,7 +400,15 @@ async def serving_pod(
             )
         ):
             raise OperationRefused("serving Pod changed during observation")
-    if await verify_placement(pod) != placement:
-        raise OperationRefused("serving Pod placement changed during observation")
+
+    for pod in sorted(pods, key=lambda value: value["metadata"]["uid"]):
+        placement = await verify_placement(pod)
+        if not placement:
+            raise OperationRefused("serving Pod placement proof unavailable")
+        await unchanged("Pod", pod["metadata"]["name"], pod)
+        if await verify_placement(pod) != placement:
+            raise OperationRefused("serving Pod placement changed during observation")
+    await unchanged("ReplicaSet", replica_meta["name"], replica)
+    await unchanged("Deployment", spec["name"], deployment)
     await authorize()
     return True

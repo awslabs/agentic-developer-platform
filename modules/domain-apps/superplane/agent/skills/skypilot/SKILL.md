@@ -33,6 +33,15 @@ authorization. For batch, use the supplied batch-options file; for serving, use
 the supplied model settings. Preserve the operation UUID and inputs through
 preview and create, and reuse only an owner approval for that exact plan.
 
+A serving profile with `request_configurable: true` installs a reusable runtime
+and a capacity ceiling. Its returned `model_options` are defaults, not a list of
+permitted models. Supply the user's model, replica count, GPU count, tensor
+parallelism and context length through the normal preview arguments. Size the
+handoff's node count for that request, up to `max_node_count`; the preview binds
+the concrete model, argv, selected nodes and cost before execution. Do not ask
+an operator to install another profile merely because the model or replica count
+changed. GPU fit and actual model/runtime compatibility still require validation.
+
 Use the installed CLI and sibling helpers. A repository checkout, local `sky`
 binary or newly generated sizing plan is not a prerequisite for this hosted API
 path. Inspect source only when an actual missing capability or failure requires

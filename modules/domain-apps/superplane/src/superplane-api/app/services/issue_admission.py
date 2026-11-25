@@ -155,7 +155,7 @@ async def candidate(request, db, *, compute_connection=None):
                 or set(body) != {"action"}
                 or not isinstance(body["action"], str)
                 or not re.fullmatch(
-                    r"(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-[0-7])",
+                    r"(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*))",
                     body["action"],
                 )
             ):

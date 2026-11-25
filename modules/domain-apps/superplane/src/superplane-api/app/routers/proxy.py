@@ -516,7 +516,7 @@ async def serving_accounting(
 
 class DirectCapacityAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: str = Field(pattern=r"^(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-[0-7])$")
+    action: str = Field(pattern=r"^(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*))$")
 
 
 async def direct_capacity_response(

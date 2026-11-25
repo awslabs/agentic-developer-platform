@@ -120,7 +120,10 @@ async def probe(provider, operation, target, plan, known_references, authorize):
         verify_placement=verify_placement,
     ):
         raise OperationRefused("serving placement changed during inference")
-    if len(placements) != 2 or placements[0] != placements[1]:
+    if (
+        len(placements) != 2 * plan.data.get("serving_replicas", 1)
+        or placements[::2] != placements[1::2]
+    ):
         raise OperationRefused("serving allocation changed during inference")
     await authorize()
     prefix = (

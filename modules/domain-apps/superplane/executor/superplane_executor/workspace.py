@@ -359,13 +359,41 @@ class Workspace:
             }
         ]
         container["ports"] = [{"containerPort": spec["port"], "name": "http"}]
+        if spec["command"] == ["python3", "/opt/adp-serving/serve.py"]:
+            container["readinessProbe"] = {
+                "exec": {
+                    "command": [
+                        "python3",
+                        "/opt/adp-serving/probe.py",
+                        str(spec["port"]),
+                    ]
+                },
+                "periodSeconds": 10,
+                "timeoutSeconds": 10,
+                "failureThreshold": 3,
+            }
+        if plan.data.get("version") == 5 or "serving_replicas" in plan.data:
+            pod["volumes"].append(
+                {
+                    "name": "gpu-shm",
+                    "emptyDir": {"medium": "Memory", "sizeLimit": "16Gi"},
+                }
+            )
+            container["volumeMounts"].append(
+                {"name": "gpu-shm", "mountPath": "/dev/shm"}
+            )
         return [
             {
                 "apiVersion": "apps/v1",
                 "kind": "Deployment",
                 "metadata": metadata,
                 "spec": {
-                    "replicas": 1,
+                    "replicas": plan.data.get("serving_replicas", 1),
+                    **(
+                        {"strategy": {"type": "Recreate"}}
+                        if "serving_replicas" in plan.data
+                        else {}
+                    ),
                     "selector": {"matchLabels": labels},
                     "template": template,
                 },
@@ -724,11 +752,13 @@ class Workspace:
                 )
             return True
         status = obj.get("status", {})
-        if (
-            status.get("observedGeneration", 0)
-            < obj.get("metadata", {}).get("generation", 1)
-            or status.get("availableReplicas", 0) < 1
+        if governed and obj.get("spec", {}).get("replicas") != plan.data.get(
+            "serving_replicas", 1
         ):
+            raise OperationRefused("approved serving replica count changed")
+        if status.get("observedGeneration", 0) < obj.get("metadata", {}).get(
+            "generation", 1
+        ) or status.get("availableReplicas", 0) < plan.data.get("serving_replicas", 1):
             return False
 
         async def service_identity():

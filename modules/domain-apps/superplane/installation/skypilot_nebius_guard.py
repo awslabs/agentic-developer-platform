@@ -43,7 +43,10 @@ def binding(labels, cloud_name):
         for k, v in labels.items()
         if k.startswith("superplane-")
     }
-    require(set(values) == FIELDS and all(isinstance(v, str) for v in values.values()))
+    require(
+        set(values) in (FIELDS, FIELDS | {"accelerators"})
+        and all(isinstance(v, str) for v in values.values())
+    )
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", values["org"]))
     for field in ("workspace", "operation", "allocation", "credential"):
         require(
@@ -67,7 +70,7 @@ def binding(labels, cloud_name):
     require(re.fullmatch(r"[a-z]{2}-[a-z]+[0-9]", values["region"]))
     require(values["spot-only"] in {"true", "false"})
     for key, low, high in (
-        ("node-count", 1, 2),
+        ("node-count", 1, 8),
         ("max-gpus-per-node", 1, 8),
         ("disk-gb", 20, 2048),
         ("cpus", 1, 1024),
@@ -80,7 +83,7 @@ def binding(labels, cloud_name):
     return values
 
 
-def verify(region, cloud_name, config, identity):
+def verify(region, cloud_name, config, identity, resources_for_instance=None):
     """Pure configuration checks plus one current provider identity read."""
     provider = config.provider_config
     node = config.node_config
@@ -101,16 +104,47 @@ def verify(region, cloud_name, config, identity):
     )
     require(node.get("filesystems") in (None, []))
     require(str(node.get("network_tier")) in {"NetworkTier.STANDARD"})
-    preset = re.fullmatch(
-        r"gpu-h100-sxm_([1-8])gpu-([1-9][0-9]*)vcpu-([1-9][0-9]*)gb",
-        node.get("InstanceType", ""),
-    )
-    require(preset is not None)
-    require(int(preset[1]) == int(values["max-gpus-per-node"]))
-    require(
-        int(preset[2]) >= int(values["cpus"])
-        and int(preset[3]) >= int(values["memory-gb"])
-    )
+    if "accelerators" in values:
+        choices = json.loads(values["accelerators"])
+        require(isinstance(choices, list) and bool(choices))
+        require(
+            all(
+                isinstance(choice, str)
+                and re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}:[1-8]", choice)
+                for choice in choices
+            )
+        )
+        if resources_for_instance is None:
+            from sky.clouds import Nebius
+
+            def resources_for_instance(instance_type):
+                return (
+                    Nebius.get_accelerators_from_instance_type(instance_type),
+                    *Nebius.get_vcpus_mem_from_instance_type(instance_type),
+                )
+
+        accelerators, cpus, memory = resources_for_instance(
+            node.get("InstanceType", "")
+        )
+        require(isinstance(accelerators, dict) and len(accelerators) == 1)
+        family, count = next(iter(accelerators.items()))
+        require(
+            f"{family}:{int(count)}" in choices
+            and 1 <= count <= int(values["max-gpus-per-node"])
+        )
+        require(cpus >= int(values["cpus"]) and memory >= int(values["memory-gb"]))
+    else:
+        # Existing approved requests predate the accelerator-choice label.
+        preset = re.fullmatch(
+            r"gpu-h100-sxm_([1-8])gpu-([1-9][0-9]*)vcpu-([1-9][0-9]*)gb",
+            node.get("InstanceType", ""),
+        )
+        require(preset is not None)
+        require(int(preset[1]) == int(values["max-gpus-per-node"]))
+        require(
+            int(preset[2]) >= int(values["cpus"])
+            and int(preset[3]) >= int(values["memory-gb"])
+        )
     # No fabric is requested by this path; the operation owns ordinary nodes.
     group = provider.get("security_group")
     require(

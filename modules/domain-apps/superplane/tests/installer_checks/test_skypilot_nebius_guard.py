@@ -258,3 +258,36 @@ def test_template_propagation_and_both_effect_hooks_recheck_before_call(
         with pytest.raises(ValueError):
             call(*args)
     assert effects == []
+
+
+@pytest.mark.parametrize("count", [1, 4, 8])
+def test_node_count_is_checked_against_request_instead_of_two_node_scenario(count):
+    cloud, config, current = fixture()
+    config.count = count
+    config.provider_config[guard.BINDING]["superplane-node-count"] = str(count)
+    assert guard.verify("eu-north1", cloud, config, lambda: current)[
+        "node-count"
+    ] == str(count)
+
+
+def test_gpu_choices_use_skypilot_catalogue_for_selected_machine():
+    cloud, config, current = fixture()
+    config.provider_config[guard.BINDING]["superplane-accelerators"] = (
+        '["H100:1","A100:1"]'
+    )
+    config.node_config["InstanceType"] = "selected-catalogue-machine"
+    guard.verify(
+        "eu-north1",
+        cloud,
+        config,
+        lambda: current,
+        lambda instance: ({"A100": 1}, 16, 200),
+    )
+    with pytest.raises(ValueError):
+        guard.verify(
+            "eu-north1",
+            cloud,
+            config,
+            lambda: current,
+            lambda instance: ({"L40S": 1}, 16, 200),
+        )
