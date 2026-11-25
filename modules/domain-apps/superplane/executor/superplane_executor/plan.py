@@ -492,7 +492,7 @@ class Plan:
                     type(limit) is not int
                     or not 1 <= limit <= 8
                     or not isinstance(choices, list)
-                    or not 1 <= len(choices) <= 8
+                    or not choices
                     or any(
                         not isinstance(choice, str)
                         or not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]{0,63}:[1-8]", choice)

@@ -141,9 +141,30 @@ async def test_native_api_requires_guard_and_cleanup_capability_before_launch(
             await backend.identity()
 
 
-def test_native_multi_gpu_choices_have_independent_complete_labels():
+@pytest.mark.parametrize(
+    "accelerators",
+    [
+        ["H100:1", "A100:1"],
+        [
+            "T4:1",
+            "T4:4",
+            "L4:1",
+            "L4:4",
+            "L4:8",
+            "A10G:1",
+            "A10G:4",
+            "A10G:8",
+            "H100:1",
+            "H100:8",
+        ],
+    ],
+)
+def test_native_multi_gpu_choices_have_independent_complete_labels(accelerators):
     source = native_profile()
-    source["accelerators"] = ["H100:1", "A100:1"]
+    source["accelerators"] = accelerators
+    source["max_gpus_per_node"] = source["physical_gpus"] = max(
+        int(choice.rsplit(":", 1)[1]) for choice in accelerators
+    )
     result, args, plan = preview(source)
     operation = NS(
         request=result.request,

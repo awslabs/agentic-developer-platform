@@ -163,6 +163,9 @@ class Permission(StrEnum):
     PROVISION = "workspace:provision"
     """Create or destroy capacity, and obtain cluster credentials."""
 
+    RECOVER = "workspace:recover"
+    """Observe and settle cancelled expired operations; grants no execution."""
+
     RENEW_CREDENTIAL = "workspace:renew_credential"
     """Register, rotate or delete a provider credential binding."""
 
@@ -178,6 +181,7 @@ class Permission(StrEnum):
 _IMPLIED: Mapping[Permission, frozenset[Permission]] = {
     Permission.SPEND: frozenset({Permission.READ}),
     Permission.PROVISION: frozenset({Permission.READ}),
+    Permission.RECOVER: frozenset({Permission.READ}),
     Permission.RENEW_CREDENTIAL: frozenset({Permission.READ}),
     Permission.ADMINISTER: frozenset(
         {
@@ -185,6 +189,7 @@ _IMPLIED: Mapping[Permission, frozenset[Permission]] = {
             Permission.SPEND,
             Permission.PROVISION,
             Permission.RENEW_CREDENTIAL,
+            Permission.RECOVER,
         }
     ),
 }

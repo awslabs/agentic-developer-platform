@@ -889,8 +889,10 @@ async def _recover_one(
                 "retain",
                 dispositions,
             )
-        if cancelled and any(
-            d is not BudgetDisposition.RELEASE for _, d in dispositions
+        if (
+            cancelled
+            and not cleanup_complete
+            and any(d is not BudgetDisposition.RELEASE for _, d in dispositions)
         ):
             await connection.execute(
                 "UPDATE harness_operations SET cleanup_required=true "
@@ -946,7 +948,8 @@ async def _recover_one(
         elif cancelled:
             state = (
                 OperationState.CANCELLED
-                if all(d is BudgetDisposition.RELEASE for _, d in dispositions)
+                if cleanup_complete
+                or all(d is BudgetDisposition.RELEASE for _, d in dispositions)
                 else OperationState.UNKNOWN
             )
         elif not calls and takeover.attempts < lease.max_attempts:

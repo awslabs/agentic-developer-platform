@@ -173,7 +173,7 @@ def test_absent_generalized_effective_access_and_grant_administration_surfaces()
 def test_fixed_permission_vocabulary_and_separate_cluster_scope():
     assert {permission.value for permission in Permission} == {
         "workspace:read", "workspace:spend", "workspace:provision",
-        "workspace:renew_credential", "workspace:administer",
+        "workspace:renew_credential", "workspace:administer", "workspace:recover",
     }
     assert {ORGANIZATION_READ, ORGANIZATION_ADMINISTER}.isdisjoint({permission.value for permission in Permission})
     actions = {action["id"]: action for action in MATRIX["actions"]}

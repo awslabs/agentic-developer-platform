@@ -92,6 +92,43 @@ def test_additive_profile_reuses_roster_and_keeps_provider_bootstrap(
     assert result["unrelated"] == "unchanged"
 
 
+def test_broad_accelerator_catalogue_passes_registration_discovery(
+    tmp_path, monkeypatch
+):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3]))
+    from installation.serving_profiles import extend
+    from app.services.registered_dispatch import validate_registration_profile
+
+    environment, recipes = inputs(tmp_path)
+    choices = [
+        "T4:1",
+        "T4:4",
+        "L4:1",
+        "L4:4",
+        "L4:8",
+        "A10G:1",
+        "A10G:4",
+        "A10G:8",
+        "H100:1",
+        "H100:8",
+    ]
+    recipes["serving"]["accelerators"] = choices
+    result = extend(environment, recipes)
+    profile = result["controller_profiles"]["tenants"]["org-a"]["registered_profiles"][
+        "serving"
+    ]
+    _, _, scope, _, _ = registered_scope(tmp_path)
+    validate_registration_profile(
+        "org-a",
+        scope["operation_id"],
+        scope["binding"] | {"name": "gpu-test"},
+        "serving",
+        profile,
+    )
+    assert profile["plan"]["accelerators"] == choices
+    assert profile["plan"]["max_gpus_per_node"] == 8
+
+
 @pytest.mark.parametrize("fault", ["replace", "target", "gateway", "unknown"])
 def test_profile_recipe_cannot_replace_existing_or_retarget(
     tmp_path, monkeypatch, fault

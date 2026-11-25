@@ -41,7 +41,11 @@ async def record_settlement(connection, lease, result, accounting, *, source=Non
         "call_dispositions": {
             key: value.value for key, value in result.call_dispositions
         },
-        "budget": result.budget_disposition,
+        # Mixed per-call accounting is not an aggregate billing settlement.
+        # Preserve every disposition, retaining the envelope until costs resolve.
+        "budget": "retain"
+        if result.budget_disposition == "mixed"
+        else result.budget_disposition,
     }
     # Call absence alone cannot return a reservation with unverified inventory.
     if (

@@ -622,12 +622,14 @@ async def cleanup_proven(
     owner = deployment_operations.composition(request)
     async with owner.operation_connect() as connection:
         terminal = await connection.fetchval(
-            "SELECT state FROM harness_operations WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3",
+            "SELECT o.state FROM harness_operations o WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3 "
+            "AND (o.state<>'cancelled' OR (NOT o.cleanup_required AND EXISTS "
+            "(SELECT 1 FROM harness_operation_leases l WHERE l.operation_id=o.operation_id AND l.closed_at IS NOT NULL)))",
             operation_id,
             org_id,
             workspace_id,
         )
-    if terminal not in {"succeeded", "failed"}:
+    if terminal not in {"succeeded", "failed", "cancelled"}:
         return False
     accounting = await db.scalar(
         select(ControllerExecutionAccounting).where(

@@ -6,8 +6,9 @@ mark its deployment failed to start without asserting inventory or cost settleme
 """
 
 import json
+import logging
 
-from harness_jobs.identity import decode_payload, payload_digest
+from harness_jobs.identity import OperationRefused, decode_payload, payload_digest
 from harness_jobs.recovery import request_cancellation, settle_unheld_cancellation
 from sqlalchemy import select, text
 
@@ -249,7 +250,35 @@ async def cancel(
             )
         except Exception as error:
             raise _translate(error) from error
+    cleanup_error = None
+    if not unused and unused_proof is None:
+        from app.services.cancelled_execution_cleanup import observe_cancelled
+
+        try:
+            await observe_cancelled(request, owner, intent, original, operation_id)
+        except Exception as error:
+            # Cancellation is already committed. A denied/incomplete provider
+            # observation must not undo it or claim that cleanup succeeded.
+            cleanup_error = "Owner cleanup observation is unavailable or incomplete"
+            logging.getLogger(__name__).warning(
+                "Cancellation cleanup deferred operation_id=%s exception_type=%s reason=%s",
+                operation_id,
+                type(error).__name__,
+                str(error)[:300]
+                if isinstance(error, OperationRefused)
+                else "observation unavailable",
+            )
+        await db.refresh(intent)
+        async with owner.operation_connect() as connection:
+            state = await connection.fetchrow(
+                "SELECT state,cancel_requested_at IS NOT NULL AS requested FROM harness_operations "
+                "WHERE operation_id=$1 AND org_id=$2 AND workspace_id=$3",
+                operation_id,
+                str(org_id),
+                str(workspace_id),
+            )
     return {
+        **({"cleanup_detail": cleanup_error} if cleanup_error else {}),
         "deployment_id": str(intent.id),
         "workspace_id": str(workspace_id),
         "operation_id": operation_id,
@@ -258,7 +287,12 @@ async def cancel(
         "status": intent.status,
         "cleanup_status": "not-required"
         if unused or unused_proof is not None
-        else ("confirmed" if intent.status == "Deleted" else "unconfirmed"),
+        else (
+            "confirmed"
+            if intent.status == "Deleted"
+            and state["state"] in {"succeeded", "failed", "cancelled"}
+            else "unconfirmed"
+        ),
         "observed_cost_micros": None,
         "budget_released": bool(unused or unused_proof is not None),
     }
