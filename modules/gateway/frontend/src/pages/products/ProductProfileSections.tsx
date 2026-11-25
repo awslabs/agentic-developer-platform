@@ -212,7 +212,8 @@ export default function ProductProfileSections({ productId, projectId, revision,
     {children}
     <section id="product-repositories" className="blueprint-card product-card space-y-3" aria-label="Code repositories">
       <div className="product-section-heading"><div><h2>Code repositories</h2><p className="product-muted">Identify product code and reference repositories. Choose a default when useful.</p></div>
-        <Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'repository')}>Add repository</Button></div>
+        <div className="flex flex-wrap gap-2"><ProductGitlabHome productId={productId} compact />
+          <Button variant="secondary" disabled={disabled} onClick={event => openResource(event.currentTarget, 'repository')}>Add repository</Button></div></div>
       {repositories.length > 8 && <label className="block">Find a repository<input className="product-profile-input" value={query} onChange={event => { setQuery(event.target.value); setShowAll(false); }} placeholder="Search repositories" /></label>}
       <ul>{(showAll ? filtered : filtered.slice(0, 8)).map(resource => resourceLine(resource,
         <Button variant="secondary" disabled={disabled} onClick={() => setRepository({ ...resource })}>Edit</Button>))}</ul>
