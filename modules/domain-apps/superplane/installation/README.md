@@ -179,15 +179,15 @@ missing, rather than guessing a subnet, image or role. This is a prerequisite
 check of installed candidates, not a reservation, proof of physical Spot capacity,
 or permission to launch a different final allocation; dispatch must independently
 authorize the exact launch resources.
-The serialized installer policy is limited to 64 KiB so both supported image
-probe transports fit the operating system's per-string limit. The API's separate
-256 KiB policy limit does not enlarge the installer transport limit.
+The serialized installer policy supports the API's 256 KiB policy size. Larger
+probe inputs use separate environment chunks below the operating system's
+per-string limit; both Docker and cluster probes validate the complete policy.
 
 Each profile pins the serving image by SHA-256 digest, its model options and exact
 invocation, compatible AMI/instance/network/cluster/public-CA inputs, registered
 opaque credential reference, physical GPU capacity, finite runtime and cost
 limits. No image, AMI, resource allocation or credential fallback is generated.
-The current controller supports one serving replica. Its serving image must
+Serving replicas follow the approved request and available capacity. The serving image must
 implement `superplane-token-file-header-v1`: read the token from
 `SUPERPLANE_AUTH_TOKEN_FILE` and require `X-Superplane-Token` on `/healthz`.
 `workload.auth_secret` names an **existing Secret in the target workspace

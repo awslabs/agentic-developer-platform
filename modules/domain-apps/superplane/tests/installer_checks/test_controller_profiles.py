@@ -7,7 +7,9 @@ import pytest
 
 from installation.config import Refusal, validate
 from installation.controller_profiles import (
+    MAX_POLICY_BYTES,
     PATH,
+    policy_environment,
     policy,
     projection,
     selected_profiles,
@@ -333,7 +335,7 @@ def test_full_install_refuses_missing_or_unpinned_serving_policy(
     elif failure == "workspace":
         tenant["workspaces"] = {}
     else:
-        profile["workload"]["args"] = ["x" * 65536]
+        profile["workload"]["args"] = ["x" * MAX_POLICY_BYTES]
     with pytest.raises(Refusal):
         validate(environment, release)
 
@@ -525,3 +527,39 @@ def test_registered_batch_profile_requires_empty_model_options(environment):
     plan["model_options"] = {"model_name": "unrequested/model"}
     with pytest.raises(Refusal):
         validate_profiles(environment, control_plane_only=False)
+
+
+def test_supported_catalog_larger_than_process_string_is_transportable(environment):
+    import os
+    import subprocess
+    import sys
+
+    tenant = environment["controller_profiles"]["tenants"][environment["org_id"]]
+    profiles = tenant["workspaces"][environment["workspace_id"]]
+    original = copy.deepcopy(profiles["approved-model"])
+    for index in range(70):
+        profiles[f"model-{index}"] = copy.deepcopy(original)
+    encoded = policy(environment)
+    assert 131072 < len(encoded.encode()) <= MAX_POLICY_BYTES
+    values = policy_environment(encoded)
+    # A real process spawn detects Linux E2BIG, which mocked probes would miss.
+    result = subprocess.check_output(
+        [
+            sys.executable,
+            "-c",
+            "import os; print(''.join(os.environ['SUPERPLANE_INSTALLATION_PROFILE_'+str(i)] for i in range(int(os.environ['SUPERPLANE_INSTALLATION_PROFILE_CHUNKS']))))",
+        ],
+        env={**os.environ, **values},
+        text=True,
+    )
+    assert json.loads(result) == environment["controller_profiles"]
+    assert max(len(value.encode()) for value in values.values()) <= 65536
+
+
+def test_profile_transport_preserves_small_policy_and_refuses_unsupported_size(
+    environment,
+):
+    encoded = policy(environment)
+    assert policy_environment(encoded) == {"SUPERPLANE_INSTALLATION_PROFILES": encoded}
+    with pytest.raises(Refusal, match="API bound"):
+        policy_environment("x" * (MAX_POLICY_BYTES + 1))

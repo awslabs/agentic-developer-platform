@@ -25,7 +25,8 @@ def registered_contract():
 DIRECTORY = "/etc/superplane/controller-profiles"
 FILENAME = "profiles.json"
 PATH = DIRECTORY + "/" + FILENAME
-MAX_POLICY_BYTES = 65536  # Below Linux's single argv/environment string limit.
+MAX_POLICY_BYTES = 262144  # Match the API's mounted policy reader.
+POLICY_ENV_CHUNK_BYTES = 65536  # Below Linux's per-string exec limit.
 # Reject unexpected input before it can enter a rendered manifest or receipt.
 # The pinned image remains authoritative for field values and plan semantics.
 PROFILE_FIELDS = {
@@ -434,9 +435,31 @@ def policy(env):
     encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
     require(
         len(encoded.encode()) <= MAX_POLICY_BYTES,
-        "controller_profiles exceeds the installer transport bound (64 KiB)",
+        "controller_profiles exceeds the API policy bound (256 KiB)",
     )
     return encoded
+
+
+def policy_environment(encoded):
+    """Transport supported policies without one oversized process environment value."""
+    require(
+        len(encoded.encode()) <= MAX_POLICY_BYTES, "Profile policy exceeds API bound"
+    )
+    if len(encoded.encode()) <= POLICY_ENV_CHUNK_BYTES:
+        return {"SUPERPLANE_INSTALLATION_PROFILES": encoded}
+    # policy() emits ASCII JSON, including escaped non-ASCII field values.
+    require(encoded.isascii(), "Profile transport requires canonical ASCII JSON")
+    chunks = [
+        encoded[i : i + POLICY_ENV_CHUNK_BYTES]
+        for i in range(0, len(encoded), POLICY_ENV_CHUNK_BYTES)
+    ]
+    return {
+        "SUPERPLANE_INSTALLATION_PROFILE_CHUNKS": str(len(chunks)),
+        **{
+            f"SUPERPLANE_INSTALLATION_PROFILE_{i}": value
+            for i, value in enumerate(chunks)
+        },
+    }
 
 
 def validate_profiles(env, *, control_plane_only):
@@ -517,6 +540,12 @@ from superplane_executor.deployment_plan import BATCH_FIELDS,build_deployment_pr
 path=os.environ.get("SUPERPLANE_CONTROLLER_PROFILES_FILE")
 if path:
     with Path(path).open("rb") as source: raw=source.read(262145)
+elif "SUPERPLANE_INSTALLATION_PROFILE_CHUNKS" in os.environ:
+    count=int(os.environ["SUPERPLANE_INSTALLATION_PROFILE_CHUNKS"])
+    assert 1<=count<=4
+    chunks=[os.environ["SUPERPLANE_INSTALLATION_PROFILE_"+str(i)].encode() for i in range(count)]
+    assert all(0<len(chunk)<=65536 for chunk in chunks)
+    raw=b"".join(chunks)
 else: raw=os.environ["SUPERPLANE_INSTALLATION_PROFILES"].encode()
 assert len(raw)<=262144
 document=json.loads(raw)

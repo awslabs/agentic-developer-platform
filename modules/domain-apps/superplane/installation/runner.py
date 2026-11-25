@@ -545,12 +545,17 @@ class Installer:
         self.controller_profiles()
 
     def controller_profiles(self, probe=None):
-        from .controller_profiles import VERIFY_PROGRAM, policy, verify_result
+        from .controller_profiles import (
+            VERIFY_PROGRAM,
+            policy,
+            policy_environment,
+            verify_result,
+        )
 
         encoded = policy(self.env)
         if encoded is None:
             return
-        values = {"SUPERPLANE_INSTALLATION_PROFILES": encoded}
+        values = policy_environment(encoded)
         if probe is not None:
             result = probe.run(
                 "superplane-api", ["python", "-c", VERIFY_PROGRAM], values=values
@@ -564,8 +569,7 @@ class Installer:
                     "--network=none",
                     "--entrypoint",
                     "python",
-                    "--env",
-                    "SUPERPLANE_INSTALLATION_PROFILES",
+                    *[arg for key in values for arg in ("--env", key)],
                     image(self.lock, "superplane-api"),
                     "-c",
                     VERIFY_PROGRAM,
