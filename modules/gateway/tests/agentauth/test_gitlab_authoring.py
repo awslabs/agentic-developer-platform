@@ -2,7 +2,8 @@
 
 import json
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -182,10 +183,28 @@ def test_host_proposal_matches_real_engine_schema_and_gitlab_adapter(monkeypatch
         "issue": {"iid": 7, "title": "Feature"},
         "repositories": [{"repository": "group/service", "project_id": 2, "instance": "https://gitlab.example"}],
     }
-    plan = {"stories": [{"key": "api", "title": "API", "repository": "group/service", "depends_on": []}]}
-    document = LoopProposal.model_validate(proposal(context, plan, {"api": {"number": 21}}, {"number": 20}, "tenant", "25"))
+    expiry = datetime.now(UTC) + timedelta(hours=2)
+    plan = {
+        "stories": [{"key": "api", "title": "API", "repository": "group/service", "depends_on": []}],
+        "execution_bounds": {"max_spend_usd": "25", "expires_at": expiry.isoformat()},
+    }
+    document = LoopProposal.model_validate(proposal(context, plan, {"api": {"number": 21}, "eval": {"number": 22}}, {"number": 20}, "tenant"))
     assert validate_proposal(document) == []
     assert acceptance_violations(document) == []
+    policy = document.proposed_execution_policy
+    assert policy.limits.max_spend_usd == Decimal("25")
+    assert policy.expires_at == expiry
+    assert policy.repository_ids == ["group/planning", "group/service"]
+    evaluation = next(node for node in document.nodes if node.kind == "eval")
+    assert evaluation.issue_ref == "22"
+    assert evaluation.repository_identity == "group/planning"
+    assert evaluation.provider_repository_id == 1
+    assert evaluation.repository_connection.model_dump(mode="json") == {
+        "provider": "gitlab",
+        "instance": "https://gitlab.example",
+        "project_id": 1,
+    }
+    assert policy.evaluation_acceptance == {evaluation.address: "human"}
 
 
 def test_closed_publication_is_not_reused_for_a_new_flow(native):
