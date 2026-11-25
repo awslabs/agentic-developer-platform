@@ -36,8 +36,16 @@ quoted approvals, bot notes and stale artifact digests cannot advance a review.
 Outstanding prerequisite questions require a revision. Planning uses current Product
 profile facts and Project budget; assumptions are shown for review.
 
+Every planning artifact and review note includes the proposed spend cap and exact
+UTC expiry. Explicit intent limits take precedence over suggested defaults (up to
+USD 600 of available Project headroom and 14 days). Ordinary approvals and retries
+preserve those reviewed values. An expired expiry or insufficient current headroom
+requires a revision and fresh review; ADP does not silently renew or rewrite them.
+
 After delivery-planning approval, the host publishes an issue representing the epic
-in the planning repository and stories in their target repositories. Epic notes
+in the planning repository, stories in their target repositories, and a human
+evaluation issue bound to the planning repository. The evaluation links the immutable
+approved plan and story issues. Epic notes
 link the fully qualified story URLs; these are references, not GitLab epic hierarchy.
 The final proposal includes provider/project identities, dependencies, code-only
 executors, finite policy limits and human evaluation. Static prerequisites and the
@@ -55,6 +63,8 @@ approval or revision after a transient failure; an unchanged final approval retr
 the same document and flow slug. Publication markers reuse unchanged GitLab issues.
 Edited publication bodies or duplicate markers require reconciliation rather than
 silently overwriting human changes. Do not delete the markers during planning.
+Older committed artifacts without structured spend/expiry bounds remain intact;
+use the displayed exact `revise` command to add bounds and review the new artifact.
 Concurrent invocations cannot force-push over each other's saved stages.
 
 The GitLab host currently emits development stories ending at verified code merges,

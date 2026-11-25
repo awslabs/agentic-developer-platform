@@ -23,24 +23,38 @@ approvals, stale digests and bot notes do not advance a stage. Human feedback us
   small enough for independent review. Include at least one story unless a
   prerequisite remains unresolved.
 
-Return `report` (Markdown), `questions` (only genuinely unresolved prerequisites)
-and `stories` (key, repository, title, description, depends_on). Earlier stages
+Return `report` (Markdown), `questions` (only genuinely unresolved prerequisites),
+`execution_bounds` (`max_spend_usd` as a positive decimal string and `expires_at`
+as an exact UTC timestamp), and `stories` (key, repository, title, description,
+depends_on). Earlier stages
 may return no stories. Explain defaults from Product facts before asking
 questions; do not fabricate bindings, budget, credentials or source facts.
 Questions prevent approval until answered through a revision. Do not silently
 reduce requested deployment work to code: explain the unsupported requirement
 and ask the human to agree the code-only boundary.
 
+Capture explicit spend and expiry limits from the human intent in `execution_bounds`.
+When unspecified, explain the supplied `execution_bounds_defaults` in the report
+and propose those values for review; these are suggestions, not authority. If
+bounds cannot be resolved, return null and ask the missing prerequisite question.
+On an ordinary stage approval, copy `reviewed_execution_bounds` exactly. Never
+widen spend, renew expiry or replace bounds with Project headroom. Only an explicit
+human revision may propose different bounds, which must receive a fresh artifact
+review. Retain existing bounds on a revision unless its feedback requests a change.
+
 ## Host-owned publication and completion
 
 After delivery-planning approval the host publishes a planning epic in the launch
-repository and stories in their registered GitLab projects. Credentials remain
+repository, stories in their registered GitLab projects, and a human evaluation
+issue in the planning repository. The evaluation issue links the immutable approved
+planning artifact and delivered stories. Credentials remain
 scoped to each project. Cross-project epic notes contain story URLs; these are
 references, not native GitLab epic hierarchy. Retry markers preserve issue IDs.
 
 The host builds the provider-qualified proposal, checks prerequisites, previews
 it against the live gateway, and opens a final `loop-proposal` review. Policy uses
-finite spend bounded by current Project headroom, a 14-day expiry, explicit human
+the exact reviewed spend and expiry (within current Project headroom and the
+14-day ceiling), explicit human
 evaluation and code-only developer stories. The host registers the exact reviewed
 document only after final human approval. It verifies the registration receipt;
 an uncertain response is retried with the same document and flow slug.

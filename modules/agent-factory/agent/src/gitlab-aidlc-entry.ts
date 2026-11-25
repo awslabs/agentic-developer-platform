@@ -8,10 +8,17 @@ import { ClaudeProgress } from './claude-progress';
 
 export const stageSchema = {
   type: 'object', additionalProperties: false,
-  required: ['report', 'questions', 'stories'],
+  required: ['report', 'questions', 'stories', 'execution_bounds'],
   properties: {
     report: { type: 'string', minLength: 1, maxLength: 24000 },
     questions: { type: 'array', maxItems: 10, items: { type: 'string', maxLength: 500 } },
+    execution_bounds: { anyOf: [
+      { type: 'object', additionalProperties: false, required: ['max_spend_usd', 'expires_at'], properties: {
+        max_spend_usd: { type: 'string', pattern: '^[0-9]{1,9}(\\.[0-9]{1,9})?$' },
+        expires_at: { type: 'string', maxLength: 64 },
+      } },
+      { type: 'null' },
+    ] },
     stories: { type: 'array', maxItems: 20, items: {
       type: 'object', additionalProperties: false,
       required: ['key', 'repository', 'title', 'description', 'depends_on'],
