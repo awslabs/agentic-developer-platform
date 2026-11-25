@@ -14,8 +14,20 @@ data "aws_iam_role" "portal_gateway" {
   name  = var.gateway_role_name
 }
 
+data "aws_iam_role" "portal_engine" {
+  count = var.flow_engine_role_name != "" ? 1 : 0
+  name  = var.flow_engine_role_name
+  lifecycle {
+    precondition {
+      condition     = var.flow_engine_role_name == "adp-${var.environment}-orchestration-tick-role"
+      error_message = "Native flow owner access may only name this environment's scheduled engine role, never a worker role."
+    }
+  }
+}
+
 locals {
-  portal_wiring_enabled = var.gateway_role_name != "" || local.reconciler_enabled
+  portal_engine_arns    = [for role in data.aws_iam_role.portal_engine : role.arn]
+  portal_wiring_enabled = var.gateway_role_name != "" || var.flow_engine_role_name != "" || local.reconciler_enabled
   portal_gateway_arns   = [for role in data.aws_iam_role.portal_gateway : role.arn]
 }
 
@@ -26,7 +38,11 @@ resource "aws_secretsmanager_secret_policy" "gateway_signing_key" {
   secret_arn = aws_secretsmanager_secret.gateway_signing_key.arn
   policy = jsonencode({ Version = "2012-10-17", Statement = [{
     Sid       = "DenyUntrustedKeyAccess", Effect = "Deny", Principal = "*",
-    Action    = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"], Resource = "*",
+    Action    = ["secretsmanager:GetSecretValue"], Resource = "*",
+    Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat(local.portal_gateway_arns, local.portal_engine_arns, var.portal_operator_role_arns) } }
+    }, {
+    Sid       = "DenyUntrustedKeyWrites", Effect = "Deny", Principal = "*",
+    Action    = ["secretsmanager:PutSecretValue"], Resource = "*",
     Condition = { ArnNotEquals = { "aws:PrincipalArn" = concat(local.portal_gateway_arns, var.portal_operator_role_arns) } }
   }] })
   lifecycle {
@@ -63,6 +79,20 @@ resource "aws_iam_role_policy" "gateway_signing_key" {
   policy = jsonencode({ Version = "2012-10-17", Statement = [
     { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = aws_secretsmanager_secret.gateway_signing_key.arn },
     { Effect = "Deny", Action = ["secretsmanager:GetSecretValue"], Resource = aws_secretsmanager_secret.reconciler_admin.arn }
+  ] })
+}
+
+# The scheduler is a trusted control-plane consumer, not a shared worker. Its
+# native owner client rechecks persisted acceptance and current Product access.
+resource "aws_iam_role_policy" "engine_signing_key" {
+  count = var.flow_engine_role_name != "" ? 1 : 0
+  name  = "${local.name_prefix}-flow-owner-signing"
+  role  = data.aws_iam_role.portal_engine[0].name
+  policy = jsonencode({ Version = "2012-10-17", Statement = [
+    { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = aws_secretsmanager_secret.gateway_signing_key.arn },
+    { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gitlab/url" },
+    { Effect = "Deny", Action = ["secretsmanager:GetSecretValue"], Resource = aws_secretsmanager_secret.reconciler_admin.arn },
+    { Effect = "Deny", Action = ["secretsmanager:PutSecretValue"], Resource = aws_secretsmanager_secret.gateway_signing_key.arn }
   ] })
 }
 

@@ -43,7 +43,7 @@ _JWT_LIFETIME_SECONDS = 60  # 1 minute validity
 
 def _get_environment() -> str:
     """Return the current ADP environment name (default: 'dev')."""
-    return os.environ.get("BG_ENVIRONMENT", "dev")
+    return os.environ.get("BG_ENVIRONMENT") or os.environ.get("ENVIRONMENT", "dev")
 
 
 def _get_region() -> str:

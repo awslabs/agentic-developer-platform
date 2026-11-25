@@ -44,6 +44,12 @@ variable "gateway_role_name" {
   description = "Existing gateway IAM role to grant signing-key read access. The optional GitLab module owns this policy."
 }
 
+variable "flow_engine_role_name" {
+  type        = string
+  default     = ""
+  description = "Existing scheduled delivery-flow engine role. Grants native owner signing-key reads, never worker or GitLab administrator access."
+}
+
 variable "eks_oidc_provider_arn" {
   type        = string
   default     = ""

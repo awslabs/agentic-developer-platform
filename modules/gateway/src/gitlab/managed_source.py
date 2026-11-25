@@ -1,7 +1,7 @@
 """Read a Product's managed GitLab home using its current human's native OAuth.
 
 No vault entry or provider token is persisted. The connector receives native
-response data only; the short-lived OAuth credential stays inside Gateway.
+response data only; the short-lived OAuth credential stays inside the trusted control plane.
 """
 
 import asyncio
@@ -137,7 +137,7 @@ def validate_repository(connection, row):
 
 @asynccontextmanager
 async def native_oauth(connection):
-    """Keep the current human’s temporary native credential inside Gateway."""
+    """Keep the current human’s temporary native credential inside the control plane."""
     key = await asyncio.to_thread(gitlab_sso._load_signing_key)
     if not key:
         refuse()
