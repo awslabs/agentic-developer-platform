@@ -9,6 +9,23 @@ const document = { schema_version: context.schema_version, context_id: context.c
   values, sources: Object.fromEntries(Object.keys(values).map(k => [k, 'selected'])), notes: [] };
 const receipt = (kind: string, value: unknown) => JSON.stringify({ result: { evidence: [{ id: kind, kind, value }] }, artifact: { artifact_id: 'art-fixture' } });
 
+test('Security reports cannot turn a registered GitLab revision into a moving-branch target', async () => {
+  const { SetupTask } = await import(modulePath);
+  const repository = { branch: 'main', head_revision: 'a'.repeat(40) };
+  const c = { ...context, service_id: 'security', capability: 'code_review', discovery: { version: 3 }, selection: { repository_binding_id: 'repo' },
+    evidence: [{ id: 'source', kind: 'security_source', value: { source_id: 'source', repository_binding_id: 'repo',
+      branch_selection_supported: false, reference: { record_type: 'repository_commit' } } }, { id: 'repository', kind: 'repository', value: repository }] };
+  const setup = new SetupTask({ inputs: { l5_setup: c } }, [{ permission: 'l5_setup.inspect' }]);
+  setup.observe('l5_setup.inspect', { kind: 'security_configuration' }, receipt('security_setup', {}));
+  setup.observe('l5_setup.inspect', { kind: 'repository_file', path: 'app.py' }, receipt('repository_file', {}));
+  const d = { ...document, capability: 'code_review', values: { source_id: 'source' }, sources: { source_id: 'source' } };
+  assert.deepEqual(JSON.parse(setup.report(JSON.stringify(d)).documents[0].content), d);
+  for (const field of ['branch', 'head_revision'] as const) {
+    assert.throws(() => setup.report(JSON.stringify({ ...d, values: { ...d.values, [field]: repository[field] },
+      sources: { ...d.sources, [field]: 'repository' } })), /evidence-backed/);
+  }
+});
+
 test('Security uses the same host with capability-specific evidence and no DevOps execution', async () => {
   const { SetupTask } = await import(modulePath);
   for (const capability of ['threat_model', 'code_review', 'vulnerability_remediation']) {

@@ -24,8 +24,8 @@ optional verification rescan setting.
 | Capability | Discovery and populated values | Current integration boundary |
 | --- | --- | --- |
 | Threat modeling | Product architecture document, selected AWS connection and Region; inspect design/code context when a repository is selected | ADP's native adapter assesses scope documents. AWS also supports source-only and combined models; autofill does not claim those ADP paths exist. |
-| Code scanning | Selected repository source, branch and immutable head; inspect application code and manifests | Uses ADP's existing Security code-review adapter. Native requirement packs and GitHub review-comment triggers are not configured by this contract. |
-| Code vulnerabilities | Repository, branch/head, AWS target and the complete saved Continuum source integration | Uses ADP's S3 snapshot path for GitHub/GitLab. A missing source integration requires the maintained Product source installer. Saved references are not fresh native verification. |
+| Code scanning | Repository source; GitHub branch/head or GitLab registered revision; inspect application code and manifests | Uses ADP's existing Security code-review adapter. Native requirement packs and GitHub review-comment triggers are not configured by this contract. |
+| Code vulnerabilities | Repository source, supported revision selection, AWS target and the complete saved Continuum source integration | Uses ADP's S3 snapshot path for GitHub/GitLab. A missing source integration requires the maintained Product source installer. Saved references are not fresh native verification. |
 | Penetration testing | Documented in the skill with exact prerequisites | Not implemented by ADP; remains unavailable in the capability selector. Autofill does not probe a target or launch a substitute assessment. |
 
 AWS Security Agent is now documented as part of AWS Continuum. The authoritative
@@ -44,6 +44,13 @@ integrations, including private-project and token requirements. ADP's existing
 S3 snapshot integration continues to use its own Product repository connection.
 Creating a Continuum environment starts an initial scan even when its recurring
 frequency is Manual only; field population therefore never creates an environment.
+
+ADP's existing managed GitLab assessment path uses the registered Product commit.
+The setup form shows that revision without calling the GitHub-only moving-branch
+API. Refresh the Product source to select newer code. The skill inspects the
+selected GitLab branch for context but omits branch-selector fields; the typed
+contract rejects them for a source marked `branch_selection_supported=false`.
+GitHub setup retains its branch selection and admission-time snapshot capture.
 
 ## API and runtime contract
 

@@ -14,12 +14,14 @@ const page: SecurityContinuumBranches = { source_connection_id: source.source_co
   repository: 'example/app', default_branch: 'trunk', branches: [
     { name: 'trunk', commit_sha: 'b'.repeat(40) }, { name: 'release/stable', commit_sha: 'c'.repeat(40) },
   ], page: 1, next_page: null };
-function mount(initial?: RecordReference, sources = [source], disabled = false, capability: 'code_review' | 'vulnerability_remediation' = 'vulnerability_remediation') {
+function mount(initial?: RecordReference, sources = [source], disabled = false, capability: 'code_review' | 'vulnerability_remediation' = 'vulnerability_remediation', registeredRevisionSources: RecordReference[] = [], initialSource?: RecordReference) {
   const changed = vi.fn();
   function Form() {
     const [value, setValue] = useState(initial);
     const [ready, setReady] = useState(false);
+    const [selectedSource, setSelectedSource] = useState(initialSource);
     return <><SecurityContinuumBranch capability={capability} productId="product" projectId="project" sources={sources} value={value}
+      registeredRevisionSources={registeredRevisionSources} source={selectedSource} onSourceChange={setSelectedSource}
       disabled={disabled} sourceName={ref => ref.record_id === '123' ? 'example/app' : 'example/other'}
       onChange={next => { changed(next); setValue(next); }} onReadyChange={setReady} />
       <button disabled={!ready}>Save</button></>;
@@ -29,6 +31,33 @@ function mount(initial?: RecordReference, sources = [source], disabled = false, 
 beforeEach(() => { vi.resetAllMocks(); vi.mocked(getSecurityContinuumBranches).mockResolvedValue(page); });
 
 describe('Continuum Product branch selection', () => {
+  it.each(['code_review', 'vulnerability_remediation'] as const)('uses the registered managed GitLab source for %s without an unsupported branch read', async capability => {
+    const view = mount(undefined, [source, second], false, capability, [source], source);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeEnabled());
+    expect(screen.getByText(source.record_revision)).toBeVisible();
+    expect(screen.queryByRole('combobox', { name: /Scan.*branch/ })).not.toBeInTheDocument();
+    expect(getSecurityContinuumBranches).not.toHaveBeenCalled();
+    expect(view.changed).not.toHaveBeenCalled();
+    vi.mocked(getSecurityContinuumBranches).mockResolvedValue({ ...page, repository_id: second.record_id });
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: capability === 'code_review' ? 'Repository' : 'Continuum repository' }), screen.getByRole('option', { name: 'example/other' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: /Scan.*branch/ })).toHaveValue('trunk'));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: capability === 'code_review' ? 'Repository' : 'Continuum repository' }), screen.getByRole('option', { name: 'example/app' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeEnabled());
+    expect(view.changed).toHaveBeenLastCalledWith(undefined);
+    expect(getSecurityContinuumBranches).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains an existing branch choice until the user explicitly selects the registered revision', async () => {
+    const view = mount({ ...source, record_type: 'repository_branch', record_revision: 'release' }, [source], false, 'code_review', [source]);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Review the existing branch choice');
+    expect(view.changed).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Use registered revision' }));
+    expect(view.changed).toHaveBeenLastCalledWith(undefined);
+    expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+    expect(getSecurityContinuumBranches).not.toHaveBeenCalled();
+  });
+
   it('uses code scanning discovery without promising a repair or PR target', async () => {
     mount(undefined, [source], false, 'code_review');
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Scan branch' })).toHaveValue('trunk'), { timeout: 5000 });

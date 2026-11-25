@@ -54,6 +54,10 @@ export function validateSetupDocument(raw: unknown, context: Context): Document 
   }
   if (securityFields[context.capability]) {
     if (context.service_id !== 'security') return fail();
+    if (context.evidence.some(e => e.kind === 'security_source'
+      && (e.value as Record<string, unknown>)?.repository_binding_id === context.selection?.repository_binding_id
+      && (e.value as Record<string, unknown>)?.branch_selection_supported === false)
+      && ['branch', 'head_revision'].some(key => key in d.values)) return fail();
     const integration = ['integration_id', 'integration_created_at', 'source_bucket'];
     for (const key of ['connection_id', 'region', 'source_id', ...integration]) {
       if (!(key in d.values)) continue;

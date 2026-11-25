@@ -48,9 +48,13 @@ Do not create a model, upload a document or start analysis during autofill.
 AWS code review analyzes repository/S3 code for vulnerability findings and,
 when configured, security requirement packs. Inspect the selected repository's
 code and language/dependency manifests. Return `source_id` from its exact
-`repository_commit` source, plus `branch` and `head_revision` from the supplied
-`repository` evidence. ADP captures the branch's current immutable snapshot when
-a later run is admitted. Do not change GitHub PR triggers, native review comments
+`repository_commit` source. If its `branch_selection_supported` is false, omit
+`branch` and `head_revision`: ADP's managed GitLab scan path uses the source's
+registered immutable revision, and does not support moving-branch scan targets.
+Explain the registered revision and any difference from the inspected branch in
+`notes`. Otherwise return `branch` and `head_revision` from `repository` evidence;
+ADP captures that branch's immutable snapshot when a later run is admitted.
+Do not change GitHub PR triggers, native review comments
 or requirement packs: those AWS settings are not exposed by this setup contract.
 Code review and Continuum vulnerability remediation are distinct ADP capabilities.
 
@@ -64,7 +68,8 @@ supported examples include `.py`, `.js`, `.jsx`, `.ts`, `.tsx`, `.java`, `.go`,
 qualify. Build output, VCS metadata, node_modules and virtualenv/cache folders
 do not qualify. A partial tree is not proof that qualifying files are absent.
 
-Return the repository source, branch and commit as for code scanning. ADP uses
+Return the repository source and, only where supported, branch and commit as for
+code scanning. ADP uses
 its existing GitHub/GitLab connection to stage an immutable ZIP in the Product's
 S3 integration. It does not require a second GitHub App for this path. AWS now
 also documents native GitLab integration; that is distinct from ADP's S3 path.

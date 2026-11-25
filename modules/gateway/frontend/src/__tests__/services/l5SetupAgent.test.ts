@@ -5,6 +5,24 @@ vi.mock('@/services/auth', () => ({ getAccessToken: () => 'fixture-token' }));
 vi.mock('@/config/runtime', () => ({ deploymentSetting: () => '/api' }));
 afterEach(() => vi.unstubAllGlobals());
 
+it('rejects moving-branch values for a source admitted only at its registered revision', () => {
+  const evidence = [
+    { id: 'source', kind: 'security_source', value: { source_id: 'source', repository_binding_id: 'repo', branch_selection_supported: false,
+      reference: { record_type: 'repository_commit' } } },
+    { id: 'repository', kind: 'repository', value: { branch: 'main', head_revision: 'a'.repeat(40) } },
+  ];
+  const selected: SetupTask = { task_id: 'tsk-test', idempotency_key: 'key', status: 'completed',
+    request: { inputs: { l5_setup: { service_id: 'security', capability: 'code_review', context_id: 'security', evidence,
+      selection: { repository_binding_id: 'repo', environment_binding_id: 'env' } } } } };
+  const output = { schema_version: 'l5.setup-autofill.v1', capability: 'code_review', context_id: 'security',
+    values: { source_id: 'source' }, sources: { source_id: 'source' }, notes: [] };
+  expect(parseSetupDocument(output, selected, ['source_id', 'branch', 'head_revision'])).toEqual(output);
+  for (const field of ['branch', 'head_revision'] as const) {
+    expect(() => parseSetupDocument({ ...output, values: { ...output.values, [field]: evidence[1].value[field] },
+      sources: { ...output.sources, [field]: 'repository' } }, selected, ['source_id', 'branch', 'head_revision'])).toThrow();
+  }
+});
+
 it.each(['threat_model', 'code_review', 'vulnerability_remediation'] as const)('binds %s values to the selected target, repository and capability', capability => {
   const target = { connection_id: 'aws', region: 'us-east-1' };
   const values = { ...target, source_id: 'source' };

@@ -5,6 +5,8 @@ from copy import deepcopy
 from fastapi import HTTPException
 from l5_services.setup_autofill import digest
 
+from src.products.gitlab_snapshots import connection_id as source_connection_id
+
 
 async def security_evidence(backend, product_id, project_id, selection, resolved, capability):
     choices = await backend.options(product_id, project_id, "security")
@@ -33,7 +35,7 @@ async def security_evidence(backend, product_id, project_id, selection, resolved
             repo_id = None
         elif ref["record_type"] == "repository_commit" and capability != "threat_model" and repository:
             binding, _ = repository
-            if ref["record_id"] != binding.native_id or ref["source_connection_id"] != binding.installation_id:
+            if ref["record_id"] != binding.native_id or ref["source_connection_id"] != source_connection_id(binding):
                 continue
             repo_id = binding.id
         else:
@@ -47,6 +49,7 @@ async def security_evidence(backend, product_id, project_id, selection, resolved
                     "source_id": identity,
                     "reference": deepcopy(ref),
                     "repository_binding_id": repo_id,
+                    **({"branch_selection_supported": binding.provider == "github"} if repo_id else {}),
                 },
             }
         )

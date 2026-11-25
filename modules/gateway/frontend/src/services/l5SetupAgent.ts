@@ -107,6 +107,9 @@ export function parseSetupDocument(value: unknown, task: SetupTask, allowedField
   }
   if (isSecuritySetup(context.capability)) {
     if (context.service_id !== 'security') return fail();
+    if (evidence.some(e => e.kind === 'security_source'
+      && e.value?.repository_binding_id === context.selection?.repository_binding_id && e.value?.branch_selection_supported === false)
+      && ['branch', 'head_revision'].some(key => key in doc.values)) return fail();
     const integration = ['integration_id', 'integration_created_at', 'source_bucket'];
     for (const key of ['connection_id', 'region', 'source_id', ...integration]) {
       if (!(key in doc.values)) continue;

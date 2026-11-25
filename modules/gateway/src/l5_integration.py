@@ -3073,6 +3073,10 @@ class GatewayConfigurationBackend:
         profile = await self.profile(product_id, project_id)
         _, _, available = await self.profile_inputs(profile, product_id, project_id, service_id)
         options = configuration_options(profile, available, service_id)
+        if service_id == "security":
+            from src.l5_security_source_modes import registered_revision_sources
+
+            options["registered_revision_sources"] = await registered_revision_sources(self.db, self.actor.org_id, project_id, options["sources"])
         if service_id == "devops":
             from src.l5_devops_workloads import profile_targets
 

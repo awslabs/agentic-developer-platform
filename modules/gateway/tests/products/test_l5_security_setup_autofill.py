@@ -163,3 +163,82 @@ async def test_evidence_never_reuses_another_account_integration():
     assert not any(e["kind"] == "continuum_integration" for e in evidence)
     assert evidence[-1]["value"]["same_target"] is False
     assert evidence[-1]["value"]["provider_contacted"] is False
+
+
+@pytest.mark.parametrize("capability", ["code_review", "vulnerability_remediation"])
+@pytest.mark.parametrize("connection_kind", ["installation_id", "credential_id", "managed_gitlab_product_id"])
+async def test_repository_source_matches_exact_connection_for_each_supported_binding(capability, connection_kind):
+    target = {"record_id": "aws"}
+    source = {"record_type": "repository_commit", "record_id": "35", "source_connection_id": "selected-connection", "record_revision": "a" * 40}
+    backend = SimpleNamespace(
+        options=AsyncMock(
+            return_value={
+                "capabilities": [capability],
+                "connections": [target],
+                "regions": ["us-east-1"],
+                "unavailable_reasons": [],
+                "sources": [source, {**source, "source_connection_id": "other-connection"}, {**source, "record_id": "36"}],
+            }
+        ),
+        current=AsyncMock(side_effect=HTTPException(404)),
+    )
+    binding = SimpleNamespace(id="selected-repository", native_id="35", installation_id=None, credential_id=None, managed_gitlab_product_id=None)
+    binding.provider = "github" if connection_kind == "installation_id" else "gitlab"
+    setattr(binding, connection_kind, "selected-connection")
+    resolved = {
+        "env": (SimpleNamespace(credential_id="aws", namespace="123456789012", native_id="us-east-1"), None),
+        "repo": (binding, None),
+    }
+    selection = SimpleNamespace(environment_binding_id="env", repository_binding_id="repo")
+    evidence = await security_evidence(backend, "product", "project", selection, resolved, capability)
+    sources = [item["value"] for item in evidence if item["kind"] == "security_source"]
+    assert len(sources) == 1
+    assert sources[0]["reference"] == source
+    assert sources[0]["repository_binding_id"] == "selected-repository"
+    assert sources[0]["branch_selection_supported"] is (binding.provider == "github")
+
+
+async def test_managed_gitlab_option_exposes_the_product_source_identity(test_client, db_session, setup_form):
+    form = setup_form
+    binding = form.rows[0]
+    binding.provider = "gitlab"
+    binding.installation_id = None
+    binding.managed_gitlab_product_id = form.path.split("/")[3]
+    await db_session.commit()
+    path = form.path.replace("/devops/", "/security/") + "/code_review"
+    response = await test_client.get(path)
+    assert response.status_code == 200, response.text
+    repository = next(item for item in response.json()["options"] if item["binding_id"] == binding.id)
+    assert repository["connection_id"] == binding.managed_gitlab_product_id
+
+
+def test_registered_revision_source_cannot_recommend_a_moving_branch():
+    context, document = packet("code_review")
+    context["evidence"][1]["value"]["branch_selection_supported"] = False
+    with pytest.raises(ValueError, match="registered revision"):
+        validate_document(document, context)
+    for key in ("branch", "head_revision"):
+        del document["values"][key]
+        del document["sources"][key]
+    assert validate_document(document, context) == document
+
+
+async def test_registered_revision_modes_match_only_current_managed_product_sources(db_session, setup_form):
+    from src.l5_security_source_modes import registered_revision_sources
+
+    binding = setup_form.rows[0]
+    binding.provider = "gitlab"
+    binding.installation_id = None
+    binding.managed_gitlab_product_id = setup_form.path.split("/")[3]
+    await db_session.commit()
+    source = {
+        "record_type": "repository_commit",
+        "record_id": binding.native_id,
+        "source_connection_id": binding.managed_gitlab_product_id,
+        "record_revision": "a" * 40,
+    }
+    sources = [source, {**source, "source_connection_id": "another-product"}, {**source, "record_id": "another-repository"}]
+    assert await registered_revision_sources(db_session, binding.tenant_id, binding.project_id, sources) == [source]
+    binding.status = "revoked"
+    await db_session.commit()
+    assert await registered_revision_sources(db_session, binding.tenant_id, binding.project_id, sources) == []

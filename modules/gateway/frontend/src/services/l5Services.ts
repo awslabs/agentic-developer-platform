@@ -4,6 +4,7 @@ import { productReceipt, type RecordReference } from './products';
 export interface SecurityOptions {
   connections: RecordReference[];
   sources: RecordReference[];
+  registered_revision_sources?: RecordReference[];
   regions: string[];
   capabilities: ('threat_model' | 'code_review' | 'vulnerability_remediation')[];
   unavailable_reasons: string[];

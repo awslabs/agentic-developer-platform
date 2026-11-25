@@ -46,7 +46,8 @@ export default function SecuritySetupAgent({ productId, projectId, tenantId, cap
     const exactTarget = target && connection && sameRef(connection, target);
     if (!current.region && exactTarget && typeof document.values.region === 'string') patch.region = document.values.region;
     if (!current.source && input) patch.source = input;
-    if (capability !== 'threat_model' && !current.branch?.record_revision && input && typeof document.values.branch === 'string'
+    if (capability !== 'threat_model' && source('source_id')?.branch_selection_supported !== false
+      && !current.branch?.record_revision && input && typeof document.values.branch === 'string'
       && (!current.source || sameRef(current.source, input))) {
       patch.branch = { ...input, record_type: 'repository_branch', record_revision: document.values.branch };
     }

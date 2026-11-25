@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 
 from src.l5_setup_execution_contract import SetupExecutionInput
 from src.product_onboarding.discovery import binding_fence, connection_fence
+from src.products.gitlab_snapshots import connection_id as source_connection_id
 from src.products.models import ProductSourceBinding
 from src.products.routes import projected_profile, scoped_product
 from src.products.source_routes import connection_access
@@ -122,7 +123,7 @@ async def options(backend, product_id, project_id, product, project):
             "revision": binding.revision,
             "status": binding.status,
             "source_revision": binding.desired.get("source_revision"),
-            "connection_id": binding.credential_id if binding.kind == "environment" else binding.installation_id,
+            "connection_id": source_connection_id(binding),
         }
         if binding.kind == "pipeline":
             record["repository_id"] = binding.desired.get("repository_id")

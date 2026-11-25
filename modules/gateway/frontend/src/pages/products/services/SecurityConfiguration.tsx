@@ -441,9 +441,13 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             </select></label>
             {(activity === 'vulnerability_remediation' || activity === 'code_review') && <SecurityContinuumBranch key={`${configuration?.etag ?? 'new'}:${activity}`} capability={activity}
               productId={productId} projectId={projectId} sources={options.sources} value={activity === 'code_review' ? codeReviewBranch : continuumBranch}
+              source={primarySources.length === 1 ? options.sources[Number(primarySources[0])] : undefined}
+              registeredRevisionSources={options.registered_revision_sources}
+              onSourceChange={source => choosePrimary(activity, [String(options.sources.findIndex(ref => referenceKey(ref) === referenceKey(source)))])}
               disabled={editingLocked} sourceName={sourceName} onReadyChange={activity === 'code_review' ? setCodeReviewBranchReady : setContinuumBranchReady}
               onChange={(selector, userChoice) => {
                 if (activity === 'code_review') setCodeReviewBranch(selector); else setContinuumBranch(selector);
+                if (userChoice) setEditedSinceRefresh(true);
                 if (!selector) return;
                 const selected = options.sources.findIndex(source => source.record_type === 'repository_commit'
                   && source.source_connection_id === selector.source_connection_id && source.record_id === selector.record_id);
@@ -511,7 +515,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             {primarySchedule.enabled && activity && <label>Daily time (UTC)<input type="time" aria-label="Daily time (UTC)" value={primarySchedule.time}
               onChange={event => setSchedules(current => ({ ...current, [activity]: { ...primarySchedule, time: event.target.value } }))} /></label>}
             <p>{primarySchedule.enabled ? 'Runs use the selected sources while approved access is current.' : 'Save setup, then start the assessment from Runs.'}</p>
-            {activity === 'vulnerability_remediation' && primarySchedule.enabled && <p>Each occurrence captures the selected branch’s current commit. Existing scans and repairs keep their recorded commit and PR target branch.</p>}
+            {activity === 'vulnerability_remediation' && primarySchedule.enabled && <p>{continuumBranch ? 'Each occurrence captures the selected branch’s current commit.' : 'Each occurrence uses the registered source revision.'} Existing scans and repairs keep their recorded commit and PR target branch.</p>}
           </section>
         </fieldset>
         <footer className="security-setup-footer"><div className="security-actions">

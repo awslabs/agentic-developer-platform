@@ -24,6 +24,16 @@ def validate_security_values(values, sources, context):
     if context.get("service_id") != "security" or capability not in SECURITY_FIELDS:
         raise ValueError("Security setup requires its selected service and capability")
     evidence = {item["id"]: item for item in context["evidence"]}
+    if any(
+        item.get("kind") == "security_source"
+        and item.get("value", {}).get("repository_binding_id")
+        == context["selection"]["repository_binding_id"]
+        and item.get("value", {}).get("branch_selection_supported") is False
+        for item in context["evidence"]
+    ) and any(key in values for key in ("branch", "head_revision")):
+        raise ValueError(
+            "This Security source uses its registered revision, not a moving branch"
+        )
     for key in ("connection_id", "region", "source_id", *INTEGRATION_FIELDS):
         if key not in values:
             continue
