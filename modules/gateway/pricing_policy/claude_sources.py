@@ -2,6 +2,8 @@
 
 The bulk catalog and current Claude model cards do not publish these prices.
 Widget headers establish units and dimensions; opaque tokens alone do not.
+Three removed legacy widget rows have immutable reviewed semantic/SKU bindings;
+their amounts still require the current map, with combined source provenance.
 Endpoint availability is the reviewed, immutable model-card manifest. Missing
 well-formed prices are omitted so publication retains their last verified rows.
 """
@@ -17,6 +19,7 @@ from decimal import Decimal
 from html.parser import HTMLParser
 
 from .aws_sources import SourceValidationError
+from .claude_archived_bindings import BINDINGS
 from .policy import RateRow
 
 PRICING_PAGE_URL = "https://aws.amazon.com/bedrock/pricing/"
@@ -105,9 +108,13 @@ class _Table(HTMLParser):
             self.row = None
 
 
-def source_digest(page: bytes, token_map: bytes) -> str:
-    """Hash a canonical manifest of BOTH source documents, in a stable order."""
+def source_digest(page: bytes, token_map: bytes, *, archived_bindings: dict | None = None) -> str:
+    """Hash both live sources and any archived semantic contract actually used."""
     hashes = {"pricing_page_sha256": hashlib.sha256(page).hexdigest(), "token_map_sha256": hashlib.sha256(token_map).hexdigest()}
+    if archived_bindings is not None:
+        hashes["archived_semantic_bindings_sha256"] = hashlib.sha256(
+            json.dumps(archived_bindings, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
     return hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -221,11 +228,37 @@ def _amount(region_map, token):
     return amount / 1000  # Widget explicitly declares USD per one million tokens.
 
 
+def _archived_tokens(model, scope, metadata, region_label, region_map):
+    """Use reviewed semantics only when every live map entry keeps its exact SKU.
+
+    A removed HTML row is not a removed price: AWS's USD map can still publish
+    it. Bind its meaning to immutable AWS evidence, not an inferred token name.
+    Missing map values stay missing; they must never become fallback prices.
+    """
+    binding = BINDINGS["models"].get(model)
+    if binding is None or metadata.get("pricing_name") != binding["pricing_name"]:
+        return None
+    tokens = binding["tokens"].get(scope)
+    reviewed = BINDINGS["rate_codes"].get(region_label)
+    if tokens is None or reviewed is None:
+        return None
+    for token in tokens:
+        if token is None or token not in region_map:
+            continue
+        item = region_map[token]
+        if not isinstance(item, dict) or token not in reviewed or item.get("rateCode") != reviewed[token]:
+            raise SourceValidationError(f"AWS SKU changed for archived Claude pricing binding: {model} {region_label}")
+        if item.get("RegionlessRateCode", token) != token:
+            raise SourceValidationError("AWS regionless rate code differs from archived Claude token")
+    return tokens
+
+
 def parse_claude_pricing(page: bytes, token_map: bytes, templates: tuple[RateRow, ...], models: dict, *, verified_at: str) -> tuple[RateRow, ...]:
     """Resolve only reviewed model/region/tier keys using exact AWS map entries."""
     tables = _price_tables(page, models)
     regions, published = _map(token_map)
     digest = source_digest(page, token_map)
+    archived_digest = None
     parsed = {}
     for template in templates:
         if not template.model_id.startswith("anthropic."):
@@ -245,7 +278,12 @@ def parse_claude_pricing(page: bytes, token_map: bytes, templates: tuple[RateRow
             scope = "global_cris" if endpoint["inference_mode"] == "global_cris" else "regional"
             tokens = tables[scope].get(template.model_id)
             region_map = regions.get(endpoint["pricing_region_label"])
-            if tokens is None or region_map is None:
+            if region_map is None:
+                continue
+            archived = tokens is None
+            if archived:
+                tokens = _archived_tokens(template.model_id, scope, metadata, endpoint["pricing_region_label"], region_map)
+            if tokens is None:
                 continue
             if template.service_tier == "batch":
                 input_rate, output = (_amount(region_map, token) for token in tokens[2:4])
@@ -266,6 +304,8 @@ def parse_claude_pricing(page: bytes, token_map: bytes, templates: tuple[RateRow
                 )
             ):
                 continue
+            if archived and archived_digest is None:
+                archived_digest = source_digest(page, token_map, archived_bindings=BINDINGS)
             row = replace(
                 template,
                 input_price_per_1k_tokens=input_rate,
@@ -275,8 +315,8 @@ def parse_claude_pricing(page: bytes, token_map: bytes, templates: tuple[RateRow
                 cache_write_1h_price_per_1k_tokens=write1,
                 cache_write_policy="full_rate" if write5 is not None else "unpublished",
                 source="pricing_page",
-                source_url=SOURCE_URL,
-                source_content_sha256=digest,
+                source_url=SOURCE_URL + (";semantic-bindings=" + BINDINGS["version"] if archived else ""),
+                source_content_sha256=archived_digest if archived else digest,
                 source_effective_at=published,
                 verified_at=verified_at,
                 snapshot_version=None,
