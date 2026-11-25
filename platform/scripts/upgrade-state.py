@@ -499,16 +499,32 @@ def marker_key_snapshot(states, environment):
     meta = aws("secretsmanager", "describe-secret", "--secret-id", arn)
     if meta.get("ARN") != arn or meta.get("Name") != name or meta.get("DeletedDate"):
         raise ValueError("Worker marker key metadata differs from its canonical owner")
-    # AWS CLI paginates this inventory, including versions without staging labels.
-    inventory = aws("secretsmanager", "list-secret-version-ids", "--secret-id", arn, "--include-deprecated")
-    versions = inventory.get("Versions")
-    if (inventory.get("ARN") != arn or inventory.get("Name") != name or inventory.get("NextToken")
-            or not isinstance(versions, list)
-            or any(not isinstance(v, dict) or not isinstance(v.get("VersionId"), str) or not v["VersionId"]
-                   or not isinstance(v.get("VersionStages", []), list)
-                   or any(not isinstance(stage, str) for stage in v.get("VersionStages", [])) for v in versions)
-            or len({v["VersionId"] for v in versions}) != len(versions)):
-        raise ValueError("Worker marker key version inventory is incomplete or invalid")
+    # This API has no CLI/SDK paginator. Follow its service NextToken explicitly,
+    # including versions without staging labels; a first page is not an inventory.
+    versions, token, seen_tokens, seen_versions = [], None, set(), set()
+    while True:
+        token_args = ("--next-token", token) if token is not None else ()
+        inventory = aws("secretsmanager", "list-secret-version-ids", "--secret-id", arn, "--include-deprecated", *token_args)
+        if not isinstance(inventory, dict):
+            raise ValueError("Worker marker key version inventory is incomplete or invalid")
+        page = inventory.get("Versions")
+        if (inventory.get("ARN") != arn or inventory.get("Name") != name
+                or not isinstance(page, list)
+                or any(not isinstance(v, dict) or not isinstance(v.get("VersionId"), str) or not v["VersionId"]
+                       or not isinstance(v.get("VersionStages", []), list)
+                       or any(not isinstance(stage, str) for stage in v.get("VersionStages", [])) for v in page)):
+            raise ValueError("Worker marker key version inventory is incomplete or invalid")
+        page_ids = [v["VersionId"] for v in page]
+        if len(set(page_ids)) != len(page_ids) or seen_versions.intersection(page_ids):
+            raise ValueError("Worker marker key version inventory contains duplicate versions")
+        versions.extend(page)
+        seen_versions.update(page_ids)
+        if "NextToken" not in inventory:
+            break
+        token = inventory["NextToken"]
+        if not isinstance(token, str) or not token.strip() or token in seen_tokens:
+            raise ValueError("Worker marker key version inventory pagination is invalid")
+        seen_tokens.add(token)
     return {
         "owner": {"address": "aws_secretsmanager_secret.marker_signing_key", "state_lineage": state["lineage"],
                   **{key: attrs.get(key) for key in ("arn", "name", "kms_key_id", "tags_all")}},

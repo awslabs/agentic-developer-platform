@@ -278,6 +278,8 @@ class MarkerInitializationUpgradeTests(unittest.TestCase):
                          "KmsKeyId": self.original["resources"][0]["instances"][0]["attributes"]["kms_key_id"],
                          "Tags": [{"Key": "ManagedBy", "Value": "terraform"}]}
         self.versions = []
+        self.version_pages = None
+        self.version_requests = []
         self.scm = {"adp/dev/github-app/key": ["github-current"],
                     "adp/dev/webhook-ingress/secret": ["webhook-current"]}
         self.calls = []
@@ -300,7 +302,15 @@ class MarkerInitializationUpgradeTests(unittest.TestCase):
             name = args[-1].removeprefix("arn:")
             return {"VersionIdsToStages": {version: ["AWSCURRENT"] for version in self.scm[name]}}
         if args[:2] == ("secretsmanager", "list-secret-version-ids"):
-            self.assertIn("--include-deprecated", args)
+            self.assertEqual(args[:5], ("secretsmanager", "list-secret-version-ids", "--secret-id", self.arn, "--include-deprecated"))
+            self.assertIn(len(args), (5, 7))
+            token = None
+            if len(args) == 7:
+                self.assertEqual(args[5], "--next-token")
+                token = args[6]
+            self.version_requests.append(token)
+            if self.version_pages is not None:
+                return {"ARN": self.arn, "Name": self.name, **copy.deepcopy(self.version_pages[token])}
             return {"ARN": self.arn, "Name": self.name, "Versions": copy.deepcopy(self.versions)}
         self.fail(f"Unexpected API operation (secret values and writes are forbidden): {args[:2]}")
 
@@ -445,6 +455,95 @@ class MarkerInitializationUpgradeTests(unittest.TestCase):
         with patch.object(state, "aws", interrupted), self.assertRaisesRegex(RuntimeError, "Metadata read failed"):
             state.verify(SimpleNamespace(directory=str(self.root), require_module=[]))
         self.assertEqual(json.loads((self.root / "integration-verification.json").read_text())["status"], "failed")
+
+    def assert_failed_receipts(self):
+        for name in ("integration-verification.json", "module-verification.json"):
+            current = json.loads((self.root / name).read_text())
+            self.assertEqual(current["status"], "failed")
+            self.assertFalse(current["preserved"])
+
+    def test_complete_marker_inventory_follows_explicit_tokens_through_empty_pages(self):
+        self.version_pages = {
+            None: {"Versions": [{"VersionId": self.version, "VersionStages": ["AWSCURRENT"]}], "NextToken": "page-2"},
+            "page-2": {"Versions": [], "NextToken": "page-3"},
+            "page-3": {"Versions": [{"VersionId": self.other_version, "VersionStages": ["AWSPREVIOUS"]},
+                                    {"VersionId": "deprecated-version", "VersionStages": []}]},
+        }
+        before = self.prepare()
+        self.assertEqual(self.version_requests, [None, "page-2", "page-3"])
+        self.assertEqual(before["secrets"][self.arn], [self.version])
+        self.assertEqual(before["marker_key"]["versions"], [
+            {"version_id": self.version, "stages": ["AWSCURRENT"]},
+            {"version_id": self.other_version, "stages": ["AWSPREVIOUS"]},
+            {"version_id": "deprecated-version", "stages": []},
+        ])
+        self.version_requests.clear()
+        self.assertTrue(self.verify()["preserved"])
+        self.assertEqual(self.version_requests, [None, "page-2", "page-3"])
+        self.assertNotIn(("secretsmanager", "get-secret-value"), self.calls)
+
+    def test_historical_version_on_later_page_prevents_first_initialization_exception(self):
+        self.version_pages = {
+            None: {"Versions": [], "NextToken": "page-2"},
+            "page-2": {"Versions": [{"VersionId": self.other_version, "VersionStages": []}]},
+        }
+        self.prepare()
+        self.version_pages = None
+        self.initialize()
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+        self.assert_failed_receipts()
+
+    def test_repeated_and_cyclic_inventory_tokens_stop_before_replaying_a_page(self):
+        self.prepare()
+        for cyclic in (False, True):
+            with self.subTest(cyclic=cyclic):
+                self.version_requests.clear()
+                self.version_pages = {
+                    None: {"Versions": [], "NextToken": "page-2"},
+                    "page-2": {"Versions": [], "NextToken": "page-3" if cyclic else "page-2"},
+                    "page-3": {"Versions": [], "NextToken": "page-2"},
+                }
+                with self.assertRaisesRegex(ValueError, "pagination is invalid"):
+                    self.verify()
+                self.assertEqual(self.version_requests, [None, "page-2", "page-3"] if cyclic else [None, "page-2"])
+                self.assert_failed_receipts()
+
+    def test_malformed_inventory_continuation_tokens_fail_closed(self):
+        self.prepare()
+        for token in (None, "", "  ", 123, [], {}):
+            with self.subTest(token=token):
+                self.version_requests.clear()
+                self.version_pages = {None: {"Versions": [], "NextToken": token}}
+                with self.assertRaisesRegex(ValueError, "pagination is invalid"):
+                    self.verify()
+                self.assertEqual(self.version_requests, [None])
+                self.assert_failed_receipts()
+
+    def test_duplicate_versions_within_or_across_inventory_pages_fail_closed(self):
+        self.prepare()
+        row = {"VersionId": self.version, "VersionStages": ["AWSCURRENT"]}
+        for across_pages in (False, True):
+            with self.subTest(across_pages=across_pages):
+                self.version_requests.clear()
+                self.version_pages = ({None: {"Versions": [row], "NextToken": "page-2"},
+                                       "page-2": {"Versions": [row]}} if across_pages else {None: {"Versions": [row, row]}})
+                with self.assertRaisesRegex(ValueError, "duplicate versions"):
+                    self.verify()
+                self.assertEqual(self.version_requests, [None, "page-2"] if across_pages else [None])
+                self.assert_failed_receipts()
+
+    def test_every_inventory_page_must_preserve_owner_and_complete_rows(self):
+        self.prepare()
+        for bad_page in ({"ARN": "other-arn", "Versions": []}, {"Name": "other-key", "Versions": []},
+                         {}, {"Versions": None}, {"Versions": [{"VersionStages": []}]}):
+            with self.subTest(page=bad_page):
+                self.version_requests.clear()
+                self.version_pages = {None: {"Versions": [], "NextToken": "page-2"}, "page-2": bad_page}
+                with self.assertRaisesRegex(ValueError, "inventory is incomplete or invalid"):
+                    self.verify()
+                self.assertEqual(self.version_requests, [None, "page-2"])
+                self.assert_failed_receipts()
 
 
 class RetainedEndpointTests(unittest.TestCase):
