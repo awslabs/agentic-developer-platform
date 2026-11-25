@@ -68,6 +68,26 @@ def test_continuation_preserves_service_builds_and_original_receipt():
     assert result["build_revision"] == original["build_revision"]
 
 
+@pytest.mark.parametrize("fault", [None, "attempt", "run_id", "workflow_revision", "extra"])
+def test_pricing_recovery_is_an_explicit_immutable_reference(fault):
+    original, contract = fixtures()
+    reference = {"run_id": 400, "attempt": 1, "workflow_revision": "9" * 40}
+    if fault == "attempt":
+        reference[fault] = 2
+    if fault == "run_id":
+        reference[fault] = True
+    if fault == "workflow_revision":
+        reference[fault] = "main"
+    if fault == "extra":
+        reference[fault] = True
+    contract["gateway"]["pricing_recovery"] = reference
+    if fault:
+        with pytest.raises(ValueError):
+            r["validate_contract"](contract, original)
+    else:
+        r["validate_contract"](contract, original)
+
+
 @pytest.mark.parametrize(
     "field,value",
     [

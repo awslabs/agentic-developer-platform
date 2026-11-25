@@ -58,3 +58,20 @@ A failure after reservation remains counted. Rerunning completed jobs is refused
 reconcile the retained operation before preparing any new approved continuation.
 IAM and Terraform state are not changed by this workflow. Reconcile any external
 IAM fix into its original Terraform state before a later infrastructure apply.
+
+If the current Gateway deployed successfully but its only failed job is
+`Verify and activate daily pricing`, use `gateway-pricing-recovery.yml` for that
+original run and deployed source. It runs the release's canonical finalizer
+under Gateway authority and the release lane; it does not redeploy services or
+repeat migrations. Partial refresh remains an explicit, default-off choice
+after reviewing the source gaps. Retained rates stay stale, and freshness
+alarms, transport checks, coverage checks and source verification remain active.
+
+After successful recovery, add `pricing_recovery` to the continuation's
+`gateway` object with its `run_id`, `attempt` (1) and `workflow_revision`.
+Context verifies the signed S3 recovery archive, the exact original release
+receipt, image and source, the original successful prerequisite jobs, and the
+successful recovery run. The original failed run stays failed. Any other failed
+Gateway job, incomplete inventory, changed attempt, missing signature or
+unsuccessful recovery still blocks activation. Without this explicit reference,
+the existing successful-Gateway-run requirement remains unchanged.

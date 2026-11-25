@@ -155,7 +155,18 @@ def validate_contract(c, original):
     gateway = c["gateway"]
     require(
         set(gateway)
-        == {"run_id", "attempt", "workflow_revision", "source_revision", "image", "schema_heads"}
+        in (
+            {"run_id", "attempt", "workflow_revision", "source_revision", "image", "schema_heads"},
+            {
+                "run_id",
+                "attempt",
+                "workflow_revision",
+                "source_revision",
+                "image",
+                "schema_heads",
+                "pricing_recovery",
+            },
+        )
         and all(type(gateway[k]) is int and gateway[k] > 0 for k in ("run_id", "attempt"))
         and REV.fullmatch(gateway["workflow_revision"])
         and REV.fullmatch(gateway["source_revision"])
@@ -165,6 +176,17 @@ def validate_contract(c, original):
         and all(re.fullmatch(r"[a-z0-9_]+", h) for h in gateway["schema_heads"]),
         "Invalid current Gateway",
     )
+    if "pricing_recovery" in gateway:
+        recovery = gateway["pricing_recovery"]
+        require(
+            set(recovery) == {"run_id", "attempt", "workflow_revision"}
+            and type(recovery["run_id"]) is int
+            and recovery["run_id"] > 0
+            and type(recovery["attempt"]) is int
+            and recovery["attempt"] == 1
+            and REV.fullmatch(recovery["workflow_revision"] or ""),
+            "Invalid pricing recovery reference",
+        )
     review = c["compatibility"]
     require(
         set(review) == {"gateway_diff_sha256", "review_reference", "rationale"}
@@ -414,12 +436,44 @@ def main():
                 "Gateway signed receipt differs",
             )
             run = gh(f"actions/runs/{g['run_id']}")
-            require(
-                run["status"] == "completed"
-                and run["conclusion"] == "success"
-                and run["run_attempt"] == g["attempt"],
-                "Gateway release is not successful",
-            )
+            if "pricing_recovery" in g:
+                reference = g["pricing_recovery"]
+                recovery = runpy.run_path(
+                    str(ROOT / "modules/gateway/scripts/gateway-pricing-recovery.py")
+                )
+                recovered = EvidenceStore(s3=s3).read_archive(
+                    source_revision=reference["workflow_revision"],
+                    account=account,
+                    environment=environment,
+                    region=os.environ["AWS_REGION"],
+                    repository=os.environ["GITHUB_REPOSITORY"],
+                    repository_id=int(os.environ["GITHUB_REPOSITORY_ID"]),
+                    run_id=reference["run_id"],
+                    attempt=reference["attempt"],
+                    kind="workflow-artifact",
+                    name="gateway-pricing-recovery",
+                    workflow_path=recovery["WORKFLOW"],
+                    workflow_revision=reference["workflow_revision"],
+                )
+                require(recovered is not None, "Signed pricing recovery missing")
+                receipt = recovery["decode_receipt"](recovered[0])
+                require(
+                    receipt["original_receipt_sha256"] == signed[1],
+                    "Original pricing release receipt differs",
+                )
+                recovery["verify_recovery"](gh, g, reference, receipt, account)
+                proof["pricing_recovery"] = {
+                    **reference,
+                    "receipt_sha256": recovered[1],
+                    "refresh": receipt["refresh"],
+                }
+            else:
+                require(
+                    run["status"] == "completed"
+                    and run["conclusion"] == "success"
+                    and run["run_attempt"] == g["attempt"],
+                    "Gateway release is not successful",
+                )
             contract = runpy.run_path(str(SCRIPTS / "product-context-gateway.py"))
             installed = contract["verify_gateway"](
                 candidate, c["engines"], read, qualification=qualification
