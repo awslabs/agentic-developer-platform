@@ -1,4 +1,4 @@
-"""Check runner ownership against the reviewed RC11 instance source boundary."""
+"""Check runner ownership against explicitly reviewed instance source boundaries."""
 
 import re
 import subprocess
@@ -11,15 +11,21 @@ import yaml
 RUNNERS = Path(__file__).resolve().parents[1]
 GITLAB = RUNNERS.parent
 REPO = next(parent for parent in RUNNERS.parents if (parent / ".git").exists())
-# Explicitly reviewed RC11 source, including later instance backup, identity and
-# network changes. Advancing this baseline requires a new instance-source review;
-# never derive it from HEAD or skip the unchanged/untracked source assertions.
-REVIEWED_INSTANCE_BASELINE = "b93f5ca065f57e18103b1265783a26b8ba819096"
+# Explicitly reviewed RC35 source adds only pool-bound Cognito ListUsers and its
+# tests to the previously reviewed instance changes. Advancing this baseline
+# requires a new instance-source review; never derive it from HEAD or skip the
+# unchanged/untracked source assertions.
+REVIEWED_INSTANCE_BASELINE = "f5554df22bb7af4a7bfdca1de8557c68494be466"
+# Keep the original manifest bytes separate: the optional credential-preparation
+# reference must still be reconstructed exactly, even after an instance review.
+REVIEWED_RECONCILER_BASELINE = "b93f5ca065f57e18103b1265783a26b8ba819096"
 INSTANCE_PATH = "modules/source-control/gitlab/infra"
 RECONCILER_PATH = f"{INSTANCE_PATH}/home-reconciler.yaml"
 
 
-def assert_reviewed_instance_source(repo, baseline=REVIEWED_INSTANCE_BASELINE):
+def assert_reviewed_instance_source(
+    repo, baseline=REVIEWED_INSTANCE_BASELINE, reconciler_baseline=REVIEWED_RECONCILER_BASELINE
+):
     def git(*args):
         return subprocess.run(["git", *args], cwd=repo, capture_output=True, check=True).stdout
 
@@ -27,14 +33,14 @@ def assert_reviewed_instance_source(repo, baseline=REVIEWED_INSTANCE_BASELINE):
                   .decode().rstrip("\0").split("\0")) - {""}
     unexpected = changed - {RECONCILER_PATH}
     if unexpected:
-        raise AssertionError(f"GitLab instance sources changed since reviewed RC11: {sorted(unexpected)}")
+        raise AssertionError(f"GitLab instance sources changed since reviewed baseline: {sorted(unexpected)}")
     if git("ls-files", "--others", "--exclude-standard", "-z", "--", INSTANCE_PATH):
         raise AssertionError("Untracked instance sources found")
 
     # The only reviewed exception is this optional, final envFrom reference.
     # Reconstruct it from the fixed RC11 bytes: no other manifest field, mode,
     # Terraform file or new source is exempted from the original boundary.
-    original = git("show", f"{baseline}:{RECONCILER_PATH}")
+    original = git("show", f"{reconciler_baseline}:{RECONCILER_PATH}")
     anchor = (b"            - configMapRef:\n"
               b"                name: adp-gitlab-runtime\n"
               b"                optional: true\n"
@@ -126,7 +132,7 @@ class StateBoundaryTests(unittest.TestCase):
         ):
             self.assertIn(required, scope)
 
-    def test_instance_source_has_not_changed_since_reviewed_rc11(self):
+    def test_instance_source_has_not_changed_since_reviewed_baseline(self):
         assert_reviewed_instance_source(REPO)
 
 
@@ -140,7 +146,7 @@ class InstanceBoundaryRejectionTests(unittest.TestCase):
         self.manifest = self.repo / RECONCILER_PATH
         self.manifest.parent.mkdir(parents=True)
         self.manifest.write_bytes(subprocess.run(
-            ["git", "show", f"{REVIEWED_INSTANCE_BASELINE}:{RECONCILER_PATH}"],
+            ["git", "show", f"{REVIEWED_RECONCILER_BASELINE}:{RECONCILER_PATH}"],
             cwd=REPO, capture_output=True, check=True).stdout)
         self.terraform = self.manifest.parent / "main.tf"
         self.terraform.write_text('resource "aws_instance" "gitlab" {}\n')
@@ -161,12 +167,12 @@ class InstanceBoundaryRejectionTests(unittest.TestCase):
 
     def assert_rejected(self, message):
         with self.assertRaisesRegex(AssertionError, message):
-            assert_reviewed_instance_source(self.repo, self.baseline)
+            assert_reviewed_instance_source(self.repo, self.baseline, self.baseline)
 
     def test_accepts_only_reviewed_optional_reference(self):
-        assert_reviewed_instance_source(self.repo, self.baseline)
+        assert_reviewed_instance_source(self.repo, self.baseline, self.baseline)
         self.git("add", RECONCILER_PATH)
-        assert_reviewed_instance_source(self.repo, self.baseline)
+        assert_reviewed_instance_source(self.repo, self.baseline, self.baseline)
 
     def test_rejects_adjacent_reconciler_changes(self):
         for before, after in (
@@ -216,28 +222,28 @@ class InstanceBoundaryRejectionTests(unittest.TestCase):
 
     def test_rejects_modified_terraform(self):
         self.terraform.write_text('resource "aws_instance" "other" {}\n')
-        self.assert_rejected("sources changed since reviewed RC11")
+        self.assert_rejected("sources changed since reviewed baseline")
         self.git("add", str(self.terraform.relative_to(self.repo)))
-        self.assert_rejected("sources changed since reviewed RC11")
+        self.assert_rejected("sources changed since reviewed baseline")
 
     def test_rejects_deleted_terraform(self):
         self.terraform.unlink()
-        self.assert_rejected("sources changed since reviewed RC11")
+        self.assert_rejected("sources changed since reviewed baseline")
 
     def test_rejects_terraform_mode_change(self):
         self.terraform.chmod(0o755)
-        self.assert_rejected("sources changed since reviewed RC11")
+        self.assert_rejected("sources changed since reviewed baseline")
 
     def test_rejects_adjacent_manifest_change(self):
         self.other_manifest.write_text("kind: Deployment\n")
-        self.assert_rejected("sources changed since reviewed RC11")
+        self.assert_rejected("sources changed since reviewed baseline")
 
     def test_rejects_new_untracked_and_staged_sources(self):
         new_source = self.manifest.parent / "new.tf"
         new_source.write_text('resource "aws_iam_role" "new" {}\n')
         self.assert_rejected("Untracked instance sources")
         self.git("add", str(new_source.relative_to(self.repo)))
-        self.assert_rejected("sources changed since reviewed RC11")
+        self.assert_rejected("sources changed since reviewed baseline")
 
 
 if __name__ == "__main__":
