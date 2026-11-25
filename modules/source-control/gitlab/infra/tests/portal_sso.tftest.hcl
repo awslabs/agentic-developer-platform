@@ -1,4 +1,7 @@
 mock_provider "aws" {
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
   mock_data "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/example-gateway" }
   }
@@ -100,5 +103,40 @@ run "separate_reconciler_and_gateway_credentials" {
   assert {
     condition     = strcontains(aws_iam_role.home_reconciler[0].assume_role_policy, "system:serviceaccount:adp-gateway:gitlab-home-reconciler")
     error_message = "Only the dedicated reconciler service account may assume its role."
+  }
+  assert {
+    condition = (
+      length([for statement in jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement : statement if contains(statement.Action, "cognito-idp:ListUsers")]) == 1 &&
+      alltrue([for statement in jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement :
+        statement.Effect == "Allow" &&
+        toset(statement.Action) == toset(["cognito-idp:ListUsers"]) &&
+        statement.Resource == "arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_TestPool"
+        if anytrue([for action in statement.Action : startswith(action, "cognito-idp:") || action == "*"])
+      ])
+    )
+    error_message = "First-time login email hydration needs only ListUsers on the gateway's exact Cognito pool, without broader Cognito reads or writes."
+  }
+}
+
+run "reconciler_email_lookup_follows_deployment_pool" {
+  command = plan
+
+  variables {
+    aws_region           = "eu-west-1"
+    cognito_user_pool_id = "eu-west-1_AnotherPool"
+  }
+
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "210987654321" }
+  }
+
+  assert {
+    condition = (
+      [for statement in jsondecode(aws_iam_role_policy.home_reconciler[0].policy).Statement : statement.Resource
+        if contains(statement.Action, "cognito-idp:ListUsers")
+      ] == ["arn:aws:cognito-idp:eu-west-1:210987654321:userpool/eu-west-1_AnotherPool"]
+    )
+    error_message = "The reconciler must read the selected deployment's pool, never a fixed account, region, pool or wildcard."
   }
 }

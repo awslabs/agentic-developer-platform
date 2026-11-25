@@ -109,7 +109,10 @@ resource "aws_iam_role_policy" "home_reconciler" {
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gitlab/url",
       "arn:aws:ssm:${var.aws_region}:${data.aws_caller_identity.current.account_id}:parameter/adp/${var.environment}/gateway/model-root-bindings"
     ] },
-    { Effect = "Allow", Action = ["rds-db:connect"], Resource = var.reconciler_database_resource_arn }
+    { Effect = "Allow", Action = ["rds-db:connect"], Resource = var.reconciler_database_resource_arn },
+    # First-time GitHub logins hydrate a missing email from the same verified
+    # Cognito subject through CognitoService.get_user_by_sub (ListUsers only).
+    { Effect = "Allow", Action = ["cognito-idp:ListUsers"], Resource = "arn:aws:cognito-idp:${var.aws_region}:${data.aws_caller_identity.current.account_id}:userpool/${var.cognito_user_pool_id}" }
   ] })
 }
 
