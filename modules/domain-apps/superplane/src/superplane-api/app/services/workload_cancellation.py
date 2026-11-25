@@ -60,6 +60,12 @@ async def cancel(
             ControllerDeploymentOperation.action == "provision",
         )
     )
+    if registration is None:
+        from app.services.unadmitted_cancellation import cancel as cancel_unadmitted
+
+        return await cancel_unadmitted(
+            db, owner, intent, original, principal, operation_id
+        )
     if (
         registration is None
         or registration.allocation_id != original.request.parameters["allocation_id"]

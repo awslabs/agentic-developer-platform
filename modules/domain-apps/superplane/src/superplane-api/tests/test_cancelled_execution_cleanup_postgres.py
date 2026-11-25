@@ -36,6 +36,8 @@ pytest_plugins = ("tests.test_controller_deployment_postgres",)
         "down-cancelled",
         "race",
         "revoked-during-read",
+        "aged-out",
+        "unavailable",
     ],
 )
 async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, change):
@@ -86,12 +88,17 @@ async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, ch
             )
     if change == "resources":
         c.cloud.exists = True
-    if change == "active":
+    if change in {"active", "aged-out", "unavailable"}:
         original_status = cleanup.SkyPilot
 
         def sky(*args, **kwargs):
             value = original_status(*args, **kwargs)
-            value.status = AsyncMock(return_value="RUNNING")
+            value.status_observation = AsyncMock(
+                return_value=None if change == "aged-out" else "RUNNING",
+                side_effect=OperationRefused("Provider transport unavailable")
+                if change == "unavailable"
+                else None,
+            )
             return value
 
         monkeypatch.setattr(cleanup, "SkyPilot", sky)
@@ -100,7 +107,7 @@ async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, ch
 
         def sky(*args, **kwargs):
             value = original_sky(*args, **kwargs)
-            status = value.status
+            status = value.status_observation
 
             async def revoke(request_id):
                 result = await status(request_id)
@@ -110,7 +117,7 @@ async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, ch
                     )
                 return result
 
-            value.status = revoke
+            value.status_observation = revoke
             return value
 
         monkeypatch.setattr(cleanup, "SkyPilot", sky)
@@ -192,7 +199,7 @@ async def test_expired_cancelled_prejoin_observation(nebius_run, monkeypatch, ch
             "SELECT count(*) FROM harness_recovery_settlements WHERE operation_id=$1",
             c.operation_id,
         )
-        if change in {None, "race", "down-failed", "down-cancelled"}:
+        if change in {None, "race", "down-failed", "down-cancelled", "aged-out"}:
             assert state["state"] == "cancelled", (
                 state,
                 await connection.fetch(

@@ -43,7 +43,7 @@ resource "aws_iam_policy" "hybrid" {
       },
       {
         Sid       = "RegionalHybridReads", Effect = "Allow", Resource = "*"
-        Action    = ["ec2:DescribeInstances", "ec2:DescribeNetworkInterfaces", "ssm:DescribeActivations", "ssm:DescribeInstanceInformation", "ssm:GetCommandInvocation"]
+        Action    = ["ec2:DescribeInstances", "ec2:DescribeNetworkInterfaces", "ssm:DescribeActivations", "ssm:DescribeInstanceInformation", "ssm:GetCommandInvocation", "ssm:ListCommands"]
         Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
       },
       {

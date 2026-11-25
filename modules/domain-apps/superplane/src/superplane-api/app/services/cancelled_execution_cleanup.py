@@ -1,8 +1,9 @@
-"""Owner cancellation observes expired prejoin Nebius execution without mutations.
+"""Owner cancellation observes expired registered execution without mutations.
 
 The original native recovery engine owns fencing, call reconciliation and terminal
 receipts. This adapter supplies current human authority and fresh provider reads.
-It deliberately refuses histories containing hybrid or workload mutations.
+It reuses the provider finalizers for completed/resolved histories and refuses
+unfinished hybrid or workload effects requiring execution authority.
 """
 
 import json
@@ -12,6 +13,13 @@ from types import SimpleNamespace
 
 import httpx
 from harness_jobs.execution import CallOutcome
+from harness_jobs.execution_plan import (
+    PlanProgress,
+    confirmed_plan_progress,
+    admitted_steps,
+    step_key,
+)
+from harness_jobs.store import OperationStore, stored_outcome
 from harness_jobs.recovery_grant import RecoveryGrant, lock_recovery_grant
 from superplane_executor.authority import VerifiedOperation
 from superplane_executor.deployment_registry import require_deployment_registration
@@ -69,6 +77,8 @@ class OwnerContext:
         )
         self.operation = self.target = None
         self.provider = None
+        self._session = None
+        self._terminal_statuses = {}
 
     async def consent(self):
         token = self.request.headers.get("authorization", "")
@@ -77,7 +87,11 @@ class OwnerContext:
             "Owner bearer required",
         )
         descriptor = from_operation(self.original.request)
-        require(descriptor is not None, "Nebius connection unavailable")
+        if descriptor is None:
+            from app.adapters.owner_cleanup_aws import metadata
+
+            await metadata(self.request, await self.binding())
+            return
         async with httpx.AsyncClient(
             trust_env=False, follow_redirects=False, timeout=10
         ) as client:
@@ -93,6 +107,22 @@ class OwnerContext:
                     raw.extend(chunk)
                     require(len(raw) <= 2**20, "Compute metadata response oversized")
         consent_metadata(json.loads(raw), descriptor)
+
+    async def binding(self):
+        async with self.owner.domain_connect() as connection:
+            return await require_current(
+                connection,
+                self.original.request,
+                org_id=self.principal.org_id,
+                workspace_id=self.principal.workspace_id,
+            )
+
+    async def session(self):
+        from app.adapters.owner_cleanup_aws import session
+
+        if self._session is None:
+            self._session = await session(self.request, await self.binding())
+        return self._session
 
     async def current(self):
         actor = await GrantBackedAuthority(async_session_factory).resolve(
@@ -163,7 +193,7 @@ class OwnerContext:
             operation,
             {**dict(target), "registered_binding": binding},
         )
-        await self.prejoin_only()
+        await self.history()
         return operation
 
     async def verify(self, *args, **kwargs):
@@ -172,34 +202,71 @@ class OwnerContext:
         await self.resolve_recovery(self.operation.grant.lease)
         return self.operation, self.target, None, None
 
-    async def prejoin_only(self):
+    async def history(self):
         async with self.owner.operation_connect() as connection:
+            self.record = await OperationStore().get(
+                connection, self.principal, self.operation_id
+            )
+            require(self.record is not None, "Original operation unavailable")
             calls = await connection.fetch(
                 "SELECT * FROM harness_provider_call_intent WHERE operation_id=$1 ORDER BY created_at,idempotency_key",
                 self.operation_id,
             )
-            require(
-                [c["operation_kind"] for c in calls] == ["launch", "delete_cluster"],
-                "Hybrid cleanup requires its existing execution owner",
+            self.call_outcomes = {
+                call["idempotency_key"]: stored_outcome(call["outcome"])
+                for call in calls
+            }
+            progress = await confirmed_plan_progress(connection, self.operation_id)
+            expected = {
+                step_key(self.record, step): step
+                for step in admitted_steps(self.record)
+            }
+            for call in calls:
+                step = expected.get(call["idempotency_key"])
+                require(
+                    step is not None
+                    and (step.provider, step.operation_kind, step.target)
+                    == (call["provider"], call["operation_kind"], call["target"]),
+                    "Original effect descriptor changed",
+                )
+            complete = progress in {
+                PlanProgress.COMPLETE,
+                PlanProgress.RESOLVED_FAILURE,
+            }
+            observed_hybrid = any(
+                call["operation_kind"].startswith(
+                    ("wireguard-gateway-", "join-node-", "finalize-node-")
+                )
+                and self.call_outcomes[call["idempotency_key"]] == "succeeded"
+                for call in calls
             )
-            require(
-                all(c["provider"] == "nebius" for c in calls),
-                "Different cleanup provider",
-            )
-            foreign_resources = await connection.fetchval(
-                "SELECT EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$1 AND workspace_id=$2 "
-                "AND allocation_id=$3 AND (provider<>'nebius' OR kind NOT IN ('instance','volume','gpu_cluster','security_group')))",
-                self.principal.org_id,
-                self.principal.workspace_id,
-                self.original.request.parameters["allocation_id"],
-            )
-            require(
-                not foreign_resources,
-                "Hybrid resource history requires original cleanup",
-            )
+            if not complete:
+                require(
+                    calls
+                    and calls[0]["operation_kind"] == "launch"
+                    and all(
+                        c["operation_kind"] in {"launch", "delete_cluster"}
+                        or c["operation_kind"].startswith("wireguard-node-")
+                        or self.call_outcomes[c["idempotency_key"]]
+                        in {"succeeded", "failed", "absent"}
+                        for c in calls
+                    ),
+                    "Unfinished hybrid effects require original cleanup",
+                )
+                foreign = await connection.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$1 AND workspace_id=$2 "
+                    "AND allocation_id=$3 AND kind IN ('hybrid_activation','kubernetes_node','gateway_binding','workspace_object'))",
+                    self.principal.org_id,
+                    self.principal.workspace_id,
+                    self.original.request.parameters["allocation_id"],
+                )
+                require(
+                    not foreign or observed_hybrid,
+                    "Unfinished hybrid resources require original cleanup",
+                )
         async with self.owner.domain_connect() as connection:
-            rows = await connection.fetch(
-                "SELECT * FROM controller_provider_requests WHERE operation_id=$1 ORDER BY CASE WHEN operation_kind='launch' THEN 0 ELSE 1 END",
+            journal = await connection.fetch(
+                "SELECT * FROM controller_provider_requests WHERE operation_id=$1",
                 self.operation_id,
             )
             effects = await connection.fetchval(
@@ -210,13 +277,18 @@ class OwnerContext:
                 self.principal.workspace_id,
                 self.original.request.parameters["allocation_id"],
             )
-        require(not effects and len(rows) == len(calls), "Cleanup history incomplete")
-        for call, row in zip(calls, rows):
+        require(
+            not effects and len(journal) == len(calls), "Cleanup history incomplete"
+        )
+        bykey = {r["idempotency_key"]: r for r in journal}
+        rows = []
+        for call in calls:
+            row = bykey.get(call["idempotency_key"])
             require(
-                all(
+                row is not None
+                and all(
                     row[k] == call[k]
                     for k in (
-                        "idempotency_key",
                         "operation_id",
                         "org_id",
                         "workspace_id",
@@ -227,22 +299,49 @@ class OwnerContext:
                 and bool(row["request_id"]),
                 "Original request history changed",
             )
+            rows.append(row)
         if self.provider is not None:
             await self.provider.load()
-            require(
-                not any(
-                    self.provider.meta.get(k) for k in ("activations", "nodes", "steps")
-                ),
-                "Hybrid effects require original cleanup",
-            )
+            if not complete and not observed_hybrid:
+                require(
+                    not self.provider.meta.get("activations")
+                    and not self.provider.meta.get("nodes")
+                    and all(
+                        k.startswith("wireguard-node-")
+                        for k in self.provider.meta.get("steps", {})
+                    ),
+                    "Unfinished hybrid effects require original cleanup",
+                )
         return rows
+
+    async def journal(self):
+        return await self.history()
 
     async def inventory(self, lease, allocation_id):
         await self.resolve_recovery(lease)
 
         class Inventory(ProviderInventory):
             discover = NebiusFinalizer.discover
-            observe = NebiusFinalizer.observe
+
+            async def observe(self, operation, target, plan, resource):
+                from harness_jobs.inventory import ResourceObservation, ResourcePresence
+                from app.adapters.owner_gateway_cleanup import observed_cleanup
+
+                result = await NebiusFinalizer.observe(
+                    self, operation, target, plan, resource
+                )
+                if (
+                    resource.kind == "gateway_binding"
+                    and result.presence is not ResourcePresence.ABSENT
+                ):
+                    if await observed_cleanup(self.provider, resource):
+                        return ResourceObservation(
+                            ResourcePresence.ABSENT,
+                            resource.provider_reference,
+                            "Exact original gateway cleanup command succeeded",
+                            detail="Real SSM command parameters and invocation verified",
+                        )
+                return result
 
         async def context(claim):
             operation = await self.resolve_recovery(claim)
@@ -253,23 +352,66 @@ class OwnerContext:
         )
         require(result["complete"] is True)
         await self.current()
+        if self._session is not None:
+            from app.adapters.owner_cleanup_aws import metadata
+
+            await metadata(self.request, await self.binding())
         return result["resources"]
 
     async def observe(self, lease, key, provider, kind, target):
         await self.current()
         await self.resolve_recovery(lease)
-        rows = await self.prejoin_only()
-        require(provider == "nebius" and kind in {"launch", "delete_cluster"})
+        rows = await self.history()
         selected = next((r for r in rows if r["idempotency_key"] == key), None)
         require(selected is not None and selected["cluster_name"] == target)
-        # Both terminal request statuses and fresh provider inventory are needed:
-        # empty inventory cannot prove that a still-running launch has finished.
-        launch, down = [await self.provider.sky.status(r["request_id"]) for r in rows]
+        from app.services.nebius_execution import status_for
+
+        statuses = {}
+        for row in rows:
+            identity = (row["idempotency_key"], row["request_id"])
+            status = self._terminal_statuses.get(identity)
+            if status is None:
+                durable = self.call_outcomes.get(row["idempotency_key"])
+                if durable in {"succeeded", "failed", "absent"}:
+                    status = {
+                        "succeeded": "SUCCEEDED",
+                        "failed": "FAILED",
+                        "absent": "ABSENT",
+                    }[durable]
+                elif row["operation_kind"] in {"launch", "delete_cluster"}:
+                    status = await self.provider.sky.status_observation(
+                        row["request_id"]
+                    )
+                    if status is None:
+                        status = "REQUEST_ABSENT"
+                else:
+                    status = (await status_for(self.provider, row))[0]
+                    if status == "NOT_FOUND" and row["operation_kind"].startswith(
+                        "wireguard-node-"
+                    ):
+                        # The maintained hybrid status endpoint has already
+                        # validated the complete original handle, including its
+                        # scope and script digest. This is request absence only;
+                        # fresh full compute absence is still required below.
+                        status = "REQUEST_ABSENT"
+                # Terminal request outcomes are immutable. Cache only within
+                # this owner request; every observation still checks the lease,
+                # consent and fresh inventory before persisting an outcome.
+                if status in {"SUCCEEDED", "FAILED", "CANCELLED", "ABSENT"}:
+                    self._terminal_statuses[identity] = status
+            statuses[row["operation_kind"]] = status
         require(
-            launch in {"FAILED", "CANCELLED"}
-            and down in {"SUCCEEDED", "FAILED", "CANCELLED"},
+            all(
+                v in {"SUCCEEDED", "FAILED", "CANCELLED", "ABSENT", "REQUEST_ABSENT"}
+                for v in statuses.values()
+            ),
             "Original provider requests unresolved",
         )
+        if kind == "launch":
+            require(
+                statuses[kind] in {"FAILED", "CANCELLED", "ABSENT", "REQUEST_ABSENT"},
+                "Successful launch requires original resource membership",
+            )
         observed = await self.provider.inventory(fresh=True)
         require(
             not any(observed[k] for k in self.provider.kinds),
@@ -277,10 +419,12 @@ class OwnerContext:
         )
         await self.current()
         await self.resolve_recovery(lease)
-        absent = kind == "launch" or down in {"FAILED", "CANCELLED"}
+        absent = statuses[kind] in {"FAILED", "CANCELLED", "ABSENT", "REQUEST_ABSENT"}
         return (
             CallOutcome.ABSENT if absent else CallOutcome.SUCCEEDED,
-            "Terminal prejoin provider requests; fresh owned inventory absent",
+            "Original provider request "
+            + statuses[kind]
+            + "; fresh owned compute inventory absent",
             None if absent else selected["request_id"],
         )
 
@@ -295,7 +439,7 @@ async def observe_cancelled(request, owner, intent, original, operation_id):
     if principal is None:
         return
     if (
-        original.request.parameters.get("provider") != "nebius"
+        original.request.parameters.get("provider") not in {"nebius", "aws"}
         or original.request.parameters.get("registered_execution_mode") != "issue-agent"
     ):
         return
@@ -329,7 +473,7 @@ async def observe_cancelled(request, owner, intent, original, operation_id):
         )
     require(eligible, "Original owner cancellation required")
     context.operation = original_operation
-    await context.prejoin_only()
+    await context.history()
     async with owner.domain_connect() as connection:
         target = await connection.fetchrow(
             "SELECT w.id::text AS workspace_id,w.org_id::text AS domain_org_id,w.namespace_name AS namespace,"
@@ -339,27 +483,88 @@ async def observe_cancelled(request, owner, intent, original, operation_id):
             principal.org_id,
         )
     require(target is not None)
-    plan = Plan.read(original_operation, dict(target))
+    context.target = {**dict(target), "registered_binding": await context.binding()}
+    plan = Plan.read(original_operation, context.target)
+    require(plan.hybrid is not None, "Owner cleanup requires original hybrid layout")
     sky = SkyPilot(
         settings.superplane_direct_skypilot_url,
         settings.superplane_direct_skypilot_token_file,
         client=httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False),
     )
     try:
-        provider = IssueNebiusProvider(context, sky, plan)
+        from app.services.aws_hybrid_execution import (
+            IssueAWSHybridProvider,
+            IssueNativeAWSProvider,
+        )
+
+        base = (
+            IssueNebiusProvider
+            if plan.data.get("compute_connection")
+            else IssueNativeAWSProvider
+            if plan.native_aws
+            else IssueAWSHybridProvider
+        )
+
+        class ReadProvider(base):
+            async def inventory(self, *, fresh=False, **kwargs):
+                if plan.native_aws and self.backend.selected is None:
+                    from app.adapters.owner_cleanup_aws_inventory import (
+                        absent_inventory,
+                    )
+
+                    require(
+                        not self.meta.get("retention")
+                        and not self.meta.get("allocated_instance_ids")
+                        and not self.meta.get("activations")
+                        and not self.meta.get("nodes"),
+                        "Unplaced native allocation retains resource identities",
+                    )
+                    async with context.owner.operation_connect() as connection:
+                        known = await connection.fetchval(
+                            "SELECT EXISTS(SELECT 1 FROM harness_allocation_resource WHERE org_id=$1 AND workspace_id=$2 AND allocation_id=$3)",
+                            context.principal.org_id,
+                            context.principal.workspace_id,
+                            context.original.request.parameters["allocation_id"],
+                        )
+                    require(not known, "Unplaced native allocation retains inventory")
+                    await context.current()
+                    await context.resolve_recovery(context.operation.grant.lease)
+                    self.observation = await absent_inventory(
+                        await context.session(), self.scope, plan.cluster_name
+                    )
+                    await context.current()
+                    await context.resolve_recovery(context.operation.grant.lease)
+                    return self.observation
+                return await super().inventory(fresh=fresh, **kwargs)
+
+            async def aws(self, service, method, **arguments):
+                require(
+                    (service, method)
+                    in {
+                        ("ssm", "describe_activations"),
+                        ("ssm", "describe_instance_information"),
+                        ("ssm", "get_command_invocation"),
+                        ("ssm", "list_commands"),
+                        ("eks", "describe_cluster"),
+                    },
+                    "Recovery provider mutation refused",
+                )
+                return await super().aws(service, method, **arguments)
+
+        provider = ReadProvider(context, sky, plan)
         context.provider = provider
-        await context.prejoin_only()
+        await context.history()
 
         class ClaimFinalizer(_ClaimFinalizer):
             async def listing_providers(self, operation):
-                return ("nebius", "aws")
+                return tuple(dict.fromkeys((provider.compute_provider, "aws")))
 
             async def accounting_with_costs(
                 self, operation, target, calls, assessment=None
             ):
                 return {
                     **self.accounting(operation, calls, assessment),
-                    "nebius_execution": provider.meta,
+                    provider.metadata_key: provider.meta,
                     # Absence now does not prove the absence of historical spend.
                     "release_permitted": False,
                 }
@@ -369,7 +574,9 @@ async def observe_cancelled(request, owner, intent, original, operation_id):
             operation, _, _ = await finalizer.context(lease.operation_id)
             assessment = await Finalizer.__call__(finalizer, operation.grant, None)
             require(
-                assessment is not None and finalizer.payload is not None,
+                assessment is not None
+                and assessment.may_mark_released
+                and finalizer.payload is not None,
                 "Complete cleanup inventory unavailable",
             )
             await context.current()

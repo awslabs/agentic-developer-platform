@@ -601,6 +601,7 @@ async def admit_controller_deployment(
     if (
         locked is None
         or intent is None
+        or intent["status"] == "CancelledBeforeDispatch"
         or intent["namespace"] != locked["namespace_name"]
         or intent["operation_request_json"]
         != json.dumps(preview.deployment_request, sort_keys=True, separators=(",", ":"))

@@ -110,6 +110,39 @@ async def test_skypilot_refuses_malformed_request_status(tmp_path, body):
             await sky.status(request_id)
 
 
+@pytest.mark.parametrize(
+    "case", ["absent", "unavailable", "malformed", "foreign", "ambiguous"]
+)
+async def test_exact_request_absence_is_distinct_from_uncertainty(tmp_path, case):
+    token = tmp_path / "token"
+    token.write_text("a" * 32)
+    request_id = "12345678-1234-1234-1234-123456789abc"
+    row = {"request_id": request_id, "status": "SUCCEEDED"}
+    responses = {
+        "absent": httpx.Response(200, json=[]),
+        "unavailable": httpx.Response(503),
+        "malformed": httpx.Response(200, json={}),
+        "foreign": httpx.Response(200, json=[{**row, "request_id": "other"}]),
+        "ambiguous": httpx.Response(200, json=[row, row]),
+    }
+
+    def transport(request):
+        assert request.method == "GET"
+        assert request.url.params["request_ids"] == request_id
+        assert request.url.params["all_status"] == "true"
+        return responses[case]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        sky = SkyPilot("https://sky.example", token, client)
+        if case == "absent":
+            assert await sky.status_observation(request_id) is None
+        else:
+            with pytest.raises(OperationRefused):
+                await sky.status_observation(request_id)
+        with pytest.raises(OperationRefused):
+            await sky.status(request_id)
+
+
 async def test_gateway_authority_uses_sigv4_projected_run_and_verified_binding(
     tmp_path,
 ):

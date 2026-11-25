@@ -66,6 +66,18 @@ class SkyPilot:
         return request_id
 
     async def status(self, request_id):
+        status = await self.status_observation(request_id)
+        if status is None:
+            raise OperationRefused("SkyPilot request identity unavailable")
+        return status
+
+    async def status_observation(self, request_id):
+        """Read an exact request, distinguishing absent history from bad transport.
+
+        Absence is not success or resource cleanup. Ordinary execution continues
+        to use status(), which refuses it; fenced owner recovery can combine this
+        observation with separate fresh, complete allocation inventory.
+        """
         if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
             raise OperationRefused("invalid SkyPilot request handle")
         try:
@@ -78,6 +90,8 @@ class SkyPilot:
             ).json()
         except ValueError:
             raise OperationRefused("SkyPilot request status unavailable") from None
+        if results == []:
+            return None
         # Prefix queries may match several requests. Require the exact full ID.
         if (
             not isinstance(results, list)

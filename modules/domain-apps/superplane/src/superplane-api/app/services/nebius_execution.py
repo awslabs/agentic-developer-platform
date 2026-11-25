@@ -1275,15 +1275,14 @@ async def create_activation(provider, call, index):
     return result
 
 
-async def gateway_submit(provider, call, index, *, remove):
+def gateway_command(plan, scope, metadata, index, *, remove):
+    """Build the reviewed exact gateway command for execution and receipt checks."""
     from superplane_executor.nebius_backend import SCRIPT_DIGESTS
 
-    h = provider.plan.hybrid
+    h = plan.hybrid
     gateway = h["gateway"]
     original = (
-        provider.meta.get("steps", {})
-        .get(f"wireguard-node-{index}", {})
-        .get("result", {})
+        metadata.get("steps", {}).get(f"wireguard-node-{index}", {}).get("result", {})
     )
     public_key = original.get("node_public_key")
     require(
@@ -1292,7 +1291,7 @@ async def gateway_submit(provider, call, index, *, remove):
         "Original WireGuard node key unavailable",
     )
     payload = {
-        "operation_id": provider.scope["operation_id"],
+        "operation_id": scope["operation_id"],
         "role": "gateway",
         "action": "remove" if remove else "add",
         **{key: h["nodes"][index][key] for key in ("gateway_vpc_ip", "node_tunnel_ip")},
@@ -1321,10 +1320,18 @@ async def gateway_submit(provider, call, index, *, remove):
         + " | base64 -d | sudo -n python3 -I -c "
         + shlex.quote(boot)
     )
+    return command, payload
+
+
+async def gateway_submit(provider, call, index, *, remove):
+    command, payload = gateway_command(
+        provider.plan, provider.scope, provider.meta, index, remove=remove
+    )
+    gateway = provider.plan.hybrid["gateway"]
     provider.meta.setdefault("steps", {})[call.operation_kind] = {
         "gateway_instance_id": gateway["instance_id"],
         "action": payload["action"],
-        "node_public_key": public_key,
+        "node_public_key": payload["node_public_key"],
     }
     await provider.save()
     result = await provider.aws(
