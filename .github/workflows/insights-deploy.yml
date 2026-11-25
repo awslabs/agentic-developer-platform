@@ -154,7 +154,11 @@ jobs:
           terraform_wrapper: false
       - name: Install native release evidence validators
         if: env.ADP_STAGE == 'continuous'
-        run: python3 -m pip install pydantic==2.12.5 boto3==1.40.76 'PyJWT[crypto]==2.14.0'
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/insights-validators"
+          "$RUNNER_TEMP/insights-validators/bin/python" -m pip install pydantic==2.12.5 boto3==1.40.76 'PyJWT[crypto]==2.14.0'
+          echo "$RUNNER_TEMP/insights-validators/bin" >> "$GITHUB_PATH"
       - name: Check continuous release bindings before target mutation
         if: env.ADP_STAGE == 'continuous'
         run: |
