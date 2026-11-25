@@ -580,3 +580,30 @@ async def test_proxy_retry_delay_stays_inside_total_authority_deadline(
         with pytest.raises(OperationRefused):
             await authority.post("/internal/v1/controller-execution/authority", {})
     assert limits == [25] and len(calls) == 1
+
+
+@pytest.mark.parametrize(
+    "body", [[], [{"status": "WAITING"}], [{"status": "SUCCEEDED"}], {}, None]
+)
+async def test_lost_handle_absence_requires_empty_complete_exact_cluster_history(
+    tmp_path, body
+):
+    token = tmp_path / "token"
+    token.write_text("a" * 32)
+    cluster = "sp-" + "a" * 31
+
+    def transport(request):
+        assert request.method == "GET" and request.url.path == "/api/status"
+        assert dict(request.url.params) == {
+            "cluster_name": cluster,
+            "all_status": "true",
+        }
+        return httpx.Response(200, json=body)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+        sky = SkyPilot("https://sky.example", token, client)
+        if body == []:
+            assert await sky.cluster_requests_absent(cluster)
+        else:
+            with pytest.raises(OperationRefused):
+                await sky.cluster_requests_absent(cluster)

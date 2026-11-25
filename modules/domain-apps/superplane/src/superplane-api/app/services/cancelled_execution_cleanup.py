@@ -296,7 +296,20 @@ class OwnerContext:
                     )
                 )
                 and row["cluster_name"] == call["target"]
-                and bool(row["request_id"]),
+                and (
+                    bool(row["request_id"])
+                    or (
+                        len(calls) == 1
+                        and call["operation_kind"] == "launch"
+                        and (
+                            call["stage"] == "intended"
+                            or (
+                                call["stage"] == "reconciled"
+                                and stored_outcome(call["outcome"]) == "absent"
+                            )
+                        )
+                    )
+                ),
                 "Original request history changed",
             )
             rows.append(row)
@@ -379,13 +392,61 @@ class OwnerContext:
                         "absent": "ABSENT",
                     }[durable]
                 elif row["operation_kind"] in {"launch", "delete_cluster"}:
-                    status = await self.provider.sky.status_observation(
-                        row["request_id"]
-                    )
+                    if not row["request_id"]:
+                        require(
+                            len(rows) == 1 and row["operation_kind"] == "launch",
+                            "Original launch history is not isolated",
+                        )
+                        await self.provider.backend.identity()
+                        await self.provider.sky.cluster_requests_absent(target)
+                        status = None
+                    else:
+                        status = await self.provider.sky.status_observation(
+                            row["request_id"]
+                        )
                     if status is None:
                         status = "REQUEST_ABSENT"
                 else:
-                    status = (await status_for(self.provider, row))[0]
+                    from superplane_executor.nebius_backend import (
+                        SCRIPT_DIGESTS,
+                        SCOPE_FIELDS,
+                    )
+
+                    handle = (
+                        self.provider.meta.get("steps", {})
+                        .get(row["operation_kind"], {})
+                        .get("handle", {})
+                    )
+                    if (
+                        row["operation_kind"].startswith("wireguard-node-")
+                        and handle.get("script_sha256")
+                        != SCRIPT_DIGESTS["hybrid_wireguard"]
+                    ):
+                        self.provider.backend._handle(handle, historical_read=True)
+                        require(
+                            all(
+                                handle[k] == self.provider.scope[k]
+                                for k in SCOPE_FIELDS
+                            )
+                            and handle["script"] == "hybrid_wireguard"
+                            and handle["action"] == "add"
+                            and handle["request_id"] == row["request_id"]
+                            and handle["instance_id"]
+                            == self.provider.allocated(
+                                int(row["operation_kind"].rsplit("-", 1)[1])
+                            ),
+                            "Historical node request binding changed",
+                        )
+                        status = await self.provider.sky.status_observation(
+                            handle["request_id"]
+                        )
+                        require(
+                            status in {None, "FAILED", "CANCELLED"},
+                            "Historical node request is not absent or failed",
+                        )
+                        status = "REQUEST_ABSENT" if status is None else status
+                    else:
+                        status = (await status_for(self.provider, row))[0]
                     if status == "NOT_FOUND" and row["operation_kind"].startswith(
                         "wireguard-node-"
                     ):

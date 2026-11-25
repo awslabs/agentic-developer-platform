@@ -604,3 +604,26 @@ async def test_client_and_plugin_queue_contract_round_trip(monkeypatch):
     record.return_value = record.entrypoint(**record.request_body.to_kwargs())
     record.status.value = "SUCCEEDED"
     assert (await backend.hybrid_action_status(handle))["result"] == joined()
+
+
+@pytest.mark.parametrize("change", [None, "binding", "uuid", "digest", "deadline"])
+def test_historical_handle_validation_never_relaxes_execution(change):
+    handle = public_handle()
+    handle["script_sha256"] = "0" * 64
+    handle["deadline"] = 1
+    backend = NebiusBackend(Transport([]), SELECTED, authorize)
+    if change == "binding":
+        handle["binding"] = {**handle["binding"], "project_id": "other"}
+    elif change == "uuid":
+        handle["request_id"] = "not-a-request-id"
+    elif change == "digest":
+        handle["script_sha256"] = "not-a-digest"
+    elif change == "deadline":
+        handle["deadline"] = int(time.time()) + 600
+    with pytest.raises(OperationRefused):
+        backend._handle(handle)
+    if change is None:
+        backend._handle(handle, historical_read=True)
+    else:
+        with pytest.raises(OperationRefused):
+            backend._handle(handle, historical_read=True)

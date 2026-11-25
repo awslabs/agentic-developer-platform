@@ -112,6 +112,32 @@ class SkyPilot:
             raise OperationRefused("SkyPilot request status unavailable")
         return status
 
+    async def cluster_requests_absent(self, cluster_name):
+        """Observe complete exact-capacity request absence after a lost handle.
+
+        Recovery must separately prove native cancellation, expired authority and
+        fresh allocation absence. No request ID, completion or cleanup is inferred.
+        """
+        if not isinstance(cluster_name, str) or not re.fullmatch(
+            r"sp-[0-9a-f]{31,32}", cluster_name
+        ):
+            raise OperationRefused("Invalid original capacity name")
+        try:
+            results = (
+                await self.request(
+                    "GET",
+                    "/api/status",
+                    params={"cluster_name": cluster_name, "all_status": "true"},
+                )
+            ).json()
+        except ValueError:
+            raise OperationRefused(
+                "SkyPilot capacity request history unavailable"
+            ) from None
+        if results != []:
+            raise OperationRefused("Original capacity request absence is unconfirmed")
+        return True
+
     async def complete(self, request_id, authorize):
         # /api/get blocks behind the proxy timeout. Poll the pinned status API
         # using the durable handle, rechecking revocation before every read.

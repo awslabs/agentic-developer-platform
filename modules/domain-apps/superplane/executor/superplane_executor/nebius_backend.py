@@ -445,7 +445,7 @@ class NebiusBackend:
             "binding": copy.deepcopy(self.selected),
         }
 
-    def _handle(self, handle):
+    def _handle(self, handle, *, historical_read=False):
         require(
             isinstance(handle, dict)
             and set(handle)
@@ -465,10 +465,18 @@ class NebiusBackend:
         uuid_value(handle["request_id"])
         require(type(handle["deadline"]) is int and handle["deadline"] > 0)
         require(
-            handle["binding"] == self.selected
-            and handle["script"] in SCRIPT_DIGESTS
-            and handle["script_sha256"] == SCRIPT_DIGESTS[handle["script"]]
+            handle["binding"] == self.selected and handle["script"] in SCRIPT_DIGESTS
         )
+        if historical_read:
+            # Only an owner recovery observation opts in. This cannot authorize
+            # execution with old code or refresh the original bounded deadline.
+            require(
+                handle["deadline"] < time.time()
+                and isinstance(handle["script_sha256"], str)
+                and re.fullmatch(r"[0-9a-f]{64}", handle["script_sha256"])
+            )
+        else:
+            require(handle["script_sha256"] == SCRIPT_DIGESTS[handle["script"]])
         require(
             handle["action"]
             in (
