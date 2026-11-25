@@ -812,9 +812,20 @@ def gitlab_ingress_deployment(resource, plan, account):
     old, new = deployment['before'], deployment.get('after') or {}
     old_stage, new_stage = stage.get('before') or {}, stage.get('after') or {}
     ignored = {'id', 'created_date', 'triggers'}
+    old_fixed = {k: v for k, v in old.items() if k not in ignored}
+    new_fixed = {k: v for k, v in new.items() if k not in ignored}
+    if old_fixed.get('description') == '' and 'description' in new_fixed and new_fixed['description'] is None:
+        # AWS reads an omitted description as ""; a replacement plans its
+        # unconfigured optional argument as null. Accept only that exact
+        # representation change, never clearing a configured description.
+        definitions = [row for row in plan.get('configuration', {}).get('root_module', {}).get('resources', [])
+                       if row.get('address') == address]
+        if len(definitions) != 1 or 'description' in definitions[0].get('expressions', {}):
+            return False
+        old_fixed['description'] = None
     stage_unknown = stage.get('after_unknown') or {}
     if (old.get('rest_api_id') != api_id or new.get('rest_api_id') != api_id
-            or {k: v for k, v in old.items() if k not in ignored} != {k: v for k, v in new.items() if k not in ignored}
+            or old_fixed != new_fixed
             or unknown({k: v for k, v in (deployment.get('after_unknown') or {}).items() if k not in ignored})
             or old_stage.get('rest_api_id') != api_id or old_stage.get('stage_name') != environment
             or old_stage.get('deployment_id') != old.get('id')

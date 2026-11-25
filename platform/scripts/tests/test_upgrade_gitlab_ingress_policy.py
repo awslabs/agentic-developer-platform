@@ -82,6 +82,42 @@ class GitlabIngressPlanPolicyTests(unittest.TestCase):
         result = policy.evaluate(fixture(), 'webhook-ingress', ACCOUNT)
         self.assertEqual(result, {'routine': [DEPLOYMENT], 'blocked': [], 'protected': []})
 
+    def test_provider_replacement_normalizes_only_unconfigured_empty_description(self):
+        # Shape observed in the actual AWS provider replacement plan: refreshed
+        # description="", planned description=null, and the entire trigger map
+        # is unknown until the new GitLab resource IDs exist.
+        plan = fixture()
+        deployment = row(plan, DEPLOYMENT)['change']
+        deployment['before']['region'] = deployment['after']['region'] = 'us-east-1'
+        deployment['after']['description'] = None
+        deployment['after'].pop('triggers')
+        deployment['after_unknown']['triggers'] = True
+        row(plan, STAGE)['change']['after_unknown'].update(
+            access_log_settings=[{}], canary_settings=[], tags={}, tags_all={}, variables={})
+        definition = {'address': DEPLOYMENT, 'expressions': {'rest_api_id': {
+            'references': ['aws_api_gateway_rest_api.webhook.id', 'aws_api_gateway_rest_api.webhook']},
+            'triggers': {}}}
+        plan['configuration']['root_module']['resources'].append(definition)
+        self.assertEqual(policy.evaluate(plan, 'webhook-ingress', ACCOUNT)['blocked'], [])
+        for defect in ('old-nonempty', 'new-nonempty', 'unknown', 'configured', 'missing-definition', 'duplicate-definition'):
+            with self.subTest(defect=defect):
+                changed = copy.deepcopy(plan)
+                current = row(changed, DEPLOYMENT)['change']
+                definitions = changed['configuration']['root_module']['resources']
+                if defect == 'old-nonempty':
+                    current['before']['description'] = 'retained description'
+                elif defect == 'new-nonempty':
+                    current['after']['description'] = 'changed description'
+                elif defect == 'unknown':
+                    current['after_unknown']['description'] = True
+                elif defect == 'configured':
+                    definitions[-1]['expressions']['description'] = {'constant_value': None}
+                elif defect == 'missing-definition':
+                    definitions.pop()
+                else:
+                    definitions.append(copy.deepcopy(definition))
+                self.assert_blocked(changed)
+
     def test_partial_apply_can_publish_already_created_unchanged_gitlab_routes(self):
         plan = fixture()
         path = 'aws_api_gateway_resource.gitlab[0]'
