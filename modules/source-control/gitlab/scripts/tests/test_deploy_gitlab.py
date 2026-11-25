@@ -189,6 +189,41 @@ def test_exporter_and_certificate_can_be_selected_together_on_first_install():
     assert deploy.module_configuration({}, {}, "dev", "us-east-1", "123456789012")["runner_ca_exporter_role_name"] == ""
 
 
+@pytest.mark.parametrize("environment", ["dev", "test", "prod"])
+def test_flow_engine_is_optional_and_only_explicitly_selected_on_first_install(environment):
+    default = deploy.module_configuration({}, {}, environment, "us-east-1", "123456789012")
+    assert default["flow_engine_role_name"] == ""
+    role = f"adp-{environment}-orchestration-tick-role"
+    selected = deploy.module_configuration({}, {"flow_engine_role_name": role}, environment, "us-east-1", "123456789012")
+    assert selected == {**default, "flow_engine_role_name": role}
+
+
+def test_flow_engine_selection_survives_repeated_upgrades_with_retained_runner_bindings():
+    previous = retained_runner_configuration()
+    original = copy.deepcopy(previous)
+    selected = deploy.module_configuration(previous, {"flow_engine_role_name": "adp-dev-orchestration-tick-role"}, "dev", "us-east-1", "123456789012")
+    assert all(selected[key] == value for key, value in original.items())
+    assert previous == original
+    for _ in range(3):
+        selected = deploy.module_configuration(selected, {}, "dev", "us-east-1", "123456789012")
+        assert selected["flow_engine_role_name"] == "adp-dev-orchestration-tick-role"
+        assert all(selected[key] == value for key, value in original.items())
+
+
+@pytest.mark.parametrize("role", [
+    "admin", "shared-worker-role", "adp-test-orchestration-tick-role",
+    "arn:aws:iam::123456789012:role/adp-dev-orchestration-tick-role",
+    "path/adp-dev-orchestration-tick-role", "adp-dev-orchestration-tick-role ", None,
+])
+@pytest.mark.parametrize("retained", [False, True])
+def test_flow_engine_rejects_arbitrary_or_other_environment_roles_in_new_and_retained_config(role, retained):
+    selection = {"flow_engine_role_name": role}
+    previous = {**retained_runner_configuration(), **selection} if retained else {}
+    config = {} if retained else selection
+    with pytest.raises(deploy.InstallError, match="flow_engine_role_name"):
+        deploy.module_configuration(previous, config, "dev", "us-east-1", "123456789012")
+
+
 @pytest.mark.parametrize("certificate", ["", CA_CERTIFICATE.replace("us-east-1", "eu-west-1"), CA_CERTIFICATE.replace("123456789012", "999999999999")])
 def test_effective_exporter_requires_a_certificate_for_the_same_target(certificate):
     previous = {**retained_runner_configuration(), "certificate_arn": certificate}

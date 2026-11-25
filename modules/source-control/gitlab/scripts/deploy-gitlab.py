@@ -34,6 +34,7 @@ CONFIG_KEYS = {
     "instance_type", "root_volume_size", "root_volume_type", "gitlab_package_version",
     "gitlab_domain", "route53_zone_name", "certificate_arn", "backup_enabled",
     "backup_retention_days", "backup_schedule", "key_name", "runner_ca_exporter_role_name",
+    "flow_engine_role_name",
 }
 PACKAGE_VERSION = "19.5.1-ce.0"
 ROUTE = "module.cloudfront.aws_cloudfront_distribution.frontend"
@@ -89,6 +90,8 @@ def validate_config(value, environment, region):
         require(re.fullmatch(r"arn:aws[a-z-]*:acm:[a-z0-9-]+:\d{12}:certificate/[a-f0-9-]+", value["certificate_arn"]), "Invalid certificate_arn")
     if value.get("runner_ca_exporter_role_name"):
         require(re.fullmatch(r"[A-Za-z0-9_+=,.@-]{1,64}", value["runner_ca_exporter_role_name"]), "runner_ca_exporter_role_name must name an existing IAM role (1–64 characters, not an ARN or path)")
+    if value.get("flow_engine_role_name"):
+        require(value["flow_engine_role_name"] == f"adp-{environment}-orchestration-tick-role", "flow_engine_role_name must name this environment's existing orchestration tick role")
     if "backup_schedule" in value:
         require(re.fullmatch(r"cron\([a-zA-Z0-9?*/#, -]+\)", value["backup_schedule"]), "backup_schedule must be an AWS cron expression")
     return value
@@ -113,7 +116,7 @@ def module_configuration(previous, config, environment, region, account):
     variables = {"instance_type": "m6i.xlarge", "root_volume_size": 100, "root_volume_type": "gp3", "gitlab_package_version": PACKAGE_VERSION,
                  "route53_zone_name": f"{environment}.adp.internal", "gitlab_domain": f"gitlab.{environment}.adp.internal",
                  "backup_enabled": True, "backup_retention_days": 90, "backup_schedule": "cron(0 2 * * ? *)",
-                 "certificate_arn": "", "key_name": "", "runner_ca_exporter_role_name": ""}
+                 "certificate_arn": "", "key_name": "", "runner_ca_exporter_role_name": "", "flow_engine_role_name": ""}
     variables.update(copy.deepcopy(previous))
     variables.update(config)
     validate_config({key: value for key, value in variables.items() if key in CONFIG_KEYS}, environment, region)

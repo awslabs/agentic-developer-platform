@@ -61,6 +61,7 @@ output "release_configuration" {
     runner_registrar_role_name       = var.runner_registrar_role_name
     runner_registrar_admin_role_arns = var.runner_registrar_admin_role_arns
     runner_ca_exporter_role_name     = var.runner_ca_exporter_role_name
+    flow_engine_role_name            = var.flow_engine_role_name
     runner_manager_role_arns         = var.runner_manager_role_arns
     portal_operator_role_arns        = var.portal_operator_role_arns
   }

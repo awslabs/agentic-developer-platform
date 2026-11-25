@@ -59,6 +59,11 @@ run "separate_reconciler_and_gateway_credentials" {
   }
 
   assert {
+    condition     = output.release_configuration.flow_engine_role_name == "" && length(data.aws_iam_role.portal_engine) == 0
+    error_message = "Fresh GitLab installation must leave engine access unselected unless explicitly configured."
+  }
+
+  assert {
     condition = (
       aws_security_group_rule.secretsmanager_endpoint_from_gitlab["sg-00000000000000001"].source_security_group_id == aws_security_group.instance.id &&
       aws_security_group_rule.secretsmanager_endpoint_from_gitlab["sg-00000000000000001"].protocol == "tcp" &&
@@ -152,6 +157,10 @@ run "engine_reads_owner_key_but_cannot_write_or_read_admin" {
       name = "adp-test-orchestration-tick-role"
       arn  = "arn:aws:iam::123456789012:role/adp-test-orchestration-tick-role"
     }
+  }
+  assert {
+    condition     = output.release_configuration.flow_engine_role_name == "adp-test-orchestration-tick-role"
+    error_message = "Canonical upgrades must retain the explicitly selected engine role through release_configuration."
   }
   assert {
     condition = (
