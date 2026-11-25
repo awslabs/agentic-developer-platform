@@ -1,8 +1,11 @@
 """Canonical App state repair retains current containers and refuses uncertain ownership."""
 import copy
+import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -126,7 +129,161 @@ def test_positive_absence_rebinds_only_two_stale_addresses_with_private_backups(
     for call in mutations(target):
         assert '-lock=false' not in call
         if call[1] == 'import':
-            assert call[4:7] == ['-var-file=defaults.tfvars', '-var', 'agent_image=registry@sha256:digest']
+            assert len(call) == 7 and call[4].startswith('-config=')
+            config = Path(call[4].removeprefix('-config='))
+            assert config.is_absolute() and config.stat().st_mode & 0o077 == 0
+            path = config / 'main.tf.json'
+            assert path.stat().st_mode & 0o077 == 0
+            data = json.loads(path.read_text())
+            assert data == {
+                'terraform': {'backend': {'s3': {}}, 'required_providers': {'aws': {'source': 'hashicorp/aws'}}},
+                'provider': {'aws': {'region': 'us-east-1', 'allowed_account_ids': [ACCOUNT]}},
+                'resource': {'aws_secretsmanager_secret': {call[-2].split('.')[1]: {'name': secret(app.ADDRESSES[call[-2]])['Name']}}},
+            }
+            entry = next(entry for entry in receipt['operations'] if entry['address'] == call[-2])
+            assert entry['import_config'] == str(path)
+            assert entry['import_config_sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_partially_imported_state_retains_empty_records_and_lifecycle_metadata(target):
+    target.data['state']['resources'][0] = resource('id', secret('id')['ARN'])
+    target.data['state']['resources'][-1]['instances'][0]['create_before_destroy'] = True
+    target.data['state']['resources'].extend(
+        {'mode': 'managed', 'type': 'aws_s3_bucket', 'name': f'disabled_{i}',
+         'provider': 'provider["registry.terraform.io/hashicorp/aws"]', 'instances': []}
+        for i in range(51))
+    before = copy.deepcopy(target.data['state'])
+    result = target.run()
+    assert result['status'] == 'verified'
+    assert [(entry['address'], entry['action']) for entry in result['operations']] == [
+        ('aws_secretsmanager_secret.github_app_id', 'unchanged'),
+        ('aws_secretsmanager_secret.github_app_key', 'rebind')]
+    assert [call[-2] for call in mutations(target) if call[1] == 'import'] == ['aws_secretsmanager_secret.github_app_key']
+    app.state_transition(before, target.data['state'], 'aws_secretsmanager_secret.github_app_key')
+    assert len([r for r in target.data['state']['resources'] if r['instances'] == []]) == 51
+    target.data['calls'].clear()
+    assert target.run()['status'] == 'verified'
+    assert not mutations(target)
+
+
+@pytest.mark.parametrize('change', ['attribute', 'attribute-type', 'ordered-attribute', 'lifecycle', 'private',
+                                   'schema', 'dependencies', 'sensitivity', 'empty-record', 'remove-resource'])
+def test_import_return_is_recorded_but_retained_resource_changes_still_block(target, monkeypatch, change):
+    checked_state(target)
+    real_command = app.command
+    private_value = 'synthetic-private-mutation'
+
+    def changed_import(args, directory):
+        result = real_command(args, directory)
+        if args[1] != 'import':
+            return result
+        rows = target.data['state']['resources']
+        retained = next(r for r in rows if r['type'] == 'aws_s3_bucket')
+        instance = retained['instances'][0]
+        if change == 'attribute':
+            instance['attributes']['id'] = private_value
+        elif change == 'attribute-type':
+            instance['attributes']['enabled'] = 1
+        elif change == 'ordered-attribute':
+            instance['attributes']['ordered_values'].reverse()
+        elif change == 'lifecycle':
+            instance['create_before_destroy'] = True
+        elif change == 'private':
+            instance['private'] = private_value
+        elif change == 'schema':
+            instance['schema_version'] = 1
+        elif change == 'dependencies':
+            instance['dependencies'] = ['aws_s3_bucket.other']
+        elif change == 'sensitivity':
+            instance['sensitive_attributes'] = [['id']]
+        elif change == 'empty-record':
+            rows.append({'mode': 'managed', 'type': 'aws_s3_bucket', 'name': 'empty', 'instances': []})
+        elif change == 'remove-resource':
+            rows.remove(retained)
+        return result
+
+    monkeypatch.setattr(app, 'command', changed_import)
+    with pytest.raises(ValueError, match='changed another managed state resource') as error:
+        target.run()
+    receipt = json.loads(next(target.evidence.glob('reconciliation-*.json')).read_text())
+    assert receipt['status'] == 'incomplete'
+    assert len(receipt['operations']) == 1
+    assert receipt['operations'][0]['status'] == 'import_returned'
+    assert len(mutations(target)) == 2
+    assert private_value not in json.dumps(receipt) + str(error.value)
+
+
+@pytest.mark.parametrize('partial', [False, True])
+def test_real_terraform_app_only_import_preserves_original_and_partial_state(tmp_path, partial):
+    terraform = shutil.which('terraform')
+    if not terraform:
+        pytest.skip('Terraform is required for the local-only import regression')
+    module = tmp_path / 'module'
+    module.mkdir()
+    cli = tmp_path / 'terraform.rc'
+    cli.write_text('')
+    # This proof uses only Terraform's built-in provider and a fresh local
+    # backend. No inherited cloud credentials, CLI settings or remote state.
+    env = {'PATH': str(Path(terraform).parent) + os.pathsep + os.defpath, 'TF_CLI_CONFIG_FILE': str(cli),
+           'CHECKPOINT_DISABLE': '1', 'TF_IN_AUTOMATION': '1'}
+
+    def write_config(directory, resources):
+        directory.mkdir(exist_ok=True)
+        (directory / 'main.tf.json').write_text(json.dumps({
+            'terraform': {'backend': {'local': {}}}, 'resource': {'terraform_data': resources}}))
+
+    def run(*args):
+        result = subprocess.run([terraform, *args], cwd=module, env=env, text=True, capture_output=True, timeout=30)
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def state():
+        return json.loads((module / 'terraform.tfstate').read_text())
+
+    def rows(value):
+        return {r['name']: r for r in value['resources']}
+
+    write_config(module, {'retained': {}})
+    run('init', '-input=false', '-no-color')
+    run('import', '-input=false', '-lock-timeout=60s', 'terraform_data.retained', 'synthetic-retained')
+    original = state()
+    backend_file = module / '.terraform/terraform.tfstate'
+    backend_before = backend_file.read_bytes()
+    full_resources = {'retained': {}, 'first': {}, 'second': {},
+                      'pending': {'input': '${terraform_data.retained.id}', 'lifecycle': {'create_before_destroy': True}}}
+    full_resources.update({f'disabled_{i}': {'count': 0} for i in range(51)})
+    write_config(module, full_resources)
+    run('import', '-input=false', '-lock-timeout=60s', 'terraform_data.first', 'synthetic-first')
+    imported = state()
+    assert len([r for r in imported['resources'] if r['instances'] == []]) == 51
+    assert 'create_before_destroy' not in rows(original)['retained']['instances'][0]
+    assert rows(imported)['retained']['instances'][0]['create_before_destroy'] is True
+    with pytest.raises(ValueError, match='changed another managed state resource'):
+        app.state_transition(original, imported, 'terraform_data.first')
+
+    if not partial:
+        # Reset only this synthetic local file to exercise the pre-import shape.
+        (module / 'terraform.tfstate').write_text(json.dumps(original))
+    prior = state()
+    preserved = copy.deepcopy(rows(prior)['retained'])
+    imported_names = []
+    for name in ('first', 'second'):
+        if rows(prior).get(name, {}).get('instances'):
+            continue
+        config = tmp_path / ('import-' + name)
+        write_config(config, {name: {}})
+        run('import', '-input=false', '-lock-timeout=60s', '-config=' + str(config),
+            'terraform_data.' + name, 'synthetic-' + name)
+        actual = state()
+        app.state_transition(prior, actual, 'terraform_data.' + name)
+        assert actual['serial'] == prior['serial'] + 1
+        assert backend_file.read_bytes() == backend_before
+        assert rows(actual)[name]['instances'][0]['attributes']['id'] == 'synthetic-' + name
+        imported_names.append(name)
+        prior = actual
+    assert imported_names == (['second'] if partial else ['first', 'second'])
+    assert rows(prior)['retained'] == preserved
+    assert len([r for r in prior['resources'] if r['instances'] == []]) == (51 if partial else 0)
+    assert all(rows(prior)[name]['instances'] for name in ('first', 'second'))
 
 
 def test_failed_import_resumes_without_repeating_remove_or_touching_credentials(target):

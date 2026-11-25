@@ -180,10 +180,34 @@ def import_arguments(args):
     return args
 
 
+def import_configuration(address, name, account, region, directory):
+    """Keep import from walking unrelated module resources and lifecycle edges.
+
+    Terraform's full-config import can persist empty resource records and force
+    create_before_destroy on existing dependencies, even without refreshing
+    them. Use only the selected container's literal identity. The command still
+    runs in MODULE, with its initialized backend, dependency lock and providers;
+    do not initialize another backend or pass deployment variables to this
+    deliberately independent configuration.
+    """
+    require(address in ADDRESSES, 'Unexpected App import address')
+    config = Path(directory).resolve() / ('import-' + uuid.uuid4().hex)
+    config.mkdir(mode=0o700)
+    path = config / 'main.tf.json'
+    private_write(path, json.dumps({
+        'terraform': {'backend': {'s3': {}}, 'required_providers': {'aws': {'source': 'hashicorp/aws'}}},
+        'provider': {'aws': {'region': region, 'allowed_account_ids': [account]}},
+        'resource': {'aws_secretsmanager_secret': {address.split('.')[1]: {'name': name}}},
+    }, indent=2) + '\n')
+    return path
+
+
 def reconcile(account, region, environment, directory, variables):
     require(re.fullmatch('[0-9]{12}', account) and re.fullmatch('[a-z][a-z0-9-]*', environment)
             and re.fullmatch(r'[a-z]{2}(?:-[a-z]+)+-[0-9]+', region), 'Invalid App reconciliation target')
-    variables = import_arguments(variables)
+    # Retain the caller's argument validation. Its variables belong to the
+    # subsequent full module plan, not to the literal App-only import below.
+    import_arguments(variables)
     directory = Path(directory)
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(not directory.is_symlink() and directory.stat().st_mode & 0o077 == 0, 'App reconciliation evidence directory must be private')
@@ -241,6 +265,8 @@ def reconcile(account, region, environment, directory, variables):
             if previous:
                 require(describe(secrets, previous['arn']) is None, 'Old App ARN reappeared before state reconciliation')
             same_state(state, pull(s3, binding, directory), receipt=receipt)
+            config = import_configuration(address, name, account, region, directory)
+            entry.update(import_config=str(config), import_config_sha256=hashlib.sha256(config.read_bytes()).hexdigest())
             backup = directory / f'before-{run_id}-{ADDRESSES[address]}.tfstate'
             private_write(backup, json.dumps(state, indent=2) + '\n')
             entry.update(backup=str(backup), backup_sha256=hashlib.sha256(backup.read_bytes()).hexdigest(), status='backed_up')
@@ -256,7 +282,10 @@ def reconcile(account, region, environment, directory, variables):
             # Imports are idempotently rediscovered after any uncertain response.
             require(describe(secrets, name) == current, 'App container changed before import')
             same_state(state, pull(s3, binding, directory), receipt=receipt)
-            command(['terraform', 'import', '-input=false', '-lock-timeout=60s', *variables, address, current['ARN']], directory)
+            command(['terraform', 'import', '-input=false', '-lock-timeout=60s',
+                     '-config=' + str(config.parent), address, current['ARN']], directory)
+            entry['status'] = 'import_returned'
+            save()
             refreshed = pull(s3, binding, directory)
             state_transition(state, refreshed, address)
             state = refreshed
