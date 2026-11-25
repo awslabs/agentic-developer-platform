@@ -234,6 +234,11 @@ activate agent workers or GitLab CI runners.
 GitLab is off for fresh installations unless selected. Selecting it includes
 the GitLab host, backups, ADP sign-in, Product membership reconciliation, the
 dashboard's `/gitlab/` route and CLI OAuth configuration in the same run.
+When hosted agents are selected in a full installation or update, the same
+command also prepares native GitLab ingress and automatic Product repository
+setup, verifies protected workers, and activates the existing reconciler.
+Existing Product pauses, selected personas and credential-only preparation
+remain intact. Installation does not trigger an agent or accept a delivery flow.
 
 In addition to the common deployment tools above, the operator's selected
 `python3` needs `boto3` and `cryptography`. Prepare a virtual environment once,
@@ -251,7 +256,10 @@ The installer installs the GitLab host's `python3-boto3` dependency automaticall
 # Include GitLab with a new platform installation:
 ./deploy.sh --aws-profile customer --release v1.2.0 --gitlab on
 
-# Add or update GitLab on an existing platform, keeping core workloads in place:
+# Add GitLab and its hosted-agent integration to an existing platform:
+./deploy.sh --aws-profile customer --update --release v1.2.0 --gitlab on
+
+# Maintain GitLab hosting without reconfiguring or verifying hosted agents:
 ./deploy.sh --aws-profile customer --update --release v1.2.0 --gitlab-only
 
 # Prepare private module plans for review without provisioning:
@@ -262,8 +270,11 @@ The installer installs the GitLab host's `python3-boto3` dependency automaticall
 Use a release containing the GitLab installer. `--gitlab-only` requires an
 existing compatible gateway and its original platform/gateway Terraform state.
 It retains the target's gateway configuration and verifies existing integrations
-after setup. It does not build or redeploy the core platform. For a full upgrade,
-omitting `--gitlab` retains the installed selection; `--gitlab off` skips this
+after setup. It does not build or redeploy the core platform.
+Use `--update --gitlab on` without `--gitlab-only` for the full upgrade and to
+complete missing worker or Product automation prerequisites. A successful
+`--gitlab-only` result establishes hosting readiness, not agent execution.
+In full updates, omitting `--gitlab` retains the installed selection; `--gitlab off` skips this
 module's stage and preserves its existing service and data. Uninstallation is a
 separate, explicitly reviewed operation.
 
@@ -287,10 +298,14 @@ rerun through the same entrypoint; existing repositories and credentials are
 preserved, and a fresh saved plan is checked before any apply. Full-install
 recovery also has a `gitlab` checkpoint after frontend/Product activation.
 
-GitLab hosting does not select CI runners. Hosted agent workers start
-automatically in a full installation with agents selected; repository connection,
-Product membership and event configuration determine which GitLab events can
-start them. GitLab Product homes depend on Product profiles: a fresh
+GitLab hosting does not select CI runners. A full installation with agents
+selected automatically enrolls current and future repositories below each
+active Product's GitLab home. Initialize a repository's default branch and use
+an authorized agent mention in a real issue to start work; normal membership,
+model and budget checks still apply. No manual configuration-fragment merge or
+webhook-token setup is needed for native Product repositories. Existing legacy
+webhooks are retained; native setup does not create an unused shared secret.
+GitLab Product homes depend on Product profiles: a fresh
 `--gitlab on` installation automatically selects Product profiles when their
 mode is omitted, and rejects an explicit `--product-profile off`. Guided Product
 Onboarding remains independent. Existing installations retain their Product

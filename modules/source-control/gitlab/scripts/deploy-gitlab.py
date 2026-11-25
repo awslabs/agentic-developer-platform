@@ -770,6 +770,7 @@ asyncio.run(main())
     def run(self):
         with (self.work / "installer.lock").open("a+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.receipt["scope"] = "hosting"
             self.discover()
             if self.args.dry_run:
                 self.receipt["status"] = "dry_run"

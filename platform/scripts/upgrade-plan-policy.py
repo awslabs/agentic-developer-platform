@@ -727,11 +727,150 @@ def auto_mode_frontend_ingress_retirement(resource, plan, account):
     return True
 
 
+def gitlab_ingress_deployment(resource, plan, account):
+    """Publish additive GitLab routing on the original webhook API and stage.
+
+    Only the deployment snapshot may be replaced, create-before-delete. Every
+    retained route and the resource policy must be unchanged. GitLab routes may
+    already exist after a partial apply, but this exception cannot modify them.
+    """
+    address = 'aws_api_gateway_deployment.webhook'
+    if resource.get('address') != address or resource['change']['actions'] != ['create', 'delete']:
+        return False
+    value = lambda key: plan.get('variables', {}).get(key, {}).get('value')
+    region, environment = value('aws_region'), value('environment')
+    if (not re.fullmatch(r'[0-9]{12}', account or '')
+            or not re.fullmatch(r'[a-z]{2}(?:-gov)?-[a-z]+-[0-9]', region or '')
+            or not re.fullmatch(r'[a-z][a-z0-9-]{0,23}', environment or '')
+            or value('gitlab_webhook_enabled') is not True
+            or value('gitlab_automation_table') != f'adp-{environment}-gitlab-automation'):
+        return False
+
+    def unknown(value):
+        if isinstance(value, dict):
+            return any(unknown(item) for item in value.values())
+        if isinstance(value, list):
+            return any(unknown(item) for item in value)
+        return value not in (None, False)
+
+    def item(name):
+        rows = [row for row in plan['resource_changes'] if row['address'] == name]
+        if len(rows) != 1:
+            return None
+        row = rows[0]
+        if (row.get('mode') != 'managed' or row.get('type') != name.split('.')[0]
+                or row.get('provider_name') != 'registry.terraform.io/hashicorp/aws'
+                or row.get('module_address') is not None or row.get('deposed') is not None
+                or row.get('previous_address') is not None or row['change'].get('importing')):
+            return None
+        return row['change']
+
+    def retained(name):
+        change = item(name)
+        if (not change or change['actions'] != ['no-op'] or not change.get('before')
+                or change['before'] != change.get('after') or unknown(change.get('after_unknown'))):
+            return None
+        return change['after']
+
+    def references(name, field, target):
+        rows = [row for row in plan.get('configuration', {}).get('root_module', {}).get('resources', [])
+                if row['address'] == name.removesuffix('[0]')]
+        if len(rows) != 1:
+            return False
+        owner = target.rsplit('.', 1)[0]
+        expected = {target, owner, owner.removesuffix('[0]')}
+        return set(rows[0].get('expressions', {}).get(field, {}).get('references', [])) == expected
+
+    api = retained('aws_api_gateway_rest_api.webhook')
+    role = retained('aws_iam_role.lambda_execution')
+    if (not api or not role or api.get('name') != f'adp-{environment}-webhook-ingress'
+            or api.get('execution_arn') != f"arn:aws:execute-api:{region}:{account}:{api.get('id')}"
+            or not api.get('root_resource_id')
+            or role.get('arn') != f'arn:aws:iam::{account}:role/adp-{environment}-webhook-lambda-role'):
+        return False
+    api_id = api['id']
+    retained_routes = ('aws_api_gateway_resource.github', 'aws_api_gateway_method.post_github',
+                       'aws_api_gateway_integration.github_webhook', 'aws_api_gateway_resource.agent',
+                       'aws_api_gateway_resource.agent_trigger', 'aws_api_gateway_method.post_agent_trigger',
+                       'aws_api_gateway_integration.agent_trigger', 'aws_api_gateway_rest_api_policy.webhook')
+    for name in retained_routes:
+        current = retained(name)
+        if not current or current.get('rest_api_id') != api_id:
+            return False
+    # Also protect any additional installed routes, authorizers, or API controls.
+    gitlab_routes = {'aws_api_gateway_resource.gitlab[0]', 'aws_api_gateway_method.post_gitlab[0]',
+                     'aws_api_gateway_integration.gitlab_webhook[0]', 'aws_api_gateway_method_settings.throttle_gitlab[0]'}
+    for row in plan['resource_changes']:
+        if (row.get('mode') == 'managed' and row.get('type', '').startswith('aws_api_gateway_')
+                and row['address'] not in gitlab_routes | {address, 'aws_api_gateway_stage.dev'}
+                and retained(row['address']) is None):
+            return False
+
+    deployment, stage = item(address), item('aws_api_gateway_stage.dev')
+    if not deployment or not stage or stage['actions'] != ['update']:
+        return False
+    old, new = deployment['before'], deployment.get('after') or {}
+    old_stage, new_stage = stage.get('before') or {}, stage.get('after') or {}
+    ignored = {'id', 'created_date', 'triggers'}
+    stage_unknown = stage.get('after_unknown') or {}
+    if (old.get('rest_api_id') != api_id or new.get('rest_api_id') != api_id
+            or {k: v for k, v in old.items() if k not in ignored} != {k: v for k, v in new.items() if k not in ignored}
+            or unknown({k: v for k, v in (deployment.get('after_unknown') or {}).items() if k not in ignored})
+            or old_stage.get('rest_api_id') != api_id or old_stage.get('stage_name') != environment
+            or old_stage.get('deployment_id') != old.get('id')
+            or {k: v for k, v in old_stage.items() if k != 'deployment_id'} != {k: v for k, v in new_stage.items() if k != 'deployment_id'}
+            or stage_unknown.get('deployment_id') is not True
+            or unknown({k: v for k, v in stage_unknown.items() if k != 'deployment_id'})
+            or not references('aws_api_gateway_stage.dev', 'deployment_id', address + '.id')):
+        return False
+    old_triggers, new_triggers = old.get('triggers') or {}, new.get('triggers') or {}
+    unknown_triggers = (deployment.get('after_unknown') or {}).get('triggers')
+    if (set(old_triggers) != {'redeployment'} or not re.fullmatch(r'[a-f0-9]{40}', old_triggers['redeployment'])
+            or set(new_triggers) - {'redeployment'}
+            or not (unknown_triggers in (True, {'redeployment': True})
+                    or re.fullmatch(r'[a-f0-9]{40}', new_triggers.get('redeployment') or ''))):
+        return False
+
+    additions = {}
+    for name in gitlab_routes:
+        change = item(name)
+        if not change or change['actions'] not in (['create'], ['no-op']):
+            return False
+        if change['actions'] == ['no-op'] and retained(name) is None:
+            return False
+        additions[name] = change.get('after') or {}
+        if additions[name].get('rest_api_id') != api_id:
+            return False
+    path = additions['aws_api_gateway_resource.gitlab[0]']
+    method = additions['aws_api_gateway_method.post_gitlab[0]']
+    integration = additions['aws_api_gateway_integration.gitlab_webhook[0]']
+    throttle = additions['aws_api_gateway_method_settings.throttle_gitlab[0]']
+    function = item('aws_lambda_function.gitlab_webhook[0]')
+    target = (function or {}).get('after') or {}
+    if (path.get('parent_id') != api['root_resource_id'] or path.get('path_part') != 'gitlab'
+            or method.get('http_method') != 'POST' or method.get('authorization') != 'NONE'
+            or integration.get('http_method') != 'POST' or integration.get('integration_http_method') != 'POST'
+            or integration.get('type') != 'AWS_PROXY' or throttle.get('stage_name') != environment
+            or throttle.get('method_path') != 'gitlab/POST'
+            or not function or function['actions'] not in (['create'], ['no-op'], ['update'])
+            or target.get('function_name') != f'adp-{environment}-gitlab-webhook'
+            or target.get('role') != role['arn'] or target.get('handler') != 'handler.handler'):
+        return False
+    for name in ('aws_api_gateway_method.post_gitlab[0]', 'aws_api_gateway_integration.gitlab_webhook[0]'):
+        if not references(name, 'resource_id', 'aws_api_gateway_resource.gitlab[0].id'):
+            return False
+        if path.get('id') and additions[name].get('resource_id') != path['id']:
+            return False
+    return references('aws_api_gateway_integration.gitlab_webhook[0]', 'uri', 'aws_lambda_function.gitlab_webhook[0].invoke_arn')
+
+
 def routine(resource, module, account, plan):
     change = resource["change"]
     before, after = change.get("before") or {}, change.get("after") or {}
     order = change["actions"]
     address = resource["address"]
+    if module == 'webhook-ingress' and gitlab_ingress_deployment(resource, plan, account):
+        return True
     if module == "webhook-ingress" and retired_internal_key_mirror(resource, plan, account):
         return True
     if module == "agent-factory" and agent_factory_retirement(resource, plan, account):

@@ -137,8 +137,12 @@ fix. Do not discard state or use a fresh install to bypass an upgrade refusal.
   GitLab installation. Fresh GitLab selection includes Product profiles as a
   dependency; an explicit profiles-off selection conflicts. Existing targets
   must already enable compatible profiles or select them in a full update.
-  Guided onboarding, runners and agent execution remain separately selected
-  capabilities. Follow the [GitLab quickstart](deploy-quickstart.md#gitlab-optional).
+  Full GitLab installations with hosted agents selected also configure native
+  ingress and automatic Product repository enrollment, preserving Product pauses.
+  `--gitlab-only` is hosting maintenance and does not establish agent readiness;
+  use the full `--update --gitlab on` path to complete that integration.
+  Guided onboarding and CI runners remain separately selected capabilities.
+  Follow the [GitLab quickstart](deploy-quickstart.md#gitlab-optional).
 - **Never commit `agent_learning/*.md`** — that directory is gitignored; an
   explicit `git add` bypasses the ignore and has caused drift before.
 - **Never make a Lambda publicly invocable.** Do not create unauthenticated

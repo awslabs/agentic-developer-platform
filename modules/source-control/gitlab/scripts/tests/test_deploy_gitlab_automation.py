@@ -105,9 +105,12 @@ def test_every_owned_resource_is_required_exactly_once(address):
 def test_configuration_selects_ingress_without_opening_worker_or_flow_admission():
     result = module.configuration(variables())
     assert result["webhook_configuration"] == {"gitlab_webhook_enabled": True,
+        "gitlab_legacy_webhook_secret_enabled": False,
         "gitlab_automation_instance": "https://gitlab.example.test/gitlab", "gitlab_automation_table": "adp-test-gitlab-automation"}
     assert result["gateway_configuration"] == {"gitlab_automation_table": "adp-test-gitlab-automation"}
-    encoded = json.dumps(result).lower()
+    without_legacy_selection = copy.deepcopy(result)
+    del without_legacy_selection["webhook_configuration"]["gitlab_legacy_webhook_secret_enabled"]
+    encoded = json.dumps(without_legacy_selection).lower()
     for forbidden in ("authority", "admission", "dispatch_enabled", "flow_enabled", "runtime_ready", "secret", "token"):
         assert forbidden not in encoded
     assert len(json.loads(result["runtime_config_map"]["ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS"])) == 3

@@ -43,5 +43,9 @@ output "release_configuration" {
     task_tool_invoke_resources             = var.task_tool_invoke_resources
     gitlab_automation_table                = var.gitlab_automation_table
     gitlab_automation_instance             = var.gitlab_automation_instance
+    gitlab_webhook_enabled                 = var.gitlab_webhook_enabled
+    gitlab_legacy_webhook_secret_enabled   = var.gitlab_legacy_webhook_secret_enabled
+    gitlab_model_policy_enabled            = var.gitlab_model_policy_enabled
+    gitlab_project_registry_enabled        = var.gitlab_project_registry_enabled
   }
 }

@@ -2,8 +2,9 @@
 """Prepare optional GitLab Product agents in their original Terraform backend.
 
 The saved plan owns only the automation registry and four existing-role policies.
-Configuration fragments are consumed by the canonical gateway/webhook deployment;
-this helper never activates worker authority, admission or delivery flows.
+The full installer consumes the generated gateway/webhook inputs, completes
+protected workers, then invokes the internal runtime activation stage. This
+helper never changes worker authority/admission or starts a flow or agent.
 """
 from __future__ import annotations
 
@@ -105,7 +106,7 @@ def plan_contract(document, variables):
     return {"policies": rows, "checks": checks, "imports": imports, "pass_role": []}
 
 
-def configuration(variables):
+def configuration(variables, *, legacy_webhook_secret_enabled=False):
     """No rollout assertions or credentials may enter the generated fragments."""
     table = f"adp-{variables['environment']}-gitlab-automation"
     roles = variables["role_arns"]
@@ -113,7 +114,8 @@ def configuration(variables):
     return {
         "gateway_configuration": {"gitlab_automation_table": table},
         "webhook_configuration": {"gitlab_automation_table": table, "gitlab_automation_instance": variables["gitlab_instance"],
-                                  "gitlab_webhook_enabled": True},
+                                  "gitlab_webhook_enabled": True,
+                                  "gitlab_legacy_webhook_secret_enabled": legacy_webhook_secret_enabled},
         "runtime_config_map": {
             "FEATURE_GITLAB_ENABLED": "true", "ADP_GITLAB_AUTOMATION_TABLE": table,
             "ADP_GITLAB_AUTOMATION_INSTANCE": variables["gitlab_instance"],
@@ -123,6 +125,55 @@ def configuration(variables):
             "ADP_GITLAB_AUTOMATION_CREDENTIAL_READERS": json.dumps(readers, separators=(",", ":")),
         },
     }
+
+
+def legacy_webhook_selected(state):
+    """Native setup must not retire an existing shared-token consumer."""
+    for resource in state.get("resources", []):
+        if resource.get("mode", "managed") != "managed" or resource.get("module"):
+            continue
+        if resource.get("type") == "aws_secretsmanager_secret" and resource.get("name") == "gitlab_webhook_secret" and resource.get("instances"):
+            return True
+        if resource.get("type") == "aws_lambda_function" and resource.get("name") == "gitlab_webhook":
+            for instance in resource.get("instances", []):
+                env = (instance["attributes"].get("environment") or [{}])[0].get("variables", {})
+                if any(env.get(key) == "true" for key in ("ADP_GITLAB_MODEL_POLICY_ENABLED", "ADP_GITLAB_PROJECT_REGISTRY_ENABLED")):
+                    return True
+    return False
+
+
+def runtime_data(previous, expected):
+    require(previous.get("metadata", {}).get("name") == "adp-gitlab-runtime"
+            and previous["metadata"].get("namespace") == "adp-gateway"
+            and previous["metadata"].get("labels", {}).get("app.kubernetes.io/part-of") == "adp-gitlab"
+            and previous.get("data", {}).get("FEATURE_GITLAB_ENABLED") == "true",
+            "Complete canonical GitLab hosting before agent activation")
+    data = previous["data"]
+    require(all(data.get(key) in (None, "", value) for key, value in expected.items()),
+            "Existing GitLab automation runtime belongs to different bindings")
+    return {**data, **expected}
+
+
+def verify_worker(record, job, *, account, region, environment, source, lineage):
+    require(all(record.get(key) == value for key, value in {
+        "account": account, "region": region, "environment": environment,
+        "source_sha": source, "state_lineage": lineage}.items()),
+        "GitLab activation requires this canonical worker installation")
+    require(record.get("phase") in ("ready", "maintenance"), "Complete protected worker readiness before GitLab activation")
+    meta = job.get("metadata", {})
+    require(meta.get("uid") == record.get("scaledjob_uid") and meta.get("name") == "agent-scaledjob"
+            and meta.get("namespace") == "adp-agents", "Protected worker identity changed")
+    spec = job.get("spec", {}).get("jobTargetRef", {}).get("template", {}).get("spec", {})
+    require(spec.get("serviceAccountName") == "agent-authority-worker-sa", "Protected worker service account differs")
+    workers = [c for c in spec.get("containers", []) if c.get("name") == "agent-worker"]
+    require(len(workers) == 1 and workers[0].get("image") == record.get("worker_image"),
+            "Protected worker image differs from its completed installation")
+    paused = {k: v for k, v in meta.get("annotations", {}).items() if k.startswith("autoscaling.keda.sh/paused")}
+    maintenance = record["phase"] == "maintenance"
+    require(paused == ({"autoscaling.keda.sh/paused": "true"} if maintenance else {}), "Worker maintenance intent changed")
+    require(maintenance or any(c.get("type") == "Ready" and c.get("status") == "True" for c in job.get("status", {}).get("conditions", [])),
+            "Protected workers are not ready")
+    return record["phase"]
 
 
 PREPARATION_CONFIG = "adp-gitlab-credential-preparation"
@@ -204,6 +255,7 @@ class AutomationInstaller(gitlab.Installer):
         self.existing = self.read_state(f"{self.args.env}/modules/gitlab-automation/terraform.tfstate", "gitlab-automation", optional=True)
         self.verify_registry_ownership()
         gateway, webhook, hosting = (self.states[k] for k in ("gateway", "webhook-ingress", "gitlab"))
+        self.legacy_webhook_secret_enabled = legacy_webhook_selected(webhook)
         selected = self.client("ssm").get_parameter(Name=f"/adp/{self.args.env}/gitlab/enabled")["Parameter"]["Value"]
         require(selected == "true", "Complete canonical GitLab hosting and SSO before automation")
         domain = gitlab.state_output(gateway, "frontend_cloudfront_domain_name")
@@ -305,6 +357,10 @@ class AutomationInstaller(gitlab.Installer):
         document = json.loads(self.terraform(root, ["show", "-json", plan], "automation-plan-json"))
         private_json(self.work / "gitlab-automation.plan.json", document)
         self.contract = plan_contract(document, self.variables)
+        # Plan consumers can preview the downstream canonical wiring without
+        # applying this module or editing customer configuration files.
+        private_json(self.work / "configuration.planned.json", configuration(
+            self.variables, legacy_webhook_secret_enabled=getattr(self, "legacy_webhook_secret_enabled", False)))
         private_json(self.work / "iam-prerequisites.json", {
             "account_id": self.account, "region": self.args.region, "environment": self.args.env,
             "principal_arn": self.principal, "source_sha": self.source, "backend": self.backend,
@@ -377,11 +433,12 @@ class AutomationInstaller(gitlab.Installer):
         require(all(c["allowed"] for c in checks), "Scoped automation IAM prerequisites are not ready; no infrastructure applied")
         self.terraform(MODULE / "automation/infra", ["apply", "-input=false", "-auto-approve", plan], "automation-apply")
         outputs = json.loads(self.terraform(MODULE / "automation/infra", ["output", "-json"], "automation-outputs"))
-        expected = configuration(self.variables)
+        expected = configuration(self.variables, legacy_webhook_secret_enabled=getattr(self, "legacy_webhook_secret_enabled", False))
         actual = {key: value["value"] for key, value in outputs.items()}
         # Ingress selection is a launcher dependency, outside the registry module.
         expected_outputs = json.loads(json.dumps(expected))
         expected_outputs["webhook_configuration"].pop("gitlab_webhook_enabled")
+        expected_outputs["webhook_configuration"].pop("gitlab_legacy_webhook_secret_enabled")
         require(actual == expected_outputs, "Automation outputs differ from the reviewed role/instance bindings")
         for row in self.contract["policies"]:
             value = self.client("iam").get_role_policy(RoleName=row["role_name"], PolicyName=row["policy_name"])
@@ -543,6 +600,175 @@ asyncio.run(main())
                                                     "configmap_uid": config["metadata"]["uid"], "image": selected["image"],
                                                     "ordinary_automation_activation": False})
 
+    def runtime_worker(self):
+        record = json.loads((Path(self.args.worker_installation_directory) / "worker-installation.json").read_text())
+        job = json.loads(self.kubectl(["get", "scaledjob", "agent-scaledjob", "-n", "adp-agents", "-o", "json"], label="activation-worker"))
+        phase = verify_worker(record, job, account=self.account, region=self.args.region, environment=self.args.env,
+                              source=self.source, lineage=self.states["webhook-ingress"]["lineage"])
+        return record, phase
+
+    def runtime_intents(self):
+        # Only intent fields are compared. Reconciliation is expected to update
+        # health/status and to add defaults for Products that had no settings.
+        query = """import asyncio,json
+from sqlalchemy import text
+from src.shared.database import get_session_factory
+async def main():
+ async with get_session_factory()() as db:
+  rows=(await db.execute(text('SELECT tenant_id, product_id, enabled, personas, revision, default_project_id, credential_preparation_project_id FROM product_gitlab_automation'))).mappings().all()
+  print(json.dumps({str(r['tenant_id'])+':'+str(r['product_id']):dict(r) for r in rows},default=str))
+asyncio.run(main())
+"""
+        return json.loads(self.kubectl(["exec", "deployment/bedrockgateway", "--", "python", "-c", query], label="activation-product-intents").strip().splitlines()[-1])
+
+    def plan_runtime_activation(self):
+        document = json.loads((self.work / "gitlab-automation.plan.json").read_text())
+        require(all(row["change"]["actions"] == ["no-op"] for row in document["resource_changes"] if row.get("mode", "managed") == "managed"),
+                "Complete the fresh automation infrastructure plan before runtime activation")
+        self.verify_registry_ownership(ready=True)
+        expected = configuration(self.variables, legacy_webhook_secret_enabled=self.legacy_webhook_secret_enabled)
+        gateway, webhook = self.states["gateway"], self.states["webhook-ingress"]
+        for name, state in (("gateway", gateway), ("webhook", webhook)):
+            saved = gitlab.state_output(state, "release_configuration")
+            require(isinstance(saved, dict) and all(saved.get(key) == value for key, value in expected[name + "_configuration"].items()),
+                    f"Canonical {name} plan has not applied GitLab agent configuration")
+        require(gitlab.state_output(gateway, "release_configuration").get("orchestration_agent_authority_enabled") is True,
+                "Gateway protected authority is not ready")
+        require(all(gitlab.state_output(webhook, "release_configuration").get(key) is True
+                    for key in ("agent_authority_enabled", "agent_authority_runtime_ready")),
+                "Canonical worker readiness is incomplete")
+        function = owned(webhook, "aws_lambda_function", "gitlab_webhook")
+        live = self.client("lambda").get_function_configuration(FunctionName=function["arn"])
+        values = live.get("Environment", {}).get("Variables", {})
+        require(live.get("Role") == self.variables["role_arns"]["webhook_role_name"] and live.get("State") == "Active"
+                and values.get("ADP_GITLAB_AUTOMATION_TABLE") == expected["runtime_config_map"]["ADP_GITLAB_AUTOMATION_TABLE"]
+                and values.get("ADP_GITLAB_AUTOMATION_INSTANCE") == self.instance
+                and gitlab.state_output(webhook, "gitlab_webhook_url") == self.variables["webhook_url"],
+                "GitLab ingress is not ready with its original registry and role")
+        cluster = gitlab.state_output(self.states["platform"], "eks_cluster_name")
+        cluster_live = self.client("eks").describe_cluster(name=cluster)["cluster"]
+        require(cluster_live["arn"] == f"arn:aws:eks:{self.args.region}:{self.account}:cluster/{cluster}"
+                and cluster_live["resourcesVpcConfig"]["vpcId"] == gitlab.state_output(self.states["platform"], "vpc_id"),
+                "GitLab activation EKS target changed")
+        self.command(["aws", "eks", "update-kubeconfig", "--name", cluster, "--region", self.args.region,
+                      "--kubeconfig", self.work / "kubeconfig"], label="activation-kubeconfig")
+        record, phase = self.runtime_worker()
+        deployments = {}
+        for name in ("bedrockgateway", "gitlab-home-reconciler"):
+            value = json.loads(self.kubectl(["get", "deployment", name, "-o", "json"], label="activation-" + name))
+            require(value.get("metadata", {}).get("uid") and value.get("status", {}).get("readyReplicas", 0) > 0,
+                    f"GitLab activation needs a healthy {name}")
+            spec = value["spec"]["template"]["spec"]
+            require(spec["containers"][0]["image"] == record["gateway_image"], "Gateway/reconciler image differs from completed installation")
+            if name == "gitlab-home-reconciler":
+                require(spec.get("serviceAccountName") == "gitlab-home-reconciler"
+                        and spec["containers"][0].get("command") == ["python", "-m", "src.gitlab.home_worker"],
+                        "GitLab reconciler ownership differs")
+            deployments[name] = value
+        service_account = json.loads(self.kubectl(["get", "serviceaccount", "gitlab-home-reconciler", "-o", "json"], label="activation-home-role"))
+        require(service_account["metadata"].get("annotations", {}).get("eks.amazonaws.com/role-arn")
+                == self.variables["role_arns"]["home_reconciler_role_name"], "GitLab reconciler role differs from original state")
+        previous = json.loads(self.kubectl(["get", "configmap", "adp-gitlab-runtime", "-o", "json"], label="activation-runtime-before"))
+        desired = runtime_data(previous, expected["runtime_config_map"])
+        preparation = self.kubectl(["get", "configmap", PREPARATION_CONFIG, "--ignore-not-found", "-o", "json"], label="activation-preparation-retained").strip()
+        if preparation:
+            data = json.loads(preparation).get("data", {})
+            require(all(key not in data or data[key] == value for key, value in expected["runtime_config_map"].items()),
+                    "Retained credential preparation shadows the original automation bindings")
+        hashes = {name: digest(ROOT / f"modules/gateway/src/gitlab/{name}.py")
+                  for name in (*PREPARATION_SOURCE, "automation_routes", "automation_registry")}
+        verify = """import hashlib,importlib,json,pathlib,sys
+for name,value in json.loads(sys.argv[1]).items():
+ module=importlib.import_module('src.gitlab.'+name)
+ assert hashlib.sha256(pathlib.Path(module.__file__).read_bytes()).hexdigest()==value, 'Deploy matching GitLab automation source first'
+"""
+        self.kubectl(["exec", "deployment/bedrockgateway", "--", "python", "-c", verify, json.dumps(hashes)], label="activation-source")
+        self.activation = {"runtime_before": previous, "runtime_data": desired, "deployments": deployments,
+                           "product_intents": self.runtime_intents(), "worker_phase": phase,
+                           "worker_record": record, "expected_environment": expected["runtime_config_map"]}
+        private_json(self.work / "runtime-activation-preview.json", self.activation)
+        self.record("runtime-activation-plan", {"status": "planned", "worker_phase": phase,
+                                                "preview": str(self.work / "runtime-activation-preview.json"),
+                                                "model_calls": 0, "agent_triggers": 0})
+
+    def apply_runtime_activation(self):
+        require(self.identity() == self.principal, "Operator identity changed before GitLab activation")
+        self.verify_retained_states()
+        record, phase = self.runtime_worker()
+        require(record == self.activation["worker_record"] and phase == self.activation["worker_phase"], "Worker installation changed after activation preview")
+        previous = self.activation["runtime_before"]
+        current = json.loads(self.kubectl(["get", "configmap", "adp-gitlab-runtime", "-o", "json"], label="activation-runtime-recheck"))
+        require(current["metadata"]["uid"] == previous["metadata"]["uid"] and current.get("data") == previous.get("data"),
+                "GitLab runtime changed after activation preview")
+        for name, before in self.activation["deployments"].items():
+            actual = json.loads(self.kubectl(["get", "deployment", name, "-o", "json"], label="activation-owner-recheck"))
+            # HPA owns gateway replicas and may scale during this read-only
+            # preview. Preserve its current count while pinning rollout inputs.
+            ignored = {"replicas"} if name == "bedrockgateway" else set()
+            require(actual["metadata"]["uid"] == before["metadata"]["uid"]
+                    and {k: v for k, v in actual["spec"].items() if k not in ignored}
+                    == {k: v for k, v in before["spec"].items() if k not in ignored},
+                    "Gateway/reconciler changed after activation preview")
+        if current["data"] != self.activation["runtime_data"]:
+            patch = [{"op": "test", "path": "/metadata/uid", "value": current["metadata"]["uid"]},
+                     {"op": "test", "path": "/metadata/resourceVersion", "value": current["metadata"]["resourceVersion"]},
+                     {"op": "add", "path": "/data", "value": self.activation["runtime_data"]}]
+            self.record("runtime-configuration", {"status": "applying", "write_attempted": True})
+            self.kubectl(["patch", "configmap", "adp-gitlab-runtime", "--type=json", "-p", json.dumps(patch)], label="activation-runtime-apply")
+            self.receipt["activation_performed"] = True
+        self.record("runtime-configuration", {"status": "passed", "changed": current["data"] != self.activation["runtime_data"]})
+        # Deterministic pod-template annotation makes repeated activation converge
+        # without creating another rollout when the configuration is unchanged.
+        marker = hashlib.sha256(json.dumps(self.activation["runtime_data"], sort_keys=True).encode()).hexdigest()
+        for name in self.activation["deployments"]:
+            value = json.loads(self.kubectl(["get", "deployment", name, "-o", "json"], label="activation-rollout-owner"))
+            require(value["metadata"]["uid"] == self.activation["deployments"][name]["metadata"]["uid"], "Deployment identity changed during activation")
+            annotations = value["spec"]["template"]["metadata"].get("annotations", {})
+            if annotations.get("adp.io/gitlab-automation-config") != marker:
+                patch = [{"op": "test", "path": "/metadata/uid", "value": value["metadata"]["uid"]},
+                         {"op": "test", "path": "/metadata/resourceVersion", "value": value["metadata"]["resourceVersion"]},
+                         {"op": "add", "path": "/spec/template/metadata/annotations",
+                          "value": {**annotations, "adp.io/gitlab-automation-config": marker}}]
+                self.record("runtime-rollout-" + name, {"status": "applying", "write_attempted": True})
+                self.kubectl(["patch", "deployment", name, "--type=json", "-p", json.dumps(patch)], label="activation-rollout")
+                self.receipt["activation_performed"] = True
+            self.kubectl(["rollout", "status", "deployment/" + name, "--timeout=300s"], label="activation-rollout-ready")
+            expected = self.activation["expected_environment"]
+            if name == "bedrockgateway":
+                expected = {key: expected[key] for key in ("FEATURE_GITLAB_ENABLED", "ADP_GITLAB_AUTOMATION_TABLE")}
+            check = "import json,os,sys; expected=json.loads(sys.argv[1]); assert all(os.getenv(k)==v for k,v in expected.items()), 'GitLab automation environment differs'"
+            self.kubectl(["exec", "deployment/" + name, "--", "python", "-c", check, json.dumps(expected)], label="activation-runtime-readback")
+            self.record("runtime-rollout-" + name, {"status": "passed", "uid": value["metadata"]["uid"]})
+        self.kubectl(["exec", "deployment/gitlab-home-reconciler", "--", "python", "-m", "src.gitlab.home_worker", "--once"], label="activation-reconcile")
+        query = """import asyncio,json
+from sqlalchemy import text
+from src.shared.database import get_session_factory
+async def main():
+ async with get_session_factory()() as db:
+  pending=await db.scalar(text(\"SELECT count(*) FROM products p LEFT JOIN product_gitlab_homes h ON h.tenant_id=p.tenant_id AND h.product_id=p.id LEFT JOIN product_gitlab_automation a ON a.tenant_id=p.tenant_id AND a.product_id=p.id WHERE p.archived_at IS NULL AND p.lifecycle_status != 'retired' AND (h.status IS DISTINCT FROM 'ready' OR a.product_id IS NULL OR (a.enabled AND (a.status != 'ready' OR a.checked_at IS NULL OR a.checked_at < now() - interval '3 minutes')))\"))
+  print(json.dumps({'pending_or_failed':pending}))
+asyncio.run(main())
+"""
+        def reconciled():
+            value = self.kubectl(["exec", "deployment/gitlab-home-reconciler", "--", "python", "-c", query], label="activation-reconciliation-health")
+            return json.loads(value.strip().splitlines()[-1])["pending_or_failed"] == 0
+        self.wait_for("selected Product GitLab agents to reconcile", reconciled, timeout=900)
+        after = self.runtime_intents()
+        require(all(after.get(key) == value for key, value in self.activation["product_intents"].items()),
+                "Existing Product automation intent changed during activation")
+        final_record, final_phase = self.runtime_worker()
+        require(final_record == record and final_phase == phase, "Worker installation changed during GitLab activation")
+        final_runtime = json.loads(self.kubectl(["get", "configmap", "adp-gitlab-runtime", "-o", "json"], label="activation-runtime-final"))
+        require(final_runtime["metadata"]["uid"] == previous["metadata"]["uid"]
+                and final_runtime.get("data") == self.activation["runtime_data"], "GitLab runtime changed during reconciliation")
+        self.verify_retained_states()
+        import urllib.request
+        with urllib.request.urlopen(self.instance.removesuffix("/gitlab") + "/api/health", timeout=30) as response:
+            require(json.load(response).get("status") == "healthy", "Gateway is unhealthy after GitLab agent activation")
+        self.receipt["activation_performed"] = True
+        self.record("runtime-activation", {"status": "passed", "worker_phase": phase,
+                                           "existing_product_intents_preserved": True, "model_calls": 0, "agent_triggers": 0})
+
     def run(self):
         with (self.work / "installer.lock").open("a+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -563,7 +789,14 @@ asyncio.run(main())
                     self.verify_retained_states()
                 if getattr(self.args, "prepare_credentials", False):
                     self.plan_credential_preparation()
-                if self.args.import_only:
+                if getattr(self.args, "activate_runtime", False):
+                    self.plan_runtime_activation()
+                    if self.args.plan_only:
+                        self.receipt["status"] = "planned"
+                    else:
+                        self.apply_runtime_activation()
+                        self.receipt["status"] = "complete"
+                elif self.args.import_only:
                     self.receipt["status"] = "imported"
                     self.receipt["next_stage"] = "Review fresh plan, then re-run without import flags to apply remaining canonical resources"
                 elif self.args.plan_only:
@@ -592,6 +825,8 @@ def main(argv=None):
     imports.add_argument("--iam-import-manifest", help="Import only the exact reviewed policy subset in this private manifest")
     parser.add_argument("--require-no-iam-changes", action="store_true", help="Refuse apply unless all four role policies are unchanged")
     parser.add_argument("--prepare-credentials", action="store_true", help="Configure only owner-requested bot preparation; requires unchanged IAM and matching gateway source")
+    parser.add_argument("--activate-runtime", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--worker-installation-directory", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--plan-only", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
@@ -607,9 +842,11 @@ def main(argv=None):
         require(not importing or not (args.plan_only or args.dry_run), "IAM imports require execution mode")
         require(not args.import_only or importing, "Import-only requires an explicit IAM import selection")
         require(not args.prepare_credentials or not importing, "Import IAM prerequisites in a separate reviewed stage before credential preparation")
+        require(not args.activate_runtime or (args.worker_installation_directory and not args.prepare_credentials and not importing and not args.dry_run),
+                "Runtime activation requires the completed canonical worker installation and separate infrastructure preparation")
         if args.prepare_credentials:
             args.require_no_iam_changes = True
-        for tool in ("aws", "terraform", "git", *(("kubectl",) if args.prepare_credentials else ())):
+        for tool in ("aws", "terraform", "git", *(("kubectl",) if args.prepare_credentials or args.activate_runtime else ())):
             require(shutil.which(tool), f"GitLab automation requires {tool}")
         installer = AutomationInstaller(args, {})
         installer.run()

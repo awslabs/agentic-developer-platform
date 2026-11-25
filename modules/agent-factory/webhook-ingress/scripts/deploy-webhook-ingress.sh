@@ -372,11 +372,17 @@ PY
       if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ] && [ -f "$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json" ]; then
         APP_IMPORT_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json")
       fi
+      if [ -n "${ADP_GITLAB_AUTOMATION_DIR:-}" ]; then
+        APP_IMPORT_ARGS+=(-var-file="$ADP_GITLAB_AUTOMATION_DIR/webhook-ingress.tfvars.json")
+      fi
       reconcile_github_app_secrets "${APP_IMPORT_ARGS[@]}" "${TF_ARGS[@]}"
       terraform_update_apply webhook-ingress terraform.tfvars ${OVERLAY_ARGS[@]+"${OVERLAY_ARGS[@]}"} "${TF_ARGS[@]}"
     else
       if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
         TF_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-webhook-ingress.tfvars.json")
+      fi
+      if [ -n "${ADP_GITLAB_AUTOMATION_DIR:-}" ]; then
+        TF_ARGS+=(-var-file="$ADP_GITLAB_AUTOMATION_DIR/webhook-ingress.tfvars.json")
       fi
       APP_IMPORT_ARGS=(-var-file=terraform.tfvars)
       for suffix in tfvars tfvars.json; do

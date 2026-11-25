@@ -47,6 +47,12 @@ PY
      [ -f "$ADP_WORKER_INSTALLATION_DIR/worker-installation-$CONTEXT_MODULE.tfvars.json" ]; then
     CONTEXT_ARGS+=(-var-file="$ADP_WORKER_INSTALLATION_DIR/worker-installation-$CONTEXT_MODULE.tfvars.json")
   fi
+  # The selected GitLab + hosted-agent stage prepares these inputs from the
+  # original automation backend. Keep them after retained empty settings.
+  if [ -n "${ADP_GITLAB_AUTOMATION_DIR:-}" ] && \
+     [ -f "$ADP_GITLAB_AUTOMATION_DIR/$CONTEXT_MODULE.tfvars.json" ]; then
+    CONTEXT_ARGS+=(-var-file="$ADP_GITLAB_AUTOMATION_DIR/$CONTEXT_MODULE.tfvars.json")
+  fi
 
   # Every pre-final gateway pass must keep the engine paused. In particular,
   # a newly created engine cannot run against the old database schema. Preserve

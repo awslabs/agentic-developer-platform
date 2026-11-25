@@ -24,6 +24,50 @@ state = load('release_state', 'upgrade-state.py')
 
 
 class ConfigTests(unittest.TestCase):
+    def test_old_gitlab_ingress_and_mixed_mode_are_recovered_before_first_update(self):
+        fixture = {'outputs': {'release_configuration': {'value': {'gitlab_automation_table': ''}}}, 'resources': [
+            {'mode': 'managed', 'type': 'aws_lambda_function', 'name': 'gitlab_webhook', 'instances': [{'attributes': {
+                'environment': [{'variables': {'ADP_GITLAB_MODEL_POLICY_ENABLED': 'false', 'ADP_GITLAB_PROJECT_REGISTRY_ENABLED': 'true'}}]}}]},
+            {'mode': 'managed', 'type': 'aws_secretsmanager_secret', 'name': 'gitlab_webhook_secret', 'instances': [{'attributes': {'arn': 'retained-secret'}}]},
+        ]}
+        for portable in ('true', 'false'):
+            with self.subTest(portable=portable), patch.dict(os.environ, ADP_PORTABLE_RELEASE_CONFIG=portable):
+                self.assertEqual(state.release_settings(fixture, 'webhook-ingress'), {
+                    'gitlab_automation_table': '', 'gitlab_webhook_enabled': True,
+                    'gitlab_legacy_webhook_secret_enabled': True,
+                    'gitlab_model_policy_enabled': False, 'gitlab_project_registry_enabled': True})
+        fixture['outputs']['release_configuration']['value']['gitlab_project_registry_enabled'] = False
+        self.assertFalse(state.gitlab_ingress_settings(fixture, fixture['outputs']['release_configuration']['value'])['gitlab_project_registry_enabled'])
+
+    def test_gitlab_native_only_and_invalid_legacy_inputs_remain_distinct(self):
+        function = {'mode': 'managed', 'type': 'aws_lambda_function', 'name': 'gitlab_webhook', 'instances': [{'attributes': {'environment': [{'variables': {}}]}}]}
+        fixture = {'resources': [function]}
+        values = state.gitlab_ingress_settings(fixture, {})
+        self.assertTrue(values['gitlab_webhook_enabled'])
+        self.assertFalse(values['gitlab_legacy_webhook_secret_enabled'])
+        function['instances'][0]['attributes']['environment'][0]['variables']['ADP_GITLAB_MODEL_POLICY_ENABLED'] = 'unknown'
+        with self.assertRaisesRegex(ValueError, 'Invalid retained GitLab'):
+            state.gitlab_ingress_settings(fixture, {})
+        function['instances'][0]['attributes']['environment'][0]['variables'].clear()
+        fixture['resources'].append(function)
+        with self.assertRaisesRegex(ValueError, 'Ambiguous retained GitLab'):
+            state.gitlab_ingress_settings(fixture, {})
+
+    def test_partial_legacy_gitlab_create_retains_its_owned_secret(self):
+        fixture = {'resources': [
+            {'mode': 'managed', 'type': 'aws_secretsmanager_secret', 'name': 'gitlab_webhook_secret',
+             'instances': [{'attributes': {'arn': 'retained-secret'}}]},
+        ]}
+        values = state.gitlab_ingress_settings(fixture, {})
+        self.assertTrue(values['gitlab_webhook_enabled'])
+        self.assertTrue(values['gitlab_legacy_webhook_secret_enabled'])
+        self.assertFalse(values['gitlab_model_policy_enabled'])
+        self.assertFalse(values['gitlab_project_registry_enabled'])
+        # An explicit saved disable still goes through the normal plan guard.
+        values = state.gitlab_ingress_settings(fixture, {'gitlab_webhook_enabled': False})
+        self.assertFalse(values['gitlab_webhook_enabled'])
+        self.assertTrue(values['gitlab_legacy_webhook_secret_enabled'])
+
     def test_explicit_workspace_state_grants_survive_portable_upgrade(self):
         saved = {'superplane_workspace_state_grants': {'reviewed': {
             'role_arn': 'arn:aws:iam::123456789012:role/ADP-Agent-example',

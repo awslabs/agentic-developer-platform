@@ -76,6 +76,9 @@ GITLAB_PLAN_ONLY=false
 GITLAB_CONFIG=""
 GITLAB_CORE_OPTIONS=false
 GITLAB_STATIC_VALIDATED=false
+# Internal output of the selected GitLab preparation stage, never a caller
+# override that can inject configuration into unrelated deployment scopes.
+export ADP_GITLAB_AUTOMATION_DIR=""
 PRODUCT_PROFILE_MODE=""
 PRODUCT_ONBOARDING_MODE=""
 GATEWAY_PRODUCT_ARGS=()
@@ -278,7 +281,9 @@ if [ "$GITLAB_ONLY" = true ]; then
   if [ "$GITLAB_PLAN_ONLY" = false ]; then
     python3 "$SCRIPT_DIR/upgrade-state.py" verify --directory "$UPGRADE_RUN_DIR" --region "$AWS_REGION" \
       --require-module gateway || fail "Existing integration preservation check failed"
-    ok "GitLab deployment and existing integration preservation verified"
+    ok "GitLab hosting and existing integration preservation verified"
+    echo "This hosting-only scope does not configure or verify GitLab agent execution."
+    echo "For hosted agents and automatic Product repository setup, run the full --update --gitlab on command without --gitlab-only."
   else
     ok "GitLab plans prepared; no deployment was executed"
   fi
@@ -3037,10 +3042,26 @@ if deploy_phase_begin gitlab; then
     ADP_GATEWAY_UPDATE_TFVARS="${ADP_GATEWAY_UPDATE_TFVARS:-$GATEWAY_UPDATE_VAR_FILE}" \
       python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab.py" "${GITLAB_ARGS[@]}" \
       || fail "GitLab stage failed; inspect its private receipt before resuming"
+    if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+      python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab-automation.py" \
+        --account "$ACCOUNT_ID" --env "$ENVIRONMENT" --region "$AWS_REGION" \
+        --work-dir "${DEPLOY_CHECKPOINT_FILE%.json}.gitlab-automation" \
+        || fail "GitLab agent preparation failed; inspect its original-backend plan and access receipt"
+    fi
   else
     echo "GitLab stage not selected; existing GitLab resources remain unchanged"
   fi
   deploy_phase_complete
+fi
+
+# Reconstruct the internal selection on resume without changing customer inputs.
+# The subsequent canonical webhook/gateway plans consume the prepared fragments.
+if [ "$GITLAB_MODE" = on ] && [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
+  export ADP_GITLAB_AUTOMATION_DIR="${DEPLOY_CHECKPOINT_FILE%.json}.gitlab-automation"
+  for module in gateway webhook-ingress; do
+    [ -f "$ADP_GITLAB_AUTOMATION_DIR/$module.tfvars.json" ] \
+      || fail "GitLab agent preparation is missing; resume from the gitlab phase to generate its canonical inputs"
+  done
 fi
 
 if [ -n "${ADP_WORKER_INSTALLATION_DIR:-}" ]; then
@@ -3076,6 +3097,14 @@ if [ "$WORKER_MIGRATION" = true ]; then
   )
 fi
 if deploy_phase_begin verify; then
+if [ -n "${ADP_GITLAB_AUTOMATION_DIR:-}" ]; then
+  step "Activate and verify Product GitLab agents"
+  python3 "$ROOT_DIR/modules/source-control/gitlab/scripts/deploy-gitlab-automation.py" \
+    --account "$ACCOUNT_ID" --env "$ENVIRONMENT" --region "$AWS_REGION" \
+    --work-dir "$ADP_GITLAB_AUTOMATION_DIR/activation" --activate-runtime \
+    --worker-installation-directory "$ADP_WORKER_INSTALLATION_DIR" \
+    || fail "Product GitLab agent activation is incomplete; inspect its retained runtime receipt"
+fi
 if [ "$UPDATE_MODE" = true ]; then
   REQUIRED_MODULE_ARGS=()
   [ "$DEPLOY_FACTORY" != true ] || REQUIRED_MODULE_ARGS+=(--require-module agent-factory)

@@ -155,6 +155,36 @@ def legacy_chat_settings(state, saved):
     return result
 
 
+def gitlab_ingress_settings(state, saved):
+    """Recover omitted GitLab selections before the first webhook update."""
+    keys = ("gitlab_webhook_enabled", "gitlab_legacy_webhook_secret_enabled",
+            "gitlab_model_policy_enabled", "gitlab_project_registry_enabled")
+    functions = [a for r, a in resources(state, "aws_lambda_function")
+                 if not r.get("module") and r["name"] == "gitlab_webhook"]
+    secrets = [a for r, a in resources(state, "aws_secretsmanager_secret")
+               if not r.get("module") and r["name"] == "gitlab_webhook_secret"]
+    if len(functions) > 1 or len(secrets) > 1:
+        raise ValueError("Ambiguous retained GitLab ingress ownership")
+    if not functions and not secrets and not any(key in (saved or {}) for key in keys):
+        return {}
+    environment = (functions[0].get("environment") or [{}])[0].get("variables", {}) if functions else {}
+    # A failed legacy create may have persisted the secret before the Lambda.
+    # Retain that selected module instead of deleting its owned credential.
+    values = {keys[0]: bool(functions or secrets), keys[1]: bool(secrets)}
+    for key, name in ((keys[2], "ADP_GITLAB_MODEL_POLICY_ENABLED"),
+                      (keys[3], "ADP_GITLAB_PROJECT_REGISTRY_ENABLED")):
+        value = environment.get(name, "false")
+        if value not in ("true", "false"):
+            raise ValueError(f"Invalid retained GitLab ingress input: {key}")
+        values[key] = value == "true"
+    for key in keys:
+        if key in (saved or {}):
+            if type(saved[key]) is not bool:
+                raise ValueError(f"Invalid retained GitLab ingress input: {key}")
+            values[key] = saved[key]
+    return values
+
+
 def release_settings(state, module):
     """Retain account-local inputs; never import platform dev activation flags."""
     native = {**native_credential_settings(state), **product_profile_settings(state), **product_onboarding_settings(state)} if module == "gateway" else {}
@@ -177,7 +207,8 @@ def release_settings(state, module):
         }
         if not isinstance(saved, dict):
             raise ValueError(f"Invalid retained {module} security configuration")
-        return {**{key: value for key, value in saved.items() if key in security.get(module, set())}, **native, **dispatch}
+        gitlab = gitlab_ingress_settings(state, saved) if module == "webhook-ingress" else {}
+        return {**{key: value for key, value in saved.items() if key in security.get(module, set())}, **native, **dispatch, **gitlab}
     contract = Path(__file__).resolve().parents[2] / "config/release-defaults/preserved-inputs.json"
     keys = set(json.loads(contract.read_text())[module])
     saved = output(state, "release_configuration")
@@ -186,13 +217,15 @@ def release_settings(state, module):
     if saved is not None and (not isinstance(saved, dict) or set(saved) - keys):
         raise ValueError(f"Invalid retained {module} release configuration")
     chat = legacy_chat_settings(state, saved) if module == "gateway" else {}
+    # Older outputs existed without carrying ingress/mixed-mode selections.
+    gitlab = gitlab_ingress_settings(state, saved) if module == "webhook-ingress" else {}
     if module == "gateway" and "create_test_users" not in (saved or {}) and any(
             r["type"] == "aws_cognito_user" and r["name"] in {"test_user", "test_admin"}
             for r, _ in resources(state)):
         raise ValueError("Existing test users have no retained configuration; use a reviewed direct upgrade with original "
                          "target-specific tfvars before a portable upgrade, to avoid deleting the only administrator")
     if saved is not None:
-        return {**chat, **saved, **native, **dispatch}
+        return {**chat, **saved, **native, **dispatch, **gitlab}
     # Older states did not retain inputs. Basic settings can be recovered from
     # their resources. Activated Task/authority configurations need exact original
     # inputs; guessing could disable active work or copy another account's proof.
@@ -232,7 +265,7 @@ def release_settings(state, module):
             env = (attrs.get("environment") or [{}])[0].get("variables", {})
             if "FEATURE_ORCHESTRATION_ENGINE_ENABLED" in env:
                 result["orchestration_engine_enabled"] = env["FEATURE_ORCHESTRATION_ENGINE_ENABLED"] == "true"
-    return {**result, **chat, **native, **dispatch}
+    return {**result, **chat, **native, **dispatch, **gitlab}
 
 
 def preserve_access(state, cluster, extra=(), requested_cidrs=()):

@@ -59,6 +59,29 @@ while their current Product and persona authority still holds.
 
 ## One-time platform deployment
 
+Select GitLab in a full installation with hosted agents:
+
+```bash
+./deploy.sh --aws-profile customer --release <published-tag> --gitlab on
+# For an existing platform:
+./deploy.sh --aws-profile customer --release <published-tag> --update --gitlab on
+```
+
+The launcher prepares the original automation backend, passes its registry
+bindings into the canonical gateway and webhook plans, verifies protected
+workers, then activates and checks Product reconciliation. No manual fragment
+merge, shared webhook secret, or separate activation command is needed.
+Existing legacy webhook consumers retain their configuration and credentials.
+The install starts no agent run; acceptance uses an authorized mention in an
+initialized repository. A deliberate worker maintenance pause and each
+Product's explicit disabled or credential-only intent remain unchanged.
+
+`--gitlab-only` and agent-excluding maintenance scopes configure hosting only.
+They do not establish native automation readiness. Use the full update command
+above to complete missing worker or repository automation prerequisites.
+
+### Advanced prerequisite preparation
+
 All provisioning resources live in `automation/infra`, within the GitLab module.
 The canonical preparation helper discovers the target's original platform,
 gateway, webhook and GitLab state, and uses the automation module's own backend.
@@ -97,10 +120,10 @@ requires their new plan actions to be unchanged, and verifies prerequisite owner
 states. Status **imported** means the fresh plan is ready for review; no apply or
 activation occurred. Re-run without import flags to apply remaining resources.
 
-The result is **prepared**, with `activation_performed=false`. Preparation does
-not establish live worker qualification, enable Product story dispatch, accept a
-flow or start agents. Complete these remaining stages through the platform's
-canonical deployment controls:
+The standalone helper result is **prepared**, with `activation_performed=false`.
+Preparation does not establish live worker qualification, enable Product story
+dispatch, accept a flow or start agents. The full deployment command above
+automatically consumes these prerequisites and completes runtime configuration.
 
 For an isolated GitLab qualification before shared-worker admission, select
 `--prepare-credentials` on this helper instead of activating the ordinary
@@ -109,30 +132,15 @@ unchanged IAM, and the original automation backend. It configures only the
 reconciler's exact credential-store access and processes explicit Product owner
 requests. Use `--plan-only` for its native and Terraform preview. The
 [qualification guide](../qualification/README.md#prepare-the-product-through-its-owning-api)
-gives the complete command and owner API sequence. Basic `--gitlab on` remains
-the hosting selection; it does not claim shared agents are qualified.
+gives the complete command and owner API sequence. This advanced stage remains
+inert when the full installer later activates ordinary Product automation:
+an explicit credential-only Product request is preserved.
 
-1. Review the saved plan and apply the registry/access prerequisites as above.
-2. Deploy the reviewed gateway (including its migration and home-reconciler
-   image), frontend and GitLab webhook code through the normal source gates.
-3. Preserve existing release inputs and merge the generated `gateway.tfvars.json`
-   and `webhook-ingress.tfvars.json` fragments into their canonical release
-   configuration. They select GitLab ingress and wire the registry. The webhook
-   module also grants only the existing protected root-admission route; automatic
-   registration does not enable legacy shared-token modes. Both webhook packages
-   are published by source deployment; release deployment uses its verified
-   immutable artifacts.
-4. Complete [protected-worker qualification and admission](../../../../docs/security/terraform-worker-rollout.md).
-   Merge `runtime-configmap-data.json` into the GitLab-owned `adp-gitlab-runtime`
-   ConfigMap in `adp-gateway`, preserving existing entries. Roll out the gateway
-   and home reconciler with the reviewed image. The home deployment consumes
-   this optional ConfigMap; deployments without automation retain their current
-   behavior.
-5. Verify automatic Product setup, then create a repository in its GitLab home and
-   initialize its default branch. Mention an allowed agent in a real issue;
-   verify the root, Product/Project attribution, activity, update and MR. Verify
-   credential renewal without revoking the prior token and confirm repeat
-   reconciliation creates no extra bot or hook.
+After the full installer succeeds, create a repository in its GitLab home and
+initialize its default branch. Mention an allowed agent in a real issue;
+verify Product/Project attribution, activity, the resulting update and merge
+request. Model explanation status `not-configured` means no personal override;
+a selectable, proven system default remains usable.
 
 For API clients, `GET /v1/products/{id}/gitlab/automation` returns status and a
 revision. `PUT` accepts `enabled`, `personas`, and `expected_revision`. Repeating
