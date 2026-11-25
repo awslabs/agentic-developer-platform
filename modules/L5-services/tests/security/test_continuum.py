@@ -249,6 +249,28 @@ async def test_collect_maps_extracted_archive_root_to_exact_manifest_source(scen
     assert result['coverage'] == 'complete' and result['continuum']['fixed'] is False
 
 
+async def test_collect_retains_patch_that_adds_a_regression_test(scenario):
+    s = scenario
+    finding(s)
+    proposal = s.native.patch['body']['patch']
+    proposal['patch'] += (
+        'diff --git a/src/tests/new_test.py b/src/tests/new_test.py\n'
+        'new file mode 100644\nindex 0000000..abc1234\n'
+        '--- /dev/null\n+++ b/src/tests/new_test.py\n'
+        '@@ -0,0 +1 @@\n+assert safe()\n'
+    )
+    proposal['sizeBytes'] = len(proposal['patch'].encode())
+    proposal['patchSha256'] = sha256(proposal['patch'].encode()).hexdigest()
+    original = json.dumps(proposal, sort_keys=True)
+    outcome = await s.adapter.collect(s.run, s.ref, s.attempt, s.provider)
+    assert outcome.classification == 'completed'
+    assert outcome.result['coverage'] == 'complete' and outcome.result['finding_count'] == 1
+    assert outcome.result['continuum']['fixed'] is False
+    assert json.dumps(outcome.result['continuum']['artifacts'][0]['body']['patch'], sort_keys=True) == original
+    assert outcome.result['continuum']['source_path_mapping']['repository_root'] == ''
+    assert not s.native.calls
+
+
 @pytest.mark.parametrize('changed', ['scan', 'finding', 'issue', 'patch', 'size'])
 async def test_foreign_or_changed_evidence_rejected(scenario, changed):
     s = scenario

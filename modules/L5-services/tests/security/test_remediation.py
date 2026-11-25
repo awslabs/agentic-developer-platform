@@ -232,8 +232,18 @@ def mapped_source(store):
     return patch
 
 
-async def test_task_mapping_applies_original_patch_inside_selected_repository(store, tmp_path):
-    native = deepcopy(mapped_source(store))
+@pytest.mark.parametrize('new_file', [False, True])
+async def test_task_mapping_applies_original_patch_inside_selected_repository(store, tmp_path, new_file):
+    proposal = mapped_source(store)
+    if new_file:
+        proposal['patch'] += (
+            'diff --git a/python/tests/regression.py b/python/tests/regression.py\n'
+            'new file mode 100644\nindex 0000000..abc1234\n'
+            '--- /dev/null\n+++ b/python/tests/regression.py\n'
+            '@@ -0,0 +1 @@\n+assert safe()\n'
+        )
+        proposal['patchSha256'] = sha256(proposal['patch'].encode()).hexdigest()
+    native = deepcopy(proposal)
     request = (await prepared(store))['task_request']
     payload = request['inputs']['continuum_remediation']
     mapping = payload['source_path_mapping']
@@ -252,6 +262,9 @@ async def test_task_mapping_applies_original_patch_inside_selected_repository(st
                    cwd=root, input=payload['patch'].encode(), check=True)
     assert file.read_text() == 'unsafe = False\n'
     assert not (root / 'python/main.py').exists()
+    if new_file:
+        assert (root / 'libs/python/tests/regression.py').read_text() == 'assert safe()\n'
+        assert not (root / 'python/tests/regression.py').exists()
     assert store.results['original']['continuum']['artifacts'][0]['body']['patch'] == native
 
 

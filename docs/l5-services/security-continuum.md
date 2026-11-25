@@ -158,6 +158,14 @@ status, validation evidence, patch bodies and digest evidence. Native validation
 remediation still in progress keeps ADP monitoring the native job. Failed native issue processing
 produces partial coverage.
 
+Native patches may add regression tests or other regular files. ADP retains
+those additions only when the diff explicitly creates a file from `/dev/null`
+with addition-only hunks, within an already verified source namespace. The new
+path must be absent from the captured tree and outside its excluded paths;
+existing files, directory collisions, Git metadata and unsafe paths remain
+rejected. Edits still require exact existing source paths. Collection and Task
+repair preparation use the same checks and preserve the native patch bytes.
+
 Review the proposed patches in the Product Security result, then choose **Repair
 and open PR** (or **Repair and verify** when the rescan is selected). ADP uses the repository's saved repair settings: the existing GitHub
 App connection, exact acceptance criteria, independent checks, and review
