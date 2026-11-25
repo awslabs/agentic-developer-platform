@@ -52,9 +52,17 @@ def provider():
         InstanceId=gateway["instance_id"],
         Status="Success",
         ResponseCode=0,
+        ExecutionStartDateTime="2026-01-02T12:00:01Z",
         StandardOutputContent=json.dumps(
             {"status": "gateway-peer-removed", "shared_gateway_preserved": True}
         ),
+    )
+    p.applied = dict(
+        CommandId="original",
+        InstanceId=gateway["instance_id"],
+        Status="Success",
+        ResponseCode=0,
+        ExecutionEndDateTime="2026-01-02T12:00:00Z",
     )
 
     async def aws(service, method, **kwargs):
@@ -62,6 +70,9 @@ def provider():
         if method == "list_commands":
             return {"Commands": [p.record]}
         assert method == "get_command_invocation"
+        if kwargs.get("CommandId") == "original":
+            assert kwargs["InstanceId"] == gateway["instance_id"]
+            return p.applied
         assert kwargs == dict(
             CommandId="cleanup-command", InstanceId=gateway["instance_id"]
         )
@@ -114,3 +125,51 @@ async def test_receipt_requires_exact_cleanup(provider, change):
         c.args[1] in {"list_commands", "get_command_invocation"}
         for c in p.aws.call_args_list
     )
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "earlier",
+        "equal",
+        "missing-start",
+        "missing-end",
+        "naive-start",
+        "invalid-end",
+        "running-apply",
+        "failed-apply",
+        "foreign-command",
+        "foreign-instance",
+    ],
+)
+async def test_cleanup_must_follow_exact_successful_apply(provider, change):
+    if change == "earlier":
+        provider.invocation["ExecutionStartDateTime"] = "2026-01-02T11:59:59Z"
+    elif change == "equal":
+        provider.invocation["ExecutionStartDateTime"] = provider.applied[
+            "ExecutionEndDateTime"
+        ]
+    elif change == "missing-start":
+        provider.invocation.pop("ExecutionStartDateTime")
+    elif change == "missing-end":
+        provider.applied.pop("ExecutionEndDateTime")
+    elif change == "naive-start":
+        provider.invocation["ExecutionStartDateTime"] = "2026-01-02T12:00:01"
+    elif change == "invalid-end":
+        provider.applied["ExecutionEndDateTime"] = "not-a-timestamp"
+    elif change == "running-apply":
+        provider.applied["Status"] = "InProgress"
+    elif change == "failed-apply":
+        provider.applied["ResponseCode"] = 1
+    elif change == "foreign-command":
+        provider.applied["CommandId"] = "other"
+    else:
+        provider.applied["InstanceId"] = "other"
+    resource = SimpleNamespace(
+        provider_reference="arn:aws:ssm:eu-west-1:123456789012:command/original"
+    )
+    if change in {"earlier", "equal"}:
+        assert await observed_cleanup(provider, resource) is (change == "equal")
+    else:
+        with pytest.raises(OperationRefused):
+            await observed_cleanup(provider, resource)

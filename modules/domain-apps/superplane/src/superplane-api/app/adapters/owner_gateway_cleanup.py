@@ -1,8 +1,21 @@
 """Observe a real operator cleanup receipt without inventing a native plan step."""
 
 import json
+from datetime import datetime
 
 from app.services.nebius_execution import gateway_command, require
+
+
+def invocation_time(value):
+    require(isinstance(value, str) and value, "Gateway command chronology unavailable")
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        require(False, "Gateway command chronology invalid")
+    require(
+        result.tzinfo is not None, "Gateway command chronology must include timezone"
+    )
+    return result
 
 
 async def observed_cleanup(provider, resource):
@@ -25,6 +38,17 @@ async def observed_cleanup(provider, resource):
         and step.get("node_public_key") == payload["node_public_key"],
         "Original gateway cleanup target changed",
     )
+    applied = await provider.aws(
+        "ssm", "get_command_invocation", CommandId=original, InstanceId=gateway
+    )
+    require(
+        applied.get("CommandId") == original
+        and applied.get("InstanceId") == gateway
+        and applied.get("Status") == "Success"
+        and applied.get("ResponseCode") == 0,
+        "Original gateway apply receipt unavailable",
+    )
+    applied_end = invocation_time(applied.get("ExecutionEndDateTime"))
     expected = {"commands": [command], "executionTimeout": ["120"]}
     token, seen = None, set()
     # SSM returns the exact submitted parameters; neither a matching comment nor
@@ -66,6 +90,11 @@ async def observed_cleanup(provider, resource):
                 invocation.get("Status") != "Success"
                 or invocation.get("ResponseCode") != 0
             ):
+                continue
+            # An earlier successful removal cannot prove absence if the original
+            # apply completed afterward. Both timestamps come from exact SSM
+            # invocations, never command comments or operator-supplied output.
+            if invocation_time(invocation.get("ExecutionStartDateTime")) < applied_end:
                 continue
             output = invocation.get("StandardOutputContent", "")
             require(

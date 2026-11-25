@@ -251,7 +251,7 @@ async def test_owner_resolves_interrupted_failed_prejoin_step(
 
 
 @pytest.mark.parametrize("nebius_run", ["aws-native"], indirect=True)
-@pytest.mark.parametrize("receipt", [True, False])
+@pytest.mark.parametrize("receipt", [True, False, "earlier"])
 async def test_joined_history_uses_real_operator_gateway_receipt(
     nebius_run, monkeypatch, receipt
 ):
@@ -299,6 +299,8 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
         )
     commands = []
     for i in range(2):
+        original_id = meta["steps"][f"wireguard-gateway-{i}"]["request_id"]
+        c.cloud.commands[original_id]["ExecutionEndDateTime"] = "2026-01-02T12:00:00Z"
         command, _ = gateway_command(
             plan, {"operation_id": c.operation_id}, meta, i, remove=True
         )
@@ -317,6 +319,9 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
             InstanceId=plan.hybrid["gateway"]["instance_id"],
             Status="Success",
             ResponseCode=0,
+            ExecutionStartDateTime="2026-01-02T11:59:59Z"
+            if receipt == "earlier"
+            else "2026-01-02T12:00:01Z",
             StandardOutputContent='{"status":"gateway-peer-removed","shared_gateway_preserved":true}',
         )
     c.cloud.list_commands = lambda **kw: {"Commands": commands if receipt else []}
@@ -354,7 +359,7 @@ async def test_joined_history_uses_real_operator_gateway_receipt(
     async with c.connections.connect() as connection:
         assert await connection.fetchval(
             "SELECT state FROM harness_operations WHERE operation_id=$1", c.operation_id
-        ) == ("cancelled" if receipt else "running")
+        ) == ("cancelled" if receipt is True else "running")
         # Operator physical cleanup is evidence only, never a fabricated plan call.
         assert (
             await connection.fetchval(
