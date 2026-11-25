@@ -111,6 +111,13 @@ def test_issue_deployment_proxy_forwards_only_run_identity(client, monkeypatch, 
         ("GET", "/deployment-profiles", True),
         ("GET", "/batch-profiles?workspace=other", False),
         ("GET", "/deployment-profiles?workspace=other", False),
+        ("POST", "/capacity-requests/preview", True),
+        ("POST", "/capacity-requests", True),
+        ("POST", "/capacity-requests/00000000-0000-4000-8000-000000000002/allocations", True),
+        ("GET", "/capacity-requests/00000000-0000-4000-8000-000000000002", True),
+        ("GET", "/capacity-requests/00000000-0000-4000-8000-000000000002/workload", True),
+        ("POST", "/capacity-requests/00000000-0000-4000-8000-000000000002/workload-receipt", True),
+        ("GET", "/capacity-requests/00000000-0000-4000-8000-000000000002?workspace=other", False),
     ],
 )
 def test_issue_direct_execution_route_boundary(client, monkeypatch, method, suffix, allowed):

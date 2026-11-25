@@ -49,6 +49,7 @@ MANAGEMENT_ROUTES = frozenset(
         # The original workload binding and current workspace grants still apply.
         ("GET", "/workspaces/{workspace_id}/batch-jobs/{job_id}"),
         ("POST", "/workspaces/{workspace_id}/batch-jobs/{job_id}/cancellation"),
+        ("POST", "/workspaces/{workspace_id}/deployments/{dep_id}/cancellation"),
         ("GET", "/workspaces/{workspace_id}/deployments"),
         # Catalog discovery reads installed policy without admitting paid work.
         # Each handler retains current workspace authorization and reports the
@@ -115,6 +116,21 @@ MANAGEMENT_ROUTES = frozenset(
 
 DIRECT_ISSUE_ROUTES = frozenset(
     {
+        ("POST", "/workspaces/{workspace_id}/capacity-requests/preview"),
+        ("POST", "/workspaces/{workspace_id}/capacity-requests"),
+        (
+            "POST",
+            "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/allocations",
+        ),
+        ("GET", "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}"),
+        (
+            "GET",
+            "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload",
+        ),
+        (
+            "POST",
+            "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload-receipt",
+        ),
         ("POST", "/workspaces/{workspace_id}/batch-jobs/preview"),
         ("POST", "/workspaces/{workspace_id}/batch-jobs"),
         ("GET", "/workspaces/{workspace_id}/deployments/{dep_id}/execution"),

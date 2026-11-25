@@ -37,7 +37,7 @@ async def test_upgrade_head_preserves_existing_rows_and_both_tables(
     async with engine.connect() as connection:
         assert (
             await connection.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
         assert (
             await connection.execute(
                 text("SELECT name FROM organizations WHERE id=:id"),
@@ -98,4 +98,4 @@ async def test_hybrid_command_revision_preserves_native_evidence_and_refuses_los
     async with engine.connect() as connection:
         assert (
             await connection.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"

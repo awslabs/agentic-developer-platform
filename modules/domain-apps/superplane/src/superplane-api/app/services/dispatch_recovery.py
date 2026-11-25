@@ -67,6 +67,11 @@ class DispatchRecoveryService(ApprovalService):
         self, workspace_id, *, expected_version, idempotency_key, review_terms=None
     ):
         principal, operation = await self.original(workspace_id)
+        if str(operation.get("approved_by", "")).startswith("strategy-delegation:"):
+            raise ApprovalDenied(
+                "capacity allocations use their original issue execution; "
+                "broker recovery is not supported"
+            )
         amendment_json = (
             json.dumps(review_terms, sort_keys=True, separators=(",", ":"))
             if review_terms is not None

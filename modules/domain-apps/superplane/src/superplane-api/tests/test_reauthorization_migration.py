@@ -87,7 +87,7 @@ async def test_bootstrap_runtime_terms_upgrade_preserves_constraints_and_history
         ).scalar_one() == 4
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
 
 
 async def test_reauthorization_history_is_immutable(isolated_database):
@@ -134,7 +134,7 @@ async def test_reauthorization_history_is_immutable(isolated_database):
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
 
 
 async def test_provider_scope_preserves_history_and_refuses_downgrade(
@@ -183,7 +183,7 @@ async def test_provider_scope_preserves_history_and_refuses_downgrade(
         ).scalar_one() == 2
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
 
 
 async def test_daily_budget_amendment_terms_and_decision_are_immutable(
@@ -249,7 +249,7 @@ async def test_daily_budget_amendment_terms_and_decision_are_immutable(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
 
 
 async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
@@ -311,7 +311,7 @@ async def test_recovery_confirmation_terms_survive_and_prevent_downgrade(
         ).scalar_one() == terms
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
 
 
 async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgraded(
@@ -336,7 +336,7 @@ async def test_saved_completion_scope_and_budget_confirmation_cannot_be_downgrad
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
         assert (
             await db.execute(text("SELECT scope FROM operation_reauthorizations"))
         ).scalar_one() == "saved-plan-completion"
@@ -391,7 +391,7 @@ async def test_partial_repair_registry_and_decision_history_are_retained(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
         assert (
             await db.execute(
                 text("SELECT count(*) FROM workspace_partial_apply_preparations")
@@ -507,7 +507,7 @@ async def test_bootstrap_scope_upgrade_preserves_history_and_blocks_downgrade(
     async with engine.connect() as db:
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"
         assert (
             await db.execute(text("SELECT count(*) FROM operation_reauthorizations"))
         ).scalar_one() == 2
@@ -537,4 +537,4 @@ async def test_interrupted_plan_scope_retains_decisions_and_prevents_downgrade(
         ).scalar_one() == "interrupted-planning"
         assert (
             await db.execute(text("SELECT version_num FROM alembic_version"))
-        ).scalar_one() == "064_serving_result_delivery"
+        ).scalar_one() == "065_capacity_requests"

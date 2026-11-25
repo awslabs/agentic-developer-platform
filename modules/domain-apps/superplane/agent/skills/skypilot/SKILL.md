@@ -42,6 +42,13 @@ the concrete model, argv, selected nodes and cost before execution. Do not ask
 an operator to install another profile merely because the model or replica count
 changed. GPU fit and actual model/runtime compatibility still require validation.
 
+For a serving request such as "four nodes wherever available, AWS or Nebius,
+Spot or On-Demand", use the [shared capacity request](references/flexible-serving.md).
+Choose suitable installed provider/market profiles and create independent child
+allocations under one approved total cost and deadline. Keep successful children
+while filling the remaining count. They serve one model through one private
+endpoint; do not make the user choose a fixed placement before discovery.
+
 Use the installed CLI and sibling helpers. A repository checkout, local `sky`
 binary or newly generated sizing plan is not a prerequisite for this hosted API
 path. Inspect source only when an actual missing capability or failure requires

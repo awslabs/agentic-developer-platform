@@ -272,7 +272,16 @@ class IssueRunApi(Api):
         catalog = method == "GET" and body is None and re.fullmatch(
             r"/superplane/v1/workspaces/[0-9a-f-]{36}/(?:deployment-profiles|batch-profiles)", path
         )
-        if not admission and not execution and not catalog:
+        capacity = (
+            method == "POST" and re.fullmatch(
+                r"/superplane/v1/workspaces/[0-9a-f-]{36}/capacity-requests(?:/preview|/[0-9a-f-]{36}/(?:allocations|workload-receipt))?", path
+            )
+        ) or (
+            method == "GET" and body is None and re.fullmatch(
+                r"/superplane/v1/workspaces/[0-9a-f-]{36}/capacity-requests/[0-9a-f-]{36}(?:/workload)?", path
+            )
+        )
+        if not admission and not execution and not catalog and not capacity:
             raise CliError("Protected issue transport only submits registered deployment plans.", "usage_error", 1)
         return super().request(method, path, body, authenticated=False)
 
@@ -1134,6 +1143,71 @@ def deployment_preview(args, api, identifier, path, body):
         "Read or decide this request with adp superplane onboarding approval show/decide. "
         "After approval, submit the original operation ID and exact reviewed inputs with --approval-id and --plan-revision.",
     )
+
+
+def capacity_request_document(path):
+    """Read agent-generated requirements, not credentials or an executable script."""
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 65536:
+                raise ValueError("invalid request file")
+            raw = handle.read(65537)
+        document = json.loads(raw)
+        if len(raw) > 65536 or not isinstance(document, dict):
+            raise ValueError("expected a request object")
+        return document
+    except (OSError, ValueError, UnicodeError):
+        raise CliError("--request-file must contain a JSON request object (at most 64 KiB).", "invalid_capacity_request", 1) from None
+
+
+def capacity(args, api):
+    """One serving intent; native child operations retain execution ownership."""
+    workspace_id = deployment_uuid(args.workspace, "--workspace")
+    base = f"{API_BASE}/workspaces/{workspace_id}/capacity-requests"
+    command = "superplane capacity " + args.subcommand
+    if args.subcommand in {"status", "workload", "allocate", "receipt"}:
+        request_id = deployment_uuid(args.id, "--id")
+        if args.subcommand in {"status", "workload"}:
+            path = f"{base}/{request_id}/workload" if args.subcommand == "workload" else f"{base}/{request_id}"
+            result = api.request("GET", path)
+            if not isinstance(result, dict) or result.get("capacity_request_id") != request_id:
+                raise CliError("Capacity response names a different request.", "invalid_capacity_response", 4)
+            return common.envelope("ok", command, result)
+    document = capacity_request_document(args.request_file)
+    if isinstance(api, IssueRunApi):
+        if document.get("product_run_id") not in (None, api.run_id):
+            raise CliError("Capacity request belongs to another issue run.", "usage_error", 1)
+        document["product_run_id"] = api.run_id
+    if args.subcommand == "create":
+        document["approval_id"] = deployment_uuid(args.approval_id, "--approval-id")
+        document["plan_revision"] = deployment_revision(args.plan_revision)
+    if args.subcommand in {"preview", "create"}:
+        document["request_id"] = deployment_uuid(document.get("request_id", ""), "request_id")
+    elif "approval_id" in document or "plan_revision" in document:
+        raise CliError("Child approval is derived from the approved capacity request; omit approval_id and plan_revision.", "usage_error", 1)
+    if args.dry_run:
+        return mutation_guard(args, command, {"workspace_id": workspace_id, "request": document}, "")
+    if args.subcommand != "preview":
+        guarded = mutation_guard(
+            args,
+            command,
+            {"workspace_id": workspace_id, "request": document},
+            "Submit this capacity request within its approved limits?",
+        )
+        if guarded is not None:
+            return guarded
+    if args.subcommand == "preview":
+        result = api.request("POST", f"{base}/preview", document)
+    elif args.subcommand == "create":
+        result = api.request("POST", base, document)
+    else:
+        path = f"{base}/{request_id}/allocations" if args.subcommand == "allocate" else f"{base}/{request_id}/workload-receipt"
+        result = api.request("POST", path, document)
+    expected_id = request_id if args.subcommand in {"allocate", "receipt"} else document["request_id"]
+    if not isinstance(result, dict) or result.get("capacity_request_id") != expected_id:
+        raise CliError("Capacity response names a different request.", "invalid_capacity_response", 4)
+    return common.envelope("ok", command, result)
 
 
 def deploy(args, api):
@@ -2093,6 +2167,22 @@ def parser():
         )
         return command
 
+    capacity_command = commands.add_parser("capacity", help="Plan one serving request across permitted capacity sources")
+    capacity_subcommands = capacity_command.add_subparsers(dest="subcommand", required=True)
+    for action in ("preview", "create", "allocate", "receipt"):
+        capacity_action = mutation(leaf(capacity_subcommands, action))
+        capacity_action.add_argument("--workspace", required=True)
+        capacity_action.add_argument("--request-file", required=True, help="JSON requirements or child allocation prepared by the agent")
+        if action in {"allocate", "receipt"}:
+            capacity_action.add_argument("--id", required=True, help="Original capacity request UUID")
+        if action == "create":
+            capacity_action.add_argument("--approval-id", required=True)
+            capacity_action.add_argument("--plan-revision", required=True)
+    for action in ("status", "workload"):
+        capacity_action = leaf(capacity_subcommands, action)
+        capacity_action.add_argument("--workspace", required=True)
+        capacity_action.add_argument("--id", required=True)
+
     workspace_command = commands.add_parser("workspace", help="Create, list, select and describe workspaces")
     workspace_subcommands = workspace_command.add_subparsers(dest="subcommand", required=True)
     create_workspace = mutation(leaf(workspace_subcommands, "create", help="Create a workspace"))
@@ -2331,6 +2421,7 @@ HANDLERS = {
     "cost": cost,
     "events": events,
     "deploy": deploy,
+    "capacity": capacity,
     "account": account,
     "aws-onboard": aws_onboard,
     "provider": provider,
@@ -2340,6 +2431,8 @@ HANDLERS = {
 def run(args, api):
     if args.command in REDIRECTED:
         return redirect(args.command)
+    if args.command == "capacity" and (os.environ.get("ADP_AGENT_AUTHORITY_ENABLED") == "true" or os.environ.get("ADP_RUN_CREDENTIAL_FILE")):
+        return capacity(args, IssueRunApi())
     if (
         args.command == "deploy"
         and args.subcommand in {"preview", "create", "execution", "profiles"}
@@ -2390,7 +2483,7 @@ def main(argv=None):
         return common.emit(run(args, LazyApi()), args.json)
     except (CliError, OSError, ValueError, KeyError, TypeError) as exc:
         if (
-            argv and argv[0] == "deploy" and isinstance(exc, CliError)
+            argv and argv[0] in {"deploy", "capacity"} and isinstance(exc, CliError)
             and exc.status_code == 409 and exc.server_message
         ):
             # The authenticated API already returns this bounded refusal. Keep

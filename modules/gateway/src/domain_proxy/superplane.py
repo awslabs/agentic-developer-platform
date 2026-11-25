@@ -212,6 +212,10 @@ async def _proxy_to_domain(request: Request, native_path: str, *, content: bytes
             and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/(?:deployments|deployment-profiles|batch-profiles)", native_path)
             or request.method in {"POST", "GET"}
             and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/deployments/[0-9a-f-]{36}/execution", native_path)
+            or request.method == "POST"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/capacity-requests(?:/preview|/[0-9a-f-]{36}/(?:allocations|workload-receipt))?", native_path)
+            or request.method == "GET"
+            and re.fullmatch(r"/workspaces/[0-9a-f-]{36}/capacity-requests/[0-9a-f-]{36}(?:/workload)?", native_path)
         )
     ):
         raise HTTPException(403, "issue authority is limited to registered deployments")

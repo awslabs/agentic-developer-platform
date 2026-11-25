@@ -316,6 +316,10 @@ class GrantBackedAuthority:
                     )
                 ).scalar_one_or_none()
                 record = None if row is None else record_from_row(row)
+                if row is None and request.parameters.get("registered_execution_mode") == "issue-agent":
+                    from app.services.capacity_authority import derived_approval_for
+
+                    record = await derived_approval_for(session, principal, request)
         except Exception:
             raise _AuthorityUnreadable("operation approval") from None
         return ApprovalContext(

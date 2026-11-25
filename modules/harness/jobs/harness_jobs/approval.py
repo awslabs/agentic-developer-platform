@@ -334,6 +334,62 @@ class ApprovalRecord:
 
 
 @dataclass(frozen=True)
+class DerivedApprovalRecord:
+    """A server-admitted child of a human-approved strategy, not a human decision.
+
+    The domain must atomically reserve the child's share and validate its strategy
+    before returning this record. The harness rechecks the unchanged human parent
+    and the exact child binding; it never manufactures another human approval.
+    """
+
+    approval_id: str
+    binding: ApprovalBinding
+    envelope: SpendEnvelope
+    parent: ApprovalRecord
+    parent_request: OperationRequest
+    expires_at: datetime
+    derived_by: str
+
+    def __post_init__(self):
+        if not isinstance(self.parent, ApprovalRecord):
+            raise ContractViolation(
+                "derived approval requires an original human approval"
+            )
+        if not isinstance(self.parent_request, OperationRequest):
+            raise ContractViolation(
+                "derived approval requires the original strategy request"
+            )
+        if not isinstance(self.binding, ApprovalBinding) or not isinstance(
+            self.envelope, SpendEnvelope
+        ):
+            raise ContractViolation(
+                "derived approval requires a child binding and envelope"
+            )
+        if (
+            not isinstance(self.approval_id, str)
+            or not self.approval_id
+            or self.approval_id == self.parent.approval_id
+            or not isinstance(self.derived_by, str)
+            or not self.derived_by
+        ):
+            raise ContractViolation(
+                "derived approval requires its own identity and actor"
+            )
+        if not isinstance(self.expires_at, datetime) or self.expires_at.tzinfo is None:
+            raise ContractViolation("derived approval expiry must be timezone-aware")
+
+    @property
+    def decided_by(self):
+        # Persist explicit derivation provenance in the existing consumption row.
+        # The actual human decision remains solely on self.parent.
+        return "strategy-delegation:" + self.approval_id
+
+    @property
+    def requires_distinct_approver(self):
+        return False  # The parent's recorded separation policy is evaluated below.
+
+
+@dataclass(frozen=True)
 class ApprovalDecision:
     """The outcome of a recheck: permitted, or refused with a caller-safe reason.
 
@@ -356,7 +412,7 @@ class ApprovalDecision:
 
 
 def evaluate_approval(
-    record: ApprovalRecord | None,
+    record: ApprovalRecord | DerivedApprovalRecord | None,
     *,
     principal: ResolvedPrincipal,
     request: OperationRequest,
@@ -406,8 +462,34 @@ def evaluate_approval(
             permitted=False,
             reason="no approval record for this request; absence is not permission",
         )
+    if isinstance(record, DerivedApprovalRecord):
+        parent_decision = evaluate_approval(
+            record.parent,
+            principal=principal,
+            request=record.parent_request,
+            requested_envelope=record.parent.envelope,
+            approver_statuses=approver_statuses,
+            now=now,
+        )
+        if not parent_decision.permitted:
+            return parent_decision
+        if record.binding != ApprovalBinding.for_request(principal, request):
+            return ApprovalDecision(False, "derived approval child binding changed")
+        if record.expires_at <= now or record.expires_at > record.parent.expires_at:
+            return ApprovalDecision(
+                False, "derived approval deadline is invalid or expired"
+            )
+        if not record.parent.envelope.covers(
+            record.envelope
+        ) or not record.envelope.covers(requested_envelope):
+            return ApprovalDecision(
+                False, "derived allocation exceeds its authorized share"
+            )
+        return ApprovalDecision(True, "")
     if not isinstance(record, ApprovalRecord):
-        raise ContractViolation("record must be an ApprovalRecord or None")
+        raise ContractViolation(
+            "record must be an ApprovalRecord, DerivedApprovalRecord or None"
+        )
 
     # (2) The recorded answer. `is_permissive` is the single place the permissive value
     # is named, so a new member added to `ApprovalResult` denies by default.
@@ -551,6 +633,7 @@ __all__ = [
     "ApprovalBinding",
     "ApprovalDecision",
     "ApprovalRecord",
+    "DerivedApprovalRecord",
     "ApprovalRefused",
     "ApprovalResult",
     "ApproverStatus",

@@ -10690,6 +10690,222 @@
       ]
     },
     {
+      "command": "adp superplane capacity allocate",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--dry-run",
+        "--id",
+        "--json",
+        "--request-file",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/allocations"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.write"
+      ]
+    },
+    {
+      "command": "adp superplane capacity create",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--approval-id",
+        "--dry-run",
+        "--json",
+        "--plan-revision",
+        "--request-file",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.write"
+      ]
+    },
+    {
+      "command": "adp superplane capacity preview",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--dry-run",
+        "--json",
+        "--request-file",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/preview"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.write"
+      ]
+    },
+    {
+      "command": "adp superplane capacity receipt",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": true,
+      "operation": "superplane.workspace.write",
+      "flags": [
+        "--dry-run",
+        "--id",
+        "--json",
+        "--request-file",
+        "--workspace",
+        "--yes"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "POST"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload-receipt"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.write"
+      ]
+    },
+    {
+      "command": "adp superplane capacity status",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "superplane.workspace.read",
+      "flags": [
+        "--id",
+        "--json",
+        "--workspace"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.read"
+      ]
+    },
+    {
+      "command": "adp superplane capacity workload",
+      "helper": "adp-superplane.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "superplane.workspace.read",
+      "flags": [
+        "--id",
+        "--json",
+        "--workspace"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/superplane/v1/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload"
+        ],
+        "schema": "helper parser and server route schemas"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "adp_common JSON envelope"
+      },
+      "tests": [
+        "tests/cli/test_superplane_capacity.py",
+        "tests/cli/test_command_manifest.py"
+      ],
+      "required_capabilities": [
+        "superplane.workspace.read"
+      ]
+    },
+    {
       "command": "adp superplane cluster list",
       "helper": "adp-superplane.py",
       "status": "shipped",

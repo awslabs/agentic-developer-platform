@@ -306,6 +306,31 @@ ENDPOINT_INVENTORY: Mapping[tuple[str, str], Permission] = {
         "POST",
         f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/deployments/{{deployment}}/teardown-preview",
     ): Permission.SPEND,
+    # Capacity requests use the same workspace READ/SPEND grants as deployments.
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests",
+    ): Permission.SPEND,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/preview",
+    ): Permission.SPEND,
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/{{capacity_request}}",
+    ): Permission.READ,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/{{capacity_request}}/allocations",
+    ): Permission.SPEND,
+    (
+        "GET",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/{{capacity_request}}/workload",
+    ): Permission.READ,
+    (
+        "POST",
+        f"/superplane/v1/workspaces/{WORKSPACE_PATH_PLACEHOLDER}/capacity-requests/{{capacity_request}}/workload-receipt",
+    ): Permission.SPEND,
     # Batch paths use the same explicit READ/SPEND decisions as the domain API.
     (
         "GET",

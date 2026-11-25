@@ -13,6 +13,26 @@ from app.models.workspace import Workspace
 
 
 async def candidate(request, db, *, compute_connection=None):
+    capacity_create = re.fullmatch(
+        r"/workspaces/([0-9a-f-]{36})/capacity-requests(?:/preview)?",
+        request.url.path,
+    )
+    capacity_member = re.fullmatch(
+        r"/workspaces/([0-9a-f-]{36})/capacity-requests/([0-9a-f-]{36})(?:/(allocations|workload|workload-receipt))?",
+        request.url.path,
+    )
+    if (
+        capacity_create is not None
+        and request.method != "POST"
+        or capacity_member is not None
+        and request.method
+        != (
+            "POST"
+            if capacity_member[3] in {"allocations", "workload-receipt"}
+            else "GET"
+        )
+    ):
+        raise HTTPException(403, "unsupported original capacity request route")
     execution = re.fullmatch(
         r"/workspaces/([0-9a-f-]{36})/deployments/([0-9a-f-]{36})/execution",
         request.url.path,
@@ -26,7 +46,13 @@ async def candidate(request, db, *, compute_connection=None):
         request.url.path,
     )
     if (
-        (matched is None and execution is None and catalog is None)
+        (
+            matched is None
+            and execution is None
+            and catalog is None
+            and capacity_create is None
+            and capacity_member is None
+        )
         or (catalog is not None and request.method != "GET")
         or request.method not in {"POST", "GET"}
         or (request.method == "GET" and matched is not None and matched[2])
@@ -36,7 +62,9 @@ async def candidate(request, db, *, compute_connection=None):
         raise HTTPException(
             403, "issue authority is limited to registered deployment admission"
         )
-    workspace_id = (execution or matched or catalog)[1]
+    workspace_id = (
+        execution or matched or catalog or capacity_create or capacity_member
+    )[1]
     try:
         workspace_uuid = uuid.UUID(workspace_id)
     except ValueError:
@@ -55,6 +83,27 @@ async def candidate(request, db, *, compute_connection=None):
     from app.services.compute_connection import from_operation, validate_descriptor
 
     original = None
+    capacity_parent = None
+    if capacity_member is not None:
+        from app.models.capacity_request import CapacityRequest
+
+        try:
+            capacity_id = str(uuid.UUID(capacity_member[2]))
+        except ValueError:
+            raise HTTPException(403, "capacity request identity invalid") from None
+        capacity_parent = await db.scalar(
+            select(CapacityRequest)
+            .where(
+                CapacityRequest.id == capacity_id,
+                CapacityRequest.org_id == str(row[0]),
+                CapacityRequest.workspace_id == str(workspace_uuid),
+            )
+            .execution_options(populate_existing=True)
+        )
+        if capacity_parent is None:
+            raise HTTPException(
+                403, "capacity request does not belong to this workspace"
+            )
     if execution is not None:
         from harness_jobs.identity import decode_payload
 
@@ -87,6 +136,37 @@ async def candidate(request, db, *, compute_connection=None):
         compute_connection = sealed
     if compute_connection is not None:
         compute_connection = validate_descriptor(compute_connection)
+        if capacity_parent is not None:
+            from harness_jobs.identity import decode_payload
+            from app.models.capacity_request import CapacityAllocation
+
+            children = (
+                await db.scalars(
+                    select(CapacityAllocation).where(
+                        CapacityAllocation.capacity_request_id == capacity_parent.id,
+                        CapacityAllocation.org_id == str(row[0]),
+                        CapacityAllocation.workspace_id == workspace_id,
+                        CapacityAllocation.requester == capacity_parent.requester,
+                    )
+                )
+            ).all()
+            sealed_connections = []
+            for child in children:
+                try:
+                    child_request = decode_payload(child.request_payload)
+                    if (
+                        child_request.parameters.get("product_run_id")
+                        == capacity_parent.product_run_id
+                    ):
+                        sealed_connections.append(from_operation(child_request))
+                except (AttributeError, TypeError, ValueError):
+                    raise HTTPException(
+                        403, "original capacity child request invalid"
+                    ) from None
+            if compute_connection not in sealed_connections:
+                raise HTTPException(
+                    403, "compute connection is not bound to an original capacity child"
+                )
     reader = getattr(request.app.state, "current_identity_reader", None)
     transport = getattr(reader, "transport", None)
     if transport is None:
@@ -94,6 +174,8 @@ async def candidate(request, db, *, compute_connection=None):
     raw = await request.body()
     if catalog is not None and raw:
         raise HTTPException(403, "profile discovery does not accept a request body")
+    if capacity_member is not None and request.method == "GET" and raw:
+        raise HTTPException(403, "capacity observation does not accept a request body")
     digest = hashlib.sha256(
         request.method.encode() + b"\n" + request.url.path.encode() + b"\n" + raw
     ).hexdigest()
@@ -140,6 +222,11 @@ async def candidate(request, db, *, compute_connection=None):
             raise HTTPException(403, "current compute connection consent differs")
     elif "compute_connection" in admitted:
         raise HTTPException(403, "unexpected compute connection consent")
+    if capacity_parent is not None and (
+        capacity_parent.product_run_id != admitted["product_run_id"]
+        or capacity_parent.requester != admitted["subject"]
+    ):
+        raise HTTPException(403, "capacity request does not belong to this issue run")
     if execution is not None:
         try:
             if original.parameters.get("product_run_id") != admitted["product_run_id"]:
@@ -161,10 +248,20 @@ async def candidate(request, db, *, compute_connection=None):
             ):
                 raise HTTPException(403, "unsupported original issue execution action")
     elif request.method == "POST":
-        body = await request.json()
+        try:
+            body = await request.json()
+        except ValueError:
+            raise HTTPException(403, "invalid issue request body") from None
         if (
             not isinstance(body, dict)
-            or not isinstance(body.get("planning"), dict)
+            or (
+                capacity_create is None
+                and not (
+                    capacity_member is not None
+                    and capacity_member[3] == "workload-receipt"
+                )
+                and not isinstance(body.get("planning"), dict)
+            )
             or body.get("product_run_id") != admitted["product_run_id"]
         ):
             raise HTTPException(

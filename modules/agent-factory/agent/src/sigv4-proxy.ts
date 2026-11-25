@@ -157,7 +157,11 @@ const server = http.createServer(async (req, res) => {
   const deploymentRoute = (req.url || '').startsWith('/superplane/');
   const catalogRoute = method === 'GET' &&
     /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/(?:deployment-profiles|batch-profiles)$/.test(req.url || '');
-  const deploymentAllowed = catalogRoute || method === 'POST' &&
+  const capacityRoute = method === 'POST' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/capacity-requests(?:\/preview|\/[0-9a-f-]{36}\/(?:allocations|workload-receipt))?$/.test(req.url || '') ||
+    method === 'GET' &&
+    /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/capacity-requests\/[0-9a-f-]{36}(?:\/workload)?$/.test(req.url || '');
+  const deploymentAllowed = catalogRoute || capacityRoute || method === 'POST' &&
     /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/(?:deployments|batch-jobs)(?:\/preview)?$/.test(req.url || '') ||
     ['GET', 'POST'].includes(method) &&
     /^\/superplane\/v1\/workspaces\/[0-9a-f-]{36}\/deployments\/[0-9a-f-]{36}\/execution$/.test(req.url || '');

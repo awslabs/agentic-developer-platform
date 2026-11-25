@@ -264,6 +264,9 @@ async def create(request, db, org_id, workspace_id, body):
             approval_id=body.approval_id,
         )
         await require_current_consent(request, db, review.request)
+        from app.services.capacity_requests import require_unclaimed_slots
+
+        await require_unclaimed_slots(request, db, review, body.approval_id)
         reviewed_plan = json.loads(review.request.parameters["controller_plan"])
         if batch and "registered_hybrid" in review.request.parameters:
             replicas = reviewed_plan.get("batch_parallelism", 1)

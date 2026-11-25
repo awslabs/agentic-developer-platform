@@ -37,6 +37,15 @@ pytest_plugins = ("tests.test_controller_deployment_postgres",)
 @pytest.fixture
 async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     c = registered
+    from app.models.capacity_request import (
+        CapacityRequest,
+        CapacityAllocation,
+        CapacitySlot,
+    )
+
+    async with c.sessions.kw["bind"].begin() as connection:
+        for model in (CapacityRequest, CapacityAllocation, CapacitySlot):
+            await connection.run_sync(model.__table__.create)
     native_aws = getattr(request, "param", "nebius") == "aws-native"
     prejoin_recovery = getattr(request, "param", "nebius") == "aws-prejoin"
     aws_hybrid = getattr(request, "param", "nebius") in {

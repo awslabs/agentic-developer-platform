@@ -13,7 +13,8 @@ def test_create_operation_migration_is_the_single_head():
 
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["064_serving_result_delivery"]
+    assert scripts.get_heads() == ["065_capacity_requests"]
+    assert scripts.get_revision("065_capacity_requests").down_revision == "064_serving_result_delivery"
     assert (
         scripts.get_revision("064_serving_result_delivery").down_revision
         == "063_hybrid_node_command"

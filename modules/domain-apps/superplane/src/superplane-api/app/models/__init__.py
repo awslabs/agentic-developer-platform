@@ -77,3 +77,5 @@ from app.models.operation_reauthorization import OperationReauthorization  # noq
 from app.models.registered_execution import (
     ControllerServingResult as ControllerServingResult,
 )
+
+from app.models.capacity_request import CapacityRequest, CapacityAllocation, CapacitySlot  # noqa: F401

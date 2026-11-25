@@ -513,8 +513,8 @@ def validate(
         # #6048 advances it to 038 for explicit cluster grant scopes.
         # #6127 advances it to 043 for current workspace grant-change evidence.
         require(
-            head == "064_serving_result_delivery",
-            "release schema must include credential-reference, replay-safe create, and workspace operation state",
+            head == "065_capacity_requests",
+            "release schema must include credential-reference, replay-safe create, workspace operation state, and capacity authorization",
         )
         sources = lock.get("image_sources", {})
         base = load(MODULE / "releases/superplane.lock.yaml")

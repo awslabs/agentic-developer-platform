@@ -120,6 +120,26 @@ def test_superplane_skill_is_staged_when_selected(
     )
 
 
+def test_staged_grouped_serving_helper_is_standalone(
+    staged_tree: Path, tmp_path: Path
+) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            str(staged_tree / "skills/skypilot/scripts/grouped_serving.py"),
+            "--help",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "apply,status,cleanup" in result.stdout
+    assert "--receipt-file" in result.stdout
+    assert (staged_tree / "skills/skypilot/references/flexible-serving.md").is_file()
+
+
 def test_staged_skypilot_task_builder_runs_without_source_tree_imports(
     staged_tree: Path, tmp_path: Path
 ) -> None:
@@ -573,12 +593,14 @@ def test_installed_asset_manifest_and_helper_run_from_selected_package(
         "personas/superplane-researcher.md",
         "skills/skypilot/SKILL.md",
         "skills/skypilot/scripts/capacity_task.py",
+        "skills/skypilot/scripts/grouped_serving.py",
         "skills/skypilot/scripts/hybrid_node.py",
         "skills/skypilot/scripts/approve_serving_csr.py",
         "skills/skypilot/scripts/hybrid_wireguard.py",
         "skills/skypilot/scripts/workload_baselines/nebius.py",
         "skills/skypilot/scripts/workload_baselines/qwen_probe.py",
         "skills/skypilot/references/hybrid-node-scripts.md",
+        "skills/skypilot/references/flexible-serving.md",
         "skills/skypilot/references/nebius-issue-execution.md",
         "skills/skypilot/references/aws-hybrid-issue-execution.md",
         "skills/skypilot/references/eks-hybrid.md",

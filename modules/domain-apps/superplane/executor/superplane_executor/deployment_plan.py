@@ -212,6 +212,7 @@ def build_deployment_preview(
     model_options,
     workload_kind="serving",
     batch_options=None,
+    reusable_serving=False,
 ):
     """Build solely from explicit installed profile and canonical DB destination."""
     try:
@@ -342,8 +343,12 @@ def build_deployment_preview(
         )
         data = {key: profile[key] for key in shared_fields}
         certificate = data.pop("certificate_authority")
-        # Omission preserves the bytes of existing single-replica approvals.
-        if workload_kind == "serving" and model_options["replicas"] != 1:
+        # Existing exact profiles retain their single-replica approval bytes.
+        # Reusable runtimes explicitly bind replicas even for one node, giving
+        # AWS and Nebius the same approved shared-memory serving contract.
+        if workload_kind == "serving" and (
+            model_options["replicas"] != 1 or reusable_serving
+        ):
             data["serving_replicas"] = model_options["replicas"]
         if (is_nebius or "hybrid" in profile) and "batch_parallelism" in profile:
             data["batch_parallelism"] = profile["batch_parallelism"]

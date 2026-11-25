@@ -113,3 +113,92 @@ def test_mixed_families_fit_even_the_smallest_allowed_choice():
     assert resolve_serving_profile(profile, handoff, options)["plan"]["node_count"] == 4
     with pytest.raises(ValueError, match="do not fit"):
         resolve_serving_profile(profile, handoff, options | {"replicas": 5})
+
+
+def test_children_can_bind_disjoint_installed_hybrid_slots_without_mutating_profile():
+    options = dict(
+        model_name="org/model",
+        precision="bf16",
+        serving_framework="vllm",
+        replicas=1,
+        gpu_per_replica=1,
+        tensor_parallel_size=1,
+        max_model_len=None,
+    )
+    slots = [
+        {"gateway_vpc_ip": f"192.0.2.{i}", "node_tunnel_ip": f"10.100.0.{i}"}
+        for i in (2, 3, 4)
+    ]
+    profile = {
+        "plan": {
+            "serving_runtime": "vllm",
+            "workload": {"kind": "serving", "port": 8000},
+            "node_count": 3,
+            "max_gpus_per_node": 1,
+            "hybrid": {"nodes": slots},
+        }
+    }
+    handoff = {"task": {"num_nodes": 1}, "operation": {"hybrid_node_slots": [slots[2]]}}
+    resolved = resolve_serving_profile(profile, handoff, options)
+    assert resolved["plan"]["hybrid"]["nodes"] == [slots[2]]
+    assert profile["plan"]["hybrid"]["nodes"] == slots
+    for selected in (
+        [],
+        [slots[0], slots[0]],
+        [{"gateway_vpc_ip": "192.0.2.99", "node_tunnel_ip": "10.100.0.99"}],
+    ):
+        with pytest.raises(ValueError):
+            resolve_serving_profile(
+                profile,
+                {**handoff, "operation": {"hybrid_node_slots": selected}},
+                options,
+            )
+
+
+def test_explicit_slots_are_not_silently_ignored_by_legacy_profiles():
+    with pytest.raises(ValueError, match="configurable hybrid"):
+        resolve_serving_profile(
+            {"plan": {}}, {"operation": {"hybrid_node_slots": []}}, {}
+        )
+
+
+def test_requested_gpu_subset_controls_sizing_without_widening_installed_choices():
+    options = dict(
+        model_name="org/model",
+        precision="bf16",
+        serving_framework="vllm",
+        replicas=1,
+        gpu_per_replica=4,
+        tensor_parallel_size=4,
+        max_model_len=8192,
+    )
+    profile = {
+        "plan": {
+            "serving_runtime": "vllm",
+            "workload": {"kind": "serving", "port": 8000},
+            "node_count": 4,
+            "max_gpus_per_node": 8,
+            "accelerators": ["L4:1", "L4:4", "A10G:4", "H100:8"],
+        }
+    }
+    handoff = {
+        "task": {
+            "num_nodes": 1,
+            "resources": {
+                "any_of": [
+                    {"accelerators": {"L4": 4}},
+                    {"accelerators": {"A10G": 4}},
+                ]
+            },
+        }
+    }
+    resolved = resolve_serving_profile(profile, handoff, options)
+    assert resolved["plan"]["accelerators"] == ["L4:4", "A10G:4"]
+    assert resolved["plan"]["workload"]["gpu_count"] == 4
+    assert profile["plan"]["accelerators"] == ["L4:1", "L4:4", "A10G:4", "H100:8"]
+    handoff["task"]["resources"]["any_of"].append({"accelerators": {"L4": 1}})
+    with pytest.raises(ValueError, match="do not fit"):
+        resolve_serving_profile(profile, handoff, options)
+    handoff["task"]["resources"] = {"accelerators": {"A100": 4}}
+    with pytest.raises(ValueError, match="not installed"):
+        resolve_serving_profile(profile, handoff, options)

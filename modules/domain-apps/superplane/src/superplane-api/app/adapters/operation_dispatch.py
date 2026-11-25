@@ -428,7 +428,27 @@ class OperationDispatcher:
                     "SELECT expires_at FROM operation_approvals WHERE approval_id=$1",
                     row["approval_id"],
                 )
-                return original["expires_at"] if original is not None else None
+                if original is not None:
+                    return original["expires_at"]
+                # Child approvals are explicit derivations, not new human rows.
+                # The normal sweep excludes issue-agent operations; retain the
+                # correct boundary for callers inspecting their original expiry.
+                child = await connection.fetchrow(
+                    "SELECT LEAST(c.expires_at,p.deadline,a.expires_at) AS expires_at "
+                    "FROM capacity_allocations c JOIN capacity_requests p "
+                    "ON p.id=c.capacity_request_id AND p.org_id=c.org_id "
+                    "AND p.workspace_id=c.workspace_id AND p.requester=c.requester "
+                    "JOIN operation_approvals a ON a.approval_id=p.approval_id "
+                    "AND a.org_id=p.org_id AND a.workspace_id=p.workspace_id "
+                    "AND a.requester=p.requester AND a.plan_digest=p.plan_digest "
+                    "WHERE c.id=$1 AND c.org_id=$2 AND c.workspace_id=$3 "
+                    "AND c.request_digest=$4",
+                    row["approval_id"],
+                    row["org_id"],
+                    row["workspace_id"],
+                    row["plan_digest"],
+                )
+                return child["expires_at"] if child is not None else None
         except UndefinedTableError:
             return None
 

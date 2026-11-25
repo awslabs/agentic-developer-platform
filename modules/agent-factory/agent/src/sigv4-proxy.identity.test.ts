@@ -137,6 +137,12 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
       [executionPath, 'GET'], [executionPath, 'POST'],
       [deploymentPath.replace('/deployments', '/batch-jobs/preview'), 'POST'],
       [deploymentPath.replace('/deployments', '/batch-jobs'), 'POST'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/preview'), 'POST'],
+      [deploymentPath.replace('/deployments', '/capacity-requests'), 'POST'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002/allocations'), 'POST'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002'), 'GET'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002/workload'), 'GET'],
+      [deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002/workload-receipt'), 'POST'],
     ]) {
       expect(await request(directPath, bytes, method)).toBe(mode.startsWith('protected') ? 200 : 404);
       if (mode.startsWith('protected')) {
@@ -163,6 +169,10 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     expect(await request(executionPath, bytes, 'DELETE')).toBe(404);
     expect(await request(executionPath + '?cluster=other')).toBe(404);
     expect(await request(executionPath.replace('/execution', '/credentials'))).toBe(404);
+    const capacityPath = deploymentPath.replace('/deployments', '/capacity-requests/00000000-0000-4000-8000-000000000002');
+    expect(await request(capacityPath + '/approval', bytes, 'POST')).toBe(404);
+    expect(await request(capacityPath + '/workload', bytes, 'POST')).toBe(404);
+    expect(await request(capacityPath + '?workspace=foreign', Buffer.alloc(0), 'GET')).toBe(404);
     expect(captures.length).toBe(captureCount);
     for (const assumption of assumptions) {
       expect(assumption.get('Action')).toBe('AssumeRoleWithWebIdentity');

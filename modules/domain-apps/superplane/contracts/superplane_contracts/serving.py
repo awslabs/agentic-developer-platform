@@ -66,6 +66,11 @@ def resolve_serving_profile(profile, handoff, options):
     Existing exact profiles retain their previous interpretation.
     """
     installed = profile["plan"]
+    selected = handoff.get("operation", {}).get("hybrid_node_slots")
+    if selected is not None and (
+        "serving_runtime" not in installed or "hybrid" not in installed
+    ):
+        raise ValueError("explicit hybrid slots require a configurable hybrid runtime")
     if "serving_runtime" not in installed:
         return profile
     if (
@@ -79,6 +84,28 @@ def resolve_serving_profile(profile, handoff, options):
     if type(count) is not int or not 1 <= count <= installed["node_count"]:
         raise ValueError("requested nodes exceed installed network capacity")
     args = vllm_args(options, plan["workload"]["port"])
+    # An installed catalogue is the permitted envelope. Size against the choices
+    # this request actually offers SkyPilot, retaining every selected fallback.
+    # A one-GPU catalogue entry must not prohibit selecting a four-GPU instance.
+    resources = handoff["task"].get("resources")
+    if resources is not None and "accelerators" in plan:
+        choices = resources.get("any_of", [resources])
+        if not isinstance(choices, list) or not choices:
+            raise ValueError("serving capacity choices are missing")
+        requested = set()
+        for choice in choices:
+            accelerators = choice.get("accelerators")
+            if not isinstance(accelerators, dict) or len(accelerators) != 1:
+                raise ValueError("serving capacity requires an explicit accelerator")
+            for gpu, quantity in accelerators.items():
+                if type(quantity) is not int or quantity < 1:
+                    raise ValueError("invalid serving accelerator count")
+                requested.add(f"{gpu}:{quantity}")
+        if not requested <= set(plan["accelerators"]):
+            raise ValueError("serving accelerator choice is not installed")
+        plan["accelerators"] = [
+            choice for choice in plan["accelerators"] if choice in requested
+        ]
     per_node = min(
         [plan["max_gpus_per_node"]]
         + [int(choice.rsplit(":", 1)[1]) for choice in plan.get("accelerators", [])]
@@ -88,7 +115,26 @@ def resolve_serving_profile(profile, handoff, options):
         raise ValueError("requested replicas do not fit selected nodes")
     plan["node_count"] = count
     if "hybrid" in plan:
-        plan["hybrid"]["nodes"] = plan["hybrid"]["nodes"][:count]
+        roster = plan["hybrid"]["nodes"]
+        if selected is not None:
+            if (
+                not isinstance(selected, list)
+                or len(selected) != count
+                or any(
+                    not isinstance(slot, dict) or slot not in roster
+                    for slot in selected
+                )
+                or any(
+                    len({slot[key] for slot in selected}) != count
+                    for key in ("gateway_vpc_ip", "node_tunnel_ip")
+                )
+            ):
+                raise ValueError(
+                    "selected hybrid slots must be a unique installed subset"
+                )
+            plan["hybrid"]["nodes"] = deepcopy(selected)
+        else:
+            plan["hybrid"]["nodes"] = roster[:count]
     plan["model_options"] = deepcopy(options)
     plan["workload"].update(
         command=["python3", "/opt/adp-serving/serve.py"],

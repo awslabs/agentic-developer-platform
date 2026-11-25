@@ -291,3 +291,38 @@ async def test_paused_batch_status_and_cancellation_keep_workspace_authority(cli
     assert (await client.post(path + "/cancellation", headers=headers, json=body)).status_code == 403
     cancelled.assert_not_awaited()
     assert (await client.get(path, headers=headers)).status_code == 200
+
+
+async def test_paused_serving_cancellation_keeps_workspace_authority(client, monkeypatch):
+    from superplane_auth.policy import Permission
+    from app.models.workspace_grant import WorkspaceGrantRecord
+    from app.services import workload_cancellation
+
+    org, _, headers = await seed(monkeypatch)
+    workspace, deployment, operation = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with async_session_test() as db:
+        db.add(Workspace(id=workspace, org_id=org, name="cancel-serving", isolation_mode="dedicated", status="registered"))
+        await db.flush()
+        grant = WorkspaceGrantRecord(workspace_id=workspace, org_id=org, principal="verified-human", principal_type="human", permissions=Permission.ADMINISTER.value)
+        db.add(grant)
+        await db.commit()
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
+    cancelled = AsyncMock(return_value={"deployment_id": str(deployment), "operation_id": str(operation), "cancellation_requested": True, "cleanup_status": "unconfirmed"})
+    monkeypatch.setattr(workload_cancellation, "cancel", cancelled)
+    path = f"/workspaces/{workspace}/deployments/{deployment}/cancellation"
+    body = {"operation_id": str(operation)}
+    assert (await client.post(path, json=body)).status_code == 401
+    assert (await client.post(path.replace(str(workspace), str(uuid.uuid4())), headers=headers, json=body)).status_code == 403
+    cancelled.assert_not_awaited()
+    result = await client.post(path, headers=headers, json=body)
+    assert result.status_code == 200, result.text
+    assert result.json()["cleanup_status"] == "unconfirmed"
+    assert cancelled.await_args.args[3:6] == (workspace, deployment, str(operation))
+    assert cancelled.await_args.kwargs == {"kind": "serving"}
+    async with async_session_test() as db:
+        current = await db.get(WorkspaceGrantRecord, grant.id)
+        current.permissions = Permission.READ.value
+        await db.commit()
+    cancelled.reset_mock()
+    assert (await client.post(path, headers=headers, json=body)).status_code == 403
+    cancelled.assert_not_awaited()

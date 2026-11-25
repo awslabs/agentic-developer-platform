@@ -258,6 +258,39 @@ DOMAIN_ROUTES: dict[tuple[str, str], tuple[Scope, Permission]] = {
         Permission.SPEND,
     ),
     # -- Deployments spend money --------------------------------------------
+    ("POST", "/workspaces/{workspace_id}/capacity-requests/preview"): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
+    ("POST", "/workspaces/{workspace_id}/capacity-requests"): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
+    (
+        "POST",
+        "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/allocations",
+    ): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
+    ("GET", "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}"): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
+    (
+        "GET",
+        "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload",
+    ): (
+        Scope.WORKSPACE,
+        Permission.READ,
+    ),
+    (
+        "POST",
+        "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload-receipt",
+    ): (
+        Scope.WORKSPACE,
+        Permission.SPEND,
+    ),
     ("GET", "/workspaces/{workspace_id}/deployment-profiles"): (
         Scope.WORKSPACE,
         Permission.READ,

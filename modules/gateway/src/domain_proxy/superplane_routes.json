@@ -522,5 +522,29 @@
   [
     "POST",
     "/workspaces/{workspace_id}/deployments/{dep_id}/execution"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/capacity-requests/preview"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/capacity-requests"
+  ],
+  [
+    "GET",
+    "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/allocations"
+  ],
+  [
+    "GET",
+    "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload"
+  ],
+  [
+    "POST",
+    "/workspaces/{workspace_id}/capacity-requests/{capacity_request_id}/workload-receipt"
   ]
 ]

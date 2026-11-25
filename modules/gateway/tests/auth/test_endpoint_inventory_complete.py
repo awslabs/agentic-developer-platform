@@ -210,6 +210,26 @@ def test_the_extractor_retains_both_literal_collection_branches():
     assert ("POST", f"{API_PREFIX}/workspaces/{PLACEHOLDER}/{PLACEHOLDER}/preview") not in endpoints
 
 
+def test_capacity_routes_are_complete_and_have_workspace_permissions():
+    prefix = f"{API_PREFIX}/workspaces/{PLACEHOLDER}/capacity-requests"
+    expected = {
+        ("POST", ""): Permission.SPEND,
+        ("POST", "/preview"): Permission.SPEND,
+        ("GET", f"/{PLACEHOLDER}"): Permission.READ,
+        ("POST", f"/{PLACEHOLDER}/allocations"): Permission.SPEND,
+        ("GET", f"/{PLACEHOLDER}/workload"): Permission.READ,
+        ("POST", f"/{PLACEHOLDER}/workload-receipt"): Permission.SPEND,
+    }
+    endpoints = cli_endpoints()
+    inventory = {(method, _normalize(path)): (path, permission) for (method, path), permission in ENDPOINT_INVENTORY.items()}
+    for (method, suffix), permission in expected.items():
+        endpoint = (method, prefix + suffix)
+        assert endpoint in endpoints
+        path, actual = inventory[endpoint]
+        assert actual is permission
+        assert ENDPOINT_SCOPES[(method, path)] == "workspace"
+
+
 def test_the_extractor_distinguishes_two_locals_with_the_same_name():
     """``path`` means quota in one function and cost in another.
 
