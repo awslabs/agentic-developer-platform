@@ -1,0 +1,147 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
+)
+
+func TestDeploymentObservationsRetainStatusRevisionsAndRejectForeignScope(t *testing.T) {
+	github := collection.Source{CellID: "cell", TenantID: "tenant", ProjectID: "project", Tool: "github", ConnectionID: "source", Scope: "42"}
+	repositoryURL := "https://api.github.com/repos/example-org/example-repo"
+	deployment := json.RawMessage(`{"id":91,"repository_url":"` + repositoryURL + `","url":"` + repositoryURL + `/deployments/91","environment":"development","created_at":"2026-11-01T10:00:00Z"}`)
+	status := json.RawMessage(`{"id":101,"deployment_url":"` + repositoryURL + `/deployments/91","state":"failure","created_at":"2026-11-01T10:02:00Z"}`)
+	failed, first, err := deploymentObservation(github, deployment, status, repositoryURL)
+	if err != nil || failed.Key.Kind != "deployment_observation" || !strings.HasPrefix(failed.Key.NativeID, "91:101:") {
+		t.Fatalf("native attempt lost: %v %+v", err, failed)
+	}
+	var wrapped map[string]any
+	if json.Unmarshal(failed.Payload, &wrapped) != nil || wrapped["source_native_id"] != "42" || wrapped["provider"] != "github" || wrapped["source_repository_url"] != repositoryURL {
+		t.Fatalf("broker scope lost: %s", failed.Payload)
+	}
+	changed := json.RawMessage(strings.Replace(string(status), `"failure"`, `"success"`, 1))
+	success, second, err := deploymentObservation(github, deployment, changed, repositoryURL)
+	if err != nil || failed.Key == success.Key || failed.Revision == success.Revision || first.NativeBytes == nil || second.NormalizedBytes == nil {
+		t.Fatalf("status correction erased first revision: %v", err)
+	}
+	for _, foreign := range []json.RawMessage{
+		json.RawMessage(strings.Replace(string(deployment), "example-org/example-repo", "other-org/example-repo", 1)),
+		json.RawMessage(strings.Replace(string(deployment), `"id":91`, `"id":92`, 1)),
+	} {
+		if _, _, err := deploymentObservation(github, foreign, status, repositoryURL); !errors.Is(err, collection.ErrIncomplete) {
+			t.Fatalf("foreign deployment accepted: %v", err)
+		}
+	}
+	if _, _, err := deploymentObservation(github, deployment, json.RawMessage(strings.Replace(string(status), `/deployments/91`, `/deployments/90`, 1)), repositoryURL); !errors.Is(err, collection.ErrIncomplete) {
+		t.Fatalf("foreign status accepted: %v", err)
+	}
+	gitlab := github
+	gitlab.Tool, gitlab.Scope = "gitlab", "5"
+	projectDeployment := json.RawMessage(`{"id":220,"created_at":"2026-11-01T10:00:00Z"}`)
+	detail := json.RawMessage(`{"id":220,"status":"success","updated_at":"2026-11-01T10:03:00Z"}`)
+	if _, item, err := deploymentObservation(gitlab, projectDeployment, detail, ""); err != nil || item.Key.NativeID == "" || item.RawDataOrigin != nil {
+		t.Fatalf("GitLab detail not scoped: %v", err)
+	}
+	for _, foreign := range []json.RawMessage{
+		json.RawMessage(`{"id":221,"status":"success"}`),
+		json.RawMessage(`{"id":220,"project_id":6,"status":"success"}`),
+	} {
+		if _, _, err := deploymentObservation(gitlab, projectDeployment, foreign, ""); !errors.Is(err, collection.ErrIncomplete) {
+			t.Fatalf("foreign GitLab detail accepted: %v", err)
+		}
+	}
+}
+
+func TestDeploymentCursorRejectsForeignFeedAndMalformedNestedPageBeforeRead(t *testing.T) {
+	source := collection.Source{Tool: "github", FeedMode: "repository.deployments.v1", BindingGeneration: 2}
+	gateway := &Gateway{Claim: Claim{SourceRefresh: true}}
+	job := collection.Job{PageLimit: 5, PageSize: 10}
+	for _, cursor := range []string{
+		`{"kind":"deployment","page":2,"feed_mode":"pipeline.runs.v1","feed_generation":2}`,
+		`{"kind":"deployment_status","page":4,"listing_page":2,"status_page":4,"after_id":"91","feed_mode":"repository.deployments.v1","feed_generation":1}`,
+		`{"kind":"deployment_status","page":4,"listing_page":0,"status_page":4,"after_id":"91","feed_mode":"repository.deployments.v1","feed_generation":2}`,
+	} {
+		_, _, _, err := collectDeployments(context.Background(), gateway, nil, source, job, 1, cursor)
+		if !errors.Is(err, collection.ErrIncomplete) {
+			t.Fatalf("untrusted continuation reached broker: %s %v", cursor, err)
+		}
+	}
+}
+
+func TestDeploymentPageContinuationSurvivesRestartWithoutReleasingRevokedScope(t *testing.T) {
+	source := collection.Source{CellID: "cell", TenantID: "tenant", ProjectID: "project", Tool: "github",
+		ConnectionID: "source", Scope: "42", FeedMode: "repository.deployments.v1", BindingGeneration: 2}
+	url := "https://api.github.com/repos/example-org/example-repo"
+	first := `{"id":91,"repository_url":"` + url + `","url":"` + url + `/deployments/91","created_at":"2026-11-01T10:00:00Z"}`
+	second := `{"id":92,"repository_url":"` + url + `","url":"` + url + `/deployments/92","created_at":"2026-11-01T11:00:00Z"}`
+	status := func(id string) []byte {
+		return []byte(`[{"id":101,"deployment_url":"` + url + `/deployments/` + id + `","state":"failure","created_at":"2026-11-01T10:02:00Z"}]`)
+	}
+	reads := 0
+	read := func(kind string, page int, id string) (Page, error) {
+		reads++
+		if kind == "deployment" && page == 1 {
+			return Page{Payload: []byte("[" + first + "," + second + "]"), SourceNativeID: "42", SourceRepositoryURL: url, Complete: true}, nil
+		}
+		if kind == "deployment_status" && page == 1 && (id == "91" || id == "92") {
+			return Page{Payload: status(id), SourceNativeID: "42", SourceRepositoryURL: url, Complete: true}, nil
+		}
+		return Page{}, collection.ErrIncomplete
+	}
+	job := collection.Job{PageLimit: 2, PageSize: 2}
+	firstBatch, _, cursor, err := collectDeploymentPages(source, job, "", read)
+	if err != nil || len(firstBatch.Allowed) != 1 || cursor == "" || reads != 2 {
+		t.Fatalf("first page not bounded: %v items=%d cursor=%s reads=%d", err, len(firstBatch.Allowed), cursor, reads)
+	}
+	secondBatch, _, next, err := collectDeploymentPages(source, job, cursor, read)
+	if err != nil || len(secondBatch.Allowed) != 1 || next != "" || reads != 4 || firstBatch.Allowed[0].Key == secondBatch.Allowed[0].Key {
+		t.Fatalf("restart lost native identity: %v items=%d next=%s reads=%d", err, len(secondBatch.Allowed), next, reads)
+	}
+	secondBatch, _, next, err = collectDeploymentPages(source, job, cursor, read)
+	if err != nil || len(secondBatch.Allowed) != 1 || next != "" || reads != 6 {
+		t.Fatalf("replay diverged: %v items=%d next=%s reads=%d", err, len(secondBatch.Allowed), next, reads)
+	}
+	denied, _, _, err := collectDeploymentPages(source, job, cursor, func(string, int, string) (Page, error) {
+		return Page{}, collection.ErrUnauthorized
+	})
+	if !errors.Is(err, collection.ErrIncomplete) || len(denied.Allowed) != 0 {
+		t.Fatalf("revoked collection released records: %v %+v", err, denied.Allowed)
+	}
+}
+
+func TestDeploymentNestedStatusPagesResumeAtPinnedParent(t *testing.T) {
+	source := collection.Source{CellID: "cell", TenantID: "tenant", ProjectID: "project", Tool: "github",
+		ConnectionID: "source", Scope: "42", FeedMode: "repository.deployments.v1", BindingGeneration: 2}
+	url := "https://api.github.com/repos/example-org/example-repo"
+	listed := []byte(`[{"id":91,"repository_url":"` + url + `","url":"` + url + `/deployments/91","created_at":"2026-11-01T10:00:00Z"}]`)
+	status := func(id int) []byte {
+		return []byte(`[{"id":` + string(rune('0'+id)) + `,"deployment_url":"` + url + `/deployments/91","state":"success","created_at":"2026-11-01T10:05:00Z"}]`)
+	}
+	read := func(kind string, page int, id string) (Page, error) {
+		if kind == "deployment" && page == 1 {
+			return Page{Payload: listed, SourceNativeID: "42", SourceRepositoryURL: url, Complete: true}, nil
+		}
+		if kind == "deployment_status" && id == "91" && (page == 1 || page == 2) {
+			return Page{Payload: status(page), SourceNativeID: "42", SourceRepositoryURL: url, Complete: page == 2}, nil
+		}
+		return Page{}, collection.ErrIncomplete
+	}
+	job := collection.Job{PageLimit: 2, PageSize: 1}
+	first, _, cursor, err := collectDeploymentPages(source, job, "", read)
+	if err != nil || len(first.Allowed) != 1 || !strings.Contains(cursor, `"status_page":2`) {
+		t.Fatalf("nested status cursor missing: %v %s", err, cursor)
+	}
+	second, _, next, err := collectDeploymentPages(source, job, cursor, read)
+	if err != nil || len(second.Allowed) != 1 || next != "" || first.Allowed[0].Key == second.Allowed[0].Key {
+		t.Fatalf("nested status lost: %v %s", err, next)
+	}
+	listed[1] = 'X'
+	denied, _, _, err := collectDeploymentPages(source, job, cursor, read)
+	if !errors.Is(err, collection.ErrIncomplete) || len(denied.Allowed) != 0 {
+		t.Fatalf("changed parent list released records: %v", err)
+	}
+}

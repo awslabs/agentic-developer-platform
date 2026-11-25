@@ -30,6 +30,7 @@ func TestGatewayAdmitBoundsExpandedContextClaims(t *testing.T) {
 		{name: "unsupported provider", providers: []string{"github", "unknown"}},
 		{name: "too many contexts", providers: []string{"github", "jira", "sonarqube", "jenkins", "argocd", "gitlab", "pagerduty", "linear", "slack", "github"}},
 		{name: "versioned story", providers: []string{"github"}, valid: true, feed: "repository.story_history.v1", feedGeneration: 1, refresh: true},
+		{name: "versioned deployments", providers: []string{"github"}, valid: true, feed: "repository.deployments.v1", feedGeneration: 1, refresh: true},
 		{name: "wrong generation", providers: []string{"github"}, feed: "repository.story_history.v1", feedGeneration: 2, refresh: true},
 		{name: "wrong feed", providers: []string{"github"}, feed: "backlog.issue_snapshot.v1", feedGeneration: 1, refresh: true},
 		{name: "non-refresh feed", providers: []string{"github"}, feed: "repository.story_history.v1", feedGeneration: 1},

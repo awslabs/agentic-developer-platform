@@ -48,6 +48,13 @@ REQUIRED_DEPLOYMENT_SCENARIOS = {
     "SCN-04": "test_deployment_evidence.DeploymentEvidenceTests.test_replay_correction",
 }
 
+REQUIRED_DEPLOYMENT_SCENARIOS = {
+    "SCN-01": "test_deployment_evidence.DeploymentEvidenceTests.test_observed_attempts",
+    "SCN-02": "test_deployment_evidence.DeploymentEvidenceTests.test_incomplete_evidence",
+    "SCN-03": "test_deployment_evidence.DeploymentEvidenceTests.test_denied_evidence",
+    "SCN-04": "test_deployment_evidence.DeploymentEvidenceTests.test_replay_correction",
+}
+
 
 def source_scenarios_pass(selection, observations):
     return all(test_id in selection and observations.get(test_id) == "passed"

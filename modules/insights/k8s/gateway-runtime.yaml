@@ -10,6 +10,7 @@ data:
   INSIGHTS_PIPELINE_ENABLED: "false"
   INSIGHTS_STORY_TRACE_ENABLED: "false"
   INSIGHTS_STORY_PUBLISH_URL: http://bedrockgateway.adp-gateway.svc.cluster.local/internal/v1/stories/publish
+  INSIGHTS_DEPLOYMENT_PUBLISH_URL: http://bedrockgateway.adp-gateway.svc.cluster.local/internal/v1/deployments/publish
   INSIGHTS_PIPELINE_PUBLISH_URL: http://bedrockgateway.adp-gateway.svc.cluster.local/internal/v1/pipelines/publish
   INSIGHTS_JIRA_PUBLISH_URL: http://bedrockgateway.adp-gateway.svc.cluster.local/internal/v1/jira-snapshots/publish
   INSIGHTS_PIPELINE_READ_URL: http://insights-worker.adp-insights.svc.cluster.local:8080/internal/v1/pipelines/read

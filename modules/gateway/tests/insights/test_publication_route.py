@@ -52,9 +52,13 @@ async def test_rejected_before_forwarding(setup, monkeypatch, condition, code):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["stories", "pipelines", "jira-snapshots"])
+@pytest.mark.parametrize("kind", ["stories", "pipelines", "deployments", "jira-snapshots"])
 async def test_forwards_only_selected_job_to_private_worker(setup, monkeypatch, kind):
-    setup.verify.return_value = {"story_history": kind == "stories", "jira_snapshot": kind == "jira-snapshots"}
+    setup.verify.return_value = {
+        "story_history": kind == "stories",
+        "feed_mode": "repository.deployments.v1" if kind == "deployments" else None,
+        "jira_snapshot": kind == "jira-snapshots",
+    }
     seen = {}
 
     class Client:
@@ -84,3 +88,25 @@ async def test_forwards_only_selected_job_to_private_worker(setup, monkeypatch, 
         "content": b"{}",
     }
     assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kind,authorized_kind",
+    [
+        (kind, authorized_kind)
+        for kind in ("stories", "pipelines", "deployments", "jira-snapshots")
+        for authorized_kind in ("stories", "pipelines", "deployments", "jira-snapshots")
+        if kind != authorized_kind
+    ],
+)
+async def test_rejects_cross_feed_publication_before_forwarding(setup, monkeypatch, kind, authorized_kind):
+    setup.verify.return_value = {
+        "story_history": authorized_kind == "stories",
+        "feed_mode": "repository.deployments.v1" if authorized_kind == "deployments" else "pipeline.runs.v1",
+        "jira_snapshot": authorized_kind == "jira-snapshots",
+    }
+    monkeypatch.setattr(publication.httpx, "AsyncClient", lambda **_: pytest.fail("Wrong feed reached the worker"))
+    with pytest.raises(HTTPException) as error:
+        await publication.publish(request(kind), "tenant", "job", setup.db, setup.token)
+    assert error.value.status_code == 403

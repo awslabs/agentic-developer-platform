@@ -224,7 +224,14 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 				(prior == nil || *prior != gateway.Claim.ContinuationCursor) {
 				return result, collection.ErrIncomplete
 			}
-			if source.Tool == "github" {
+			if source.FeedMode == "repository.deployments.v1" {
+				current, normalized, continuation, err = collectDeployments(ctx, gateway, writer,
+					source, job, generation, gateway.Claim.ContinuationCursor)
+				for key, item := range normalized {
+					item.PolicyVersion = fmt.Sprint(gateway.Contexts[source].PolicyRevision)
+					normalized[key] = item
+				}
+			} else if source.Tool == "github" {
 				current, normalized, continuation, err = collectAndProcessGithubWindow(ctx, gateway, writer,
 					source, job, generation, gateway.Claim.ContinuationCursor, true)
 			} else if source.Tool == "jira" {
@@ -272,6 +279,8 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		fieldMap := "provider-native-v1"
 		if job.StoryHistory {
 			fieldMap = "story-history/1"
+		} else if source.FeedMode == "repository.deployments.v1" {
+			fieldMap = "repository-deployments/1"
 		} else if source.Tool == "github" && pipelineSelection(job.Sources) {
 			fieldMap = "github-actions-v1"
 		} else if source.Tool != "github" && source.Tool != "jira" {
@@ -306,7 +315,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	}
 	var legacyItems []collection.BatchItem
 	for _, item := range batch.Items {
-		if !job.StoryHistory && (item.Key.Tool == "jira" || item.Key.Tool == "github" && item.Key.Kind != "cicd_pipelines" && item.Key.Kind != "cicd_tasks") {
+		if !job.StoryHistory && item.Key.Kind != "deployment_observation" && (item.Key.Tool == "jira" || item.Key.Tool == "github" && item.Key.Kind != "cicd_pipelines" && item.Key.Kind != "cicd_tasks") {
 			legacyItems = append(legacyItems, item)
 		}
 	}

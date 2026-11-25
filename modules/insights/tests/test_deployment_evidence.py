@@ -18,7 +18,7 @@ from test_admission_contract import BASE, declaration
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
-from insights.adapters import ci_evidence, deployment_evidence
+from insights.adapters import ci_evidence, deployment_evidence, repository_deployments
 from insights.scripts.publish_ci_evidence import publish, publish_native_action, publish_retained_argocd
 import upload_sessions
 from s3_admission import S3Admission
@@ -320,6 +320,123 @@ class DeploymentEvidenceTests(unittest.TestCase):
         self.assertEqual(row["native_sha256"], hashlib.sha256(json.dumps(selected, sort_keys=True,
                                                                          separators=(",", ":")).encode()).hexdigest())
         self.assertEqual(manifest["receipt"], receipt)
+
+    def test_ci_06_01(self):
+        repository_url = "https://api.github.com/repos/example-org/service"
+        deployment = {"id": 91, "repository_url": repository_url,
+                      "url": repository_url + "/deployments/91", "environment": "development",
+                      "sha": "a" * 40, "created_at": "2026-11-01T10:00:00Z"}
+        statuses = [
+            {"id": 101, "deployment_url": deployment["url"], "state": "failure", "created_at": "2026-11-01T10:02:00Z"},
+            {"id": 102, "deployment_url": deployment["url"], "state": "success", "created_at": "2026-11-01T10:05:00Z"},
+        ]
+        documents = [repository_deployments.repository_documents(
+            deployment, status, provider="github", source_native_id="42", tenant_id=TENANT,
+            project_id=PROJECT, product_id=PRODUCT, source_connection_id=SOURCE, source_repository_url=repository_url,
+            policy_revision="policy-fixed-1", observed_at="2026-11-01T10:10:00Z",
+        )[0] for status in statuses]
+        with TestClient(self.app, base_url="http://test", headers={"Authorization": "Bearer accepted"}) as client:
+            receipts = [publish(document, base_url="https://gateway.example", token="accepted",
+                                product_id=PRODUCT, client=client) for document in documents]
+        attempts = []
+        for receipt in receipts:
+            manifest = self.manifest(receipt["admission_id"])[0]
+            native = self.storage.get_object(Bucket="example-bucket", Key=manifest["objects"][0]["key"])["Body"].read()
+            attempts.append(json.loads(native))
+        self.assertEqual([(row["native_status_id"], row["original_status"], row["outcome"],
+                           row["observed_at"], row["observation_basis"], row["target_verified_outcome"])
+                          for row in attempts], [
+            ("101", "failure", "failed", "2026-11-01T10:02:00Z", "source_reported", "unknown"),
+            ("102", "success", "succeeded", "2026-11-01T10:05:00Z", "source_reported", "unknown"),
+        ])
+        self.assertEqual({row["record_revision"] for row in attempts}, {document["source_revision"] for document in documents})
+        for row in attempts:
+            self.assertEqual((row["deployment_id"], row["environment"], row["source_commit"]), ("91", "development", "a" * 40))
+            self.assertIsNone(row["artifact_digest"])
+            self.assertIsNone(row["actual_revision"])
+            self.assertIsNone(row["classification"])
+            self.assertTrue({"target_verification_missing", "artifact_digest_missing", "classification_missing",
+                             "build_ref_missing", "commit_ref_missing"} <= set(row["gaps"]))
+
+        retained, = deployment_evidence.native_documents(self.gateway_action(), source_connection_id=SOURCE,
+                                                          policy_revision="policy-fixed-1")
+        verified = deployment_evidence.normalize(retained, tenant_id=TENANT, project_id=PROJECT,
+                                                 source_connection_id=SOURCE)[0]
+        self.assertEqual((verified["observer"], verified["outcome"], verified["artifact_digest"]),
+                         ("adp.delivery", "succeeded", "sha256:" + "d" * 64))
+        self.assertNotIn("target_verification_missing", verified["gaps"])
+
+    def test_ci_06_03(self):
+        deployment = {"id": 220, "environment": {"name": "development"},
+                      "created_at": "2026-11-01T11:00:00Z", "sha": "a" * 40}
+        detail = {**deployment, "status": "success", "updated_at": "2026-11-01T11:05:00Z",
+                  "deployable": {"id": 301, "status": "success"}}
+        context = {"provider": "gitlab", "source_native_id": "5", "tenant_id": TENANT,
+                   "project_id": PROJECT, "product_id": PRODUCT, "source_connection_id": SOURCE,
+                   "policy_revision": "policy-fixed-1", "observed_at": "2026-11-01T11:10:00Z"}
+        document, = repository_deployments.repository_documents(deployment, detail, **context)
+        row, = deployment_evidence.normalize(document, tenant_id=TENANT, project_id=PROJECT,
+                                             source_connection_id=SOURCE)
+        self.assertEqual((row["observer"], row["native_job_id"], row["outcome"], row["target_verified_outcome"]),
+                         ("gitlab", "301", "succeeded", "unknown"))
+        self.assertIsNone(row["commit_ref"])
+        self.assertTrue({"target_verification_missing", "classification_missing", "build_ref_missing"} <= set(row["gaps"]))
+        unobserved, = repository_deployments.repository_documents(deployment, None, **context)
+        self.assertIsNone(unobserved["receipt"])
+        gap_row, = deployment_evidence.normalize(unobserved, tenant_id=TENANT, project_id=PROJECT,
+                                                 source_connection_id=SOURCE)
+        self.assertEqual((gap_row["outcome"], gap_row["observation_basis"], gap_row["target_verified_outcome"]),
+                         ("unknown", "source_unobserved", "unknown"))
+        self.assertTrue({"source_status_missing", "target_verification_missing"} <= set(gap_row["gaps"]))
+        with self.assertRaisesRegex(ValueError, "foreign project"):
+            repository_deployments.repository_documents(deployment, {**detail, "project_id": 6}, **context)
+        with self.assertRaisesRegex(ValueError, "foreign project"):
+            repository_deployments.repository_documents(deployment, {**detail, "id": 221}, **context)
+        github_url = "https://api.github.com/repos/example-org/service"
+        github_deployment = {"id": 91, "repository_url": github_url, "url": github_url + "/deployments/91"}
+        with self.assertRaisesRegex(ValueError, "foreign deployment status"):
+            repository_deployments.repository_documents(
+                github_deployment, {"id": 101, "deployment_url": github_url + "/deployments/90",
+                                    "state": "success", "created_at": "2026-11-01T11:05:00Z"},
+                **{**context, "provider": "github", "source_native_id": "42", "source_repository_url": github_url},
+            )
+        tampered = {**document, "native_item_b64": base64.b64encode(b'{}').decode()}
+        with self.assertRaisesRegex(ValueError, "invalid retained deployment source"):
+            deployment_evidence.normalize(tampered, tenant_id=TENANT, project_id=PROJECT,
+                                          source_connection_id=SOURCE)
+        with self.assertRaises(ValueError):
+            deployment_evidence.normalize(self.ci_document(), tenant_id=TENANT, project_id=PROJECT,
+                                          source_connection_id=SOURCE)
+
+    def test_repository_status_revision_replay(self):
+        repository_url = "https://api.github.com/repos/example-org/service"
+        deployment = {"id": 91, "repository_url": repository_url,
+                      "url": repository_url + "/deployments/91", "created_at": "2026-11-01T10:00:00Z"}
+        status = {"id": 101, "deployment_url": deployment["url"], "state": "failure", "created_at": "2026-11-01T10:02:00Z"}
+        context = {"provider": "github", "source_native_id": "42", "tenant_id": TENANT,
+                   "project_id": PROJECT, "product_id": PRODUCT, "source_connection_id": SOURCE,
+                   "source_repository_url": repository_url,
+                   "policy_revision": "policy-fixed-1", "observed_at": "2026-11-01T11:00:00Z"}
+        original, = repository_deployments.repository_documents(deployment, status, **context)
+        repeated, = repository_deployments.repository_documents(deployment, dict(status), **context)
+        changed, = repository_deployments.repository_documents(deployment, {**status, "state": "success"}, **context)
+        self.assertEqual(deployment_evidence.identity_key(original), deployment_evidence.identity_key(repeated))
+        self.assertNotEqual(deployment_evidence.identity_key(original), deployment_evidence.identity_key(changed))
+        self.assertNotEqual(original["attempt_id"], changed["attempt_id"])
+        self.assertEqual([document["native_status_id"] for document in (original, changed)], ["101", "101"])
+        with TestClient(self.app, base_url="http://test", headers={"Authorization": "Bearer accepted"}) as client:
+            receipts = [publish(document, base_url="https://gateway.example", token="accepted",
+                                product_id=PRODUCT, client=client) for document in (original, repeated, changed)]
+        self.assertEqual(receipts[0], receipts[1])
+        self.assertNotEqual(receipts[0]["admission_id"], receipts[2]["admission_id"])
+        self.assertEqual(len(list(Path(self.directory.name).rglob("manifests/*.json"))), 2)
+        committed = []
+        for receipt in (receipts[0], receipts[2]):
+            manifest = self.manifest(receipt["admission_id"])[0]
+            content = self.storage.get_object(Bucket="example-bucket", Key=manifest["objects"][0]["key"])["Body"].read()
+            committed.append(json.loads(content))
+        self.assertEqual([row["native_status_id"] for row in committed], ["101", "101"])
+        self.assertEqual([row["original_status"] for row in committed], ["failure", "success"])
 
     def test_native_dispatch_never_proves_deployment(self):
         action = self.gateway_action()

@@ -3,6 +3,8 @@
 import asyncio
 import base64
 import json
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -165,6 +167,118 @@ async def test_managed_gitlab_story_issue_refuses_missing_pagination(
     result = await test_client.get(path.replace("kind=pipeline", "kind=story_issue"))
     assert result.status_code == 409, result.text
     assert result.json()["detail"]["code"] == "source_read_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_managed_gitlab_deployments_retain_pages_and_selected_details(
+    test_client,
+    db_session,
+    source_member,
+    managed_gitlab_source,  # noqa: F811
+    monkeypatch,
+    app,
+):
+    _, path = await native_page_context(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app)
+    deployments = [{"id": 901 + index, "status": "failed"} for index in range(100)]
+    first = json.dumps(deployments, separators=(",", ":")).encode()
+    second = b'[ { "id": 1001, "status": "success" } ]'
+    detail = b'{ "id": 901, "status": "failed", "deployable": {"id": 44} }'
+    requests = []
+
+    async def provider(request):
+        requests.append(request.url.path)
+        if request.url.path.endswith("/deployments"):
+            if request.url.params["page"] == "1":
+                return httpx.Response(200, content=first, headers={"X-Page": "1", "X-Per-Page": "100", "X-Next-Page": "2"})
+            return httpx.Response(200, content=second, headers={"X-Page": "2", "X-Per-Page": "100", "X-Next-Page": ""})
+        if request.url.path.endswith("/deployments/901"):
+            return httpx.Response(200, content=detail)
+        return httpx.Response(200, json=managed_gitlab_source["repository"])
+
+    managed_gitlab_source["state"]["provider_request"] = provider
+    first_page = await test_client.get(path.replace("kind=pipeline", "kind=deployment"))
+    next_page = await test_client.get(path.replace("kind=pipeline", "kind=deployment").replace("page=1", "page=2"))
+    detail_page = await test_client.get(path.replace("kind=pipeline", "kind=deployment_detail") + "&deployment_id=901")
+    assert first_page.status_code == next_page.status_code == detail_page.status_code == 200
+    assert base64.b64decode(first_page.json()["payload"]) == first
+    assert base64.b64decode(next_page.json()["payload"]) == second
+    assert base64.b64decode(detail_page.json()["payload"]) == detail
+    assert [first_page.json()["complete"], next_page.json()["complete"], detail_page.json()["complete"]] == [False, True, True]
+    assert requests == ["/gitlab/api/v4/projects/5", "/gitlab/api/v4/projects/5/deployments", "/gitlab/api/v4/projects/5"] * 2 + [
+        "/gitlab/api/v4/projects/5",
+        "/gitlab/api/v4/projects/5/deployments/901",
+        "/gitlab/api/v4/projects/5",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["foreign_detail", "foreign_page", "wrong_deployment", "missing_paging", "revoked_grant"])
+async def test_managed_gitlab_deployment_denies_foreign_or_revoked_scope(
+    test_client,
+    db_session,
+    source_member,
+    managed_gitlab_source,  # noqa: F811
+    monkeypatch,
+    app,
+    failure,  # noqa: F811
+):
+    selected, path = await native_page_context(test_client, db_session, source_member, managed_gitlab_source, monkeypatch, app)
+    reads = []
+
+    async def provider(request):
+        reads.append(request.url.path)
+        if request.url.path.endswith("/deployments"):
+            headers = {"X-Page": "1", "X-Per-Page": "100", "X-Next-Page": ""}
+            if failure == "missing_paging":
+                del headers["X-Next-Page"]
+            return httpx.Response(200, json=[{"id": 901, "project_id": 6 if failure == "foreign_page" else 5}], headers=headers)
+        if request.url.path.endswith("/deployments/901"):
+            detail = {"id": 902 if failure == "wrong_deployment" else 901}
+            if failure == "foreign_detail":
+                detail["project_id"] = 6
+            return httpx.Response(200, json=detail)
+        return httpx.Response(200, json=managed_gitlab_source["repository"])
+
+    managed_gitlab_source["state"]["provider_request"] = provider
+    if failure == "revoked_grant":
+        grant = await db_session.get(ConnectorCollectionGrant, (source_member.org_id, selected["native_grant"]))
+        grant.state = "revoked"
+        await db_session.commit()
+    kind = "deployment_detail" if failure in ("foreign_detail", "wrong_deployment") else "deployment"
+    suffix = "&deployment_id=901" if kind == "deployment_detail" else ""
+    result = await test_client.get(path.replace("kind=pipeline", "kind=" + kind) + suffix)
+    assert result.status_code in (404, 409), result.text
+    assert "payload" not in result.text
+    if failure == "revoked_grant":
+        assert reads == []
+
+
+@pytest.mark.asyncio
+async def test_legacy_gitlab_deployment_uses_pinned_project_and_credential(monkeypatch):
+    credential = UserCredential(id="credential", org_id="tenant", provider="gitlab", credential_type="personal_access_token", secret_arn="fixture")
+    binding = SimpleNamespace(
+        provider="gitlab", native_id="5", namespace="48", tenant_id="tenant", credential_id="credential", observed={"credential_version": "version"}
+    )
+    monkeypatch.setattr(
+        "src.product_onboarding.expanded_provider.material", AsyncMock(return_value=("https://gitlab.example/api/v4", "token", "version"))
+    )
+    secrets = Mock(current_version_id=Mock(return_value="version"))
+    project = {"id": 5, "namespace": {"id": 48, "kind": "group"}, "visibility": "private"}
+    payload = b'[ { "id": 901, "status": "failed" } ]'
+
+    def provider(request):
+        if request.url.path.endswith("/deployments"):
+            return httpx.Response(200, content=payload, headers={"X-Page": "1", "X-Per-Page": "100", "X-Next-Page": ""})
+        if request.url.path.endswith("/deployments/901"):
+            return httpx.Response(200, json={"id": 901, "status": "failed"})
+        return httpx.Response(200, json=project)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        page = await gitlab_collection_page(binding, credential, secrets, "deployment", 1, 100, client=client)
+        detail = await gitlab_collection_page(binding, credential, secrets, "deployment_detail", 1, 100, client=client, deployment_id="901")
+    assert base64.b64decode(page["payload"]) == payload
+    assert json.loads(base64.b64decode(detail["payload"]))["id"] == 901
+    assert page["complete"] and detail["complete"] and page["private"]
 
 
 @pytest.mark.asyncio
@@ -989,6 +1103,167 @@ async def test_actions_page_route_refuses_inactive_or_foreign_authority(test_cli
         await db_session.commit()
     response = await test_client.get(path)
     assert response.status_code in (403, 404, 409, 503)
+    provider.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_github_deployment_pages_preserve_native_observations():
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    repository = {"id": 42, "owner": {"id": 27, "login": "example-org"}, "name": "ci-repo", "full_name": "example-org/ci-repo", "private": True}
+    github = SimpleNamespace(
+        get_installation_repository=AsyncMock(return_value=repository), get_installation_token=AsyncMock(return_value="fixture-only")
+    )
+    repo_url = "https://api.github.com/repos/example-org/ci-repo"
+    deployment_url = repo_url + "/deployments/91"
+    deployments = [{"id": 91, "repository_url": repo_url, "environment": "development", "created_at": "2026-10-02T00:00:00Z"}]
+    statuses = [
+        {"id": 101, "deployment_url": deployment_url, "state": "failure", "created_at": "2026-10-02T00:01:00Z"},
+        {"id": 102, "deployment_url": deployment_url, "state": "success", "created_at": "2026-10-02T00:02:00Z"},
+    ]
+    requests = []
+
+    def provider(request):
+        requests.append(request)
+        if request.url.path == "/repositories/42/deployments":
+            return httpx.Response(200, json=deployments)
+        if request.url.path == "/repos/example-org/ci-repo/deployments/91":
+            return httpx.Response(200, json=deployments[0])
+        assert request.url.path == "/repos/example-org/ci-repo/deployments/91/statuses"
+        return httpx.Response(200, json=statuses)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        listed = await provider_page(binding, connection, None, "deployment", 1, 10, client=client, github_client=github)
+        observed = await provider_page(binding, connection, None, "deployment_status", 1, 10, client=client, github_client=github, deployment_id="91")
+    assert json.loads(base64.b64decode(listed["payload"])) == deployments
+    assert json.loads(base64.b64decode(observed["payload"])) == statuses
+    assert listed["private"] is True and listed["complete"] is True
+    assert observed["private"] is True and observed["complete"] is True
+    assert dict(requests[0].url.params) == {"per_page": "10", "page": "1"}
+    assert dict(requests[2].url.params) == {"per_page": "10", "page": "1"}
+    assert github.get_installation_repository.await_count == 4
+
+
+@pytest.mark.asyncio
+async def test_github_deployment_broker_envelope_normalizes_without_forging_repository():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    from insights.adapters import deployment_evidence, repository_deployments
+
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    repository = {"id": 42, "owner": {"id": 27, "login": "example-org"}, "name": "ci-repo", "full_name": "example-org/ci-repo", "private": True}
+    github = SimpleNamespace(
+        get_installation_repository=AsyncMock(return_value=repository), get_installation_token=AsyncMock(return_value="fixture-only")
+    )
+    repository_url = "https://api.github.com/repos/example-org/ci-repo"
+    deployment = {
+        "id": 91,
+        "repository_url": repository_url,
+        "url": repository_url + "/deployments/91",
+        "environment": "development",
+        "created_at": "2026-11-01T10:00:00Z",
+    }
+    status = {"id": 101, "deployment_url": deployment["url"], "state": "failure", "created_at": "2026-11-01T10:02:00Z"}
+    raw_deployment = (
+        b'[ { "id": 91, "repository_url": "https://api.github.com/repos/example-org/ci-repo",'
+        b' "url": "https://api.github.com/repos/example-org/ci-repo/deployments/91",'
+        b' "environment": "development", "created_at": "2026-11-01T10:00:00Z" } ]'
+    )
+    raw_status = json.dumps([status], separators=(",", ":")).encode()
+
+    def provider(request):
+        if request.url.path == "/repositories/42/deployments":
+            return httpx.Response(200, content=raw_deployment)
+        if request.url.path.endswith("/statuses"):
+            return httpx.Response(200, content=raw_status)
+        return httpx.Response(200, json=deployment)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        listed = await provider_page(binding, connection, None, "deployment", 1, 10, client=client, github_client=github)
+        statuses = await provider_page(binding, connection, None, "deployment_status", 1, 10, client=client, github_client=github, deployment_id="91")
+    assert base64.b64decode(listed["payload"]) == raw_deployment
+    assert base64.b64decode(statuses["payload"]) == raw_status
+    assert listed["source_native_id"] == statuses["source_native_id"] == "42"
+    assert listed["source_repository_url"] == statuses["source_repository_url"] == repository_url
+    context = {
+        "provider": "github",
+        "source_native_id": listed["source_native_id"],
+        "source_repository_url": listed["source_repository_url"],
+        "tenant_id": "tenant",
+        "project_id": "project",
+        "product_id": "product",
+        "source_connection_id": "github-app",
+        "policy_revision": "policy-1",
+        "observed_at": "2026-11-01T10:10:00Z",
+    }
+    (document,) = repository_deployments.repository_documents(json.loads(raw_deployment)[0], json.loads(raw_status)[0], **context)
+    (normalized,) = deployment_evidence.normalize(document, tenant_id="tenant", project_id="project", source_connection_id="github-app")
+    assert (
+        normalized["deployment_id"],
+        normalized["native_status_id"],
+        normalized["outcome"],
+        normalized["target_verified_outcome"],
+        normalized["source_native_id"],
+        normalized["source_repository_url"],
+    ) == ("91", "101", "failed", "unknown", "42", repository_url)
+    assert "target_verification_missing" in normalized["gaps"]
+    with pytest.raises(ValueError, match="foreign repository"):
+        repository_deployments.repository_documents(
+            {**deployment, "repository_url": "https://api.github.com/repos/foreign/ci-repo"}, status, **context
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["foreign_deployment", "foreign_status", "duplicate_status", "oversized_status", "changed_repository"])
+async def test_github_deployment_pages_deny_foreign_or_incomplete_reads(failure):
+    connection = ChannelTenantMap(provider="github", installation_id="17", provider_scope_id="27", org_id="tenant")
+    binding = SimpleNamespace(provider="github", native_id="42", namespace="27", tenant_id="tenant")
+    repository = {"id": 42, "owner": {"id": 27, "login": "example-org"}, "name": "ci-repo", "full_name": "example-org/ci-repo", "private": False}
+    changed = {**repository, "id": 43} if failure == "changed_repository" else repository
+    github = SimpleNamespace(
+        get_installation_repository=AsyncMock(side_effect=[repository, changed]), get_installation_token=AsyncMock(return_value="fixture-only")
+    )
+    deployment_url = "https://api.github.com/repos/example-org/ci-repo/deployments/91"
+    deployment = {"id": 91, "repository_url": "https://api.github.com/repos/example-org/ci-repo", "created_at": "2026-10-02T00:00:00Z"}
+    if failure == "foreign_deployment":
+        deployment["repository_url"] = "https://api.github.com/repos/foreign/ci-repo"
+    status = {"id": 101, "deployment_url": deployment_url, "state": "failure", "created_at": "2026-10-02T00:01:00Z"}
+    if failure == "foreign_status":
+        status["deployment_url"] += "0"
+    if failure == "oversized_status":
+        status["description"] = "x" * (8 * 1024 * 1024)
+
+    def provider(request):
+        if request.url.path.endswith("/statuses"):
+            return httpx.Response(200, json=[status, status] if failure == "duplicate_status" else [status])
+        return httpx.Response(200, json=deployment)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+        with pytest.raises(HTTPException) as denied:
+            await provider_page(binding, connection, None, "deployment_status", 1, 10, client=client, github_client=github, deployment_id="91")
+    assert denied.value.status_code == 409
+    assert denied.value.detail["code"] == "source_read_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_github_deployment_route_rejects_revocation_and_unbound_status(test_client, db_session, app, two_sources, monkeypatch):
+    _, _, claim = await admit(test_client, two_sources)
+    github = next(context for context in claim["contexts"] if context["grant_id"] == two_sources["body"]["grant_ids"][1])
+    resolved = await test_client.post("/internal/v1/connector-contexts/resolve", json=github)
+    assert resolved.status_code == 201, resolved.text
+    provider = AsyncMock(return_value={"payload": base64.b64encode(b"[]").decode(), "complete": True, "private": False})
+    monkeypatch.setattr("src.internal.connector_source_broker.provider_page", provider)
+    app.dependency_overrides[get_secrets_manager] = lambda: None
+    prefix = f"/internal/v1/connector-contexts/{resolved.json()['handle']}/page?kind=deployment_status&page=1&limit=10"
+    for suffix in ("", "&deployment_id=0", "&deployment_id=91&parent_id=7"):
+        denied = await test_client.get(prefix + suffix)
+        assert denied.status_code == 409
+    provider.assert_not_awaited()
+    grant = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], github["grant_id"]))
+    grant.state = "revoked"
+    await db_session.commit()
+    denied = await test_client.get(prefix + "&deployment_id=91")
+    assert denied.status_code in (403, 404, 409, 503)
     provider.assert_not_awaited()
 
 

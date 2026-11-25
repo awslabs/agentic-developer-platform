@@ -80,6 +80,7 @@ REVIEWED_EXCEPTIONS: frozenset[tuple[frozenset[str], str]] = frozenset(
         # rejection tests live in tests/insights/test_publication_route.py.
         (frozenset({"POST"}), "/internal/v1/stories/publish"),
         (frozenset({"POST"}), "/internal/v1/pipelines/publish"),
+        (frozenset({"POST"}), "/internal/v1/deployments/publish"),
         (frozenset({"POST"}), "/internal/v1/jira-snapshots/publish"),
         # Ed25519 audience/expiry/semantic-key proof plus fresh Product, grant,
         # publication and task authority. Returns only a non-cacheable boolean.
@@ -318,14 +319,14 @@ class TestReviewedExceptionsAreStable:
         The story and pipeline sealed-batch proxies use that same verifier
         before accepting bytes, and the worker rechecks authority on admission.
         These two routes bring the reviewed exception count to 44. Jira snapshot
-        publication uses the same scoped verifier and adds one reviewed route.
+        and deployment publication use the same scoped verifier and each add a reviewed route.
         Updating this count requires reviewing the
         new route's authentication mechanism."""
-        assert len(REVIEWED_EXCEPTIONS) == 45, (
-            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 45. If a new exception was reviewed and added, update this count."
+        assert len(REVIEWED_EXCEPTIONS) == 46, (
+            f"REVIEWED_EXCEPTIONS has {len(REVIEWED_EXCEPTIONS)} entries, expected 46. If a new exception was reviewed and added, update this count."
         )
 
-    @pytest.mark.parametrize("kind", ["stories", "pipelines", "jira-snapshots"])
+    @pytest.mark.parametrize("kind", ["stories", "pipelines", "deployments", "jira-snapshots"])
     def test_publication_exception_keeps_reviewed_native_authority_verifier(self, internal_routes, kind):
         routes = [route for route in internal_routes if route.path == f"/internal/v1/{kind}/publish" and route.methods == {"POST"}]
         assert len(routes) == 1

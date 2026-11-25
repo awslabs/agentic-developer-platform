@@ -177,10 +177,11 @@ async def test_ci_02_versioned_feeds_on_one_binding_are_independent_and_reauthor
     selection = {"feed": "github", "binding_id": binding.id, "binding_generation": binding.generation}
     story = {**selection, "mode": "repository.story_history.v1"}
     pipeline = {**selection, "mode": "pipeline.runs.v1"}
-    body["feeds"] = [story, pipeline]
+    deployments = {**selection, "mode": "repository.deployments.v1"}
+    body["feeds"] = [story, pipeline, deployments]
     saved = await test_client.put(policy_path, json=body)
     assert saved.status_code == 200, saved.text
-    assert saved.json()["feeds"] == [story, pipeline]
+    assert saved.json()["feeds"] == [story, pipeline, deployments]
     assert saved.json()["setup_gaps"] == []
     duplicate = await test_client.put(policy_path, json={**body, "expected_revision": 1, "feeds": [story, story]})
     assert duplicate.status_code == 422
@@ -190,7 +191,7 @@ async def test_ci_02_versioned_feeds_on_one_binding_are_independent_and_reauthor
     endpoint = "/internal/v1/collection-jobs/insights-admission"
     admission.update(binding_id=binding.id, binding_generation=binding.generation, cell_id=grant.cell_id)
     created = []
-    for mode in (story["mode"], pipeline["mode"]):
+    for mode in (story["mode"], pipeline["mode"], deployments["mode"]):
         response = await test_client.post(
             endpoint, json={**admission, "mode": mode}, headers={"Idempotency-Key": f"continuous_mode_{mode.replace('.', '_')}_1234"}
         )
@@ -199,7 +200,7 @@ async def test_ci_02_versioned_feeds_on_one_binding_are_independent_and_reauthor
         assert job.request["insights_sources"] == [{**selection, "mode": mode}]
         assert job.request["story_history"] is (mode == story["mode"])
         created.append(response.json()["job_id"])
-    assert len(set(created)) == 2
+    assert len(set(created)) == 3
     denied = await test_client.post(
         endpoint, json={**admission, "mode": "backlog.issue_snapshot.v1"}, headers={"Idempotency-Key": "continuous_wrong_mode_1234"}
     )
@@ -210,7 +211,7 @@ async def test_ci_02_versioned_feeds_on_one_binding_are_independent_and_reauthor
         headers={"Idempotency-Key": "continuous_stale_mode_1234"},
     )
     assert stale.status_code == 409
-    assert await job_count(db_session) == 2
+    assert await job_count(db_session) == 3
     duplicate = await test_client.post(
         endpoint, json={**admission, "mode": story["mode"]}, headers={"Idempotency-Key": "continuous_duplicate_story_1234"}
     )

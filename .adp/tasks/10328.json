@@ -1,664 +1,617 @@
 {
   "version": 2,
   "issue": 10328,
-  "updated_at": "2026-11-23T09:17:55.103Z",
-  "node_address": "adp-10182/epic-10182/w1/deployment-evidence",
-  "flow_id": "4bc2b7b5-baa3-4296-8587-298e87050d26",
-  "scope_hash": "1352e0bb1c93bc36e40c99dd921856e6ec6c865ff15c9da5edbaa62a365cd68f",
+  "updated_at": "2026-11-25T03:56:31.764Z",
+  "node_address": "adp-10182-continuous/epic-10182/w2/CI-06",
+  "flow_id": "7619e76c-a31b-4a27-aa09-be9ae8656f09",
+  "scope_hash": "57b3b63e9f76287f9add23a15f2b38e54512e9726e37ef434dbe726b670fa4b1",
   "plan": [
     {
-      "id": "observations",
-      "title": "Preserve each observed deployment attempt and its artifact lineage",
+      "id": "collection",
+      "title": "Collect authorized deployment observations from both providers",
       "status": "done",
       "taskIds": [
-        "AC-01-c1",
-        "AC-01-c-wire",
-        "AC-01-t1",
-        "AC-01-c2",
-        "AC-01-t2"
+        "CI-06-verified-implementation-c1",
+        "CI-06-verified-implementation-t1",
+        "CI-06-verified-implementation-c2",
+        "CI-06-verified-implementation-t2"
       ],
-      "completed": 5,
-      "total": 5
+      "completed": 4,
+      "total": 4
     },
     {
-      "id": "uncertainty",
-      "title": "Make incomplete evidence explicit without changing legacy records",
+      "id": "admission",
+      "title": "Preserve source observations and target verification as distinct evidence",
       "status": "done",
       "taskIds": [
-        "AC-02-c1",
-        "AC-02-t1",
-        "AC-02-t2",
-        "AC-02-t3",
-        "AC-02-t4",
-        "AC-02-t5",
-        "AC-02-c2",
-        "AC-02-t6"
+        "CI-06-verified-implementation-c3",
+        "CI-06-verified-implementation-t3"
       ],
-      "completed": 8,
-      "total": 8
-    },
-    {
-      "id": "security",
-      "title": "Deny untrusted or expired deployment evidence before committing records",
-      "status": "done",
-      "taskIds": [
-        "AC-03-c1",
-        "AC-03-c-wire",
-        "AC-03-t1",
-        "AC-03-t2",
-        "AC-03-t3",
-        "AC-03-t4"
-      ],
-      "completed": 6,
-      "total": 6
+      "completed": 2,
+      "total": 2
     },
     {
       "id": "recovery",
-      "title": "Make lost responses safe to retry and keep corrected history",
+      "title": "Recover collection and publication after retries or worker restarts",
       "status": "done",
       "taskIds": [
-        "AC-04-c1",
-        "AC-04-t1",
-        "AC-04-t2",
-        "AC-04-t3",
-        "AC-04-c2",
-        "AC-04-t4"
+        "CI-06-verified-implementation-c4",
+        "CI-06-verified-implementation-c-wire",
+        "CI-06-verified-implementation-t4"
       ],
-      "completed": 6,
-      "total": 6
+      "completed": 3,
+      "total": 3
+    },
+    {
+      "id": "base-integration",
+      "title": "Preserve deployment observations while integrating current base behavior",
+      "status": "done",
+      "taskIds": [
+        "CI-06-base-merge-repair",
+        "CI-06-base-merge-verification"
+      ],
+      "completed": 2,
+      "total": 2
     }
   ],
   "tasks": [
     {
-      "id": "AC-01-c1",
+      "id": "CI-06-verified-implementation-c1",
       "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-01",
-      "title": "Normalize observed deployment attempts with artifact and environment lineage",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Read bounded GitHub deployment and status pages through the registered source connection",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/insights/adapters/deployment_evidence.py",
-        "modules/insights/schemas/deployment-evidence-v1.json"
+        "modules/gateway/src/internal/connector_source_broker.py"
       ],
-      "note": "Prior reviewed completion retained; deployment code is unchanged.",
+      "note": "Prior completion retained. Affected broker behavior passed in the 204-test merged-tree Gateway run.",
       "planStep": {
-        "id": "observations",
-        "title": "Preserve each observed deployment attempt and its artifact lineage"
+        "id": "collection",
+        "title": "Collect authorized deployment observations from both providers"
       },
       "commits": [
-        "ce4bba1"
+        "714f48c",
+        "a96ddd0",
+        "4933e4c",
+        "abb6407",
+        "cb86879",
+        "334c131",
+        "0bbedb3",
+        "6a04574",
+        "17be7a2",
+        "0c6e4cd",
+        "0a835e6",
+        "f416471",
+        "c2b658b",
+        "2903a00",
+        "dac5f68",
+        "4c680d6",
+        "77171c0",
+        "5c6fc54",
+        "47849a9",
+        "f88b214",
+        "1ea6506",
+        "30e0232",
+        "911a323",
+        "919e1c5",
+        "d8109cf",
+        "8ab7bf6",
+        "12732e2",
+        "e1ae850",
+        "1a6d858",
+        "06a7ebb",
+        "a103f6d",
+        "41a0d75",
+        "2cc56f3",
+        "63b0249",
+        "94e96b4",
+        "8866608",
+        "92157d5",
+        "d480c30",
+        "44a3aa6",
+        "46b924a",
+        "41fc09e",
+        "a05f7c6",
+        "516efe1",
+        "0cc34f8",
+        "5079ecd",
+        "c6edf0b",
+        "6cfa7f7",
+        "cb87f99",
+        "366144d",
+        "ac9c078",
+        "82e09b2",
+        "3beaf14",
+        "a1cfb8c",
+        "f054f91",
+        "dc09a98",
+        "8377426",
+        "f511af0",
+        "ef92f39",
+        "497dc6b",
+        "bbb490c",
+        "e34b415",
+        "e228328",
+        "9aec48b",
+        "c7fb497",
+        "02bba91",
+        "ef017e5",
+        "1a86b76",
+        "20fa7c1",
+        "ec242b4",
+        "fd3c1b9",
+        "09908c2",
+        "16b3dfa",
+        "ac59779",
+        "ed8e439",
+        "47ac5b3",
+        "e451e06",
+        "01c3864",
+        "5419655",
+        "5621e30",
+        "098b73d",
+        "8862c96",
+        "d47b493",
+        "e79ac71",
+        "2f2a57a",
+        "c20e85b",
+        "9394eb6",
+        "e590a1a",
+        "417a3b6",
+        "0e4c30f",
+        "c355233",
+        "8797a7e",
+        "bc870d1",
+        "ac5aa47",
+        "591ef9d",
+        "5d8bf49",
+        "2301417",
+        "3238798",
+        "c35b494",
+        "eef9e90",
+        "615e48c",
+        "1d79a75",
+        "8053d2c",
+        "c410cd3",
+        "5d3028a",
+        "057dd8a",
+        "a19842a",
+        "45b24f5",
+        "3b7555c",
+        "3f33781",
+        "a8e5e32",
+        "4cb794f",
+        "edad288",
+        "2c443ab",
+        "a360f0c",
+        "332f0ff",
+        "f38132b",
+        "7439cce",
+        "d891d65",
+        "6030a3c",
+        "d4a9925",
+        "31564f4",
+        "d541781",
+        "df52387",
+        "c32cdaa",
+        "ed27c0d",
+        "f1a3789",
+        "c7a6081",
+        "fff3d09",
+        "24d5600",
+        "0899eec",
+        "a2bffb0",
+        "574c6bd",
+        "6bbd11b",
+        "bd21218"
       ],
-      "started_at": "2026-11-23T08:03:12.040Z",
-      "finished_at": "2026-11-23T08:08:35.662Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "started_at": "2026-11-25T01:26:47.009Z",
+      "finished_at": "2026-11-25T01:44:47.509Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
       "attempt": 1,
-      "checkpoint_note": "Prior reviewed completion retained; deployment code is unchanged."
+      "checkpoint_note": "Prior completion retained. Affected broker behavior passed in the 204-test merged-tree Gateway run."
     },
     {
-      "id": "AC-01-c-wire",
-      "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-01",
-      "title": "Wire deployment evidence into shared admission without changing legacy evidence",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/emitter/upload_sessions.py",
-        "modules/insights/adapters/source.py"
-      ],
-      "note": "Prior shared-validation and mounted-admission verification retained.",
-      "planStep": {
-        "id": "observations",
-        "title": "Preserve each observed deployment attempt and its artifact lineage"
-      },
-      "started_at": "2026-11-23T08:08:35.662Z",
-      "finished_at": "2026-11-23T08:08:35.662Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior shared-validation and mounted-admission verification retained."
-    },
-    {
-      "id": "AC-01-t1",
+      "id": "CI-06-verified-implementation-t1",
       "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-01",
-      "title": "Run source-envelope and mounted-admission integration fixtures for failed A1 and successful A2",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Verify bounded GitHub pages, native IDs and denied repository scope with broker fixtures",
       "status": "done",
       "covers": [
-        "AC-01-c1",
-        "AC-01-c-wire"
+        "CI-06-verified-implementation-c1"
       ],
       "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
+        "modules/gateway/tests/products/test_collection_broker.py"
       ],
-      "note": "Prior SCN-01 pass in the 362-test run retained.",
+      "note": "Broker fixtures passed within the 204-test affected Gateway run.",
       "planStep": {
-        "id": "observations",
-        "title": "Preserve each observed deployment attempt and its artifact lineage"
+        "id": "collection",
+        "title": "Collect authorized deployment observations from both providers"
       },
-      "started_at": "2026-11-23T08:08:35.662Z",
-      "finished_at": "2026-11-23T08:08:35.662Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "commits": [
+        "4933e4c",
+        "abb6407",
+        "cb86879",
+        "334c131",
+        "0bbedb3",
+        "6a04574",
+        "17be7a2",
+        "0c6e4cd",
+        "0a835e6",
+        "f416471",
+        "c2b658b",
+        "2903a00",
+        "dac5f68",
+        "4c680d6",
+        "77171c0",
+        "5c6fc54",
+        "47849a9",
+        "f88b214",
+        "1ea6506",
+        "30e0232",
+        "911a323",
+        "919e1c5",
+        "d8109cf",
+        "8ab7bf6",
+        "12732e2",
+        "e1ae850",
+        "1a6d858",
+        "06a7ebb",
+        "a103f6d",
+        "41a0d75",
+        "2cc56f3",
+        "63b0249",
+        "94e96b4",
+        "8866608",
+        "92157d5",
+        "d480c30",
+        "44a3aa6",
+        "46b924a",
+        "41fc09e",
+        "a05f7c6",
+        "516efe1",
+        "0cc34f8",
+        "5079ecd",
+        "c6edf0b",
+        "6cfa7f7",
+        "cb87f99",
+        "366144d",
+        "ac9c078",
+        "82e09b2",
+        "3beaf14",
+        "a1cfb8c",
+        "f054f91",
+        "dc09a98",
+        "8377426",
+        "f511af0",
+        "ef92f39",
+        "497dc6b",
+        "bbb490c",
+        "e34b415",
+        "e228328",
+        "9aec48b",
+        "c7fb497",
+        "02bba91",
+        "ef017e5",
+        "1a86b76",
+        "20fa7c1",
+        "ec242b4",
+        "fd3c1b9",
+        "09908c2",
+        "16b3dfa",
+        "ac59779",
+        "ed8e439",
+        "47ac5b3",
+        "e451e06",
+        "01c3864",
+        "5419655",
+        "5621e30",
+        "098b73d",
+        "8862c96",
+        "d47b493",
+        "e79ac71",
+        "2f2a57a",
+        "c20e85b",
+        "9394eb6",
+        "e590a1a",
+        "417a3b6",
+        "0e4c30f",
+        "c355233",
+        "8797a7e",
+        "bc870d1",
+        "ac5aa47",
+        "591ef9d",
+        "5d8bf49",
+        "2301417",
+        "3238798",
+        "c35b494",
+        "eef9e90",
+        "615e48c",
+        "1d79a75",
+        "8053d2c",
+        "c410cd3",
+        "5d3028a",
+        "057dd8a",
+        "a19842a",
+        "45b24f5",
+        "3b7555c",
+        "3f33781",
+        "a8e5e32",
+        "4cb794f",
+        "edad288",
+        "2c443ab",
+        "a360f0c",
+        "332f0ff",
+        "f38132b",
+        "7439cce",
+        "d891d65",
+        "6030a3c",
+        "d4a9925",
+        "31564f4",
+        "d541781",
+        "df52387",
+        "c32cdaa",
+        "ed27c0d",
+        "f1a3789",
+        "c7a6081",
+        "fff3d09",
+        "24d5600",
+        "0899eec",
+        "a2bffb0",
+        "574c6bd",
+        "6bbd11b",
+        "bd21218"
+      ],
+      "started_at": "2026-11-25T01:44:47.509Z",
+      "finished_at": "2026-11-25T01:44:47.509Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
       "attempt": 1,
-      "checkpoint_note": "Prior SCN-01 pass in the 362-test run retained."
+      "checkpoint_note": "Broker fixtures passed within the 204-test affected Gateway run."
     },
     {
-      "id": "AC-02-c1",
+      "id": "CI-06-verified-implementation-c2",
       "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-02",
-      "title": "Represent absent and contradictory facts as explicit gaps without inventing outcomes",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Read bounded GitLab deployment and detail pages through the managed source connection",
       "status": "done",
       "covers": [],
       "files": [
+        "modules/gateway/src/internal/connector_source_broker.py"
+      ],
+      "note": "Prior native-response compatibility repair retained; missing project_id remains accepted while explicit foreign identities remain rejected.",
+      "planStep": {
+        "id": "collection",
+        "title": "Collect authorized deployment observations from both providers"
+      },
+      "commits": [
+        "3255106"
+      ],
+      "started_at": "2026-11-25T01:44:47.509Z",
+      "finished_at": "2026-11-25T01:53:48.896Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
+      "attempt": 1,
+      "checkpoint_note": "Prior native-response compatibility repair retained; missing project_id remains accepted while explicit foreign identities remain rejected."
+    },
+    {
+      "id": "CI-06-verified-implementation-t2",
+      "kind": "test",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Verify bounded GitLab pages, native IDs and denied project scope with broker fixtures",
+      "status": "done",
+      "covers": [
+        "CI-06-verified-implementation-c2"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_collection_broker.py"
+      ],
+      "note": "Python broker fixtures passed on the merged tree. Final-revision Go execution remains with CI.",
+      "planStep": {
+        "id": "collection",
+        "title": "Collect authorized deployment observations from both providers"
+      },
+      "started_at": "2026-11-25T01:53:48.896Z",
+      "finished_at": "2026-11-25T01:53:48.896Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
+      "attempt": 1,
+      "checkpoint_note": "Python broker fixtures passed on the merged tree. Final-revision Go execution remains with CI."
+    },
+    {
+      "id": "CI-06-verified-implementation-c3",
+      "kind": "code",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Normalize provider attempts and status revisions without inferring target success",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/insights/adapters/repository_deployments.py",
         "modules/insights/adapters/deployment_evidence.py"
       ],
-      "note": "Prior incomplete-evidence and legacy verification retained.",
+      "note": "Prior normalization and exact source_scope repairs retained. Deployment regressions passed in the merged-tree Insights run.",
       "planStep": {
-        "id": "uncertainty",
-        "title": "Make incomplete evidence explicit without changing legacy records"
+        "id": "admission",
+        "title": "Preserve source observations and target verification as distinct evidence"
       },
       "commits": [
-        "ce52982"
+        "a5ba532"
       ],
-      "started_at": "2026-11-23T08:08:35.662Z",
-      "finished_at": "2026-11-23T08:09:56.267Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "started_at": "2026-11-25T01:53:48.896Z",
+      "finished_at": "2026-11-25T02:10:27.540Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
       "attempt": 1,
-      "checkpoint_note": "Prior incomplete-evidence and legacy verification retained."
+      "checkpoint_note": "Prior normalization and exact source_scope repairs retained. Deployment regressions passed in the merged-tree Insights run."
     },
     {
-      "id": "AC-02-t1",
+      "id": "CI-06-verified-implementation-t3",
       "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-02",
-      "title": "Run normalized-gap fixtures and legacy-v1 regression tests",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Verify failed and successful attempts, retained target receipts, CI-only gaps and status revision deduplication",
       "status": "done",
       "covers": [
-        "AC-02-c1"
+        "CI-06-verified-implementation-c3"
       ],
       "files": [
         "modules/insights/tests/test_deployment_evidence.py"
       ],
-      "note": "Prior SCN-02 pass in the 362-test run retained.",
+      "note": "Deployment evidence scenarios passed. The separate HEAD-based packaging error does not affect these test results.",
       "planStep": {
-        "id": "uncertainty",
-        "title": "Make incomplete evidence explicit without changing legacy records"
+        "id": "admission",
+        "title": "Preserve source observations and target verification as distinct evidence"
       },
-      "started_at": "2026-11-23T08:09:56.267Z",
-      "finished_at": "2026-11-23T08:09:56.267Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "started_at": "2026-11-25T02:10:27.540Z",
+      "finished_at": "2026-11-25T02:10:27.540Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
       "attempt": 1,
-      "checkpoint_note": "Prior SCN-02 pass in the 362-test run retained."
+      "checkpoint_note": "Deployment evidence scenarios passed. The separate HEAD-based packaging error does not affect these test results."
     },
     {
-      "id": "AC-02-t2",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-02",
-      "title": "Reject green CI as deployment proof in a negative-path fixture",
-      "status": "done",
-      "covers": [
-        "AC-02-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior CI-only negative fixture pass retained.",
-      "planStep": {
-        "id": "uncertainty",
-        "title": "Make incomplete evidence explicit without changing legacy records"
-      },
-      "started_at": "2026-11-23T08:09:56.267Z",
-      "finished_at": "2026-11-23T08:09:56.267Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior CI-only negative fixture pass retained."
-    },
-    {
-      "id": "AC-02-t3",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-02",
-      "title": "Keep artifact attribution empty when the observed digest is missing",
-      "status": "done",
-      "covers": [
-        "AC-02-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior missing-digest fixture pass retained.",
-      "planStep": {
-        "id": "uncertainty",
-        "title": "Make incomplete evidence explicit without changing legacy records"
-      },
-      "started_at": "2026-11-23T08:09:56.267Z",
-      "finished_at": "2026-11-23T08:09:56.267Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior missing-digest fixture pass retained."
-    },
-    {
-      "id": "AC-02-t4",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-02",
-      "title": "Keep contradictory receipt facts unknown in a negative-path fixture",
-      "status": "done",
-      "covers": [
-        "AC-02-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior contradictory-receipt fixture pass retained.",
-      "planStep": {
-        "id": "uncertainty",
-        "title": "Make incomplete evidence explicit without changing legacy records"
-      },
-      "started_at": "2026-11-23T08:09:56.267Z",
-      "finished_at": "2026-11-23T08:09:56.267Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior contradictory-receipt fixture pass retained."
-    },
-    {
-      "id": "AC-02-t5",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-02",
-      "title": "Verify legacy-v1 environment context does not imply deployment",
-      "status": "done",
-      "covers": [
-        "AC-02-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior legacy-v1 regression pass retained.",
-      "planStep": {
-        "id": "uncertainty",
-        "title": "Make incomplete evidence explicit without changing legacy records"
-      },
-      "started_at": "2026-11-23T08:09:56.267Z",
-      "finished_at": "2026-11-23T08:09:56.267Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior legacy-v1 regression pass retained."
-    },
-    {
-      "id": "AC-03-c1",
+      "id": "CI-06-verified-implementation-c4",
       "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-03",
-      "title": "Validate deployment source integrity and nested authorization at finalize",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Connect scheduled provider collection to durable bounded continuation and publication",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/insights/emitter/upload_sessions.py"
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/deployment_collection.go",
+        "modules/insights/worker/source_refresh.py"
       ],
-      "note": "Prior authorization and integrity inspection retained; security-sensitive code is unchanged.",
+      "note": "Prior completion retained. Merge resolution preserves both deployment and Jira collector publication destinations; Go formatting passed, execution remains with CI.",
       "planStep": {
-        "id": "security",
-        "title": "Deny untrusted or expired deployment evidence before committing records"
+        "id": "recovery",
+        "title": "Recover collection and publication after retries or worker restarts"
       },
       "commits": [
-        "b2afd99"
+        "781df97",
+        "81a5acd",
+        "9709e8c",
+        "5dd4678",
+        "3785ce5",
+        "d9be1f8"
       ],
-      "started_at": "2026-11-23T08:09:56.267Z",
-      "finished_at": "2026-11-23T08:12:32.897Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "started_at": "2026-11-25T02:10:27.540Z",
+      "finished_at": "2026-11-25T02:50:35.405Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
       "attempt": 1,
-      "checkpoint_note": "Prior authorization and integrity inspection retained; security-sensitive code is unchanged."
+      "checkpoint_note": "Prior completion retained. Merge resolution preserves both deployment and Jira collector publication destinations; Go formatting passed, execution remains with CI."
     },
     {
-      "id": "AC-03-c-wire",
+      "id": "CI-06-verified-implementation-c-wire",
       "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-03",
-      "title": "Connect deployment validation to the mounted HTTP admission route",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Wire normalized provider observations into production admission and Events",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/insights/emitter/upload_sessions.py",
-        "modules/insights/emitter/Dockerfile"
+        "modules/gateway/src/insights_results/publication.py",
+        "modules/insights/worker/deployment_runtime.py",
+        "modules/insights/worker/Dockerfile",
+        "modules/insights/README.md"
       ],
-      "note": "Prior mounted-route and runtime-layout passes retained. Supplied current-head CI now reports build-images successful.",
+      "note": "Both publication paths and adapter packages survive the merge. Prior seal-integrity and current-binding protections remain covered by passing regressions.",
       "planStep": {
-        "id": "security",
-        "title": "Deny untrusted or expired deployment evidence before committing records"
+        "id": "recovery",
+        "title": "Recover collection and publication after retries or worker restarts"
       },
-      "started_at": "2026-11-23T08:12:32.897Z",
-      "finished_at": "2026-11-23T08:12:32.897Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "commits": [
+        "e965907",
+        "9709e8c",
+        "5dd4678",
+        "3785ce5",
+        "d9be1f8"
+      ],
+      "started_at": "2026-11-25T02:50:35.405Z",
+      "finished_at": "2026-11-25T02:50:35.405Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
       "attempt": 1,
-      "checkpoint_note": "Prior mounted-route and runtime-layout passes retained. Supplied current-head CI now reports build-images successful."
+      "checkpoint_note": "Both publication paths and adapter packages survive the merge. Prior seal-integrity and current-binding protections remain covered by passing regressions."
     },
     {
-      "id": "AC-03-t1",
+      "id": "CI-06-verified-implementation-t4",
       "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-03",
-      "title": "Run mounted HTTP denial fixtures with independent sink reads",
+      "criterion": "CI-06-verified-implementation",
+      "title": "Verify paginated replay, changed status revisions and restart recovery through scheduled admission and Events",
       "status": "done",
       "covers": [
-        "AC-03-c1",
-        "AC-03-c-wire"
+        "CI-06-verified-implementation-c4",
+        "CI-06-verified-implementation-c-wire"
       ],
       "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/deployment_collection_test.go",
+        "modules/insights/tests/test_deployment_runtime.py",
+        "modules/gateway/tests/insights/test_publication_route.py"
       ],
-      "note": "Prior SCN-03 pass in the 362-test run retained.",
+      "note": "Prior completion retained. Merged-tree Python replay, revocation, seal-integrity, and cross-feed rejection cases passed. Final-revision Go fixtures await CI.",
       "planStep": {
-        "id": "security",
-        "title": "Deny untrusted or expired deployment evidence before committing records"
+        "id": "recovery",
+        "title": "Recover collection and publication after retries or worker restarts"
       },
-      "started_at": "2026-11-23T08:12:32.897Z",
-      "finished_at": "2026-11-23T08:12:32.897Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "commits": [
+        "260adac",
+        "9709e8c",
+        "5dd4678",
+        "3785ce5",
+        "d9be1f8"
+      ],
+      "started_at": "2026-11-25T02:50:35.405Z",
+      "finished_at": "2026-11-25T02:50:35.405Z",
+      "run_id": "orch:eeff3cb2-5642-5818-8178-fdc881d526cd",
       "attempt": 1,
-      "checkpoint_note": "Prior SCN-03 pass in the 362-test run retained."
+      "checkpoint_note": "Prior completion retained. Merged-tree Python replay, revocation, seal-integrity, and cross-feed rejection cases passed. Final-revision Go fixtures await CI."
     },
     {
-      "id": "AC-03-t2",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-03",
-      "title": "Deny foreign and revoked sources in negative-path fixtures",
-      "status": "done",
-      "covers": [
-        "AC-03-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior foreign-source and revoked-source fixture passes retained.",
-      "planStep": {
-        "id": "security",
-        "title": "Deny untrusted or expired deployment evidence before committing records"
-      },
-      "started_at": "2026-11-23T08:12:32.897Z",
-      "finished_at": "2026-11-23T08:12:32.897Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior foreign-source and revoked-source fixture passes retained."
-    },
-    {
-      "id": "AC-03-t3",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-03",
-      "title": "Reject modified source bytes in a negative-path fixture",
-      "status": "done",
-      "covers": [
-        "AC-03-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior modified-byte and forged-outcome fixture passes retained.",
-      "planStep": {
-        "id": "security",
-        "title": "Deny untrusted or expired deployment evidence before committing records"
-      },
-      "started_at": "2026-11-23T08:12:32.897Z",
-      "finished_at": "2026-11-23T08:12:32.897Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior modified-byte and forged-outcome fixture passes retained."
-    },
-    {
-      "id": "AC-03-t4",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-03",
-      "title": "Reject an expired session in a negative-path fixture",
-      "status": "done",
-      "covers": [
-        "AC-03-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior expired-session fixture pass retained.",
-      "planStep": {
-        "id": "security",
-        "title": "Deny untrusted or expired deployment evidence before committing records"
-      },
-      "started_at": "2026-11-23T08:12:32.897Z",
-      "finished_at": "2026-11-23T08:12:32.897Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior expired-session fixture pass retained."
-    },
-    {
-      "id": "AC-04-c1",
+      "id": "CI-06-base-merge-repair",
       "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-04",
-      "title": "Preserve immutable attempts while replaying and appending corrections",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/emitter/upload_sessions.py",
-        "modules/insights/adapters/deployment_evidence.py"
-      ],
-      "note": "Prior replay, predecessor, restart, and conflict verification retained.",
-      "planStep": {
-        "id": "recovery",
-        "title": "Make lost responses safe to retry and keep corrected history"
-      },
-      "commits": [
-        "4cc906a"
-      ],
-      "started_at": "2026-11-23T08:12:32.897Z",
-      "finished_at": "2026-11-23T08:15:42.746Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior replay, predecessor, restart, and conflict verification retained."
-    },
-    {
-      "id": "AC-04-t1",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-04",
-      "title": "Run durable restart and correction integration fixtures against receipts and attempts",
+      "criterion": "Repair the controller-prepared base merge without losing either feature",
+      "title": "Reconcile deployment and Jira publication behavior",
       "status": "done",
       "covers": [
-        "AC-04-c1"
+        "CI-06-verified-implementation-c-wire"
       ],
       "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
+        "modules/gateway/src/insights_results/publication.py",
+        "modules/gateway/src/internal/route_authority_manifest.py",
+        "modules/gateway/src/products/collection_jobs.py",
+        "modules/gateway/tests/auth/test_mounted_route_identity_coverage.py",
+        "modules/gateway/tests/insights/test_publication_route.py",
+        "modules/insights/poc/devlake/cmd/collector-worker/internal/worker/gateway.go",
+        "modules/insights/tests/test_worker_image.py",
+        "modules/insights/worker/Dockerfile"
       ],
-      "note": "Prior SCN-04 pass in the 362-test run retained.",
+      "note": "All eight working-tree conflicts reconciled; no conflict markers or whitespace errors remain. Controller owns index finalization and publication.",
       "planStep": {
-        "id": "recovery",
-        "title": "Make lost responses safe to retry and keep corrected history"
+        "id": "base-integration",
+        "title": "Preserve deployment observations while integrating current base behavior"
       },
-      "started_at": "2026-11-23T08:15:42.746Z",
-      "finished_at": "2026-11-23T08:15:42.746Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "started_at": "2026-11-25T03:56:31.764Z",
+      "finished_at": "2026-11-25T03:56:31.764Z",
+      "run_id": "7bf3683e-b7ff-57d9-b7b9-83e82bfc156b",
       "attempt": 1,
-      "checkpoint_note": "Prior SCN-04 pass in the 362-test run retained."
+      "checkpoint_note": "All eight working-tree conflicts reconciled; no conflict markers or whitespace errors remain. Controller owns index finalization and publication."
     },
     {
-      "id": "AC-04-t2",
+      "id": "CI-06-base-merge-verification",
       "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-04",
-      "title": "Verify unchanged replay returns the same receipt after a lost response",
+      "criterion": "Verify affected behavior and report final-head CI limitations",
+      "title": "Verify merged authorization, packaging and applicable local checks",
       "status": "done",
       "covers": [
-        "AC-04-c1"
+        "CI-06-base-merge-repair"
       ],
       "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
+        "modules/gateway/tests/insights/test_publication_route.py",
+        "modules/gateway/tests/auth/test_mounted_route_identity_coverage.py",
+        "modules/insights/tests/test_worker_image.py"
       ],
-      "note": "Prior durable-restart replay fixture pass retained.",
+      "note": "Gateway command: python -m pytest tests/products/test_collection_broker.py tests/products/test_insights_policy.py tests/insights/test_publication_route.py tests/auth/test_mounted_route_identity_coverage.py -q -o addopts=. Insights command from repository root: python modules/insights/scripts/publish_ci_evidence.py run-tests /tmp/ci06-merge-insights.json. Results and the HEAD-archive limitation are",
       "planStep": {
-        "id": "recovery",
-        "title": "Make lost responses safe to retry and keep corrected history"
+        "id": "base-integration",
+        "title": "Preserve deployment observations while integrating current base behavior"
       },
-      "started_at": "2026-11-23T08:15:42.746Z",
-      "finished_at": "2026-11-23T08:15:42.746Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
+      "started_at": "2026-11-25T03:56:31.764Z",
+      "finished_at": "2026-11-25T03:56:31.764Z",
+      "run_id": "7bf3683e-b7ff-57d9-b7b9-83e82bfc156b",
       "attempt": 1,
-      "checkpoint_note": "Prior durable-restart replay fixture pass retained."
-    },
-    {
-      "id": "AC-04-t3",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-04",
-      "title": "Verify changed bytes at the same identity conflict without overwriting history",
-      "status": "done",
-      "covers": [
-        "AC-04-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior changed-identity conflict and missing-predecessor fixture passes retained.",
-      "planStep": {
-        "id": "recovery",
-        "title": "Make lost responses safe to retry and keep corrected history"
-      },
-      "started_at": "2026-11-23T08:15:42.746Z",
-      "finished_at": "2026-11-23T08:15:42.746Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior changed-identity conflict and missing-predecessor fixture passes retained."
-    },
-    {
-      "id": "AC-01-c2",
-      "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-01",
-      "title": "Bridge retained native deployment receipts into the existing admission publisher",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/adapters/deployment_evidence.py",
-        "modules/insights/scripts/publish_ci_evidence.py"
-      ],
-      "note": "Prior native-deployment and report-publisher integration verification retained.",
-      "planStep": {
-        "id": "observations",
-        "title": "Preserve each observed deployment attempt and its artifact lineage"
-      },
-      "commits": [
-        "dbcc4c1"
-      ],
-      "started_at": "2026-11-23T08:15:42.746Z",
-      "finished_at": "2026-11-23T08:18:34.316Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior native-deployment and report-publisher integration verification retained."
-    },
-    {
-      "id": "AC-01-t2",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-01",
-      "title": "Run retained Gateway producer-shaped fixtures through normalization and mounted admission",
-      "status": "done",
-      "covers": [
-        "AC-01-c2"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior retained-receipt and dispatch-negative fixture passes retained.",
-      "planStep": {
-        "id": "observations",
-        "title": "Preserve each observed deployment attempt and its artifact lineage"
-      },
-      "started_at": "2026-11-23T08:18:34.316Z",
-      "finished_at": "2026-11-23T08:18:34.316Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior retained-receipt and dispatch-negative fixture passes retained."
-    },
-    {
-      "id": "AC-02-c2",
-      "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-02",
-      "title": "Keep optional build and commit links qualified or absent when producer proof is missing",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/adapters/deployment_evidence.py"
-      ],
-      "note": "Prior qualified-reference inspection and associated test passes retained.",
-      "planStep": {
-        "id": "uncertainty",
-        "title": "Make incomplete evidence explicit without changing legacy records"
-      },
-      "commits": [
-        "2edf4f5"
-      ],
-      "started_at": "2026-11-23T08:18:34.316Z",
-      "finished_at": "2026-11-23T08:21:10.573Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior qualified-reference inspection and associated test passes retained."
-    },
-    {
-      "id": "AC-02-t6",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-02",
-      "title": "Reject ambiguous cross-source links and preserve missing Argo or release attribution as gaps",
-      "status": "done",
-      "covers": [
-        "AC-02-c2"
-      ],
-      "files": [
-        "modules/insights/tests/test_deployment_evidence.py"
-      ],
-      "note": "Prior qualified-link, Argo, and artifact-only fixture passes retained.",
-      "planStep": {
-        "id": "uncertainty",
-        "title": "Make incomplete evidence explicit without changing legacy records"
-      },
-      "started_at": "2026-11-23T08:21:10.573Z",
-      "finished_at": "2026-11-23T08:21:10.573Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior qualified-link, Argo, and artifact-only fixture passes retained."
-    },
-    {
-      "id": "AC-04-c2",
-      "kind": "code",
-      "criterion": "aws-e/adp#10328:AC-04",
-      "title": "Require all four deployment scenarios in Insights CI discovery and pass checks",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/scripts/publish_ci_evidence.py"
-      ],
-      "note": "Combined deployment, source-refresh, report-admission, and report-contract guards remain unchanged.",
-      "planStep": {
-        "id": "recovery",
-        "title": "Make lost responses safe to retry and keep corrected history"
-      },
-      "commits": [
-        "3cb541a",
-        "c3eec88",
-        "ff8d267"
-      ],
-      "started_at": "2026-11-23T08:21:10.573Z",
-      "finished_at": "2026-11-23T08:32:39.462Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Combined deployment, source-refresh, report-admission, and report-contract guards remain unchanged."
-    },
-    {
-      "id": "AC-04-t4",
-      "kind": "test",
-      "criterion": "aws-e/adp#10328:AC-04",
-      "title": "Fail CI selection on missing or skipped deployment scenarios",
-      "status": "done",
-      "covers": [
-        "AC-04-c2"
-      ],
-      "files": [
-        "modules/insights/tests/test_capture_contract.py"
-      ],
-      "note": "Prior missing/skipped-selector and combined CLI-guard regression passes retained.",
-      "planStep": {
-        "id": "recovery",
-        "title": "Make lost responses safe to retry and keep corrected history"
-      },
-      "commits": [
-        "3cb541a",
-        "ff8d267"
-      ],
-      "started_at": "2026-11-23T08:32:39.462Z",
-      "finished_at": "2026-11-23T08:32:39.462Z",
-      "run_id": "orch:c4ac6fa5-c7a9-5ef4-a245-25c5a5896b77",
-      "attempt": 1,
-      "checkpoint_note": "Prior missing/skipped-selector and combined CLI-guard regression passes retained."
+      "checkpoint_note": "Gateway command: python -m pytest tests/products/test_collection_broker.py tests/products/test_insights_policy.py tests/insights/test_publication_route.py tests/auth/test_mounted_route_identity_coverage.py -q -o addopts=. Insights command from repository root: python modules/insights/scripts/publish_ci_evidence.py run-tests /tmp/ci06-merge-insights.json. Results and the HEAD-archive limitation are"
     }
   ]
 }

@@ -6,6 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY modules/insights/worker/server.py /app/server.py
 COPY modules/insights/worker/pipeline_runtime.py /app/pipeline_runtime.py
 COPY modules/insights/worker/story_runtime.py /app/story_runtime.py
+COPY modules/insights/worker/deployment_runtime.py /app/deployment_runtime.py
 COPY modules/insights/worker/story_trace.py /app/story_trace.py
 COPY modules/insights/worker/events.py /app/events.py
 COPY modules/insights/worker/dataset_runtime.py /app/dataset_runtime.py
@@ -21,6 +22,7 @@ COPY modules/insights/emitter/registry_adapter.py modules/insights/emitter/regis
 COPY modules/insights/emitter/upload_sessions.py /app/upload_sessions.py
 COPY modules/insights/schemas/admission-v2.json /app/admission-v2.json
 COPY modules/insights/adapters/source.py modules/insights/adapters/story_history.py modules/insights/adapters/jira_snapshot.py modules/insights/adapters/deployment_evidence.py /app/insights/adapters/
+COPY modules/insights/adapters/repository_deployments.py /app/insights/adapters/repository_deployments.py
 COPY modules/insights/adapters/__init__.py modules/insights/adapters/ci_evidence.py modules/insights/adapters/native_lineage.py modules/insights/adapters/report_evidence.py modules/insights/adapters/requirements.py modules/insights/adapters/usage_lineage.py /app/insights/adapters/
 COPY modules/insights/schemas/source-evidence-v1.json modules/insights/schemas/deployment-evidence-v1.json modules/insights/schemas/report-evidence-v1.json /app/insights/schemas/
 COPY modules/insights/schemas/usage-evidence-v1.json /app/insights/schemas/usage-evidence-v1.json

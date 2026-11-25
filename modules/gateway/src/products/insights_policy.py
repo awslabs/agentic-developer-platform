@@ -19,8 +19,8 @@ from src.shared.schemas.auth import TokenContext
 router = APIRouter(prefix="/v1/products/{product_id}/projects/{project_id}/insights-policy", tags=["products"])
 SUPPORTED_FEEDS = {"github": "repository", "gitlab": "repository", "jira": "tracker"}
 SOURCE_MODES = {
-    "github": ("repository.story_history.v1", "pipeline.runs.v1"),
-    "gitlab": ("repository.story_history.v1", "pipeline.runs.v1"),
+    "github": ("repository.story_history.v1", "pipeline.runs.v1", "repository.deployments.v1"),
+    "gitlab": ("repository.story_history.v1", "pipeline.runs.v1", "repository.deployments.v1"),
     "jira": ("backlog.issue_snapshot.v1",),
 }
 LEGACY_MODES = {"github": "pipeline.runs.v1", "gitlab": "pipeline.runs.v1", "jira": "backlog.issue_snapshot.v1"}
@@ -31,7 +31,7 @@ class FeedSelection(BaseModel):
     feed: Literal["github", "gitlab", "jira"]
     binding_id: str = Field(min_length=1, max_length=36)
     binding_generation: int = Field(ge=1)
-    mode: Literal["repository.story_history.v1", "pipeline.runs.v1", "backlog.issue_snapshot.v1"] | None = None
+    mode: Literal["repository.story_history.v1", "pipeline.runs.v1", "repository.deployments.v1", "backlog.issue_snapshot.v1"] | None = None
 
     @model_validator(mode="after")
     def supported_mode(self):

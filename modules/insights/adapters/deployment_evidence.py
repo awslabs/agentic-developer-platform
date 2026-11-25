@@ -152,6 +152,15 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
                                             source_connection_id=source_connection_id,
                                             policy_revision=document["policy_revision"],
                                             observed_at=document["produced_at"])
+            elif document.get("native_kind") in ("github", "gitlab"):
+                from .repository_deployments import repository_documents
+                expected = repository_documents(
+                    item["deployment"], item["status"], provider=item["provider"],
+                    source_native_id=item["source_native_id"], tenant_id=tenant_id, project_id=project_id,
+                    product_id=document["product_id"], source_connection_id=source_connection_id,
+                    policy_revision=document["policy_revision"], observed_at=document["produced_at"],
+                    source_repository_url=item["source_repository_url"],
+                )
             else:
                 expected = native_documents(item, source_connection_id=source_connection_id,
                                             policy_revision=document["policy_revision"])
@@ -193,6 +202,10 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
         gaps.append("application_digest_unobserved")
         if document.get("gitops_revision") is None:
             gaps.append("gitops_revision_unverified")
+    if document.get("native_kind") in ("github", "gitlab"):
+        gaps.append("target_verification_missing")
+        if payload is None:
+            gaps.append("source_status_missing")
     for name in ("build_ref", "commit_ref"):
         if document.get(name) is None:
             gaps.append(name + "_missing")
@@ -222,5 +235,17 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
         "gaps": gaps,
         "source_document": document,
     }
+    if document.get("native_kind") in ("github", "gitlab"):
+        if payload and payload["observed_at"] and "receipt_status_conflict" not in gaps:
+            record["outcome"] = {"in_progress": "running", "queued": "pending", "error": "failed"}.get(
+                status.lower(), record["outcome"])
+        record.update(
+            observation_basis="source_reported" if payload else "source_unobserved",
+            target_verified_outcome="unknown",
+            native_status_id=document.get("native_status_id"), native_job_id=document.get("native_job_id"),
+            source_commit=document.get("source_commit"),
+            source_native_id=document.get("source_native_id"), source_repository_url=document.get("source_repository_url"),
+            source_scope=document["source_native_id"],
+        )
     record["lineage_ref"] = reference(record)
     return [record]

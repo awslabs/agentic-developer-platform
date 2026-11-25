@@ -100,12 +100,12 @@ class SourceRefreshTest(unittest.TestCase):
         self.assertEqual(len(ledgers), 3)
         self.assertFalse(any(key.startswith("datasets/v2/slots/") for _, key in self.storage.objects))
 
-    def test_mounted_continuous_tick_serializes_two_current_feeds_and_paginates(self):
+    def test_mounted_continuous_tick_serializes_deployment_feed_and_recovers_cursor(self):
         self.enabled = True
         scope = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a",
                  "cell_id": "cell-a", "generation": "1", "interval_seconds": 600,
                  "feeds": [{"source_id": "source-a", "grant_id": "source-a", "binding_generation": 2,
-                            "feed": mode} for mode in ("repository.story_history.v1", "pipeline.runs.v1")]}
+                            "feed": mode} for mode in ("repository.story_history.v1", "pipeline.runs.v1", "repository.deployments.v1")]}
         policy_enabled = [True]
         original_get = self.authority.get
 
@@ -116,6 +116,7 @@ class SourceRefreshTest(unittest.TestCase):
 
         self.authority.get = get
         admissions = []
+        backfills = {}
 
         def gateway_opener(request, timeout):
             self.assertEqual(timeout, 30)
@@ -135,7 +136,7 @@ class SourceRefreshTest(unittest.TestCase):
                 job_id = path.path.split("/")[-2]
                 response = {"job_id": job_id, "product_id": scope["product_id"], "project_id": scope["project_id"],
                             "state": self.authority.jobs[job_id], "created_at": (self.now - timedelta(minutes=3)).isoformat(),
-                            "backfill": {"complete": True}, "publication_required": True}
+                            "backfill": backfills.get(job_id, {"complete": True}), "publication_required": True}
             return io.BytesIO(json.dumps(response).encode())
 
         service = ServiceGateway("https://gateway.example", "us-east-1", opener=gateway_opener,
@@ -156,27 +157,52 @@ class SourceRefreshTest(unittest.TestCase):
         first = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(first.json()["next_cursor"], "next-product")
-        self.assertEqual([item["state"] for item in first.json()["feeds"]], ["started", "started"])
-        self.assertEqual([body["mode"] for body, _ in admissions], ["repository.story_history.v1", "pipeline.runs.v1"])
+        self.assertEqual([item["state"] for item in first.json()["feeds"]], ["started", "started", "started"])
+        self.assertEqual([body["mode"] for body, _ in admissions], ["repository.story_history.v1", "pipeline.runs.v1", "repository.deployments.v1"])
         self.assertTrue(all(body["binding_generation"] == 2 and body["cell_id"] == "cell-a" for body, _ in admissions))
-        self.assertEqual(len({key for _, key in admissions}), 2)
-        self.assertEqual(len(admissions), 2)
+        self.assertEqual(len({key for _, key in admissions}), 3)
+        self.assertEqual(len(admissions), 3)
         self.assertEqual(client.post(path, headers={"Authorization": "Bearer fixture-token"},
                                      json={"cell_id": "cell-a"}).status_code, 200)
-        self.assertEqual(len(admissions), 2)
+        self.assertEqual(len(admissions), 3)
         next_page = client.post(path, headers={"Authorization": "Bearer fixture-token"},
                                 json={"cell_id": "cell-a", "cursor": "next-product"})
         self.assertEqual(next_page.json(), {"feeds": [], "next_cursor": None})
+        cursor = json.dumps({"kind": "deployment_status", "page": 2, "listing_page": 1,
+                             "status_page": 2, "after_id": "91", "list_digest": "f" * 64,
+                             "feed_mode": "repository.deployments.v1", "feed_generation": 2})
+        backfills["service-job-3"] = {"complete": False, "next_cursor": cursor,
+                                       "cutoff": admissions[2][0]["cutoff"]}
+        self.authority.jobs["service-job-3"] = "succeeded"
+        restarted = FastAPI()
+        restarted.include_router(source_router(self.authority, self.sink, enabled=lambda: self.enabled,
+            interval_seconds=lambda: self.interval, selection=lambda: self.selection,
+            clock=lambda: self.now, opener=self.admit, service_gateway=service))
+        client = TestClient(restarted)
+        self.now += timedelta(minutes=10)
+        resumed = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
+        self.assertEqual(resumed.status_code, 200, resumed.text)
+        self.assertEqual(admissions[3][0]["mode"], "repository.deployments.v1")
+        self.assertEqual(admissions[3][0]["continuation_cursor"], cursor)
+        self.assertEqual(len(admissions), 4)
+        client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
+        self.assertEqual(len(admissions), 4)
         policy_enabled[0] = False
         revoked = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
         self.assertEqual(revoked.status_code, 403)
-        self.assertEqual(len(admissions), 2)
+        self.assertEqual(len(admissions), 4)
         policy_enabled[0] = True
         scope["generation"] = "2"
         scope["feeds"] = []
         denied = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
         self.assertEqual(denied.json()["feeds"], [])
-        self.assertEqual(len(admissions), 2)
+        self.assertEqual(len(admissions), 4)
+
+    def test_deployment_mode_cannot_enter_legacy_unpinned_slots(self):
+        self.enabled = True
+        self.selection["feeds"][0]["feed"] = "repository.deployments.v1"
+        self.assertEqual(self.tick().status_code, 403)
+        self.assertEqual(self.requests, [])
 
     def test_invalid_interval_and_denied_scope(self):
         self.enabled = True

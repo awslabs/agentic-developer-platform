@@ -9,7 +9,7 @@ func TestFeedCheckpointSeparatesModeAndBindingGeneration(t *testing.T) {
 	source := Source{Tool: "github", CellID: "cell", TenantID: "tenant", ProjectID: "project",
 		ConnectionID: "connection", Scope: "42", BindingGeneration: 1}
 	legacy := SourceCheckpointKey(source)
-	for _, mode := range []string{"repository.story_history.v1", "pipeline.runs.v1"} {
+	for _, mode := range []string{"repository.story_history.v1", "pipeline.runs.v1", "repository.deployments.v1"} {
 		source.FeedMode = mode
 		first := SourceCheckpointKey(source)
 		if first == legacy || !validSourceKey(first, "cell") {

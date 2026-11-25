@@ -95,6 +95,7 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 	}
 	latest := make(map[NativeKey]BatchItem)
 	selections := make(map[string]*sealedSelection)
+	ignored := make(map[string]bool)
 	newest := make(map[NativeKey]int64)
 	covered := make(map[string]bool)
 	count, totalBytes := 0, 0
@@ -108,6 +109,9 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 			rows.Close()
 			return CollectedDomain{}, ErrBatch
 		}
+		if ignored[batchID] {
+			continue
+		}
 		totalBytes += len(itemBytes)
 		if count > 100000 || totalBytes > 104857600 {
 			rows.Close()
@@ -119,6 +123,11 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 			if err != nil {
 				rows.Close()
 				return CollectedDomain{}, err
+			}
+			if sources[0].FeedMode == "repository.deployments.v1" &&
+				!containsSourceKey(selection.sourceKeys, SourceCheckpointKey(sources[0])) {
+				ignored[batchID] = true
+				continue
 			}
 			selections[batchID] = selection
 		} else if selection.generation != generation {

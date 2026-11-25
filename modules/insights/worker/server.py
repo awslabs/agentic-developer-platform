@@ -17,6 +17,7 @@ from source_refresh import source_router
 from continuous_runtime import ServiceGateway
 from pipeline_runtime import pipeline_router
 from story_runtime import story_router
+from deployment_runtime import deployment_router
 from story_trace import trace_router
 from events import events_router
 from s3_admission import S3Admission
@@ -52,6 +53,8 @@ app.include_router(pipeline_router(publication_gateway,
                                    os.environ["L5_INSIGHTS_EVIDENCE_BUCKET"]))
 app.include_router(story_router(publication_gateway, store(),
                                 enabled=lambda: os.environ.get("INSIGHTS_ADMISSION_ENABLED") == "true"))
+app.include_router(deployment_router(publication_gateway, store(),
+    enabled=lambda: os.environ.get("INSIGHTS_ADMISSION_ENABLED") == "true"))
 app.include_router(dataset_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_DATASET_PUBLICATION_ENABLED") == "true"))
 app.include_router(trace_router(authority(), store(),

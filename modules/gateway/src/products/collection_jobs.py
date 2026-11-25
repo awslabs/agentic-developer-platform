@@ -72,7 +72,7 @@ class PolicyAdmissionInput(BaseModel):
     project_id: str = Field(min_length=1, max_length=255)
     binding_id: str = Field(min_length=1, max_length=36)
     binding_generation: int = Field(ge=1)
-    mode: Literal["repository.story_history.v1", "pipeline.runs.v1", "backlog.issue_snapshot.v1"] | None = None
+    mode: Literal["repository.story_history.v1", "pipeline.runs.v1", "repository.deployments.v1", "backlog.issue_snapshot.v1"] | None = None
     cell_id: str = Field(min_length=1, max_length=36)
     cutoff: datetime
     page_size: int = Field(default=100, ge=1, le=100)
@@ -1391,6 +1391,8 @@ async def export_continuation(tenant: str, job_id: str, body: LeaseInput, reques
         "publication_url": os.environ.get(
             "INSIGHTS_STORY_PUBLISH_URL"
             if job.request.get("story_publication_required")
+            else "INSIGHTS_DEPLOYMENT_PUBLISH_URL"
+            if job.request.get("insights_admission", {}).get("mode") == "repository.deployments.v1"
             else "INSIGHTS_JIRA_PUBLISH_URL"
             if job.request.get("jira_publication_required")
             else "INSIGHTS_PIPELINE_PUBLISH_URL",
@@ -1567,6 +1569,7 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
     return {
         "receipt": job.receipt,
         "story_history": job.request.get("story_publication_required", False),
+        "feed_mode": job.request.get("insights_admission", {}).get("mode"),
         "jira_snapshot": job.request.get("jira_publication_required", False),
         "product_id": job.product_id,
         "consumer": job.request["consumer"],

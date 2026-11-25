@@ -206,6 +206,18 @@ readback during rollout; local contract tests do not establish live acceptance.
 The deployed health verifier's destination inventory must recognize this admitted
 path before live qualification; offline policy assertions are not connectivity evidence.
 
+Repository deployment collection is an explicit, default-off Product feed mode
+(`repository.deployments.v1`) for a selected GitHub or GitLab source. Its scheduled
+refresh reads bounded deployment pages and GitHub status or GitLab detail pages
+through the registered connection. Cursor checkpoints retain unfinished pages
+across jobs; only a complete, sealed refresh can publish its observations. Gateway
+selects its private `/internal/v1/deployments/publish` route through
+`INSIGHTS_DEPLOYMENT_PUBLISH_URL`. The worker rechecks the current source grant
+before admitting the native records and exposing received Events. Provider-reported
+outcomes do not constitute target verification: absent or contradictory target
+receipts remain gaps, and existing verified receipts remain separate evidence.
+Enabling this feed or qualifying it against live sources is a later controlled rollout.
+
 General dataset publication in the same worker is disabled unless protected
 `INSIGHTS_DATASET_PUBLICATION_ENABLED=true` is set. Its private
 `/internal/v2/datasets/publish` route accepts committed admission IDs, checks

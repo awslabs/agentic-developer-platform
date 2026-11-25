@@ -305,7 +305,7 @@ func (gateway *Gateway) Export(ctx context.Context, receipt Result) (ExportConti
 			BindingRevision: current.BindingRevision, GrantID: current.GrantID, Consumer: current.Consumer, Scope: selected.RecordID}
 		if continuation.FeedMode != "" {
 			if len(continuation.Contexts) != 1 || current.SourceGeneration != continuation.FeedGeneration ||
-				continuation.FeedMode != feedMode(tool, gateway.Claim.StoryHistory) {
+				!feedModeAllowed(tool, gateway.Claim.StoryHistory, continuation.FeedMode) {
 				return ExportContinuation{}, nil, ErrWork
 			}
 			source.FeedMode = continuation.FeedMode
@@ -389,7 +389,7 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 		if gateway.Claim.FeedMode != "" {
 			if !gateway.Claim.SourceRefresh || len(gateway.Claim.Contexts) != 1 ||
 				current.SourceGeneration != gateway.Claim.FeedGeneration ||
-				gateway.Claim.FeedMode != feedMode(tool, gateway.Claim.StoryHistory) {
+				!feedModeAllowed(tool, gateway.Claim.StoryHistory, gateway.Claim.FeedMode) {
 				return collection.Job{}, ErrWork
 			}
 			source.FeedMode = gateway.Claim.FeedMode
@@ -407,17 +407,14 @@ func (gateway *Gateway) Admit(ctx context.Context, tenant, jobID, claimKey strin
 	return job, nil
 }
 
-func feedMode(tool string, story bool) string {
+func feedModeAllowed(tool string, story bool, mode string) bool {
 	if story && (tool == "github" || tool == "gitlab") {
-		return "repository.story_history.v1"
+		return mode == "repository.story_history.v1"
 	}
 	if !story && (tool == "github" || tool == "gitlab") {
-		return "pipeline.runs.v1"
+		return mode == "pipeline.runs.v1" || mode == "repository.deployments.v1"
 	}
-	if !story && tool == "jira" {
-		return "backlog.issue_snapshot.v1"
-	}
-	return ""
+	return !story && tool == "jira" && mode == "backlog.issue_snapshot.v1"
 }
 
 func sourceTool(provider, scope string) (string, error) {
@@ -529,6 +526,9 @@ func (gateway *Gateway) publicationPath() string {
 	if gateway.Claim.StoryHistory {
 		return "/internal/v1/stories/publish"
 	}
+	if gateway.Claim.FeedMode == "repository.deployments.v1" {
+		return "/internal/v1/deployments/publish"
+	}
 	if gateway.Claim.FeedMode == "backlog.issue_snapshot.v1" {
 		return "/internal/v1/jira-snapshots/publish"
 	}
@@ -536,13 +536,23 @@ func (gateway *Gateway) publicationPath() string {
 }
 
 type Page struct {
-	Payload  []byte `json:"payload"`
-	Complete bool   `json:"complete"`
-	Private  bool   `json:"private"`
+	Payload             []byte `json:"payload"`
+	Complete            bool   `json:"complete"`
+	Private             bool   `json:"private"`
+	SourceNativeID      string `json:"source_native_id,omitempty"`
+	SourceRepositoryURL string `json:"source_repository_url,omitempty"`
+	Deployment          []byte `json:"deployment,omitempty"`
 }
 
 func (gateway *Gateway) Page(ctx context.Context, source collection.Source, kind string, page, limit int) (Page, error) {
-	return gateway.page(ctx, source, kind, page, limit, nil)
+	return gateway.page(ctx, source, kind, page, limit, nil, "")
+}
+
+func (gateway *Gateway) DeploymentPage(ctx context.Context, source collection.Source, kind string, page, limit int, deploymentID string) (Page, error) {
+	if kind != "deployment_status" && kind != "deployment_detail" || deploymentID == "" {
+		return Page{}, ErrWork
+	}
+	return gateway.page(ctx, source, kind, page, limit, nil, deploymentID)
 }
 
 type StoryParent struct {
@@ -553,18 +563,21 @@ func (gateway *Gateway) StoryPage(ctx context.Context, source collection.Source,
 	if parent.ID == "" || parent.Number == "" || parent.StoryID == "" || parent.StoryNumber == "" {
 		return Page{}, ErrWork
 	}
-	return gateway.page(ctx, source, kind, page, limit, &parent)
+	return gateway.page(ctx, source, kind, page, limit, &parent, "")
 }
 
-func (gateway *Gateway) page(ctx context.Context, source collection.Source, kind string, page, limit int, parent *StoryParent) (Page, error) {
+func (gateway *Gateway) page(ctx context.Context, source collection.Source, kind string, page, limit int, parent *StoryParent, deploymentID string) (Page, error) {
 	current, exists := gateway.Contexts[source]
 	if !exists || current.Handle == "" || kind == "" || page < 1 || limit < 1 || limit > gateway.Claim.PageSize {
 		return Page{}, ErrWork
 	}
 	var result struct {
-		Payload  []byte `json:"payload"`
-		Complete *bool  `json:"complete"`
-		Private  *bool  `json:"private"`
+		Payload             []byte `json:"payload"`
+		Complete            *bool  `json:"complete"`
+		Private             *bool  `json:"private"`
+		SourceNativeID      string `json:"source_native_id"`
+		SourceRepositoryURL string `json:"source_repository_url"`
+		Deployment          []byte `json:"deployment"`
 	}
 	query := url.Values{"kind": {kind}, "page": {jsonNumber(page)}, "limit": {jsonNumber(limit)}}
 	if parent != nil {
@@ -573,11 +586,16 @@ func (gateway *Gateway) page(ctx context.Context, source collection.Source, kind
 		query.Set("story_id", parent.StoryID)
 		query.Set("story_number", parent.StoryNumber)
 	}
+	if deploymentID != "" {
+		query.Set("deployment_id", deploymentID)
+	}
 	err := gateway.call(ctx, "GET", "/internal/v1/connector-contexts/"+url.PathEscape(current.Handle)+"/page?"+query.Encode(), nil, &result)
 	if err != nil || result.Complete == nil || result.Private == nil || len(result.Payload) == 0 {
 		return Page{}, ErrWork
 	}
-	return Page{Payload: result.Payload, Complete: *result.Complete, Private: *result.Private}, nil
+	return Page{Payload: result.Payload, Complete: *result.Complete, Private: *result.Private,
+		SourceNativeID: result.SourceNativeID, SourceRepositoryURL: result.SourceRepositoryURL,
+		Deployment: result.Deployment}, nil
 }
 
 func jsonNumber(number int) string { encoded, _ := json.Marshal(number); return string(encoded) }

@@ -17,6 +17,7 @@ MAX_BATCH_BYTES = 100 * 1024 * 1024 + 8192
 
 @router.post("/internal/v1/stories/publish")
 @router.post("/internal/v1/pipelines/publish")
+@router.post("/internal/v1/deployments/publish")
 @router.post("/internal/v1/jira-snapshots/publish")
 async def publish(
     request: Request,
@@ -33,8 +34,13 @@ async def publish(
     # authority again when it admits the batch and before publishing the result.
     scope = await verify_publication_authority(tenant_id, job_id, db, authorization)
     story = request.url.path.endswith("/stories/publish")
+    deployment = request.url.path.endswith("/deployments/publish")
     jira = request.url.path.endswith("/jira-snapshots/publish")
-    if bool(scope.get("story_history")) != story or bool(scope.get("jira_snapshot")) != jira:
+    if (
+        bool(scope.get("story_history")) != story
+        or (scope.get("feed_mode") == "repository.deployments.v1") != deployment
+        or bool(scope.get("jira_snapshot")) != jira
+    ):
         raise HTTPException(403, detail="publication_unauthorized")
     await db.rollback()
     body = bytearray()
@@ -42,7 +48,15 @@ async def publish(
         body.extend(chunk)
         if len(body) > MAX_BATCH_BYTES:
             raise HTTPException(413, detail="sealed_export_too_large")
-    path = "/internal/v1/stories/publish" if story else "/internal/v1/jira-snapshots/publish" if jira else "/internal/v1/pipelines/publish"
+    path = (
+        "/internal/v1/stories/publish"
+        if story
+        else "/internal/v1/deployments/publish"
+        if deployment
+        else "/internal/v1/jira-snapshots/publish"
+        if jira
+        else "/internal/v1/pipelines/publish"
+    )
     try:
         async with httpx.AsyncClient(timeout=120, follow_redirects=False) as client:
             async with client.stream(

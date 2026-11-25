@@ -204,6 +204,12 @@ func validItemPayload(item BatchItem) bool {
 		return item.NativeConnectionID == 0 && (item.RemovalReason == "policy_excluded" || item.RemovalReason == "absent_in_complete_source") &&
 			item.Revision == "" && len(item.NativeBytes) == 0 && len(item.NormalizedBytes) == 0 && len(item.Links) == 0 && item.RawDataOrigin == nil
 	}
+	if item.Key.Kind == "deployment_observation" {
+		return (item.Key.Tool == "github" || item.Key.Tool == "gitlab") &&
+			item.RawDataOrigin == nil && item.NativeConnectionID == 0 && len(item.Links) == 0 &&
+			item.FieldMapVersion == "repository-deployments/1" && item.Revision != "" &&
+			len(item.NativeBytes) > 0 && len(item.NormalizedBytes) > 0
+	}
 	if expandedEvidenceTool(item.Key.Tool) || nativeGithubPipeline(item) {
 		origin := item.RawDataOrigin
 		if origin == nil || origin.RawDataId == 0 || origin.RawDataParams == "" ||
@@ -234,7 +240,8 @@ func validSourceKey(encoded, cellID string) bool {
 		if source.BindingGeneration < 1 ||
 			source.Tool == "jira" && source.FeedMode != "backlog.issue_snapshot.v1" ||
 			(source.Tool == "github" || source.Tool == "gitlab") &&
-				source.FeedMode != "repository.story_history.v1" && source.FeedMode != "pipeline.runs.v1" ||
+				source.FeedMode != "repository.story_history.v1" && source.FeedMode != "pipeline.runs.v1" &&
+				source.FeedMode != "repository.deployments.v1" ||
 			source.Tool != "jira" && source.Tool != "github" && source.Tool != "gitlab" {
 			return false
 		}

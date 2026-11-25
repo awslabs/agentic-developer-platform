@@ -110,7 +110,7 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                                                  ("tenant_id", "project_id", "product_id"))
             generation = scope["generation"]
             feeds = scope["feeds"]
-            modes = {"repository.story_history.v1": True, "pipeline.runs.v1": False,
+            modes = {"repository.story_history.v1": True, "repository.deployments.v1": False, "pipeline.runs.v1": False,
                      "backlog.issue_snapshot.v1": False}
             if (actor["org_id"] != tenant_id or
                     any(not isinstance(value, str) or not value for value in
@@ -122,7 +122,9 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                     any(not isinstance(feed, dict) or
                         any(not isinstance(feed.get(name), str) or not feed[name]
                             for name in ("source_id", "feed", "grant_id")) or
-                        feed["feed"] not in modes for feed in feeds) or
+                        feed["feed"] not in modes or
+                        feed["feed"] == "repository.deployments.v1" and (service_gateway is None or "cell_id" not in scope)
+                        for feed in feeds) or
                     len({(feed["source_id"], feed["feed"]) for feed in feeds}) != len(feeds)):
                 raise PermissionError("source selection denied")
             if service_gateway is not None and "cell_id" in scope:

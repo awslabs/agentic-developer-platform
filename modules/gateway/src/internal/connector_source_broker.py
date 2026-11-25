@@ -727,15 +727,30 @@ async def jenkins_collection_page(binding, credential, secrets, kind, page, limi
             await client.aclose()
 
 
-async def gitlab_collection_page(binding, credential, secrets, kind, page, limit, *, client=None, parent=None, window=None):
+async def gitlab_collection_page(binding, credential, secrets, kind, page, limit, *, client=None, parent=None, window=None, deployment_id=None):
     from src.product_onboarding.expanded_provider import material
 
     if (
-        kind not in ("project", "pipeline", "pipeline_detail", "story_issue", "story_event", "story_merge", "story_note")
+        kind
+        not in (
+            "project",
+            "pipeline",
+            "pipeline_detail",
+            "deployment",
+            "deployment_detail",
+            "story_issue",
+            "story_event",
+            "story_merge",
+            "story_note",
+        )
         or kind == "project"
         and page != 1
         or kind == "pipeline_detail"
         and limit > 10
+        or kind == "deployment_detail"
+        and (page != 1 or not NATIVE_ID.fullmatch(deployment_id or ""))
+        or kind != "deployment_detail"
+        and deployment_id is not None
         or not isinstance(binding.native_id, str)
         or not NATIVE_ID.fullmatch(binding.native_id)
         or not isinstance(binding.namespace, str)
@@ -765,6 +780,46 @@ async def gitlab_collection_page(binding, credential, secrets, kind, page, limit
         if str(project["id"]) != binding.native_id or not in_scope or project.get("visibility") not in ("public", "internal", "private"):
             raise ValueError()
         payload, complete = selected, True
+        if kind == "deployment_detail":
+            payload, _ = await bounded_read(client, base + "/projects/" + binding.native_id + "/deployments/" + deployment_id, headers=headers)
+            detail = json.loads(payload)
+            if (
+                not isinstance(detail, dict)
+                or type(detail.get("id")) is not int
+                or detail["id"] != int(deployment_id)
+                or "project_id" in detail
+                and detail["project_id"] != int(binding.native_id)
+            ):
+                raise ValueError()
+        if kind == "deployment":
+            payload, paging = await bounded_read(
+                client,
+                base + "/projects/" + binding.native_id + "/deployments",
+                headers=headers,
+                params={"page": page, "per_page": limit},
+            )
+            deployments = json.loads(payload)
+            next_page = paging.get("x-next-page")
+            if (
+                not isinstance(deployments, list)
+                or len(deployments) > limit
+                or paging.get("x-page") != str(page)
+                or paging.get("x-per-page") != str(limit)
+                or next_page not in ("", str(page + 1))
+                or next_page
+                and len(deployments) != limit
+                or any(
+                    not isinstance(item, dict)
+                    or type(item.get("id")) is not int
+                    or item["id"] < 1
+                    or "project_id" in item
+                    and item["project_id"] != int(binding.native_id)
+                    for item in deployments
+                )
+                or len({item["id"] for item in deployments}) != len(deployments)
+            ):
+                raise ValueError()
+            complete = not next_page
         if kind in ("story_event", "story_merge", "story_note"):
             payload, complete = await story_linked_page(
                 client, base + "/projects/" + binding.native_id, headers, "gitlab", binding.native_id, kind, page, limit, *parent
@@ -851,11 +906,14 @@ async def gitlab_collection_page(binding, credential, secrets, kind, page, limit
                 payload = bytes(details)
         if await asyncio.to_thread(secrets.current_version_id, credential.secret_arn) != version:
             raise ValueError()
-        return {
+        result = {
             "payload": base64.b64encode(payload).decode(),
             "complete": complete,
             "private": project["visibility"] != "public" and not kind.startswith("story_"),
         }
+        if kind in ("deployment", "deployment_detail"):
+            result["source_native_id"] = binding.native_id
+        return result
     except (ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(409, detail={"code": "source_read_unavailable"}) from None
     finally:
@@ -863,7 +921,7 @@ async def gitlab_collection_page(binding, credential, secrets, kind, page, limit
             await client.aclose()
 
 
-async def native_gitlab_collection_page(binding, connection, kind, page, limit, *, parent=None, window=None):
+async def native_gitlab_collection_page(binding, connection, kind, page, limit, *, parent=None, window=None, deployment_id=None):
     from src.gitlab.managed_source import ManagedGitlabConnection, native_oauth, response_json, validate_repository
 
     if (
@@ -875,11 +933,26 @@ async def native_gitlab_collection_page(binding, connection, kind, page, limit, 
         or binding.namespace != str(connection.group_id)
         or not isinstance(binding.native_id, str)
         or not NATIVE_ID.fullmatch(binding.native_id)
-        or kind not in ("repository", "pipeline", "pipeline_detail", "story_issue", "story_event", "story_merge", "story_note")
+        or kind
+        not in (
+            "repository",
+            "pipeline",
+            "pipeline_detail",
+            "deployment",
+            "deployment_detail",
+            "story_issue",
+            "story_event",
+            "story_merge",
+            "story_note",
+        )
         or kind == "repository"
         and page != 1
         or kind == "pipeline_detail"
         and limit > 10
+        or kind == "deployment_detail"
+        and (page != 1 or not NATIVE_ID.fullmatch(deployment_id or ""))
+        or kind != "deployment_detail"
+        and deployment_id is not None
         or not 1 <= page <= 10000
         or not 1 <= limit <= 100
     ):
@@ -900,14 +973,25 @@ async def native_gitlab_collection_page(binding, connection, kind, page, limit, 
         linked_payload = None
         if kind in ("story_event", "story_merge", "story_note"):
             linked_payload, complete = await story_linked_page(client, base, headers, "gitlab", binding.native_id, kind, page, limit, *parent)
+        elif kind == "deployment_detail":
+            linked_payload, _ = await bounded_read(client, base + "/deployments/" + deployment_id, headers=headers)
+            data = json.loads(linked_payload)
+            if (
+                not isinstance(data, dict)
+                or type(data.get("id")) is not int
+                or data["id"] != int(deployment_id)
+                or "project_id" in data
+                and data["project_id"] != int(binding.native_id)
+            ):
+                raise HTTPException(409, detail={"code": "source_read_unavailable"})
         elif kind != "repository":
-            suffix = "/issues" if kind == "story_issue" else "/pipelines"
+            suffix = "/issues" if kind == "story_issue" else "/deployments" if kind == "deployment" else "/pipelines"
             params = {"page": page, "per_page": limit}
             if kind == "story_issue":
                 params.update(scope="all", order_by="updated_at", sort="asc")
                 if window:
                     params.update(updated_after=window["cutoff"], updated_before=window["until"])
-            if kind == "story_issue":
+            if kind in ("story_issue", "deployment"):
                 linked_payload, response_headers = await bounded_read(client, base + suffix, headers=headers, params=params)
                 rows = json.loads(linked_payload)
                 paging = {name: response_headers.get_list(name) for name in ("X-Next-Page", "X-Page", "X-Per-Page") if name in response_headers}
@@ -923,7 +1007,11 @@ async def native_gitlab_collection_page(binding, connection, kind, page, limit, 
                 or next_page
                 and len(rows) != limit
                 or any(
-                    not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] < 1 or row.get("project_id") != int(binding.native_id)
+                    not isinstance(row, dict)
+                    or type(row.get("id")) is not int
+                    or row["id"] < 1
+                    or (kind != "deployment" or "project_id" in row)
+                    and row.get("project_id") != int(binding.native_id)
                     for row in rows
                 )
                 or len({row["id"] for row in rows}) != len(rows)
@@ -956,11 +1044,14 @@ async def native_gitlab_collection_page(binding, connection, kind, page, limit, 
     payload = linked_payload if linked_payload is not None else json.dumps(data, separators=(",", ":")).encode()
     if len(payload) > MAX_RESPONSE:
         raise HTTPException(409, detail={"code": "source_read_unavailable"})
-    return {
+    result = {
         "payload": base64.b64encode(payload).decode(),
         "complete": complete,
         "private": selected["visibility"] != "public" and not kind.startswith("story_"),
     }
+    if kind in ("deployment", "deployment_detail"):
+        result["source_native_id"] = binding.native_id
+    return result
 
 
 async def linear_collection_page(binding, credential, secrets, kind, page, limit, *, client=None):
@@ -1068,6 +1159,7 @@ async def provider_page(
     page_token=None,
     window=None,
     parent=None,
+    deployment_id=None,
 ):
     if binding.provider == "atlassian-mcp":
         if not 1 <= limit <= 100:
@@ -1076,6 +1168,7 @@ async def provider_page(
     own_client = client is None
     client = client or httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False)
     close_github = False
+    source_repository_url = None
     try:
         if not 1 <= page <= 10000 or not 1 <= limit <= 100 or binding.provider == "linear" and page > 5:
             raise ValueError()
@@ -1090,9 +1183,13 @@ async def provider_page(
         if binding.provider == "jenkins" and isinstance(connection, UserCredential):
             return await jenkins_collection_page(binding, connection, secrets, kind, page, limit, client=client)
         if binding.provider == "gitlab" and isinstance(connection, UserCredential):
-            return await gitlab_collection_page(binding, connection, secrets, kind, page, limit, client=client, parent=parent, window=window)
+            return await gitlab_collection_page(
+                binding, connection, secrets, kind, page, limit, client=client, parent=parent, window=window, deployment_id=deployment_id
+            )
         if binding.provider == "gitlab" and binding.managed_gitlab_product_id:
-            return await native_gitlab_collection_page(binding, connection, kind, page, limit, parent=parent, window=window)
+            return await native_gitlab_collection_page(
+                binding, connection, kind, page, limit, parent=parent, window=window, deployment_id=deployment_id
+            )
         if binding.provider == "linear" and isinstance(connection, UserCredential):
             return await linear_collection_page(binding, connection, secrets, kind, page, limit, client=client)
         if not NATIVE_ID.fullmatch(binding.native_id):
@@ -1121,14 +1218,79 @@ async def provider_page(
                 "story_issue": "/issues",
                 "pull_request": "/pulls",
                 "workflow_run": "/actions/runs",
+                "deployment": "/deployments",
                 "story_event": "/issues",
                 "story_merge": "/issues",
                 "story_review": "/pulls",
             }.get(kind)
-            if suffix is None or kind == "repository" and page != 1 or kind == "workflow_run" and limit > 10:
+            if (
+                suffix is None
+                and kind != "deployment_status"
+                or kind == "repository"
+                and page != 1
+                or kind in ("workflow_run", "deployment_status")
+                and limit > 10
+                or kind == "deployment_status"
+                and not NATIVE_ID.fullmatch(deployment_id or "")
+                or kind != "deployment_status"
+                and deployment_id is not None
+            ):
                 raise ValueError()
             headers_auth = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-            if kind in ("story_event", "story_merge", "story_review"):
+            if kind in ("deployment", "deployment_status"):
+                owner = (repository.get("owner") or {}).get("login")
+                name = repository.get("name")
+                if (
+                    not isinstance(owner, str)
+                    or not re.fullmatch(r"[A-Za-z0-9-]{1,39}", owner)
+                    or not isinstance(name, str)
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", name)
+                    or name in (".", "..")
+                    or repository.get("full_name") != owner + "/" + name
+                ):
+                    raise ValueError()
+                source_repository_url = "https://api.github.com/repos/" + owner + "/" + name
+            if kind == "deployment_status":
+                base = source_repository_url + "/deployments/" + deployment_id
+                deadline = time.monotonic() + 30
+                detail, _ = await bounded_read(client, base, headers=headers_auth)
+                selected = json.loads(detail)
+                if selected.get("id") != int(deployment_id) or selected.get("repository_url") != source_repository_url:
+                    raise ValueError()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise HTTPException(409, detail={"code": "collection_incomplete"})
+                try:
+                    payload, headers = await asyncio.wait_for(
+                        bounded_read(
+                            client,
+                            base + "/statuses",
+                            headers=headers_auth,
+                            params={"per_page": limit, "page": page},
+                            timeout=remaining,
+                        ),
+                        timeout=remaining,
+                    )
+                except TimeoutError:
+                    raise HTTPException(409, detail={"code": "collection_incomplete"}) from None
+                statuses = json.loads(payload)
+                if (
+                    len(detail) + len(payload) > MAX_RESPONSE
+                    or not isinstance(statuses, list)
+                    or len(statuses) > limit
+                    or any(
+                        not isinstance(item, dict)
+                        or type(item.get("id")) is not int
+                        or item["id"] < 1
+                        or item.get("deployment_url") != base
+                        or not isinstance(item.get("state"), str)
+                        or not isinstance(item.get("created_at"), str)
+                        for item in statuses
+                    )
+                    or len({item["id"] for item in statuses}) != len(statuses)
+                ):
+                    raise ValueError()
+            elif kind in ("story_event", "story_merge", "story_review"):
                 payload, complete = await story_linked_page(
                     client,
                     "https://api.github.com/repositories/" + binding.native_id,
@@ -1223,7 +1385,9 @@ async def provider_page(
                 if len(payload) > MAX_RESPONSE or listed["total_count"] < (page - 1) * limit + len(runs):
                     raise ValueError()
             elif kind not in ("story_event", "story_merge", "story_review"):
-                params = {} if kind == "repository" else {"state": "all", "per_page": limit, "page": page}
+                params = {} if kind == "repository" else {"per_page": limit, "page": page}
+                if kind != "deployment":
+                    params["state"] = "all"
                 if kind == "story_issue":
                     params.update(sort="updated", direction="asc")
                     if window:
@@ -1240,6 +1404,22 @@ async def provider_page(
                 )
                 if kind == "story_issue":
                     payload = validate_story_issues(payload, "github", binding.native_id, limit)
+                if kind == "deployment":
+                    deployments = json.loads(payload)
+                    if (
+                        not isinstance(deployments, list)
+                        or len(deployments) > limit
+                        or any(
+                            not isinstance(item, dict)
+                            or type(item.get("id")) is not int
+                            or item["id"] < 1
+                            or item.get("repository_url") != source_repository_url
+                            or not isinstance(item.get("created_at"), str)
+                            for item in deployments
+                        )
+                        or len({item["id"] for item in deployments}) != len(deployments)
+                    ):
+                        raise ValueError()
             if kind not in ("story_event", "story_merge", "story_review"):
                 complete = kind == "repository" or 'rel="next"' not in headers.get("link", "")
             if kind == "workflow_run" and (complete != (listed["total_count"] <= page * limit) or not complete and len(runs) != limit):
@@ -1254,7 +1434,7 @@ async def provider_page(
                 str(current.get("id")) != binding.native_id
                 or str((current.get("owner") or {}).get("id")) != binding.namespace
                 or current.get("private") is not private
-                or kind == "workflow_run"
+                or kind in ("workflow_run", "deployment", "deployment_status")
                 and current.get("full_name") != repository["full_name"]
             ):
                 raise ValueError()
@@ -1291,7 +1471,10 @@ async def provider_page(
             private = False
         else:
             raise ValueError()
-        return {"payload": base64.b64encode(payload).decode(), "complete": complete, "private": private}
+        result = {"payload": base64.b64encode(payload).decode(), "complete": complete, "private": private}
+        if source_repository_url is not None:
+            result.update(source_native_id=binding.native_id, source_repository_url=source_repository_url)
+        return result
     except (ValueError, KeyError, TypeError, httpx.HTTPError):
         raise HTTPException(409, detail={"code": "source_read_unavailable"}) from None
     finally:
@@ -1307,7 +1490,7 @@ async def read_page(
     request: Request,
     response: Response,
     kind: str = Query(
-        pattern=r"^(repository|board|project|issue|story_issue|story_event|story_merge|story_review|story_note|pull_request|workflow_run|application|sync_operation|channel|channel_message|service|incident|job|build|pipeline|pipeline_detail|team)$"
+        pattern=r"^(repository|board|project|issue|story_issue|story_event|story_merge|story_review|story_note|pull_request|workflow_run|deployment|deployment_status|deployment_detail|application|sync_operation|channel|channel_message|service|incident|job|build|pipeline|pipeline_detail|team)$"
     ),
     page: int = Query(ge=1, le=10000),
     limit: int = Query(ge=1, le=100),
@@ -1315,6 +1498,7 @@ async def read_page(
     parent_number: str | None = None,
     story_id: str | None = None,
     story_number: str | None = None,
+    deployment_id: str | None = None,
     db: AsyncSession = Depends(get_db),
     secrets=Depends(get_secrets_manager),
 ):
@@ -1338,10 +1522,15 @@ async def read_page(
         or any(value is not None for value in (parent_number, story_id, story_number)) != (parent_id is not None)
         or parent_id is not None
         and not all(NATIVE_ID.fullmatch(value or "") for value in (parent_id, parent_number, story_id, story_number))
+        or (kind in ("deployment_status", "deployment_detail")) != (deployment_id is not None)
+        or deployment_id is not None
+        and not NATIVE_ID.fullmatch(deployment_id)
+        or kind == "deployment_detail"
+        and page != 1
         or limit
         != (
             min(job.request["page_size"], 10)
-            if (binding.provider, kind) in (("gitlab", "pipeline_detail"), ("github", "workflow_run"))
+            if (binding.provider, kind) in (("gitlab", "pipeline_detail"), ("github", "workflow_run"), ("github", "deployment_status"))
             else job.request["page_size"]
         )
         or operation.request.get("read_count", 0) >= job.request["page_limit"]
@@ -1357,6 +1546,12 @@ async def read_page(
             cursor = json.loads(job.request["continuation_cursor"]) if job.request.get("continuation_cursor") else {}
             if cursor.get("kind") == kind:
                 first_page = cursor["page"]
+            elif (
+                job.request.get("insights_admission", {}).get("mode") == "repository.deployments.v1"
+                and kind == "deployment"
+                and cursor.get("kind") == "deployment_status"
+            ):
+                first_page = cursor["listing_page"]
             if type(first_page) is not int or not 1 <= first_page <= 10000:
                 raise ValueError()
             window = {"cutoff": job.request["cutoff"], "until": cursor.get("until", job.created_at.isoformat())}
@@ -1426,6 +1621,7 @@ async def read_page(
         page_token=page_token,
         window=window,
         parent=(parent_id, parent_number, story_id, story_number) if parent_id else None,
+        deployment_id=deployment_id,
     )
     db.expire_all()
     after = await read_context(handle, request, response, db, authorizer)
