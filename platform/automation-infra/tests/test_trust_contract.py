@@ -178,7 +178,10 @@ def test_privileged_jobs_have_protected_context_and_early_oidc(kind):
         found = 0
         for job_name, job in workflow["jobs"].items():
             steps = job.get("steps", [])
-            matching = [i for i, s in enumerate(steps) if s.get("uses") == f"./.github/actions/trusted-{kind}"]
+            matching = [i for i, s in enumerate(steps) if (s.get("uses") == f"./.github/actions/trusted-{kind}" or (
+                s.get("uses") == "./.github/actions/aws-workflow-config" and
+                s.get("with", {}).get("profile") in ({"superplane-build"} if kind == "build" else {"superplane-deploy", "superplane-infra"})
+            ))]
             if not matching:
                 continue
             found += 1
@@ -585,7 +588,7 @@ def test_post_deploy_and_scheduled_checks_have_independent_credentials():
     for job in (smoke, live):
         assert job['if'] == "github.ref == 'refs/heads/main'"
         assert job['permissions']['id-token'] == 'write'
-        index = next(i for i, step in enumerate(job['steps']) if step.get('uses') == checks_action)
+        index = next(i for i, step in enumerate(job['steps']) if step.get('uses') == checks_action or (step.get('uses') == './.github/actions/aws-workflow-config' and step.get('with', {}).get('profile') == 'checks'))
         assert not any(re.search(r'\baws\s', step.get('run', '')) for step in job['steps'][:index])
     assert smoke['environment'].startswith('adp-checks-')
     selected = "inputs.product_cases != '' && inputs.product_cases != 'none'"
@@ -601,7 +604,7 @@ def test_post_deploy_and_scheduled_checks_have_independent_credentials():
     assert live['steps'].index(product_guard) < next(
         i for i, step in enumerate(live['steps']) if step.get('name') == 'Assume scoped Product evaluator identity'
     )
-    checks_step = next(step for step in live['steps'] if step.get('uses') == checks_action)
+    checks_step = next(step for step in live['steps'] if step.get('uses') == checks_action or (step.get('uses') == './.github/actions/aws-workflow-config' and step.get('with', {}).get('profile') == 'checks'))
     evaluator = next(step for step in live['steps'] if step.get('name') == 'Assume scoped Product evaluator identity')
     assert checks_step['if'] == ordinary
     assert evaluator['if'] == selected

@@ -1,4 +1,5 @@
 """A returned deployment refusal must not become an unexplained generic 409."""
+
 import importlib.util
 import json
 from pathlib import Path
@@ -18,9 +19,10 @@ def load():
 @pytest.mark.parametrize("as_json", [True, False])
 def test_deployment_conflict_keeps_native_reason_and_failure(monkeypatch, capsys, as_json):
     cli = load()
+
     def refuse(*args):
-        raise cli.CliError("ADP returned HTTP 409.", "http_error", 4,
-                           status_code=409, server_message="original operation needs a current grant")
+        raise cli.CliError("ADP returned HTTP 409.", "http_error", 4, status_code=409, server_message="original operation needs a current grant")
+
     monkeypatch.setattr(cli, "run", refuse)
     args = ["deploy", "list", "--workspace", "00000000-0000-4000-8000-000000000001"]
     if as_json:
@@ -37,9 +39,10 @@ def test_deployment_conflict_keeps_native_reason_and_failure(monkeypatch, capsys
 
 def test_deployment_reason_is_bounded_and_terminal_controls_removed(monkeypatch, capsys):
     cli = load()
+
     def refuse(*args):
-        raise cli.CliError("Conflict", "http_error", 4, status_code=409,
-                           server_message="bad\x1b[31m\nreason " + "x" * 3000)
+        raise cli.CliError("Conflict", "http_error", 4, status_code=409, server_message="bad\x1b[31m\nreason " + "x" * 3000)
+
     monkeypatch.setattr(cli, "run", refuse)
     assert cli.main(["deploy", "list", "--json"]) == 4
     message = json.loads(capsys.readouterr().out)["error"]["message"]

@@ -134,10 +134,10 @@ jobs:
           git merge-base --is-ancestor HEAD FETCH_HEAD
 
       - name: Establish trusted build identity
-        uses: ./.github/actions/trusted-build
+        uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION || 'us-east-1' }}
+          profile: superplane-build
+          environment: dev
 
       - name: Setup Python for the lock resolver
         uses: actions/setup-python@v7
@@ -274,19 +274,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    env:
-      BUILD_ACCOUNT: ${{ vars.ADP_ACCOUNT_ID }}
-      BUILD_REGION: ${{ vars.ADP_DEPLOY_REGION }}
-      BUILD_PROJECT: ${{ vars.ADP_SUPERPLANE_SKYPILOT_PROJECT }}
-      BUILD_BUCKET: ${{ vars.ADP_STATE_BUCKET }}
     steps:
-      - name: Require existing scoped SkyPilot builder
-        run: |
-          set -euo pipefail
-          [[ "$BUILD_ACCOUNT" =~ ^[0-9]{12}$ ]]
-          [[ "$BUILD_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]
-          [[ "$BUILD_PROJECT" =~ ^[A-Za-z0-9_-]{1,150}$ ]]
-          [[ "$BUILD_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -298,10 +286,34 @@ jobs:
           set -euo pipefail
           git -c credential.helper= -c 'credential.helper=!gh auth git-credential' fetch --no-tags origin main
           git merge-base --is-ancestor HEAD FETCH_HEAD
-      - uses: ./.github/actions/trusted-build
+      - uses: ./.github/actions/aws-workflow-config
         with:
-          role_arn: ${{ vars.ADP_BUILD_ROLE_ARN }}
-          region: ${{ vars.ADP_DEPLOY_REGION }}
+          profile: superplane-build
+          environment: dev
+      - name: Resolve AWS deployment settings
+        env:
+          CONFIG_EXPORT_KEYS: BUILD_ACCOUNT,BUILD_REGION,BUILD_PROJECT,BUILD_BUCKET
+          CONFIG_BUILD_ACCOUNT: ${{ env.ADP_ACCOUNT_ID }}
+          CONFIG_BUILD_REGION: ${{ env.ADP_DEPLOY_REGION }}
+          CONFIG_BUILD_PROJECT: ${{ env.ADP_SUPERPLANE_SKYPILOT_PROJECT }}
+          CONFIG_BUILD_BUCKET: ${{ env.ADP_STATE_BUCKET }}
+        run: |
+          python3 - <<'PYCONFIG'
+          import os
+          values = {k: os.environ["CONFIG_" + k] for k in os.environ["CONFIG_EXPORT_KEYS"].split(",")}
+          if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in values.values()):
+              raise ValueError("Deployment settings must be single-line values")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.writelines(f"{k}={v}\n" for k, v in values.items())
+          PYCONFIG
+
+      - name: Require existing scoped SkyPilot builder
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_ACCOUNT" =~ ^[0-9]{12}$ ]]
+          [[ "$BUILD_REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]]
+          [[ "$BUILD_PROJECT" =~ ^[A-Za-z0-9_-]{1,150}$ ]]
+          [[ "$BUILD_BUCKET" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]]
       - name: Verify configured builder account and project
         run: |
           set -euo pipefail

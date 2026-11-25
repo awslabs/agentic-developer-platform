@@ -133,9 +133,22 @@ def test_coordinator_calls_the_existing_scoped_build_workflow():
         (ROOT / ".github/workflows/superplane-api-build.yml").read_text()
     )["jobs"]["build-skypilot"]
     assert "refs/heads/main" in builder["if"]
-    assert (
-        builder["env"]["BUILD_PROJECT"] == "${{ vars.ADP_SUPERPLANE_SKYPILOT_PROJECT }}"
+    config = next(
+        step
+        for step in builder["steps"]
+        if step.get("uses") == "./.github/actions/aws-workflow-config"
     )
+    assert config["with"]["profile"] == "superplane-build"
+    settings = next(
+        step
+        for step in builder["steps"]
+        if step.get("name") == "Resolve AWS deployment settings"
+    )
+    assert (
+        settings["env"]["CONFIG_BUILD_PROJECT"]
+        == "${{ env.ADP_SUPERPLANE_SKYPILOT_PROJECT }}"
+    )
+    assert builder["steps"].index(config) < builder["steps"].index(settings)
     dispatch = next(
         step
         for step in builder["steps"]

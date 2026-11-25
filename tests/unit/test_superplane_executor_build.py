@@ -46,11 +46,13 @@ def test_executor_uses_existing_narrow_dispatcher_and_environment():
     auth_at = next(
         i
         for i, step in enumerate(steps)
-        if step.get("uses") == "./.github/actions/trusted-build"
+        if step.get("uses") == "./.github/actions/aws-workflow-config"
     )
     assert steps[auth_at]["with"] == {
-        "role_arn": "${{ vars.ADP_BUILD_ROLE_ARN }}",
-        "region": "${{ env.AWS_REGION }}",
+        "profile": "superplane-build",
+        "environment": "dev",
+        "region": "${{ inputs.region || 'us-east-1' }}",
+        "account_id": "${{ inputs.account_id }}",
     }
     checkout_at = next(
         i for i, step in enumerate(steps) if "actions/checkout@" in step.get("uses", "")
