@@ -40,6 +40,7 @@ ERROR_EXIT_CODES = {
     "validation_error": 1,
     "access_denied": 3,
     "permission_denied": 3,
+    "gitlab_email_required": 2,
 }
 
 
@@ -403,6 +404,9 @@ class Api:
                 "validation_error": "Check the required fields and try again.",
                 "access_denied": "You are not permitted to perform this operation.",
                 "permission_denied": "You are not permitted to perform this operation.",
+                "gitlab_email_required": "GitLab needs a verified email for your ADP login. Verify an email with your sign-in provider. "
+                "For GitHub, the ADP GitHub App must allow Email addresses: Read-only. "
+                "Run adp login again, then retry adp gitlab setup.",
                 "not_found": "Check the target and your access; it may be unavailable.",
             }
             hint = code_hints.get(

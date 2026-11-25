@@ -99,6 +99,7 @@ def _is_placeholder(value: str) -> bool:
 
 _EXPECTED_APP_PERMISSIONS: dict[str, str] = {
     "members": "read",
+    "emails": "read",
     "contents": "write",
     "issues": "write",
     "pull_requests": "write",

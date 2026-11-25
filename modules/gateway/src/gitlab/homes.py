@@ -1,13 +1,16 @@
 """Product home authorization shared by the browser and the provisioner."""
 
+import asyncio
 import hashlib
 import json
+import logging
 import os
 from datetime import UTC
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from src.admin.cognito_service import CognitoService
 from src.gitlab.home_models import ProductGitlabHome
 from src.products.models import Product
 from src.shared.identity import workspaces
@@ -16,6 +19,7 @@ from src.shared.models.base import utcnow
 from src.shared.models.organization import TeamMembership, User
 
 MAX_SYNC_AGE_SECONDS = 180
+logger = logging.getLogger(__name__)
 
 
 def enabled():
@@ -25,9 +29,44 @@ def enabled():
 async def login_identity(db, user):
     subject = await workspaces.login_subject_for_user(db, user)
     login = await workspaces.login_user(db, subject, refresh=True) if subject else None
-    if login is None or login.user_kind != "human" or login.is_shadow or not login.email:
+    if login is None or login.user_kind != "human" or login.is_shadow:
         return None
+    if not login.email or login.email.lower().endswith("@github.onboard"):
+        if not await _hydrate_login_email(db, login, subject):
+            return None
     return {"id": login.id, "subject": subject, "email": login.email, "name": login.name or login.email}
+
+
+async def _hydrate_login_email(db, login, subject):
+    """Repair a missing onboarding profile from the same verified Cognito login.
+
+    Membership still comes exclusively from ADP. Email never selects or links
+    an identity. Both the reconciler and CLI/browser use this path, so a fresh
+    GitHub sign-in can repair existing users without a separate profile edit.
+    The caller retains transaction ownership (the reconciler commits repairs).
+    """
+    if not subject or login.cognito_sub != subject:
+        return False
+    try:
+        profile = await asyncio.to_thread(CognitoService().get_user_by_sub, subject)
+    except Exception:  # Cognito unavailable: retry later without inventing an email.
+        logger.warning("GitLab login email lookup unavailable")
+        return False
+    if not profile or profile.get("Enabled") is not True:
+        return False
+    attributes = {item["Name"]: item["Value"] for item in profile.get("Attributes", [])}
+    email = attributes.get("email")
+    if (
+        attributes.get("sub") != subject
+        or attributes.get("email_verified") != "true"
+        or not isinstance(email, str)
+        or not email.strip()
+        or email.lower().endswith("@github.onboard")
+    ):
+        return False
+    login.email = email.strip()
+    await db.flush()
+    return True
 
 
 async def desired_members(db, product):
@@ -119,6 +158,19 @@ async def managed_login(db, actor, instance_url):
     member = await product_member(db, user_id=actor.user_id, org_id=actor.org_id, username=actor.cognito_username, account_type=actor.account_type)
     identity = await login_identity(db, member) if member else None
     if not identity:
+        if member is not None:
+            subject = await workspaces.login_subject_for_user(db, member)
+            login = await workspaces.login_user(db, subject, refresh=True) if subject else None
+            if login is not None and login.user_kind == "human" and not login.is_shadow:
+                raise HTTPException(
+                    403,
+                    detail={
+                        "code": "gitlab_email_required",
+                        "message": "GitLab needs a verified email for your ADP login. Verify an email with your sign-in provider. "
+                        "For GitHub, the ADP GitHub App must allow Email addresses: Read-only. "
+                        "Sign in to ADP again, then retry GitLab setup.",
+                    },
+                )
         raise HTTPException(403, detail={"code": "gitlab_membership_required"})
     products = (await db.scalars(select(Product).where(product_visibility_scope(member, actor.org_id)))).all()
     for product in products:
