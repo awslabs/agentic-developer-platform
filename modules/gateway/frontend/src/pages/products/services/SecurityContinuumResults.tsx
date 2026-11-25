@@ -248,13 +248,14 @@ function RepairHistory({ attempts, currentAttemptId }: { attempts: SecurityRemed
 }
 
 function Patch({ productId, projectId, result, artifact, patches, productAutoRescan, productDeliveryMode,
-  hasSavedRepair, onSavedRepairChange, visible = true, selectionResolved = true, findingView = false }: {
+  hasSavedRepair, onSavedRepairChange, visible = true, selectionResolved = true, findingView = false, automationRevision, automaticStarting }: {
   productId: string; projectId: string; result: SecurityResult; artifact: ContinuumArtifact; patches: ContinuumArtifact[];
   productAutoRescan?: boolean;
   productDeliveryMode?: 'pull_request' | 'auto_merge';
   hasSavedRepair: boolean;
   onSavedRepairChange: (artifactId: string, ids: string[], confirmed: boolean) => void;
   visible?: boolean; selectionResolved?: boolean; findingView?: boolean;
+  automationRevision?: string; automaticStarting?: boolean;
 }) {
   const [context, setContext] = useState<SecurityRemediationContext | null>(null);
   const [receipt, setRetainedReceipt] = useState<SecurityRemediationReceipt | null>(null);
@@ -327,7 +328,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       setLoading(false);
     });
     return () => { current = false; alive.current = false; };
-  }, [productId, projectId, result.result_id, artifact.artifactId, setReceipt]);
+  }, [productId, projectId, result.result_id, artifact.artifactId, setReceipt, automationRevision]);
 
   useEffect(() => {
     if (!ready || !receipt?.task_id || busy
@@ -501,8 +502,8 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
       {' '}Change the default for new repairs in this Product’s Security settings. {deliveryMode === 'auto_merge' ? 'A failed CI check keeps the PR open. GitHub’s required approvals still apply.' : 'Review and merge the pull request through the repository’s usual process.'}</p>}
   </>;
   const handoffAction = !serverManaged && (!receipt?.task_id || (!watching && !finished(receipt))) && <button type="button"
-      disabled={busy || loading || !ready || !receipt && !selectionResolved || receipt?.state === 'delivery_limit_exceeded' || (!receipt && deliveryMode === 'auto_merge' && !context?.auto_merge_allowed)} onClick={() => void handoff()}>
-      {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : deliveryMode === 'auto_merge' ? 'Repair and merge' : (autoRescan ? 'Repair and verify' : 'Repair and open PR')}
+      disabled={busy || loading || automaticStarting || !ready || !receipt && !selectionResolved || receipt?.state === 'delivery_limit_exceeded' || (!receipt && deliveryMode === 'auto_merge' && !context?.auto_merge_allowed)} onClick={() => void handoff()}>
+      {receipt ? (autoRescan ? 'Continue repair and verification' : 'Continue repair') : 'Apply remediation with ADP'}
     </button>;
   return <article className="security-panel security-remediation" hidden={!visible}>
     <div className="security-panel-heading"><h4>{findingView ? 'Remediation' : `${receipt ? 'Saved repair' : 'Proposed fix'} for issue ${artifact.issue_id}`}</h4>
@@ -619,7 +620,7 @@ function Patch({ productId, projectId, result, artifact, patches, productAutoRes
   </article>;
 }
 
-export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; finding?: SecurityFinding; productAutoRescan?: boolean; productDeliveryMode?: 'pull_request' | 'auto_merge' }) {
+export default function SecurityContinuumResults(props: { productId: string; projectId: string; result: SecurityResult; finding?: SecurityFinding; productAutoRescan?: boolean; productDeliveryMode?: 'pull_request' | 'auto_merge'; automationRevision?: string; automaticStarting?: boolean }) {
   const [savedRepairs, setSavedRepairs] = useState<Record<string, { ids: string[]; confirmed: boolean }>>({});
   const scopeKey = `${props.productId}:${props.projectId}:${props.result.result_id}`;
   const onSavedRepairChange = useCallback((artifactId: string, ids: string[], confirmed: boolean) => {

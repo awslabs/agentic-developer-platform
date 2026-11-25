@@ -488,6 +488,9 @@ async def lifespan(app: FastAPI):
     from src.l5_security_continuation import maintain as maintain_continuum_continuations
 
     continuum_task = asyncio.create_task(maintain_continuum_continuations(get_session_factory()), name="continuum_delivery_recovery")
+    from src.l5_security_automation import maintain as maintain_continuum_automation
+
+    continuum_start_task = asyncio.create_task(maintain_continuum_automation(get_session_factory()), name="continuum_automatic_remediation")
     from src.admin.request_log_queue import create_request_log_queue
 
     try:
@@ -536,6 +539,9 @@ async def lifespan(app: FastAPI):
         continuum_task.cancel()
         with suppress(asyncio.CancelledError):
             await continuum_task
+        continuum_start_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await continuum_start_task
         pricing_task.cancel()
         with suppress(asyncio.CancelledError):
             await pricing_task

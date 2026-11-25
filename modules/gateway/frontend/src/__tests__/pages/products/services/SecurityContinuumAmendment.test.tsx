@@ -101,7 +101,7 @@ it.each(['missing', 'blocked', 'unknown', 'expired'] as const)('keeps the %s con
   expect(revealDetails(await screen.findByText(statuses[gate]))).toBeVisible();
   expect(screen.queryByText('Correcting the pull request’s CI workflow')).not.toBeInTheDocument();
   expect(screen.queryByText(/You can leave this page/)).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /Continue repair|Repair and merge/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Continue repair|Apply remediation with ADP/ })).not.toBeInTheDocument();
   noMutations();
 });
 

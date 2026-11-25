@@ -13,6 +13,37 @@ commit has no findings. Merge and deployment verification remain separate. The
 original finding and provider evidence remain immutable; the remediation receipt
 records the later verification.
 
+## Choose when ADP starts remediation
+
+In a Continuum result, select the fixes and click **Apply remediation with ADP**.
+The selected findings go to one developer Task with their evidence and typed task
+board. The existing remediation panel shows Task updates, validation and PR/MR
+status. The Product's delivery setting chooses a PR/MR for review or automatic
+merge after required CI checks; starting remediation does not change that setting.
+
+The **Automatically apply remediation after new Continuum scans** checkbox saves
+`continuum_auto_remediate` on the Product's Security configuration. It defaults to
+false. The server prepares and admits one developer Task for an original scan's
+eligible fixes without needing an open browser. Only scans admitted with the
+preference enabled qualify. Existing results stay manual, and verification scans
+cannot start another remediation cycle. The current board limit is 20 fixes; an
+ambiguous or larger selection needs manual review instead of silent truncation.
+
+Automatic initiation rechecks current ownership, repository enrollment, Task
+policy, model policy and budget. Turning the preference or Security service off
+stops pending starts, even if subsequently enabled again. Changing the delivery
+or rescan preference requires manual review of a queued repair. Already accepted
+Tasks retain their original intent. Blocked starts remain visible and do not
+automatically create replacement Tasks. Lost responses reconcile the same
+immutable Task request and idempotency key.
+
+The existing configuration API/CLI accepts `{ "continuum_auto_remediate": true }`
+with the current configuration ETag. Read initiation status with
+`adp service result automatic-remediation --result-id RESULT --product PRODUCT --project PROJECT --json`
+or `GET /v1/products/{product_id}/projects/{project_id}/services/security/results/{result_id}/automatic-remediation`.
+These status reads never start a Task. The optional `continuum_auto_rescan` setting
+remains independent; enabling automatic remediation does not add a scan.
+
 ## Provision and select the native source integration
 
 Use the existing Product AWS connection and its verified account and Region.

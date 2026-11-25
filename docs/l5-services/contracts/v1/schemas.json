@@ -201,13 +201,11 @@
         },
         "record_id": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_.-]+$"
         },
         "record_revision": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 10,
           "pattern": "^[1-9][0-9]*$"
         }
@@ -2073,6 +2071,10 @@
           "type": "boolean",
           "default": false
         },
+        "continuum_auto_remediate": {
+          "type": "boolean",
+          "default": false
+        },
         "continuum_delivery_mode": {
           "type": "string",
           "enum": [
@@ -2326,6 +2328,11 @@
                 {
                   "required": [
                     "continuum_auto_rescan"
+                  ]
+                },
+                {
+                  "required": [
+                    "continuum_auto_remediate"
                   ]
                 },
                 {
@@ -4745,7 +4752,6 @@
         },
         "provider_source_uri": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 2048,
           "pattern": "^s3://"
         },
@@ -6809,7 +6815,6 @@
         },
         "download_path": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 1024,
           "pattern": "^/v1/"
         },
@@ -6833,7 +6838,6 @@
         },
         "role_arn": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 2048,
           "pattern": "^arn:aws:iam::[0-9]{12}:role/"
         },
@@ -6863,13 +6867,11 @@
         },
         "role_arn": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 2048,
           "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
         },
         "region": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 64,
           "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
         }
@@ -9035,7 +9037,6 @@
         },
         "record_revision": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 255,
           "pattern": "^[!-~]+$",
           "not": {
@@ -9381,6 +9382,57 @@
         "next_page"
       ]
     },
+    "ContinuumAutomationStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": [
+            "not_requested",
+            "queued",
+            "running",
+            "waiting",
+            "blocked",
+            "complete",
+            "skipped"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "updated_at": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "reason_code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "artifact_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "task_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "state"
+      ]
+    },
     "ContinuumSourcePathMapping": {
       "type": "object",
       "additionalProperties": false,
@@ -9486,7 +9538,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 1000,
             "pattern": "\\S"
           },
@@ -9497,7 +9548,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 2000,
             "pattern": "\\S"
           },
@@ -9522,7 +9572,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 1000,
             "pattern": "\\S"
           },
@@ -9533,7 +9582,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 2000,
             "pattern": "\\S"
           },
@@ -9638,7 +9686,6 @@
         },
         "url": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 2048,
           "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
         },
@@ -9971,7 +10018,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 2000,
             "pattern": "\\S"
           },
@@ -10075,7 +10121,6 @@
         },
         "reason": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 1000,
           "pattern": "\\S"
         }
@@ -10097,7 +10142,6 @@
         },
         "reason": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 1000,
           "pattern": "\\S"
         },
@@ -10115,7 +10159,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 2000,
             "pattern": "\\S"
           },
@@ -10147,7 +10190,6 @@
         },
         "reason": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 1000,
           "pattern": "\\S"
         },
@@ -10230,7 +10272,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 2000,
             "pattern": "\\S"
           },
@@ -10281,7 +10322,6 @@
         },
         "reason": {
           "type": "string",
-          "minLength": 1,
           "maxLength": 1000,
           "pattern": "\\S"
         },
@@ -10293,7 +10333,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 512,
             "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
           },
@@ -10305,7 +10344,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 1000,
             "pattern": "\\S"
           },
@@ -10316,7 +10354,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 2000,
             "pattern": "\\S"
           },
@@ -10327,7 +10364,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 512,
             "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$"
           },
@@ -10742,7 +10778,6 @@
           "type": "array",
           "items": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 2000,
             "pattern": "\\S"
           },

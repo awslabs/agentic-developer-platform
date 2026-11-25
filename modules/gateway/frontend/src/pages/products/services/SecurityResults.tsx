@@ -1,4 +1,6 @@
 import SecurityContinuumResults from "./SecurityContinuumResults";
+import SecurityRemediationControls from './SecurityRemediationControls';
+import type { SecurityRemediationAutomation } from '@/services/l5Services';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { compareSecurityResults, getSecurityPublication, getSecurityResult, listSecurityFindings, listSecurityResults, listSecurityTriage, retrySecurityPublication, setSecurityTriage, matchesSecurityScope, type SecurityComparison, type SecurityConfiguration, type SecurityFinding, type SecurityPublication, type SecurityResult, type SecurityTriage, type SecurityTriageInput, type Versioned } from '@/services/l5Services';
 import { productReceipt, type RecordReference } from '@/services/products';
@@ -18,6 +20,7 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
   const [resultCursor, setResultCursor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [result, setResult] = useState<SecurityResult | null>(null);
+  const [automation, setAutomation] = useState<SecurityRemediationAutomation | null>(null);
   const [findings, setFindings] = useState<SecurityFinding[]>([]);
   const [findingCursor, setFindingCursor] = useState<string | null>(null);
   const [findingId, setFindingId] = useState('');
@@ -48,7 +51,7 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
 
   const clearDetail = useCallback(() => {
     resultGeneration.current++; triageGeneration.current++; comparisonGeneration.current++; baselineGeneration.current++;
-    setResult(null); setFindings([]); setFindingCursor(null); setFindingId(''); setTriage(null); setLoadingFindings(false);
+    setResult(null); setAutomation(null); setFindings([]); setFindingCursor(null); setFindingId(''); setTriage(null); setLoadingFindings(false);
     setComparison(null); setPublication(null); setPending(null); setBaselineId('');
     setBaselineResults(null); setBaselineCursor(null); setLoadingBaselines(false); setBaselineError('');
   }, []);
@@ -263,6 +266,8 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
       {result && <div aria-label="Security result detail" className="space-y-4">
         {!selectedRunId && <div className="security-panel-heading"><div><h3>{securityResultName(result)}</h3><p>{securityDate(result.observed_at)}</p></div>{result.provider_outcome && <SecurityBadge value={result.provider_outcome} />}</div>}
         {result.coverage !== 'complete' && <p className="security-note">Coverage is incomplete or unknown. Some sources may not have been checked.</p>}
+        {result.continuum && <SecurityRemediationControls key={result.result_id} productId={productId} projectId={projectId}
+          resultId={result.result_id} configuration={configuration} onProgress={setAutomation} />}
         <div className="security-findings-layout">
         <section aria-label="Findings" className="security-findings-sidebar">
         <h3>Findings <span className="product-muted">({result.finding_count ?? findings.length})</span></h3>
@@ -290,6 +295,7 @@ function ScopedSecurityResults({ productId, projectId, configuration, onAccessDe
           {finding.mitigations.length > 0 && <div className="security-mitigations"><h4>Recommended mitigation</h4><ul>{finding.mitigations.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
           {finding.assumptions.length > 0 && <div><h4>Assumptions to verify</h4><ul>{finding.assumptions.map((item, index) => <li key={index}>{item}</li>)}</ul></div>}
           <SecurityContinuumResults key={result.result_id} productId={productId} projectId={projectId} result={result} finding={finding}
+          automationRevision={automation?.updated_at} automaticStarting={Boolean(automation && ['queued', 'running', 'waiting'].includes(automation.state))}
           productAutoRescan={configuration.value.settings.continuum_auto_rescan === true}
           productDeliveryMode={configuration.value.settings.continuum_delivery_mode ?? 'pull_request'} />
           {!result.continuum && <section aria-label="Remediation"><h4>Remediation</h4><p>Automated remediation is not available for this assessment. Follow the recommended mitigation above.</p></section>}

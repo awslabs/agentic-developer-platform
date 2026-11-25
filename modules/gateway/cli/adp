@@ -2236,6 +2236,8 @@ Check what works here, and why something failed:
     service options|check|binding ...   Configure scoped L5 services (--service security|devops|finops|transform|well_architected)
     service remediation context|start|status|resume|wait|prepare|verify
                           Repair with saved Product checks and follow PR/rescan progress; start accepts --include-patch ID
+    service result automatic-remediation --result-id ID --product ID --project ID
+                          Read automatic remediation start progress for a Security result
     service prevention status|configure   Inspect or control selected DevOps prevention
     insights context show --project ID --product ID --as-of RFC3339 [--portfolio ID] [--json]
                           Read dated, authorized business context without changing native costs

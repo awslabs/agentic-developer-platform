@@ -61,6 +61,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
   const [region, setRegion] = useState('');
   const [continuum, setContinuum] = useState<Configuration['settings']['continuum']>();
   const [autoRescan, setAutoRescan] = useState(false);
+  const [autoRemediate, setAutoRemediate] = useState(false);
   const [deliveryMode, setDeliveryMode] = useState<'pull_request' | 'auto_merge'>('pull_request');
   const [codeReviewBranch, setCodeReviewBranch] = useState<RecordReference>();
   const [codeReviewBranchReady, setCodeReviewBranchReady] = useState(false);
@@ -150,6 +151,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       setRegion(current?.value.settings.region ?? '');
       setContinuum(current?.value.settings.continuum);
       setAutoRescan(current?.value.settings.continuum_auto_rescan === true);
+      setAutoRemediate(current?.value.settings.continuum_auto_remediate === true);
       setDeliveryMode(current?.value.settings.continuum_delivery_mode ?? 'pull_request');
       setContinuumBranch(current?.value.settings.continuum_branch_selector);
       setCodeReviewBranch(current?.value.settings.code_review_branch_selector);
@@ -276,6 +278,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
       const saved = await saveSecurityConfiguration(productId, projectId, {
         capabilities, enabled, visibility,
         continuum_auto_rescan: autoRescan,
+        continuum_auto_remediate: autoRemediate,
         continuum_delivery_mode: deliveryMode,
         ...(capabilities.includes('vulnerability_remediation') && continuumBranch ? { continuum_branch_selector: continuumBranch } : {}),
         ...(capabilities.includes('code_review') && codeReviewBranch ? { code_review_branch_selector: codeReviewBranch } : {}),
@@ -307,6 +310,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         : saved.value.settings.capabilities.filter(isSecurityCapability)[0] ?? '');
       setContinuum(saved.value.settings.continuum);
       setAutoRescan(saved.value.settings.continuum_auto_rescan === true);
+      setAutoRemediate(saved.value.settings.continuum_auto_remediate === true);
       setDeliveryMode(saved.value.settings.continuum_delivery_mode ?? 'pull_request');
       setContinuumBranch(saved.value.settings.continuum_branch_selector);
       setCodeReviewBranch(saved.value.settings.code_review_branch_selector);
@@ -540,6 +544,9 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
             </label>)}</div>
             {capabilities.includes("vulnerability_remediation") && <SecurityContinuumFields value={continuum} connection={options.connections[Number(connection)]} onChange={setContinuum} />}
             {capabilities.includes('vulnerability_remediation') && <div>
+              <label><input type="checkbox" checked={autoRemediate} disabled={editingLocked}
+                onChange={event => setAutoRemediate(event.target.checked)} /> Automatically apply remediation after new Continuum scans</label>
+              <p>ADP starts one developer Task for the scan’s fixes, using the delivery choice below. Runs with the browser closed. Existing findings remain manual; verification rescans do not start another repair.</p>
               <label>Repair delivery<select value={deliveryMode} disabled={editingLocked}
                 onChange={event => setDeliveryMode(event.target.value as 'pull_request' | 'auto_merge')}>
                 <option value="pull_request">Create a PR</option><option value="auto_merge">Automatically merge</option>

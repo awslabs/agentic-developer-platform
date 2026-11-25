@@ -647,7 +647,7 @@
                       "maxItems": 20
                     },
                     "limits": {
-                      "$ref": "#y1",
+                      "$ref": "#z1",
                       "description": "Manual costs are estimates; automatic work requires a budget policy at admission.",
                       "$anchor": "S"
                     },
@@ -1103,13 +1103,11 @@
                                   },
                                   "record_id": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 128,
                                     "pattern": "^[a-zA-Z0-9_.-]+$"
                                   },
                                   "record_revision": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 10,
                                     "pattern": "^[1-9][0-9]*$"
                                   }
@@ -1455,7 +1453,6 @@
                         },
                         "record_revision": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 255,
                           "pattern": "^[!-~]+$",
                           "not": {
@@ -1503,7 +1500,11 @@
                     },
                     "continuum_auto_rescan": {
                       "type": "boolean",
-                      "default": false
+                      "default": false,
+                      "$anchor": "l1"
+                    },
+                    "continuum_auto_remediate": {
+                      "$ref": "#l1"
                     },
                     "continuum_delivery_mode": {
                       "enum": [
@@ -1534,7 +1535,7 @@
                             "const": "devops"
                           }
                         },
-                        "$anchor": "l1"
+                        "$anchor": "m1"
                       },
                       "then": {
                         "required": [
@@ -1544,7 +1545,7 @@
                           "required": [
                             "well_architected"
                           ],
-                          "$anchor": "m1"
+                          "$anchor": "n1"
                         },
                         "properties": {
                           "capabilities": {
@@ -1589,7 +1590,7 @@
                                 "enum": [
                                   "architecture_review"
                                 ],
-                                "$anchor": "n1"
+                                "$anchor": "o1"
                               },
                               "maxItems": 1
                             },
@@ -1623,10 +1624,10 @@
                                       }
                                     },
                                     "minProperties": 6,
-                                    "$anchor": "p1"
+                                    "$anchor": "q1"
                                   }
                                 ],
-                                "$anchor": "o1"
+                                "$anchor": "p1"
                               },
                               "minItems": 1
                             },
@@ -1634,11 +1635,11 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#n1"
+                                    "$ref": "#o1"
                                   },
                                   "source_refs": {
                                     "items": {
-                                      "$ref": "#o1"
+                                      "$ref": "#p1"
                                     }
                                   }
                                 }
@@ -1655,7 +1656,7 @@
                                 ]
                               },
                               {
-                                "$ref": "#m1"
+                                "$ref": "#n1"
                               }
                             ]
                           },
@@ -1667,7 +1668,7 @@
                                   "code_review",
                                   "vulnerability_remediation"
                                 ],
-                                "$anchor": "r1"
+                                "$anchor": "s1"
                               },
                               "maxItems": 2
                             },
@@ -1675,7 +1676,7 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#r1"
+                                    "$ref": "#s1"
                                   }
                                 }
                               }
@@ -1710,7 +1711,7 @@
                     },
                     {
                       "if": {
-                        "$ref": "#l1"
+                        "$ref": "#m1"
                       },
                       "then": {
                         "properties": {
@@ -1722,11 +1723,11 @@
                       "else": {
                         "properties": {
                           "limits": {
-                            "$ref": "#y1",
+                            "$ref": "#z1",
                             "required": [
                               "policy_ref"
                             ],
-                            "$anchor": "s1"
+                            "$anchor": "t1"
                           }
                         }
                       }
@@ -1797,6 +1798,11 @@
                             },
                             {
                               "required": [
+                                "continuum_auto_remediate"
+                              ]
+                            },
+                            {
+                              "required": [
                                 "continuum_delivery_mode"
                               ]
                             }
@@ -1819,7 +1825,7 @@
                     "source_refs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#p1"
+                        "$ref": "#q1"
                       },
                       "maxItems": 100,
                       "minItems": 1
@@ -1831,7 +1837,7 @@
                           "refactor",
                           "dependency_upgrade"
                         ],
-                        "$anchor": "t1"
+                        "$anchor": "u1"
                       },
                       "maxItems": 2,
                       "minItems": 1,
@@ -1856,10 +1862,10 @@
                               "type": "null"
                             }
                           ],
-                          "$anchor": "u1"
+                          "$anchor": "v1"
                         },
                         "test_policy_ref": {
-                          "$ref": "#u1"
+                          "$ref": "#v1"
                         },
                         "definition_ref": {
                           "$ref": "#c"
@@ -1874,10 +1880,10 @@
                           },
                           "maxItems": 100,
                           "minItems": 1,
-                          "$anchor": "v1"
+                          "$anchor": "w1"
                         },
                         "write_paths": {
-                          "$ref": "#v1"
+                          "$ref": "#w1"
                         },
                         "excluded_paths": {
                           "type": "array",
@@ -1891,7 +1897,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "kind": {
-                              "$ref": "#t1"
+                              "$ref": "#u1"
                             },
                             "summary": {
                               "type": "string",
@@ -2052,7 +2058,7 @@
                       "maxItems": 20
                     },
                     "limits": {
-                      "$ref": "#s1"
+                      "$ref": "#t1"
                     },
                     "purpose": {
                       "$ref": "#q"
@@ -2132,10 +2138,10 @@
                 "$ref": "#a"
               },
               "maxItems": 100,
-              "$anchor": "w1"
+              "$anchor": "x1"
             },
             "gaps": {
-              "$ref": "#w1"
+              "$ref": "#x1"
             },
             "handoff_state": {
               "enum": [
@@ -2177,7 +2183,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10,
-              "$anchor": "x1"
+              "$anchor": "y1"
             },
             "max_polls": {
               "type": "integer",
@@ -2185,7 +2191,7 @@
               "maximum": 2880
             },
             "concurrency": {
-              "$ref": "#x1"
+              "$ref": "#y1"
             },
             "max_cost": {
               "type": "string",
@@ -2208,7 +2214,7 @@
             "max_cost",
             "currency"
           ],
-          "$anchor": "y1"
+          "$anchor": "z1"
         }
       }
     },
@@ -2690,7 +2696,7 @@
                             "maxItems": 20
                           },
                           "limits": {
-                            "$ref": "#y1",
+                            "$ref": "#z1",
                             "description": "Manual costs are estimates; automatic work requires a budget policy at admission.",
                             "$anchor": "S"
                           },
@@ -3146,13 +3152,11 @@
                                         },
                                         "record_id": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 128,
                                           "pattern": "^[a-zA-Z0-9_.-]+$"
                                         },
                                         "record_revision": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 10,
                                           "pattern": "^[1-9][0-9]*$"
                                         }
@@ -3498,7 +3502,6 @@
                               },
                               "record_revision": {
                                 "type": "string",
-                                "minLength": 1,
                                 "maxLength": 255,
                                 "pattern": "^[!-~]+$",
                                 "not": {
@@ -3546,7 +3549,11 @@
                           },
                           "continuum_auto_rescan": {
                             "type": "boolean",
-                            "default": false
+                            "default": false,
+                            "$anchor": "l1"
+                          },
+                          "continuum_auto_remediate": {
+                            "$ref": "#l1"
                           },
                           "continuum_delivery_mode": {
                             "enum": [
@@ -3577,7 +3584,7 @@
                                   "const": "devops"
                                 }
                               },
-                              "$anchor": "l1"
+                              "$anchor": "m1"
                             },
                             "then": {
                               "required": [
@@ -3587,7 +3594,7 @@
                                 "required": [
                                   "well_architected"
                                 ],
-                                "$anchor": "m1"
+                                "$anchor": "n1"
                               },
                               "properties": {
                                 "capabilities": {
@@ -3632,7 +3639,7 @@
                                       "enum": [
                                         "architecture_review"
                                       ],
-                                      "$anchor": "n1"
+                                      "$anchor": "o1"
                                     },
                                     "maxItems": 1
                                   },
@@ -3666,10 +3673,10 @@
                                             }
                                           },
                                           "minProperties": 6,
-                                          "$anchor": "p1"
+                                          "$anchor": "q1"
                                         }
                                       ],
-                                      "$anchor": "o1"
+                                      "$anchor": "p1"
                                     },
                                     "minItems": 1
                                   },
@@ -3677,11 +3684,11 @@
                                     "items": {
                                       "properties": {
                                         "capability": {
-                                          "$ref": "#n1"
+                                          "$ref": "#o1"
                                         },
                                         "source_refs": {
                                           "items": {
-                                            "$ref": "#o1"
+                                            "$ref": "#p1"
                                           }
                                         }
                                       }
@@ -3698,7 +3705,7 @@
                                       ]
                                     },
                                     {
-                                      "$ref": "#m1"
+                                      "$ref": "#n1"
                                     }
                                   ]
                                 },
@@ -3710,7 +3717,7 @@
                                         "code_review",
                                         "vulnerability_remediation"
                                       ],
-                                      "$anchor": "r1"
+                                      "$anchor": "s1"
                                     },
                                     "maxItems": 2
                                   },
@@ -3718,7 +3725,7 @@
                                     "items": {
                                       "properties": {
                                         "capability": {
-                                          "$ref": "#r1"
+                                          "$ref": "#s1"
                                         }
                                       }
                                     }
@@ -3753,7 +3760,7 @@
                           },
                           {
                             "if": {
-                              "$ref": "#l1"
+                              "$ref": "#m1"
                             },
                             "then": {
                               "properties": {
@@ -3765,11 +3772,11 @@
                             "else": {
                               "properties": {
                                 "limits": {
-                                  "$ref": "#y1",
+                                  "$ref": "#z1",
                                   "required": [
                                     "policy_ref"
                                   ],
-                                  "$anchor": "s1"
+                                  "$anchor": "t1"
                                 }
                               }
                             }
@@ -3840,6 +3847,11 @@
                                   },
                                   {
                                     "required": [
+                                      "continuum_auto_remediate"
+                                    ]
+                                  },
+                                  {
+                                    "required": [
                                       "continuum_delivery_mode"
                                     ]
                                   }
@@ -3862,7 +3874,7 @@
                           "source_refs": {
                             "type": "array",
                             "items": {
-                              "$ref": "#p1"
+                              "$ref": "#q1"
                             },
                             "maxItems": 100,
                             "minItems": 1
@@ -3874,7 +3886,7 @@
                                 "refactor",
                                 "dependency_upgrade"
                               ],
-                              "$anchor": "t1"
+                              "$anchor": "u1"
                             },
                             "maxItems": 2,
                             "minItems": 1,
@@ -3899,10 +3911,10 @@
                                     "type": "null"
                                   }
                                 ],
-                                "$anchor": "u1"
+                                "$anchor": "v1"
                               },
                               "test_policy_ref": {
-                                "$ref": "#u1"
+                                "$ref": "#v1"
                               },
                               "definition_ref": {
                                 "$ref": "#c"
@@ -3917,10 +3929,10 @@
                                 },
                                 "maxItems": 100,
                                 "minItems": 1,
-                                "$anchor": "v1"
+                                "$anchor": "w1"
                               },
                               "write_paths": {
-                                "$ref": "#v1"
+                                "$ref": "#w1"
                               },
                               "excluded_paths": {
                                 "type": "array",
@@ -3934,7 +3946,7 @@
                                 "additionalProperties": false,
                                 "properties": {
                                   "kind": {
-                                    "$ref": "#t1"
+                                    "$ref": "#u1"
                                   },
                                   "summary": {
                                     "type": "string",
@@ -4095,7 +4107,7 @@
                             "maxItems": 20
                           },
                           "limits": {
-                            "$ref": "#s1"
+                            "$ref": "#t1"
                           },
                           "purpose": {
                             "$ref": "#q"
@@ -4175,10 +4187,10 @@
                       "$ref": "#a"
                     },
                     "maxItems": 100,
-                    "$anchor": "w1"
+                    "$anchor": "x1"
                   },
                   "gaps": {
-                    "$ref": "#w1"
+                    "$ref": "#x1"
                   },
                   "handoff_state": {
                     "enum": [
@@ -4230,7 +4242,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10,
-              "$anchor": "x1"
+              "$anchor": "y1"
             },
             "max_polls": {
               "type": "integer",
@@ -4238,7 +4250,7 @@
               "maximum": 2880
             },
             "concurrency": {
-              "$ref": "#x1"
+              "$ref": "#y1"
             },
             "max_cost": {
               "type": "string",
@@ -4261,7 +4273,7 @@
             "max_cost",
             "currency"
           ],
-          "$anchor": "y1"
+          "$anchor": "z1"
         }
       }
     },
@@ -4734,7 +4746,7 @@
                       "maxItems": 20
                     },
                     "limits": {
-                      "$ref": "#y1",
+                      "$ref": "#z1",
                       "description": "Manual costs are estimates; automatic work requires a budget policy at admission.",
                       "$anchor": "S"
                     },
@@ -5190,13 +5202,11 @@
                                   },
                                   "record_id": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 128,
                                     "pattern": "^[a-zA-Z0-9_.-]+$"
                                   },
                                   "record_revision": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 10,
                                     "pattern": "^[1-9][0-9]*$"
                                   }
@@ -5542,7 +5552,6 @@
                         },
                         "record_revision": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 255,
                           "pattern": "^[!-~]+$",
                           "not": {
@@ -5590,7 +5599,11 @@
                     },
                     "continuum_auto_rescan": {
                       "type": "boolean",
-                      "default": false
+                      "default": false,
+                      "$anchor": "l1"
+                    },
+                    "continuum_auto_remediate": {
+                      "$ref": "#l1"
                     },
                     "continuum_delivery_mode": {
                       "enum": [
@@ -5621,7 +5634,7 @@
                             "const": "devops"
                           }
                         },
-                        "$anchor": "l1"
+                        "$anchor": "m1"
                       },
                       "then": {
                         "required": [
@@ -5631,7 +5644,7 @@
                           "required": [
                             "well_architected"
                           ],
-                          "$anchor": "m1"
+                          "$anchor": "n1"
                         },
                         "properties": {
                           "capabilities": {
@@ -5676,7 +5689,7 @@
                                 "enum": [
                                   "architecture_review"
                                 ],
-                                "$anchor": "n1"
+                                "$anchor": "o1"
                               },
                               "maxItems": 1
                             },
@@ -5710,10 +5723,10 @@
                                       }
                                     },
                                     "minProperties": 6,
-                                    "$anchor": "p1"
+                                    "$anchor": "q1"
                                   }
                                 ],
-                                "$anchor": "o1"
+                                "$anchor": "p1"
                               },
                               "minItems": 1
                             },
@@ -5721,11 +5734,11 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#n1"
+                                    "$ref": "#o1"
                                   },
                                   "source_refs": {
                                     "items": {
-                                      "$ref": "#o1"
+                                      "$ref": "#p1"
                                     }
                                   }
                                 }
@@ -5742,7 +5755,7 @@
                                 ]
                               },
                               {
-                                "$ref": "#m1"
+                                "$ref": "#n1"
                               }
                             ]
                           },
@@ -5754,7 +5767,7 @@
                                   "code_review",
                                   "vulnerability_remediation"
                                 ],
-                                "$anchor": "r1"
+                                "$anchor": "s1"
                               },
                               "maxItems": 2
                             },
@@ -5762,7 +5775,7 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#r1"
+                                    "$ref": "#s1"
                                   }
                                 }
                               }
@@ -5797,7 +5810,7 @@
                     },
                     {
                       "if": {
-                        "$ref": "#l1"
+                        "$ref": "#m1"
                       },
                       "then": {
                         "properties": {
@@ -5809,11 +5822,11 @@
                       "else": {
                         "properties": {
                           "limits": {
-                            "$ref": "#y1",
+                            "$ref": "#z1",
                             "required": [
                               "policy_ref"
                             ],
-                            "$anchor": "s1"
+                            "$anchor": "t1"
                           }
                         }
                       }
@@ -5884,6 +5897,11 @@
                             },
                             {
                               "required": [
+                                "continuum_auto_remediate"
+                              ]
+                            },
+                            {
+                              "required": [
                                 "continuum_delivery_mode"
                               ]
                             }
@@ -5906,7 +5924,7 @@
                     "source_refs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#p1"
+                        "$ref": "#q1"
                       },
                       "maxItems": 100,
                       "minItems": 1
@@ -5918,7 +5936,7 @@
                           "refactor",
                           "dependency_upgrade"
                         ],
-                        "$anchor": "t1"
+                        "$anchor": "u1"
                       },
                       "maxItems": 2,
                       "minItems": 1,
@@ -5943,10 +5961,10 @@
                               "type": "null"
                             }
                           ],
-                          "$anchor": "u1"
+                          "$anchor": "v1"
                         },
                         "test_policy_ref": {
-                          "$ref": "#u1"
+                          "$ref": "#v1"
                         },
                         "definition_ref": {
                           "$ref": "#c"
@@ -5961,10 +5979,10 @@
                           },
                           "maxItems": 100,
                           "minItems": 1,
-                          "$anchor": "v1"
+                          "$anchor": "w1"
                         },
                         "write_paths": {
-                          "$ref": "#v1"
+                          "$ref": "#w1"
                         },
                         "excluded_paths": {
                           "type": "array",
@@ -5978,7 +5996,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "kind": {
-                              "$ref": "#t1"
+                              "$ref": "#u1"
                             },
                             "summary": {
                               "type": "string",
@@ -6139,7 +6157,7 @@
                       "maxItems": 20
                     },
                     "limits": {
-                      "$ref": "#s1"
+                      "$ref": "#t1"
                     },
                     "purpose": {
                       "$ref": "#q"
@@ -6219,10 +6237,10 @@
                 "$ref": "#a"
               },
               "maxItems": 100,
-              "$anchor": "w1"
+              "$anchor": "x1"
             },
             "gaps": {
-              "$ref": "#w1"
+              "$ref": "#x1"
             },
             "handoff_state": {
               "enum": [
@@ -6264,7 +6282,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10,
-              "$anchor": "x1"
+              "$anchor": "y1"
             },
             "max_polls": {
               "type": "integer",
@@ -6272,7 +6290,7 @@
               "maximum": 2880
             },
             "concurrency": {
-              "$ref": "#x1"
+              "$ref": "#y1"
             },
             "max_cost": {
               "type": "string",
@@ -6295,7 +6313,7 @@
             "max_cost",
             "currency"
           ],
-          "$anchor": "y1"
+          "$anchor": "z1"
         }
       }
     },
@@ -6714,7 +6732,7 @@
                   "maxItems": 20
                 },
                 "limits": {
-                  "$ref": "#v1",
+                  "$ref": "#w1",
                   "description": "Manual costs are estimates; automatic work requires a budget policy at admission.",
                   "$anchor": "S"
                 },
@@ -7169,13 +7187,11 @@
                               },
                               "record_id": {
                                 "type": "string",
-                                "minLength": 1,
                                 "maxLength": 128,
                                 "pattern": "^[a-zA-Z0-9_.-]+$"
                               },
                               "record_revision": {
                                 "type": "string",
-                                "minLength": 1,
                                 "maxLength": 10,
                                 "pattern": "^[1-9][0-9]*$"
                               }
@@ -7520,7 +7536,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -7568,7 +7583,11 @@
                 },
                 "continuum_auto_rescan": {
                   "type": "boolean",
-                  "default": false
+                  "default": false,
+                  "$anchor": "j1"
+                },
+                "continuum_auto_remediate": {
+                  "$ref": "#j1"
                 },
                 "continuum_delivery_mode": {
                   "enum": [
@@ -7599,7 +7618,7 @@
                         "const": "devops"
                       }
                     },
-                    "$anchor": "j1"
+                    "$anchor": "k1"
                   },
                   "then": {
                     "required": [
@@ -7609,7 +7628,7 @@
                       "required": [
                         "well_architected"
                       ],
-                      "$anchor": "k1"
+                      "$anchor": "l1"
                     },
                     "properties": {
                       "capabilities": {
@@ -7654,7 +7673,7 @@
                             "enum": [
                               "architecture_review"
                             ],
-                            "$anchor": "l1"
+                            "$anchor": "m1"
                           },
                           "maxItems": 1
                         },
@@ -7688,10 +7707,10 @@
                                   }
                                 },
                                 "minProperties": 6,
-                                "$anchor": "n1"
+                                "$anchor": "o1"
                               }
                             ],
-                            "$anchor": "m1"
+                            "$anchor": "n1"
                           },
                           "minItems": 1
                         },
@@ -7699,11 +7718,11 @@
                           "items": {
                             "properties": {
                               "capability": {
-                                "$ref": "#l1"
+                                "$ref": "#m1"
                               },
                               "source_refs": {
                                 "items": {
-                                  "$ref": "#m1"
+                                  "$ref": "#n1"
                                 }
                               }
                             }
@@ -7720,7 +7739,7 @@
                             ]
                           },
                           {
-                            "$ref": "#k1"
+                            "$ref": "#l1"
                           }
                         ]
                       },
@@ -7732,7 +7751,7 @@
                               "code_review",
                               "vulnerability_remediation"
                             ],
-                            "$anchor": "p1"
+                            "$anchor": "q1"
                           },
                           "maxItems": 2
                         },
@@ -7740,7 +7759,7 @@
                           "items": {
                             "properties": {
                               "capability": {
-                                "$ref": "#p1"
+                                "$ref": "#q1"
                               }
                             }
                           }
@@ -7775,7 +7794,7 @@
                 },
                 {
                   "if": {
-                    "$ref": "#j1"
+                    "$ref": "#k1"
                   },
                   "then": {
                     "properties": {
@@ -7787,11 +7806,11 @@
                   "else": {
                     "properties": {
                       "limits": {
-                        "$ref": "#v1",
+                        "$ref": "#w1",
                         "required": [
                           "policy_ref"
                         ],
-                        "$anchor": "q1"
+                        "$anchor": "r1"
                       }
                     }
                   }
@@ -7862,6 +7881,11 @@
                         },
                         {
                           "required": [
+                            "continuum_auto_remediate"
+                          ]
+                        },
+                        {
+                          "required": [
                             "continuum_delivery_mode"
                           ]
                         }
@@ -7884,7 +7908,7 @@
                 "source_refs": {
                   "type": "array",
                   "items": {
-                    "$ref": "#n1"
+                    "$ref": "#o1"
                   },
                   "maxItems": 100,
                   "minItems": 1
@@ -7896,7 +7920,7 @@
                       "refactor",
                       "dependency_upgrade"
                     ],
-                    "$anchor": "r1"
+                    "$anchor": "s1"
                   },
                   "maxItems": 2,
                   "minItems": 1,
@@ -7921,10 +7945,10 @@
                           "type": "null"
                         }
                       ],
-                      "$anchor": "s1"
+                      "$anchor": "t1"
                     },
                     "test_policy_ref": {
-                      "$ref": "#s1"
+                      "$ref": "#t1"
                     },
                     "definition_ref": {
                       "$ref": "#a"
@@ -7939,10 +7963,10 @@
                       },
                       "maxItems": 100,
                       "minItems": 1,
-                      "$anchor": "t1"
+                      "$anchor": "u1"
                     },
                     "write_paths": {
-                      "$ref": "#t1"
+                      "$ref": "#u1"
                     },
                     "excluded_paths": {
                       "type": "array",
@@ -7956,7 +7980,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "kind": {
-                          "$ref": "#r1"
+                          "$ref": "#s1"
                         },
                         "summary": {
                           "type": "string",
@@ -8117,7 +8141,7 @@
                   "maxItems": 20
                 },
                 "limits": {
-                  "$ref": "#q1"
+                  "$ref": "#r1"
                 },
                 "purpose": {
                   "$ref": "#q"
@@ -8204,7 +8228,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10,
-              "$anchor": "u1"
+              "$anchor": "v1"
             },
             "max_polls": {
               "type": "integer",
@@ -8212,7 +8236,7 @@
               "maximum": 2880
             },
             "concurrency": {
-              "$ref": "#u1"
+              "$ref": "#v1"
             },
             "max_cost": {
               "type": "string",
@@ -8235,7 +8259,7 @@
             "max_cost",
             "currency"
           ],
-          "$anchor": "v1"
+          "$anchor": "w1"
         }
       }
     },
@@ -8670,7 +8694,7 @@
                       "maxItems": 20
                     },
                     "limits": {
-                      "$ref": "#y1",
+                      "$ref": "#z1",
                       "description": "Manual costs are estimates; automatic work requires a budget policy at admission.",
                       "$anchor": "S"
                     },
@@ -9126,13 +9150,11 @@
                                   },
                                   "record_id": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 128,
                                     "pattern": "^[a-zA-Z0-9_.-]+$"
                                   },
                                   "record_revision": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 10,
                                     "pattern": "^[1-9][0-9]*$"
                                   }
@@ -9478,7 +9500,6 @@
                         },
                         "record_revision": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 255,
                           "pattern": "^[!-~]+$",
                           "not": {
@@ -9526,7 +9547,11 @@
                     },
                     "continuum_auto_rescan": {
                       "type": "boolean",
-                      "default": false
+                      "default": false,
+                      "$anchor": "l1"
+                    },
+                    "continuum_auto_remediate": {
+                      "$ref": "#l1"
                     },
                     "continuum_delivery_mode": {
                       "enum": [
@@ -9557,7 +9582,7 @@
                             "const": "devops"
                           }
                         },
-                        "$anchor": "l1"
+                        "$anchor": "m1"
                       },
                       "then": {
                         "required": [
@@ -9567,7 +9592,7 @@
                           "required": [
                             "well_architected"
                           ],
-                          "$anchor": "m1"
+                          "$anchor": "n1"
                         },
                         "properties": {
                           "capabilities": {
@@ -9612,7 +9637,7 @@
                                 "enum": [
                                   "architecture_review"
                                 ],
-                                "$anchor": "n1"
+                                "$anchor": "o1"
                               },
                               "maxItems": 1
                             },
@@ -9646,10 +9671,10 @@
                                       }
                                     },
                                     "minProperties": 6,
-                                    "$anchor": "p1"
+                                    "$anchor": "q1"
                                   }
                                 ],
-                                "$anchor": "o1"
+                                "$anchor": "p1"
                               },
                               "minItems": 1
                             },
@@ -9657,11 +9682,11 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#n1"
+                                    "$ref": "#o1"
                                   },
                                   "source_refs": {
                                     "items": {
-                                      "$ref": "#o1"
+                                      "$ref": "#p1"
                                     }
                                   }
                                 }
@@ -9678,7 +9703,7 @@
                                 ]
                               },
                               {
-                                "$ref": "#m1"
+                                "$ref": "#n1"
                               }
                             ]
                           },
@@ -9690,7 +9715,7 @@
                                   "code_review",
                                   "vulnerability_remediation"
                                 ],
-                                "$anchor": "r1"
+                                "$anchor": "s1"
                               },
                               "maxItems": 2
                             },
@@ -9698,7 +9723,7 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#r1"
+                                    "$ref": "#s1"
                                   }
                                 }
                               }
@@ -9733,7 +9758,7 @@
                     },
                     {
                       "if": {
-                        "$ref": "#l1"
+                        "$ref": "#m1"
                       },
                       "then": {
                         "properties": {
@@ -9745,11 +9770,11 @@
                       "else": {
                         "properties": {
                           "limits": {
-                            "$ref": "#y1",
+                            "$ref": "#z1",
                             "required": [
                               "policy_ref"
                             ],
-                            "$anchor": "s1"
+                            "$anchor": "t1"
                           }
                         }
                       }
@@ -9820,6 +9845,11 @@
                             },
                             {
                               "required": [
+                                "continuum_auto_remediate"
+                              ]
+                            },
+                            {
+                              "required": [
                                 "continuum_delivery_mode"
                               ]
                             }
@@ -9842,7 +9872,7 @@
                     "source_refs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#p1"
+                        "$ref": "#q1"
                       },
                       "maxItems": 100,
                       "minItems": 1
@@ -9854,7 +9884,7 @@
                           "refactor",
                           "dependency_upgrade"
                         ],
-                        "$anchor": "t1"
+                        "$anchor": "u1"
                       },
                       "maxItems": 2,
                       "minItems": 1,
@@ -9879,10 +9909,10 @@
                               "type": "null"
                             }
                           ],
-                          "$anchor": "u1"
+                          "$anchor": "v1"
                         },
                         "test_policy_ref": {
-                          "$ref": "#u1"
+                          "$ref": "#v1"
                         },
                         "definition_ref": {
                           "$ref": "#c"
@@ -9897,10 +9927,10 @@
                           },
                           "maxItems": 100,
                           "minItems": 1,
-                          "$anchor": "v1"
+                          "$anchor": "w1"
                         },
                         "write_paths": {
-                          "$ref": "#v1"
+                          "$ref": "#w1"
                         },
                         "excluded_paths": {
                           "type": "array",
@@ -9914,7 +9944,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "kind": {
-                              "$ref": "#t1"
+                              "$ref": "#u1"
                             },
                             "summary": {
                               "type": "string",
@@ -10075,7 +10105,7 @@
                       "maxItems": 20
                     },
                     "limits": {
-                      "$ref": "#s1"
+                      "$ref": "#t1"
                     },
                     "purpose": {
                       "$ref": "#q"
@@ -10155,10 +10185,10 @@
                 "$ref": "#a"
               },
               "maxItems": 100,
-              "$anchor": "w1"
+              "$anchor": "x1"
             },
             "gaps": {
-              "$ref": "#w1"
+              "$ref": "#x1"
             },
             "handoff_state": {
               "enum": [
@@ -10200,7 +10230,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10,
-              "$anchor": "x1"
+              "$anchor": "y1"
             },
             "max_polls": {
               "type": "integer",
@@ -10208,7 +10238,7 @@
               "maximum": 2880
             },
             "concurrency": {
-              "$ref": "#x1"
+              "$ref": "#y1"
             },
             "max_cost": {
               "type": "string",
@@ -10231,7 +10261,7 @@
             "max_cost",
             "currency"
           ],
-          "$anchor": "y1"
+          "$anchor": "z1"
         }
       }
     },
@@ -11147,7 +11177,7 @@
                       "maxItems": 20
                     },
                     "limits": {
-                      "$ref": "#y1",
+                      "$ref": "#z1",
                       "description": "Manual costs are estimates; automatic work requires a budget policy at admission.",
                       "$anchor": "S"
                     },
@@ -11603,13 +11633,11 @@
                                   },
                                   "record_id": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 128,
                                     "pattern": "^[a-zA-Z0-9_.-]+$"
                                   },
                                   "record_revision": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 10,
                                     "pattern": "^[1-9][0-9]*$"
                                   }
@@ -11955,7 +11983,6 @@
                         },
                         "record_revision": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 255,
                           "pattern": "^[!-~]+$",
                           "not": {
@@ -12003,7 +12030,11 @@
                     },
                     "continuum_auto_rescan": {
                       "type": "boolean",
-                      "default": false
+                      "default": false,
+                      "$anchor": "l1"
+                    },
+                    "continuum_auto_remediate": {
+                      "$ref": "#l1"
                     },
                     "continuum_delivery_mode": {
                       "enum": [
@@ -12034,7 +12065,7 @@
                             "const": "devops"
                           }
                         },
-                        "$anchor": "l1"
+                        "$anchor": "m1"
                       },
                       "then": {
                         "required": [
@@ -12044,7 +12075,7 @@
                           "required": [
                             "well_architected"
                           ],
-                          "$anchor": "m1"
+                          "$anchor": "n1"
                         },
                         "properties": {
                           "capabilities": {
@@ -12089,7 +12120,7 @@
                                 "enum": [
                                   "architecture_review"
                                 ],
-                                "$anchor": "n1"
+                                "$anchor": "o1"
                               },
                               "maxItems": 1
                             },
@@ -12123,10 +12154,10 @@
                                       }
                                     },
                                     "minProperties": 6,
-                                    "$anchor": "p1"
+                                    "$anchor": "q1"
                                   }
                                 ],
-                                "$anchor": "o1"
+                                "$anchor": "p1"
                               },
                               "minItems": 1
                             },
@@ -12134,11 +12165,11 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#n1"
+                                    "$ref": "#o1"
                                   },
                                   "source_refs": {
                                     "items": {
-                                      "$ref": "#o1"
+                                      "$ref": "#p1"
                                     }
                                   }
                                 }
@@ -12155,7 +12186,7 @@
                                 ]
                               },
                               {
-                                "$ref": "#m1"
+                                "$ref": "#n1"
                               }
                             ]
                           },
@@ -12167,7 +12198,7 @@
                                   "code_review",
                                   "vulnerability_remediation"
                                 ],
-                                "$anchor": "r1"
+                                "$anchor": "s1"
                               },
                               "maxItems": 2
                             },
@@ -12175,7 +12206,7 @@
                               "items": {
                                 "properties": {
                                   "capability": {
-                                    "$ref": "#r1"
+                                    "$ref": "#s1"
                                   }
                                 }
                               }
@@ -12210,7 +12241,7 @@
                     },
                     {
                       "if": {
-                        "$ref": "#l1"
+                        "$ref": "#m1"
                       },
                       "then": {
                         "properties": {
@@ -12222,11 +12253,11 @@
                       "else": {
                         "properties": {
                           "limits": {
-                            "$ref": "#y1",
+                            "$ref": "#z1",
                             "required": [
                               "policy_ref"
                             ],
-                            "$anchor": "s1"
+                            "$anchor": "t1"
                           }
                         }
                       }
@@ -12297,6 +12328,11 @@
                             },
                             {
                               "required": [
+                                "continuum_auto_remediate"
+                              ]
+                            },
+                            {
+                              "required": [
                                 "continuum_delivery_mode"
                               ]
                             }
@@ -12319,7 +12355,7 @@
                     "source_refs": {
                       "type": "array",
                       "items": {
-                        "$ref": "#p1"
+                        "$ref": "#q1"
                       },
                       "maxItems": 100,
                       "minItems": 1
@@ -12331,7 +12367,7 @@
                           "refactor",
                           "dependency_upgrade"
                         ],
-                        "$anchor": "t1"
+                        "$anchor": "u1"
                       },
                       "maxItems": 2,
                       "minItems": 1,
@@ -12356,10 +12392,10 @@
                               "type": "null"
                             }
                           ],
-                          "$anchor": "u1"
+                          "$anchor": "v1"
                         },
                         "test_policy_ref": {
-                          "$ref": "#u1"
+                          "$ref": "#v1"
                         },
                         "definition_ref": {
                           "$ref": "#c"
@@ -12374,10 +12410,10 @@
                           },
                           "maxItems": 100,
                           "minItems": 1,
-                          "$anchor": "v1"
+                          "$anchor": "w1"
                         },
                         "write_paths": {
-                          "$ref": "#v1"
+                          "$ref": "#w1"
                         },
                         "excluded_paths": {
                           "type": "array",
@@ -12391,7 +12427,7 @@
                           "additionalProperties": false,
                           "properties": {
                             "kind": {
-                              "$ref": "#t1"
+                              "$ref": "#u1"
                             },
                             "summary": {
                               "type": "string",
@@ -12552,7 +12588,7 @@
                       "maxItems": 20
                     },
                     "limits": {
-                      "$ref": "#s1"
+                      "$ref": "#t1"
                     },
                     "purpose": {
                       "$ref": "#q"
@@ -12632,10 +12668,10 @@
                 "$ref": "#a"
               },
               "maxItems": 100,
-              "$anchor": "w1"
+              "$anchor": "x1"
             },
             "gaps": {
-              "$ref": "#w1"
+              "$ref": "#x1"
             },
             "handoff_state": {
               "enum": [
@@ -12677,7 +12713,7 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 10,
-              "$anchor": "x1"
+              "$anchor": "y1"
             },
             "max_polls": {
               "type": "integer",
@@ -12685,7 +12721,7 @@
               "maximum": 2880
             },
             "concurrency": {
-              "$ref": "#x1"
+              "$ref": "#y1"
             },
             "max_cost": {
               "type": "string",
@@ -12708,7 +12744,7 @@
             "max_cost",
             "currency"
           ],
-          "$anchor": "y1"
+          "$anchor": "z1"
         }
       }
     },
@@ -13291,7 +13327,6 @@
                           },
                           "role_arn": {
                             "type": "string",
-                            "minLength": 1,
                             "maxLength": 2048,
                             "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                           },
@@ -13315,13 +13350,11 @@
                           },
                           "role_arn": {
                             "type": "string",
-                            "minLength": 1,
                             "maxLength": 2048,
                             "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                           },
                           "region": {
                             "type": "string",
-                            "minLength": 1,
                             "maxLength": 64,
                             "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                           }
@@ -13844,7 +13877,6 @@
                     },
                     "role_arn": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 2048,
                       "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                     },
@@ -13868,13 +13900,11 @@
                     },
                     "role_arn": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 2048,
                       "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                     },
                     "region": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 64,
                       "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                     }
@@ -15873,13 +15903,11 @@
                                 },
                                 "record_id": {
                                   "type": "string",
-                                  "minLength": 1,
                                   "maxLength": 128,
                                   "pattern": "^[a-zA-Z0-9_.-]+$"
                                 },
                                 "record_revision": {
                                   "type": "string",
-                                  "minLength": 1,
                                   "maxLength": 10,
                                   "pattern": "^[1-9][0-9]*$"
                                 }
@@ -16629,7 +16657,6 @@
                 },
                 "provider_source_uri": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^s3://"
                 },
@@ -17016,13 +17043,11 @@
                                         },
                                         "record_id": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 128,
                                           "pattern": "^[a-zA-Z0-9_.-]+$"
                                         },
                                         "record_revision": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 10,
                                           "pattern": "^[1-9][0-9]*$"
                                         }
@@ -18150,7 +18175,6 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                         },
@@ -18343,7 +18367,6 @@
                             },
                             "record_revision": {
                               "type": "string",
-                              "minLength": 1,
                               "maxLength": 255,
                               "pattern": "^[!-~]+$",
                               "not": {
@@ -18560,7 +18583,6 @@
                                 },
                                 "url": {
                                   "type": "string",
-                                  "minLength": 1,
                                   "maxLength": 2048,
                                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                                 },
@@ -18885,13 +18907,11 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                         },
                         "region": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 64,
                           "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                         }
@@ -19424,7 +19444,6 @@
                       },
                       "provider_source_uri": {
                         "type": "string",
-                        "minLength": 1,
                         "maxLength": 2048,
                         "pattern": "^s3://"
                       },
@@ -19811,13 +19830,11 @@
                                               },
                                               "record_id": {
                                                 "type": "string",
-                                                "minLength": 1,
                                                 "maxLength": 128,
                                                 "pattern": "^[a-zA-Z0-9_.-]+$"
                                               },
                                               "record_revision": {
                                                 "type": "string",
-                                                "minLength": 1,
                                                 "maxLength": 10,
                                                 "pattern": "^[1-9][0-9]*$"
                                               }
@@ -20945,7 +20962,6 @@
                               },
                               "role_arn": {
                                 "type": "string",
-                                "minLength": 1,
                                 "maxLength": 2048,
                                 "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                               },
@@ -21138,7 +21154,6 @@
                                   },
                                   "record_revision": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 255,
                                     "pattern": "^[!-~]+$",
                                     "not": {
@@ -21355,7 +21370,6 @@
                                       },
                                       "url": {
                                         "type": "string",
-                                        "minLength": 1,
                                         "maxLength": 2048,
                                         "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                                       },
@@ -21680,13 +21694,11 @@
                               },
                               "role_arn": {
                                 "type": "string",
-                                "minLength": 1,
                                 "maxLength": 2048,
                                 "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                               },
                               "region": {
                                 "type": "string",
-                                "minLength": 1,
                                 "maxLength": 64,
                                 "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                               }
@@ -22219,7 +22231,6 @@
                 },
                 "provider_source_uri": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^s3://"
                 },
@@ -22606,13 +22617,11 @@
                                         },
                                         "record_id": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 128,
                                           "pattern": "^[a-zA-Z0-9_.-]+$"
                                         },
                                         "record_revision": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 10,
                                           "pattern": "^[1-9][0-9]*$"
                                         }
@@ -23740,7 +23749,6 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                         },
@@ -23933,7 +23941,6 @@
                             },
                             "record_revision": {
                               "type": "string",
-                              "minLength": 1,
                               "maxLength": 255,
                               "pattern": "^[!-~]+$",
                               "not": {
@@ -24150,7 +24157,6 @@
                                 },
                                 "url": {
                                   "type": "string",
-                                  "minLength": 1,
                                   "maxLength": 2048,
                                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                                 },
@@ -24475,13 +24481,11 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                         },
                         "region": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 64,
                           "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                         }
@@ -25030,7 +25034,6 @@
                 },
                 "provider_source_uri": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^s3://"
                 },
@@ -25417,13 +25420,11 @@
                                         },
                                         "record_id": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 128,
                                           "pattern": "^[a-zA-Z0-9_.-]+$"
                                         },
                                         "record_revision": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 10,
                                           "pattern": "^[1-9][0-9]*$"
                                         }
@@ -26551,7 +26552,6 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                         },
@@ -26744,7 +26744,6 @@
                             },
                             "record_revision": {
                               "type": "string",
-                              "minLength": 1,
                               "maxLength": 255,
                               "pattern": "^[!-~]+$",
                               "not": {
@@ -26961,7 +26960,6 @@
                                 },
                                 "url": {
                                   "type": "string",
-                                  "minLength": 1,
                                   "maxLength": 2048,
                                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                                 },
@@ -27286,13 +27284,11 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                         },
                         "region": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 64,
                           "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                         }
@@ -27841,7 +27837,6 @@
                 },
                 "provider_source_uri": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^s3://"
                 },
@@ -28228,13 +28223,11 @@
                                         },
                                         "record_id": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 128,
                                           "pattern": "^[a-zA-Z0-9_.-]+$"
                                         },
                                         "record_revision": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 10,
                                           "pattern": "^[1-9][0-9]*$"
                                         }
@@ -29362,7 +29355,6 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                         },
@@ -29555,7 +29547,6 @@
                             },
                             "record_revision": {
                               "type": "string",
-                              "minLength": 1,
                               "maxLength": 255,
                               "pattern": "^[!-~]+$",
                               "not": {
@@ -29772,7 +29763,6 @@
                                 },
                                 "url": {
                                   "type": "string",
-                                  "minLength": 1,
                                   "maxLength": 2048,
                                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                                 },
@@ -30097,13 +30087,11 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                         },
                         "region": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 64,
                           "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                         }
@@ -30652,7 +30640,6 @@
                 },
                 "provider_source_uri": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^s3://"
                 },
@@ -31039,13 +31026,11 @@
                                         },
                                         "record_id": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 128,
                                           "pattern": "^[a-zA-Z0-9_.-]+$"
                                         },
                                         "record_revision": {
                                           "type": "string",
-                                          "minLength": 1,
                                           "maxLength": 10,
                                           "pattern": "^[1-9][0-9]*$"
                                         }
@@ -32173,7 +32158,6 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                         },
@@ -32366,7 +32350,6 @@
                             },
                             "record_revision": {
                               "type": "string",
-                              "minLength": 1,
                               "maxLength": 255,
                               "pattern": "^[!-~]+$",
                               "not": {
@@ -32583,7 +32566,6 @@
                                 },
                                 "url": {
                                   "type": "string",
-                                  "minLength": 1,
                                   "maxLength": 2048,
                                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                                 },
@@ -32908,13 +32890,11 @@
                         },
                         "role_arn": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 2048,
                           "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                         },
                         "region": {
                           "type": "string",
-                          "minLength": 1,
                           "maxLength": 64,
                           "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                         }
@@ -33709,7 +33689,6 @@
                                   },
                                   "role_arn": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 2048,
                                     "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                                   },
@@ -33902,7 +33881,6 @@
                                       },
                                       "record_revision": {
                                         "type": "string",
-                                        "minLength": 1,
                                         "maxLength": 255,
                                         "pattern": "^[!-~]+$",
                                         "not": {
@@ -34171,7 +34149,6 @@
                                           },
                                           "url": {
                                             "type": "string",
-                                            "minLength": 1,
                                             "maxLength": 2048,
                                             "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                                           },
@@ -34517,13 +34494,11 @@
                                   },
                                   "role_arn": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 2048,
                                     "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                                   },
                                   "region": {
                                     "type": "string",
-                                    "minLength": 1,
                                     "maxLength": 64,
                                     "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                                   }
@@ -35945,7 +35920,6 @@
                             },
                             "role_arn": {
                               "type": "string",
-                              "minLength": 1,
                               "maxLength": 2048,
                               "pattern": "^arn:aws:iam::[0-9]{12}:role/"
                             },
@@ -36138,7 +36112,6 @@
                                 },
                                 "record_revision": {
                                   "type": "string",
-                                  "minLength": 1,
                                   "maxLength": 255,
                                   "pattern": "^[!-~]+$",
                                   "not": {
@@ -36407,7 +36380,6 @@
                                     },
                                     "url": {
                                       "type": "string",
-                                      "minLength": 1,
                                       "maxLength": 2048,
                                       "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                                     },
@@ -36753,13 +36725,11 @@
                             },
                             "role_arn": {
                               "type": "string",
-                              "minLength": 1,
                               "maxLength": 2048,
                               "pattern": "^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9_+=,.@/-]+$"
                             },
                             "region": {
                               "type": "string",
-                              "minLength": 1,
                               "maxLength": 64,
                               "pattern": "^[a-z]{2}-[a-z]+-[0-9]+$"
                             }
@@ -37803,6 +37773,114 @@
     "x-http-operation": "getResult"
   },
   {
+    "name": "l5___get_automatic_continuum_remediation",
+    "description": "Read automatic remediation start status; never starts or retries a Task",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "product_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "project_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "service_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "result_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        }
+      },
+      "required": [
+        "product_id",
+        "project_id",
+        "service_id",
+        "result_id"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "$ref": "#/$defs/ContinuumAutomationStatus"
+        },
+        "http_status": {
+          "const": 200
+        },
+        "etag": {
+          "$ref": "#/$defs/ETag"
+        }
+      },
+      "required": [
+        "data",
+        "http_status"
+      ],
+      "$defs": {
+        "ETag": {
+          "type": "string",
+          "pattern": "^\"[!#-~]+\"$",
+          "maxLength": 128
+        },
+        "ContinuumAutomationStatus": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "enum": [
+                "not_requested",
+                "queued",
+                "running",
+                "waiting",
+                "blocked",
+                "complete",
+                "skipped"
+              ]
+            },
+            "stage": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "$anchor": "a"
+            },
+            "operation_id": {
+              "$ref": "#a"
+            },
+            "updated_at": {
+              "$ref": "#a"
+            },
+            "reason_code": {
+              "$ref": "#a"
+            },
+            "artifact_id": {
+              "$ref": "#a"
+            },
+            "task_id": {
+              "$ref": "#a"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    },
+    "x-http-operation": "getAutomaticContinuumRemediation"
+  },
+  {
     "name": "l5___get_result_publication_status",
     "description": "Publication debt and acknowledged consumer receipts for one result revision",
     "inputSchema": {
@@ -38374,7 +38452,6 @@
                   "type": "array",
                   "items": {
                     "type": "string",
-                    "minLength": 1,
                     "maxLength": 2000,
                     "pattern": "\\S"
                   },
@@ -38567,7 +38644,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -38718,7 +38794,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -38736,7 +38811,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -39042,7 +39116,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -39349,7 +39422,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 1000,
                 "pattern": "\\S"
               },
@@ -39360,7 +39432,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -39490,7 +39561,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -39746,7 +39816,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -39897,7 +39966,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -39915,7 +39983,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -40221,7 +40288,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -40549,7 +40615,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -40661,7 +40726,6 @@
             },
             "reason": {
               "type": "string",
-              "minLength": 1,
               "maxLength": 1000,
               "pattern": "\\S"
             },
@@ -40678,7 +40742,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -40832,7 +40895,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -40983,7 +41045,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -41001,7 +41062,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -41307,7 +41367,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -41764,7 +41823,6 @@
             },
             "reason": {
               "type": "string",
-              "minLength": 1,
               "maxLength": 1000,
               "pattern": "\\S"
             }
@@ -41912,7 +41970,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -42063,7 +42120,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -42081,7 +42137,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -42387,7 +42442,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -42675,7 +42729,6 @@
             },
             "reason": {
               "type": "string",
-              "minLength": 1,
               "maxLength": 1000,
               "pattern": "\\S",
               "$anchor": "a"
@@ -42688,7 +42741,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 512,
                 "pattern": "^(?!.*(?:^|/)(?:\\.{1,2}|\\.[gG][iI][tT])(?:/|$))[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$",
                 "$anchor": "b"
@@ -42709,7 +42761,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -42873,7 +42924,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -43024,7 +43074,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -43042,7 +43091,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -43348,7 +43396,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -43769,7 +43816,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -43920,7 +43966,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -43938,7 +43983,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -44244,7 +44288,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -44665,7 +44708,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -44816,7 +44858,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -44834,7 +44875,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -45140,7 +45180,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -45561,7 +45600,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -45712,7 +45750,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -45730,7 +45767,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -46036,7 +46072,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -46470,7 +46505,6 @@
                 },
                 "reason": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 1000,
                   "pattern": "\\S"
                 },
@@ -46621,7 +46655,6 @@
               "type": "array",
               "items": {
                 "type": "string",
-                "minLength": 1,
                 "maxLength": 2000,
                 "pattern": "\\S"
               },
@@ -46639,7 +46672,6 @@
                 },
                 "url": {
                   "type": "string",
-                  "minLength": 1,
                   "maxLength": 2048,
                   "pattern": "^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$"
                 },
@@ -46945,7 +46977,6 @@
                     },
                     "record_revision": {
                       "type": "string",
-                      "minLength": 1,
                       "maxLength": 255,
                       "pattern": "^[!-~]+$",
                       "not": {
@@ -48069,7 +48100,6 @@
             },
             "download_path": {
               "type": "string",
-              "minLength": 1,
               "maxLength": 1024,
               "pattern": "^/v1/"
             },

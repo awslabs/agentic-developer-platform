@@ -271,6 +271,14 @@ def create_results_router(backend_dependency):
         response.headers["Cache-Control"] = "no-store"
         return result
 
+    @router.get("/results/{result_id}/automatic-remediation", operation_id="getAutomaticContinuumRemediation")
+    async def automatic_continuum_remediation(product_id: str, project_id: str, service_id: str,
+                                               result_id: str, response: Response, backend=Depends(backend_dependency)):
+        if service_id != "security":
+            raise HTTPException(404, detail={"code": "not_found"})
+        response.headers["Cache-Control"] = "no-store"
+        return await backend.security_automation_status(product_id, project_id, result_id)
+
     @router.post("/results/{result_id}/continuum-patches/{artifact_id}/prepare", operation_id="prepareContinuumRemediation")
     async def prepare_continuum_remediation(product_id: str, project_id: str, service_id: str,
                                             result_id: str, artifact_id: str, body: dict, response: Response,

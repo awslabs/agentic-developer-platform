@@ -2464,6 +2464,11 @@ class GatewayConfigurationBackend:
                 )
             )
 
+    async def security_automation_status(self, product_id, project_id, result_id):
+        from src.l5_security_automation import read_status
+
+        return await read_status(self, product_id, project_id, result_id)
+
     async def result_store(self, product_id, project_id, service_id, *, remediation_read_only=False):
         if service_id == "transform" and not self.transform_result_reader_ready:
             raise HTTPException(503, detail={"code": "capability_unavailable"})

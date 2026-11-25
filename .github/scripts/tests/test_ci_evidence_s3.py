@@ -318,6 +318,10 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'insights-deploy.yml': {
             'adp-deployment-context-${{ github.run_attempt }}',
             'adp-release-insights-${{ github.run_attempt }}',
+            # Native continuous delivery and repository qualification readers
+            # consume these separate, attempt-bound release documents.
+            'insights-continuous-delivery-${{ github.run_attempt }}',
+            'insights-continuous-${{ github.run_id }}-${{ github.run_attempt }}',
         },
         'orchestration-live-tests.yml': {
             'orchestration-evaluation-${{ github.run_id }}-${{ github.run_attempt }}',

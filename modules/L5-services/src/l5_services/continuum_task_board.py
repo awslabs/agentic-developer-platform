@@ -149,6 +149,8 @@ async def prepare_board(store, run, result_id, artifact_id, body, prior, request
         "task_request": request, "task_board_enabled": True, "task_board_request_sha256": request_hash,
         "idempotency_key": str(uuid5(NAMESPACE_URL, ":".join((run.tenant_id, result_id, artifact_id)))),
         "fixed": False, "review_constraints": constraints,
+        **({"initiation_operation_id": store.security_remediation_initiation_id}
+           if getattr(store, "security_remediation_initiation_id", None) else {}),
         **({"patch_artifact_ids": sorted(patch["artifact_id"] for patch in patches)} if len(patches) > 1 else {}),
         **({"patch_upload": {"patch": raw.decode(), "parts": parts, "content_type": "application/json"}} if documents else {}),
     }

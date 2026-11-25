@@ -9,6 +9,7 @@ vi.mock('@/services/taskActivity', () => ({ readTaskEvents: vi.fn() }));
 vi.mock('@/services/taskValidation', async original => ({ ...await original<typeof import('@/services/taskValidation')>(), readTaskValidation: vi.fn().mockResolvedValue(null) }));
 vi.mock('@/services/l5Services', async original => ({ ...await original<typeof import('@/services/l5Services')>(),
   listSecurityRuns: vi.fn(), getSecurityRun: vi.fn(), listSecurityResults: vi.fn(), getSecurityResult: vi.fn(), listSecurityFindings: vi.fn(), listSecurityTriage: vi.fn(),
+  getSecurityRemediationAutomation: vi.fn().mockResolvedValue({ state: 'not_requested' }),
   getContinuumRemediationContext: vi.fn(), getContinuumRemediationAttempts: vi.fn(), getContinuumRemediationStatus: vi.fn(),
   prepareContinuumRemediation: vi.fn(), startContinuumRemediationTask: vi.fn(), mergeContinuumRemediation: vi.fn(), startContinuumRemediationRescan: vi.fn(),
 }));
@@ -54,7 +55,7 @@ it('selects a run and finding, then shows the matching shared MR and blocked mer
   expect(within(detail).getByText('Repair settings and selected patches').closest('details')).not.toHaveAttribute('open');
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: new RegExp(findings[1].claim) })); });
   expect(screen.getByRole('link', { name: 'Open merge request !6' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Repair and merge' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Apply remediation with ADP' })).not.toBeInTheDocument();
   expect(readTaskEvents).toHaveBeenCalledTimes(1);
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: new RegExp(findings[2].claim) })); });
   expect(screen.queryByRole('link', { name: 'Open merge request !6' })).not.toBeInTheDocument();

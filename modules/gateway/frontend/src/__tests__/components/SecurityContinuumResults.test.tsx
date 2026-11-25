@@ -31,9 +31,9 @@ beforeEach(() => {
 it('delivers selected same-scan patches with saved repository policy in one retained Task', async () => {
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   const patch = within(screen.getAllByRole('article')[0]);
-  await waitFor(() => expect(patch.getByRole('button', {name:'Repair and verify'})).toBeEnabled());
+  await waitFor(() => expect(patch.getByRole('button', {name:'Apply remediation with ADP'})).toBeEnabled());
   fireEvent.click(patch.getByRole('checkbox', {name:'Include patch second for issue two'}));
-  fireEvent.click(patch.getByRole('button', {name:'Repair and verify'}));
+  fireEvent.click(patch.getByRole('button', {name:'Apply remediation with ADP'}));
   await waitFor(() => expect(api.startContinuumRemediationTask).toHaveBeenCalledWith(receipt));
   expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],[],true,'pull_request',true,undefined,undefined);
   expect(api.startContinuumRemediationTask).toHaveBeenCalledTimes(1);

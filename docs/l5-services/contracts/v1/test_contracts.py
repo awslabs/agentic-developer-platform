@@ -66,6 +66,29 @@ class ReviewContractChecks(unittest.TestCase):
         cls.schema = json.loads((ROOT / "schemas.json").read_text())
         cls.tools = {tool["x-http-operation"]: tool for tool in json.loads((ROOT / "mcp-tools.json").read_text())}
 
+    def test_patterned_strings_preserve_the_nonempty_boundary(self):
+        from catalog import patterned_text
+
+        retained = []
+
+        def record(pattern, maximum):
+            schema = patterned_text(pattern, maximum)
+            retained.append(schema)
+            return schema
+
+        with patch("catalog.patterned_text", side_effect=record):
+            artifacts()
+        self.assertGreater(len(retained), 10)
+        for schema in retained:
+            with self.subTest(pattern=schema["pattern"], maximum=schema["maxLength"]):
+                # minLength: 1 could reject only the empty string beyond these
+                # retained rules. Prove every shipped pattern rejects it itself.
+                validator = Draft202012Validator(schema)
+                self.assertFalse(validator.is_valid(""))
+                for wrong_type in (None, False, 0, [], {}):
+                    self.assertFalse(validator.is_valid(wrong_type))
+                self.assertFalse(validator.is_valid("x" * (schema["maxLength"] + 1)))
+
     def valid(self, name, value, expected=True):
         schema = {**self.schema, "$ref": "#/$defs/" + name}
         errors = list(Draft202012Validator(schema, format_checker=FormatChecker()).iter_errors(value))

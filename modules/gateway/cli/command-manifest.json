@@ -12912,6 +12912,41 @@
       ]
     },
     {
+      "command": "adp service result automatic-remediation",
+      "helper": "adp-service.py",
+      "status": "shipped",
+      "mutates": false,
+      "operation": "service.read",
+      "flags": [
+        "--json",
+        "--product",
+        "--project",
+        "--result-id",
+        "--service"
+      ],
+      "arguments": [],
+      "request": {
+        "kind": "http",
+        "methods": [
+          "GET"
+        ],
+        "paths": [
+          "/v1/products/{product_id}/projects/{project_id}/services/{service_id}/results/{result_id}/automatic-remediation"
+        ],
+        "schema": "Scoped Security result; read automatic remediation start progress"
+      },
+      "response": {
+        "stream": "single-json",
+        "schema": "ContinuumAutomationStatus in CLI JSON envelope"
+      },
+      "required_capabilities": [
+        "service.read"
+      ],
+      "tests": [
+        "tests/cli/test_l5_security.py"
+      ]
+    },
+    {
       "command": "adp service binding events",
       "helper": "adp-service.py",
       "status": "shipped",

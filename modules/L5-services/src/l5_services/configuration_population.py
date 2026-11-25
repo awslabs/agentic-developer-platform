@@ -16,7 +16,7 @@ SOURCE_TYPES = frozenset({"document", "repository", "repository_commit"})
 CHOICE_FIELDS = frozenset({
     "source_refs", "connection_ref", "region", "capabilities", "enabled",
     "visibility", "exclusions", "overrides", "triggers", "limits",
-    "purpose", "classification", "monitoring", "continuum", "continuum_auto_rescan", "continuum_delivery_mode", "continuum_branch_selector", "code_review_branch_selector", "service_id", "devops", "finops", "well_architected", "transform",
+    "purpose", "classification", "monitoring", "continuum", "continuum_auto_rescan", "continuum_auto_remediate", "continuum_delivery_mode", "continuum_branch_selector", "code_review_branch_selector", "service_id", "devops", "finops", "well_architected", "transform",
 })
 
 
@@ -171,10 +171,9 @@ def populate_settings(
         raise ValueError("profile_ref must identify the authorized Profile revision")
     if set(choices) - CHOICE_FIELDS:
         raise ValueError("unsupported configuration choice")
-    if "continuum_auto_rescan" in choices and (
-        service_id != "security" or type(choices["continuum_auto_rescan"]) is not bool
-    ):
-        raise ValueError("continuum_auto_rescan must be a Security boolean preference")
+    for preference in ("continuum_auto_rescan", "continuum_auto_remediate"):
+        if preference in choices and (service_id != "security" or type(choices[preference]) is not bool):
+            raise ValueError(f"{preference} must be a Security boolean preference")
     if "continuum_delivery_mode" in choices and (
         service_id != "security" or choices["continuum_delivery_mode"] not in ("pull_request", "auto_merge")
     ):
@@ -359,7 +358,7 @@ def populate_settings(
         if service_id != "security" or not _scoped_ref(reference, tenant_id, project_id) or reference["source_connection_id"] != (connection or {}).get("source_connection_id"):
             raise ValueError("Continuum integration must use the selected Product connection")
         settings["continuum"] = selected.model_dump()
-    for field in ("connection_ref", "region", "limits", "monitoring", "continuum_auto_rescan", "continuum_delivery_mode"):
+    for field in ("connection_ref", "region", "limits", "monitoring", "continuum_auto_rescan", "continuum_auto_remediate", "continuum_delivery_mode"):
         if field in choices:
             settings[field] = deepcopy(choices[field])
     from l5_services.continuum_target import BRANCH_SELECTORS, branch_selection

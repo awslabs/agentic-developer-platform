@@ -123,7 +123,7 @@ it.each(['unavailable history', 'selected attempt missing', 'original attempt mi
   vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
   mount();
   expect(revealDetails(await screen.findByText(/Repair settings or saved progress could not be loaded/))).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Repair and merge' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Apply remediation with ADP' })).toBeDisabled();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
@@ -133,7 +133,7 @@ it('allows a new repair only after both native history and original status confi
   vi.mocked(api.getContinuumRemediationAttempts).mockRejectedValue({ status: 404 });
   vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
   mount();
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Repair and merge' })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Apply remediation with ADP' })).toBeEnabled());
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.startContinuumRemediationTask).not.toHaveBeenCalled();
@@ -150,7 +150,7 @@ it.each([
   mount();
   expect(revealDetails(await screen.findByText(/Repair history could not be confirmed/))).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Retry repair' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Repair and merge' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Apply remediation with ADP' })).not.toBeInTheDocument();
   expect(api.getContinuumRemediationStatus).toHaveBeenCalledExactlyOnceWith('product', 'project', 'result', 'patch');
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.retryContinuumRemediation).not.toHaveBeenCalled();
@@ -162,7 +162,7 @@ it('does not infer a fresh repair from malformed history and an absent original 
   vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
   mount();
   expect(revealDetails(await screen.findByText(/Repair settings or saved progress could not be loaded/))).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Repair and merge' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Apply remediation with ADP' })).toBeDisabled();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
 });
 
