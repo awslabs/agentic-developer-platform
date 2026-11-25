@@ -2389,6 +2389,18 @@ def main(argv=None):
         args = parser().parse_args(argv)
         return common.emit(run(args, LazyApi()), args.json)
     except (CliError, OSError, ValueError, KeyError, TypeError) as exc:
+        if (
+            argv and argv[0] == "deploy" and isinstance(exc, CliError)
+            and exc.status_code == 409 and exc.server_message
+        ):
+            # The authenticated API already returns this bounded refusal. Keep
+            # it visible, as registration does, without changing retry/admission.
+            detail = " ".join(exc.server_message[:2000].split())
+            detail = "".join(ch for ch in detail if ch.isprintable())
+            exc = CliError(
+                f"{exc} Server reason: {detail}", exc.code, exc.exit_code,
+                status_code=exc.status_code,
+            )
         return common.report_error(exc, command, as_json)
     except (KeyboardInterrupt, EOFError):
         return common.report_error(CliError(CANCELLED, "interrupted", 130), command, as_json)

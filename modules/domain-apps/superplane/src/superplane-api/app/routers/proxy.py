@@ -26,6 +26,8 @@ from app.schemas.proxy import (
     NodeInfo,
     NodeListResponse,
 )
+import logging
+
 from app.services import deployment_operations
 from app.services.provisioning import ProvisioningRefused, ProvisioningUnavailable
 from app.services.workspace_namespace import (
@@ -40,6 +42,9 @@ from app.services.proxy import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
 class DeploymentRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
@@ -52,6 +57,14 @@ class DeploymentRoute(APIRoute):
                 OperationRefused,
                 NamespaceResolutionError,
             ) as error:
+                reason = " ".join(str(error)[:2000].split())
+                logger.warning(
+                    "Deployment request refused: method=%s path=%s type=%s reason=%s",
+                    request.method,
+                    request.url.path,
+                    type(error).__name__,
+                    "".join(char for char in reason if char.isprintable()),
+                )
                 raise HTTPException(409, str(error)) from None
             except ProvisioningUnavailable as error:
                 raise HTTPException(503, str(error)) from None
@@ -516,7 +529,9 @@ async def serving_accounting(
 
 class DirectCapacityAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    action: str = Field(pattern=r"^(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*))$")
+    action: str = Field(
+        pattern=r"^(?:launch|down|(?:wireguard-node|wireguard-gateway|join-node|finalize-node|cleanup-node)-(?:0|[1-9][0-9]*))$"
+    )
 
 
 async def direct_capacity_response(

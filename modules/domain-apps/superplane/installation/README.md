@@ -598,3 +598,9 @@ can be renewed explicitly; revoked records cannot be restored. Lost-response
 retries are idempotent and concurrent updates refuse. Renewal does not approve a
 workspace operation or reuse stale validation: validate the new authority generation
 through the genuine beneficiary session before provisioning.
+
+
+Deployment conflict diagnostics: `adp superplane deploy` reports the bounded
+server reason returned with HTTP 409 in both terminal and JSON errors. Retain the
+original operation and review that reason before retrying. This diagnostic does
+not change authorization, consume an approval, or retry a request automatically.
