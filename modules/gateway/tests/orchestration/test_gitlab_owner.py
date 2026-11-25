@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
@@ -96,7 +96,10 @@ async def authority(monkeypatch, db_session_factory):
     inputs = AdmissionInputs(policy=policy, plan_version=2)
     monkeypatch.setattr(owner, "load_in_force_policy", AsyncMock(return_value=inputs))
     monkeypatch.setattr(owner, "resolve_root_user_entity_id", AsyncMock(side_effect=lambda db, org, value: value))
-    monkeypatch.setattr(owner, "stored_product_actor", AsyncMock(return_value=SimpleNamespace(account_type="human", org_id="tenant")))
+    monkeypatch.setattr(
+        "src.admin.platform_authority.current_cognito_admin",
+        Mock(side_effect=AssertionError("Product membership must not require global admin lookup")),
+    )
     monkeypatch.setattr(owner, "resolve_project", AsyncMock())
     connection = SimpleNamespace(instance_url=INSTANCE, group_id=44, full_path="acme/product", subject="human", native_user_id=5)
     resolver = AsyncMock(return_value=connection)
@@ -123,6 +126,10 @@ async def test_resolves_persisted_accepting_human(authority):
     connection, fence = await owner.owner_authority(authority.binding, merge=True)
     assert connection == authority.connection
     assert fence[:2] == (2, authority.policy.policy_hash)
+    actor = authority.resolver.call_args.args[1]
+    assert actor.user_id == "human" and actor.org_id == "tenant"
+    assert actor.account_type == "human" and not actor.is_admin
+    assert not actor.cognito_username
 
 
 @pytest.mark.parametrize(
