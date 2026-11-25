@@ -1,490 +1,413 @@
 {
   "version": 2,
   "issue": 10330,
-  "updated_at": "2026-11-23T13:12:16.039Z",
-  "node_address": "adp-10182/epic-10182/w2/product-trace",
-  "flow_id": "4bc2b7b5-baa3-4296-8587-298e87050d26",
-  "scope_hash": "34aa7219cfc8c97b343b001711074ef54523f4b3093594d547037dbbcece6438",
+  "updated_at": "2026-11-25T03:48:01.681Z",
+  "node_address": "adp-10182-continuous/epic-10182/w2/CI-11",
+  "flow_id": "7619e76c-a31b-4a27-aa09-be9ae8656f09",
   "plan": [
     {
       "id": "P1",
-      "title": "Make admitted historical evidence readable as one story",
+      "title": "Keep published story evidence correct after integrating the newer base",
       "status": "done",
       "taskIds": [
-        "AC-01-c1",
-        "AC-01-c-wire",
-        "AC-01-t1",
-        "AC-01-t2",
-        "AC-01-c2",
-        "AC-01-t3"
+        "CI-11-verified-implementation-c1",
+        "CI-11-verified-implementation-t1"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P2",
+      "title": "Keep the authorized Product trace usable after integrating the newer base",
+      "status": "done",
+      "taskIds": [
+        "CI-11-verified-implementation-c-wire",
+        "CI-11-verified-implementation-t2"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P3",
+      "title": "Make healthy, delayed and unconfigured feeds distinguishable",
+      "status": "done",
+      "taskIds": [
+        "CI-11-verified-implementation-c2",
+        "CI-11-verified-implementation-t3"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "P4",
+      "title": "Keep Events and story reads current, bounded and private",
+      "status": "done",
+      "taskIds": [
+        "CI-11-verified-implementation-c3",
+        "CI-11-verified-implementation-t4"
+      ],
+      "completed": 2,
+      "total": 2
+    },
+    {
+      "id": "RP1",
+      "title": "Correct feed status using authoritative collection receipts",
+      "status": "done",
+      "taskIds": [
+        "R1",
+        "R2",
+        "R3",
+        "R1-R3-tests",
+        "R4",
+        "R4-tests"
       ],
       "completed": 6,
       "total": 6
     },
     {
-      "id": "P2",
-      "title": "Show partial evidence and revisions without inventing delivery",
+      "id": "RP2",
+      "title": "Keep the stale-edit regression reliable in CI",
       "status": "done",
       "taskIds": [
-        "AC-02-c1",
-        "AC-02-c-wire",
-        "AC-02-t1"
+        "CI-stale-edit-test"
       ],
-      "completed": 3,
-      "total": 3
-    },
-    {
-      "id": "P3",
-      "title": "Prevent revoked or foreign evidence from escaping",
-      "status": "in_progress",
-      "taskIds": [
-        "AC-03-c1",
-        "AC-03-c-wire",
-        "AC-03-t1",
-        "R1"
-      ],
-      "completed": 4,
-      "total": 4
-    },
-    {
-      "id": "P4",
-      "title": "Keep disabled and interrupted reads honest and recoverable",
-      "status": "in_progress",
-      "taskIds": [
-        "AC-04-c1",
-        "AC-04-c-wire",
-        "AC-04-t1",
-        "R2"
-      ],
-      "completed": 4,
-      "total": 4
+      "completed": 1,
+      "total": 1
     }
   ],
   "tasks": [
     {
-      "id": "AC-01-c1",
+      "id": "CI-11-verified-implementation-c1",
       "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-01",
-      "title": "Project verified mixed admissions into retained story history and report references",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Reconcile Insights publication, runtime and scenario discovery with the current base",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/insights/datasets/catalog.py",
-        "modules/insights/datasets/story_trace.py"
+        "modules/insights/worker/server.py",
+        "modules/insights/datasets/publisher.py"
       ],
-      "note": "Existing completion status retained; unchanged in this read-only follow-up.",
+      "note": "Prior completion retained; unchanged by this repair.",
       "planStep": {
         "id": "P1",
-        "title": "Make admitted historical evidence readable as one story"
+        "title": "Keep published story evidence correct after integrating the newer base"
       },
-      "commits": [
-        "22ca7af"
-      ],
-      "started_at": "2026-11-23T10:19:02.003Z",
-      "finished_at": "2026-11-23T10:21:56.052Z",
-      "run_id": "orch:1485a48f-4880-5783-86b6-efc72ecb8213",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Existing completion status retained; unchanged in this read-only follow-up."
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
     },
     {
-      "id": "AC-01-c-wire",
-      "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-01",
-      "title": "Connect complete publication, trace reader, Gateway route and Product rendering",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/worker/story_trace.py",
-        "modules/gateway/src/insights_results/routes.py",
-        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
-      ],
-      "note": "Existing completion status retained.",
-      "planStep": {
-        "id": "P1",
-        "title": "Make admitted historical evidence readable as one story"
-      },
-      "commits": [
-        "97a0bf5",
-        "9aed9ad",
-        "41de5a2",
-        "c3f3326"
-      ],
-      "started_at": "2026-11-23T10:55:49.716Z",
-      "finished_at": "2026-11-23T11:01:21.037Z",
-      "run_id": "orch:1485a48f-4880-5783-86b6-efc72ecb8213",
-      "attempt": 2,
-      "checkpoint_note": "Existing completion status retained."
-    },
-    {
-      "id": "AC-01-t1",
+      "id": "CI-11-verified-implementation-t1",
       "kind": "test",
-      "criterion": "aws-e/adp#10330:AC-01",
-      "title": "Run controlled source-to-view historical integration and Product UI assertions",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Run Insights historical, recovery, security and scenario-discovery tests",
       "status": "done",
       "covers": [
-        "AC-01-c-wire"
+        "CI-11-verified-implementation-c1"
       ],
       "files": [
-        "modules/insights/tests/test_story_trace_integration.py",
-        "modules/gateway/tests/insights/test_story_trace_route.py"
+        "modules/insights/tests/test_story_trace_integration.py"
       ],
-      "note": "Prior validation retained; not rerun this turn.",
+      "note": "Prior completion and supplied CI evidence retained; not rerun in this bounded repair.",
       "planStep": {
         "id": "P1",
-        "title": "Make admitted historical evidence readable as one story"
+        "title": "Keep published story evidence correct after integrating the newer base"
       },
-      "commits": [
-        "65407e9",
-        "3b40b71"
-      ],
-      "started_at": "2026-11-23T11:01:21.037Z",
-      "finished_at": "2026-11-23T11:01:21.037Z",
-      "run_id": "orch:1485a48f-4880-5783-86b6-efc72ecb8213",
-      "attempt": 2,
-      "checkpoint_note": "Prior validation retained; not rerun this turn."
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior completion and supplied CI evidence retained; not rerun in this bounded repair."
     },
     {
-      "id": "AC-02-c1",
+      "id": "CI-11-verified-implementation-c-wire",
       "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-02",
-      "title": "Expose gaps, basis-qualified costs and corrected publication revisions",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/worker/story_trace.py"
-      ],
-      "note": "Existing completion status retained.",
-      "planStep": {
-        "id": "P2",
-        "title": "Show partial evidence and revisions without inventing delivery"
-      },
-      "commits": [
-        "01166da",
-        "dd05fe8"
-      ],
-      "started_at": "2026-11-23T11:09:52.686Z",
-      "finished_at": "2026-11-23T11:13:58.545Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
-      "attempt": 2,
-      "checkpoint_note": "Existing completion status retained."
-    },
-    {
-      "id": "AC-02-c-wire",
-      "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-02",
-      "title": "Render corrected and partial trace states in the Product view",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Preserve Product trace rendering and read-route integration with the current base",
       "status": "done",
       "covers": [],
       "files": [
         "modules/gateway/frontend/src/pages/products/ProductInsights.tsx"
       ],
-      "note": "Existing completion status retained.",
+      "note": "Prior completion retained; unchanged by this repair.",
       "planStep": {
         "id": "P2",
-        "title": "Show partial evidence and revisions without inventing delivery"
+        "title": "Keep the authorized Product trace usable after integrating the newer base"
       },
-      "started_at": "2026-11-23T11:13:58.545Z",
-      "finished_at": "2026-11-23T11:13:58.545Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Existing completion status retained."
+      "checkpoint_note": "Prior completion retained; unchanged by this repair."
     },
     {
-      "id": "AC-02-t1",
+      "id": "CI-11-verified-implementation-t2",
       "kind": "test",
-      "criterion": "aws-e/adp#10330:AC-02",
-      "title": "Run revision, missing-report and independent decimal-cost integration and UI tests",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Run Product rendering and Gateway authorization regressions",
       "status": "done",
       "covers": [
-        "AC-02-c1",
-        "AC-02-c-wire"
+        "CI-11-verified-implementation-c-wire"
       ],
       "files": [
-        "modules/insights/tests/test_story_trace_integration.py",
         "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
       ],
-      "note": "Prior validation retained; not rerun this turn.",
+      "note": "Prior completion and supplied CI evidence retained; frontend tests were not repeated.",
       "planStep": {
         "id": "P2",
-        "title": "Show partial evidence and revisions without inventing delivery"
+        "title": "Keep the authorized Product trace usable after integrating the newer base"
       },
-      "started_at": "2026-11-23T11:13:58.545Z",
-      "finished_at": "2026-11-23T11:13:58.545Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Prior validation retained; not rerun this turn."
+      "checkpoint_note": "Prior completion and supplied CI evidence retained; frontend tests were not repeated."
     },
     {
-      "id": "AC-03-c1",
+      "id": "CI-11-verified-implementation-c2",
       "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-03",
-      "title": "Bind trace pagination to current actor, authority revisions and query",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Expose authorized, distinct per-feed coverage and freshness states",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/gateway/src/insights_results/routes.py",
-        "modules/insights/worker/story_trace.py"
+        "modules/gateway/src/insights_results/status.py",
+        "modules/gateway/frontend/src/pages/products/ProductInsightEvents.tsx"
       ],
-      "note": "Resource-scoped cursor repair and prior validation retained.",
+      "note": "Prior completion retained; R4 aligns Jira publication status with the newer base contract.",
       "planStep": {
         "id": "P3",
-        "title": "Prevent revoked or foreign evidence from escaping"
+        "title": "Make healthy, delayed and unconfigured feeds distinguishable"
       },
-      "commits": [
-        "ed7f1d8",
-        "2f210f7"
-      ],
-      "started_at": "2026-11-23T11:13:58.545Z",
-      "finished_at": "2026-11-23T11:43:48.359Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Resource-scoped cursor repair and prior validation retained."
+      "checkpoint_note": "Prior completion retained; R4 aligns Jira publication status with the newer base contract."
     },
     {
-      "id": "AC-03-c-wire",
-      "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-03",
-      "title": "Proxy only admitted evidence through the authorized Gateway boundary",
+      "id": "CI-11-verified-implementation-t3",
+      "kind": "test",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Prove SCN-CONT-01 feed states and corrective actions through the API and Product view",
       "status": "done",
-      "covers": [],
-      "files": [
-        "modules/gateway/src/insights_results/routes.py",
-        "modules/gateway/frontend/src/services/engineeringInsights.ts"
+      "covers": [
+        "CI-11-verified-implementation-c2"
       ],
-      "note": "Full resource-scoped evidence authorization and prior validation retained.",
+      "files": [
+        "modules/gateway/tests/products/test_continuous_feed_status.py",
+        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsightEvents.test.tsx"
+      ],
+      "note": "Prior UI evidence retained. All 17 mounted feed-status cases pass on the repaired tree.",
       "planStep": {
         "id": "P3",
-        "title": "Prevent revoked or foreign evidence from escaping"
+        "title": "Make healthy, delayed and unconfigured feeds distinguishable"
       },
-      "commits": [
-        "117532e"
-      ],
-      "started_at": "2026-11-23T11:43:48.359Z",
-      "finished_at": "2026-11-23T11:43:48.359Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Full resource-scoped evidence authorization and prior validation retained."
+      "checkpoint_note": "Prior UI evidence retained. All 17 mounted feed-status cases pass on the repaired tree."
     },
     {
-      "id": "AC-03-t1",
-      "kind": "test",
-      "criterion": "aws-e/adp#10330:AC-03",
-      "title": "Run mounted revocation, stale-cursor and evidence-download denial tests",
-      "status": "done",
-      "covers": [
-        "AC-03-c1",
-        "AC-03-c-wire"
-      ],
-      "files": [
-        "modules/gateway/tests/insights/test_story_trace_route.py",
-        "modules/insights/tests/test_story_trace_integration.py"
-      ],
-      "note": "Seven passing mounted Gateway tests from the prior repair remain the evidence; no new execution this turn.",
-      "planStep": {
-        "id": "P3",
-        "title": "Prevent revoked or foreign evidence from escaping"
-      },
-      "started_at": "2026-11-23T11:43:48.359Z",
-      "finished_at": "2026-11-23T11:43:48.359Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
-      "attempt": 1,
-      "checkpoint_note": "Seven passing mounted Gateway tests from the prior repair remain the evidence; no new execution this turn."
-    },
-    {
-      "id": "AC-04-c1",
+      "id": "CI-11-verified-implementation-c3",
       "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-04",
-      "title": "Bound reads and preserve the last complete trace across interrupted publication",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Preserve fresh Events and trace completeness under current authorization",
       "status": "done",
       "covers": [],
       "files": [
-        "modules/insights/worker/story_trace.py",
-        "modules/insights/datasets/publisher.py",
-        "modules/gateway/src/insights_results/routes.py"
+        "modules/insights/worker/events.py"
       ],
-      "note": "Existing completion status retained.",
+      "note": "Prior completion retained; controller-prepared base changes were not modified.",
       "planStep": {
         "id": "P4",
-        "title": "Keep disabled and interrupted reads honest and recoverable"
+        "title": "Keep Events and story reads current, bounded and private"
       },
-      "commits": [
-        "fcc77c8",
-        "0353d8f"
-      ],
-      "started_at": "2026-11-23T11:43:48.359Z",
-      "finished_at": "2026-11-23T12:07:55.275Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Existing completion status retained."
+      "checkpoint_note": "Prior completion retained; controller-prepared base changes were not modified."
     },
     {
-      "id": "AC-04-c-wire",
-      "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-04",
-      "title": "Present disabled, pending and continuation states without changing v1",
+      "id": "CI-11-verified-implementation-t4",
+      "kind": "test",
+      "criterion": "CI-11-verified-implementation",
+      "title": "Prove SCN-CONT-02/03 freshness and revocation, then run applicable final CI checks",
       "status": "done",
-      "covers": [],
-      "files": [
-        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx",
-        "modules/gateway/src/insights_results/routes.py"
+      "covers": [
+        "CI-11-verified-implementation-c3"
       ],
-      "note": "Explicit retry/refetch repair and prior validation retained.",
+      "files": [
+        "modules/insights/tests/test_events.py",
+        "modules/gateway/tests/insights/test_events_route.py"
+      ],
+      "note": "Prior completion retained. Events-route tests pass within the 35-test selection; final-head hosted CI remains controller-owned.",
       "planStep": {
         "id": "P4",
-        "title": "Keep disabled and interrupted reads honest and recoverable"
+        "title": "Keep Events and story reads current, bounded and private"
       },
-      "started_at": "2026-11-23T12:07:55.275Z",
-      "finished_at": "2026-11-23T12:07:55.275Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Explicit retry/refetch repair and prior validation retained."
-    },
-    {
-      "id": "AC-04-t1",
-      "kind": "test",
-      "criterion": "aws-e/adp#10330:AC-04",
-      "title": "Run publication recovery, cap, feature-off and v1 regression tests",
-      "status": "done",
-      "covers": [
-        "AC-04-c1",
-        "AC-04-c-wire"
-      ],
-      "files": [
-        "modules/insights/tests/test_story_trace_integration.py",
-        "modules/insights/scripts/check-required-history-tests.py",
-        "modules/gateway/tests/insights/test_story_trace_route.py",
-        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
-      ],
-      "note": "Prior required-scenario and affected regression results retained; not rerun this turn.",
-      "planStep": {
-        "id": "P4",
-        "title": "Keep disabled and interrupted reads honest and recoverable"
-      },
-      "started_at": "2026-11-23T12:07:55.275Z",
-      "finished_at": "2026-11-23T12:07:55.275Z",
-      "run_id": "orch:4c04ff2f-527e-52ee-862d-e91bbbc9c4dd",
-      "attempt": 1,
-      "checkpoint_note": "Prior required-scenario and affected regression results retained; not rerun this turn."
-    },
-    {
-      "id": "AC-01-t2",
-      "kind": "test",
-      "criterion": "aws-e/adp#10330:AC-01",
-      "title": "Run mounted mixed-admission publication and tamper regression",
-      "status": "done",
-      "covers": [
-        "AC-01-c1"
-      ],
-      "files": [
-        "modules/insights/tests/test_story_trace_integration.py"
-      ],
-      "note": "Prior validation retained; not rerun this turn.",
-      "planStep": {
-        "id": "P1",
-        "title": "Make admitted historical evidence readable as one story"
-      },
-      "started_at": "2026-11-23T10:21:56.052Z",
-      "finished_at": "2026-11-23T10:21:56.052Z",
-      "run_id": "orch:1485a48f-4880-5783-86b6-efc72ecb8213",
-      "attempt": 1,
-      "checkpoint_note": "Prior validation retained; not rerun this turn."
-    },
-    {
-      "id": "AC-01-c2",
-      "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-01",
-      "title": "Admit continued native pages and qualify CI evidence by repository",
-      "status": "done",
-      "covers": [],
-      "files": [
-        "modules/insights/adapters/native_lineage.py",
-        "modules/insights/adapters/ci_evidence.py"
-      ],
-      "note": "Existing completion status retained.",
-      "planStep": {
-        "id": "P1",
-        "title": "Make admitted historical evidence readable as one story"
-      },
-      "started_at": "2026-11-23T10:55:49.716Z",
-      "finished_at": "2026-11-23T10:55:49.716Z",
-      "run_id": "orch:1485a48f-4880-5783-86b6-efc72ecb8213",
-      "attempt": 1,
-      "checkpoint_note": "Existing completion status retained."
-    },
-    {
-      "id": "AC-01-t3",
-      "kind": "test",
-      "criterion": "aws-e/adp#10330:AC-01",
-      "title": "Verify two-page replay and same-SHA foreign-repository exclusion with controlled fixtures",
-      "status": "done",
-      "covers": [
-        "AC-01-c2"
-      ],
-      "files": [
-        "modules/insights/tests/test_story_trace_integration.py"
-      ],
-      "note": "Prior validation retained; not rerun this turn.",
-      "planStep": {
-        "id": "P1",
-        "title": "Make admitted historical evidence readable as one story"
-      },
-      "started_at": "2026-11-23T10:55:49.716Z",
-      "finished_at": "2026-11-23T10:55:49.716Z",
-      "run_id": "orch:1485a48f-4880-5783-86b6-efc72ecb8213",
-      "attempt": 1,
-      "checkpoint_note": "Prior validation retained; not rerun this turn."
+      "checkpoint_note": "Prior completion retained. Events-route tests pass within the 35-test selection; final-head hosted CI remains controller-owned."
     },
     {
       "id": "R1",
       "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-03",
-      "title": "Authorize every repository in the full trace dependency closure",
+      "criterion": "AC-05",
+      "title": "Determine remaining backfill from the successful receipt",
       "status": "done",
-      "covers": [
-        "AC-03-c1",
-        "AC-03-c-wire",
-        "AC-03-t1"
-      ],
+      "covers": [],
       "files": [
-        "modules/insights/worker/story_trace.py",
-        "modules/gateway/src/insights_results/routes.py",
-        "modules/gateway/tests/insights/test_story_trace_route.py"
+        "modules/gateway/src/insights_results/status.py"
       ],
-      "note": "Repair retained in HEAD 7468cc28. Prior mounted grant, revocation, cursor and download-race validation remains unchanged.",
+      "note": "Prior repair retained; existing regression passes.",
       "planStep": {
-        "id": "P3",
-        "title": "Prevent revoked or foreign evidence from escaping"
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
       },
-      "started_at": "2026-11-23T12:39:50.301Z",
-      "finished_at": "2026-11-23T12:39:50.301Z",
-      "run_id": "db9e92d3-fd93-5996-8d61-ef6a7d8884a1",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Repair retained in HEAD 7468cc28. Prior mounted grant, revocation, cursor and download-race validation remains unchanged."
+      "checkpoint_note": "Prior repair retained; existing regression passes."
     },
     {
       "id": "R2",
       "kind": "code",
-      "criterion": "aws-e/adp#10330:AC-04",
-      "title": "Make repeated Read actions retry and refresh the selected story",
+      "criterion": "AC-05",
+      "title": "Honor feeds whose collection contract requires no publication",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/status.py"
+      ],
+      "note": "Prior repair retained. Genuine no-publication Jira cases explicitly set all three publication flags false and pass.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained. Genuine no-publication Jira cases explicitly set all three publication flags false and pass."
+    },
+    {
+      "id": "R3",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Measure freshness from the validated collection-window end",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/status.py"
+      ],
+      "note": "Prior repair retained; existing window and freshness regressions pass.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair retained; existing window and freshness regressions pass."
+    },
+    {
+      "id": "R1-R3-tests",
+      "kind": "test",
+      "criterion": "AC-05, AC-07",
+      "title": "Verify corrected feed states, watermarks and access boundaries",
       "status": "done",
       "covers": [
-        "AC-04-c-wire",
-        "AC-04-t1"
+        "R1",
+        "R2",
+        "R3"
       ],
       "files": [
-        "modules/gateway/frontend/src/pages/products/ProductInsights.tsx",
-        "modules/gateway/frontend/src/__tests__/pages/products/ProductInsights.test.tsx"
+        "modules/gateway/tests/products/test_continuous_feed_status.py"
       ],
-      "note": "Repair retained in HEAD 7468cc28. Prior 50-test ProductInsights validation remains unchanged.",
+      "note": "Existing regressions pass again, including no-publication, authorization, feature-off, continuation and watermark behavior.",
       "planStep": {
-        "id": "P4",
-        "title": "Keep disabled and interrupted reads honest and recoverable"
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
       },
-      "started_at": "2026-11-23T12:39:50.301Z",
-      "finished_at": "2026-11-23T12:39:50.301Z",
-      "run_id": "db9e92d3-fd93-5996-8d61-ef6a7d8884a1",
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
       "attempt": 1,
-      "checkpoint_note": "Repair retained in HEAD 7468cc28. Prior 50-test ProductInsights validation remains unchanged."
+      "checkpoint_note": "Existing regressions pass again, including no-publication, authorization, feature-off, continuation and watermark behavior."
+    },
+    {
+      "id": "CI-stale-edit-test",
+      "kind": "test",
+      "criterion": "Gateway frontend CI",
+      "title": "Keep the stale-edit regression within its existing timeout",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/frontend/src/__tests__/pages/products/services/ProductServices.test.tsx"
+      ],
+      "note": "Prior repair and supplied green frontend CI evidence retained; unchanged and not rerun this turn.",
+      "planStep": {
+        "id": "RP2",
+        "title": "Keep the stale-edit regression reliable in CI"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Prior repair and supplied green frontend CI evidence retained; unchanged and not rerun this turn."
+    },
+    {
+      "id": "R4",
+      "kind": "code",
+      "criterion": "AC-05",
+      "title": "Honor the Jira publication requirement added by the current base",
+      "status": "done",
+      "covers": [],
+      "files": [
+        "modules/gateway/src/insights_results/status.py"
+      ],
+      "note": "Includes jira_publication_required in the existing calculation, matching collection-job readback and completion handling. Repair remains uncommitted.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Includes jira_publication_required in the existing calculation, matching collection-job readback and completion handling. Repair remains uncommitted."
+    },
+    {
+      "id": "R4-tests",
+      "kind": "test",
+      "criterion": "AC-05",
+      "title": "Verify Jira transitions from publication pending to current",
+      "status": "done",
+      "covers": [
+        "R4"
+      ],
+      "files": [
+        "modules/gateway/tests/products/test_continuous_feed_status.py"
+      ],
+      "note": "Regression failed before the fix. From modules/gateway, `pytest tests/products/test_continuous_feed_status.py tests/insights/test_events_route.py tests/insights/test_publication_route.py -q --tb=short --timeout=60 -o addopts=` passes 35 tests. Full `ruff check src/ tests/ pricing_policy/ deployment_evidence/` and matching `ruff format --check` pass.",
+      "planStep": {
+        "id": "RP1",
+        "title": "Correct feed status using authoritative collection receipts"
+      },
+      "started_at": "2026-11-25T03:48:01.681Z",
+      "finished_at": "2026-11-25T03:48:01.681Z",
+      "run_id": "46b45af3-fe4c-533e-8416-c53b204dce8b",
+      "attempt": 1,
+      "checkpoint_note": "Regression failed before the fix. From modules/gateway, `pytest tests/products/test_continuous_feed_status.py tests/insights/test_events_route.py tests/insights/test_publication_route.py -q --tb=short --timeout=60 -o addopts=` passes 35 tests. Full `ruff check src/ tests/ pricing_policy/ deployment_evidence/` and matching `ruff format --check` pass."
     }
   ]
 }

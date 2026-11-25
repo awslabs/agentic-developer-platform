@@ -121,6 +121,30 @@ class EventTests(unittest.TestCase):
                 self.read(limit=2, cursor=first["next_cursor"], **changes) if "cursor" not in changes else self.read(limit=2, **changes)
             self.assertEqual(error.exception.status_code, 409)
 
+    def test_new_commit_invalidates_cursor_and_keeps_same_number_in_other_repository(self):
+        first_record = self.record("github", "issue", "42") | {"source_scope": "repository-a"}
+        second_record = self.record("github", "issue", "42") | {"source_scope": "repository-b"}
+        self.admit([first_record, self.record("github", "issue", "43") | {"source_scope": "repository-a"}])
+        first_page = self.read(limit=1)
+        self.assertEqual(len(first_page["items"]), 1)
+        self.assertIsNotNone(first_page["next_cursor"])
+        self.admit([second_record], key="second-repository")
+        with self.assertRaises(HTTPException) as error:
+            self.read(limit=1, cursor=first_page["next_cursor"])
+        self.assertEqual(error.exception.status_code, 409)
+        current = self.read(limit=1)
+        remaining = self.read(limit=1, cursor=current["next_cursor"])
+        last = self.read(limit=1, cursor=remaining["next_cursor"])
+        rows = current["items"] + remaining["items"] + last["items"]
+        self.assertEqual({row["source_scope"] for row in rows},
+                         {"repository-a", "repository-b"})
+        self.assertEqual(len({row["id"] for row in rows}), 3)
+        self.authority.denied.add("github")
+        with self.assertRaises(HTTPException) as error:
+            self.read(limit=1, cursor=current["next_cursor"])
+        self.assertEqual(error.exception.status_code, 409)
+        self.assertEqual(self.read()["items"], [])
+
     def test_other_product_revoked_sources_and_uncommitted_uploads_are_absent(self):
         self.admit([self.record("github", "issue", "allowed")])
         self.admit([self.record("gitlab", "issue", "other-product")], key="other", product="other")

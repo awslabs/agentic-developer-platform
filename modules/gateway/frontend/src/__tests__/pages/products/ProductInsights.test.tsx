@@ -91,6 +91,26 @@ describe('Product Insights', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not verify repository access');
     expect(getStoryTrace).not.toHaveBeenCalled();
   });
+  it('hides a previously loaded story when repository verification is later denied', async () => {
+    vi.stubEnv('VITE_INSIGHTS_STORY_TRACE_ENABLED', 'true');
+    vi.mocked(listSourceBindings).mockResolvedValue({ items: [{ ...bindings.items[0], status: 'healthy',
+      selection: { provider: 'github', namespace: 'example', kind: 'repository', native_id: '42',
+        connection_ref: { kind: 'installation', id: 'source-a' } } }] } as never);
+    vi.mocked(getStoryTrace).mockResolvedValue({ dataset_version: 'old-revision', nodes: [], gaps: [], freshness: {},
+      accounting_by_currency_and_basis: {}, next_cursor: null } as never);
+    mount();
+    await userEvent.click(screen.getByRole('button', { name: 'Story trace' }));
+    await userEvent.selectOptions(await screen.findByLabelText('Repository'), bindings.items[0].id);
+    await userEvent.type(screen.getByLabelText('Story number'), '3');
+    const read = screen.getByRole('button', { name: 'Read story trace' });
+    await userEvent.click(read);
+    expect(await screen.findByText(/Dataset old-revision/)).toBeVisible();
+    vi.mocked(verifySourceBinding).mockRejectedValueOnce({ status: 403 });
+    await userEvent.click(read);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not verify repository access');
+    expect(screen.queryByText(/Dataset old-revision/)).not.toBeInTheDocument();
+    expect(getStoryTrace).toHaveBeenCalledTimes(1);
+  });
   it.each([
     [409, 'snapshot_pending', 'Story snapshot pending.'],
     [409, 'stale_cursor', 'Story cursor stale. Read the story again.'],

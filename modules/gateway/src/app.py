@@ -187,6 +187,7 @@ UNIT_MODULES = [
     "src.products.work_scope_routes",
     "src.insights_results.routes",
     "src.insights_results.events",
+    "src.insights_results.status",
     "src.insights_results.publication",
     "src.products.source_routes",
     "src.products.repository_pin",

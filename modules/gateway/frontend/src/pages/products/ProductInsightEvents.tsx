@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '@/hooks/useAuth';
-import { getInsightEvents } from '@/services/insightsEvents';
+import { getInsightEvents, getInsightSourcesStatus } from '@/services/insightsEvents';
 import { listSourceBindings } from '@/services/products';
 
 const date = (value: string | null) => value ? new Date(value).toLocaleString() : 'Not reported';
@@ -27,6 +27,8 @@ export default function ProductInsightEvents({ productId, projectId }: { product
   const query = useQuery({ queryKey: ['insight-events', user?.orgId, user?.id, productId, projectId, start, end, source, eventType, cursor],
     queryFn: ({ signal }) => getInsightEvents(productId, projectId, start, end, source || undefined, eventType || undefined, cursor, signal),
     enabled: !!user, retry: false, gcTime: 0 });
+  const statusQuery = useQuery({ queryKey: ['insight-source-status', user?.orgId, user?.id, productId, projectId, end],
+    queryFn: ({ signal }) => getInsightSourcesStatus(productId, projectId, signal), enabled: !!user, retry: false, gcTime: 0 });
   const sourceLabel = (id: string) => {
     const native: Record<string, string> = { 'adp.profile': 'ADP Product profile', 'adp.catalog': 'ADP catalog', 'adp.delivery': 'ADP agents and delivery', 'adp.usage': 'ADP usage and costs' };
     if (native[id]) return native[id];
@@ -37,6 +39,19 @@ export default function ProductInsightEvents({ productId, projectId }: { product
   const status = (query.error as { status?: number } | null)?.status;
   return <section className="product-lifecycle" aria-label="Received Insights events">
     <h3>Events</h3>
+    <section aria-label="Feed coverage">
+      <h4>Feed coverage and freshness</h4>
+      {statusQuery.isPending ? <p role="status">Checking feed coverage…</p> : statusQuery.isError ?
+        <p role="alert">Feed coverage is unavailable. An empty Events list does not confirm collection.</p> :
+        !statusQuery.data.enabled ? <p>Insights collection is disabled for this Product.</p> :
+          statusQuery.data.sources.length === 0 ? <p>No feeds are configured for this Product. Configure the Insights policy in the Product profile.</p> :
+            <ul>{statusQuery.data.sources.map((feed, index) => <li key={`${feed.feed}:${feed.mode}:${feed.binding_id ?? index}`}>
+              <strong>{feed.feed} · {feed.mode}: {feed.state.replace(/_/g, ' ')}</strong> · {feed.connection_state}
+              <p>Last attempt: {date(feed.last_attempt_at)} · Collected: {date(feed.collected_at)} · Admitted: {date(feed.admitted_at)} · Published: {date(feed.published_at)}</p>
+              <p>History: {feed.history_coverage} · Published version: {feed.published_version ?? 'Not reported'} · Next retry: {date(feed.next_retry_at)}</p>
+              {feed.error && <p>Error: {feed.error}</p>}<p>Action: {feed.owner_action}</p>
+            </li>)}</ul>}
+    </section>
     <p className="product-muted">Records received by Insights for this Product and project, across all connected sources and event types. Event time is when the source says it happened; received time is when Insights stored it. Sources without received records will not appear.</p>
     <div className="product-header-links">
       <label>Source <select value={source} onChange={event => { setSource(event.target.value); setCursors([]); }}><option value="">All sources</option>

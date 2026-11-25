@@ -105,7 +105,7 @@ class EventReader:
         title = record.get("title") or record.get("name") or (f"{kind.replace('story_', '').replace('_', ' ')} #{record['native_number']}" if record.get("native_number") else record_id)
         status = record.get("outcome") or record.get("status") or record.get("state")
         row = {
-            "id": hashlib.sha256(encoded([source, kind, record_id, revision])).hexdigest(),
+            "id": hashlib.sha256(encoded([self.tenant, self.project, self.product, source, scope, kind, record_id, revision])).hexdigest(),
             "tenant_id": self.tenant, "product_id": self.product, "project_id": self.project,
             "source_connection_id": source, "source_system": str(record.get("source_system") or source),
             "source_scope": scope, "event_type": kind, "event_time": event_time,

@@ -118,3 +118,45 @@ async def test_denied_product_never_queries_storage(setup, monkeypatch):
     monkeypatch.setattr(events.httpx, "AsyncClient", lambda **_: pytest.fail("Unauthorized source read"))
     response = await events.read_events("project", request(), setup.db, setup.actor)
     assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_disabled_events_do_not_contact_reader_or_product_sources(setup, monkeypatch):
+    monkeypatch.setenv("INSIGHTS_STORY_TRACE_ENABLED", "false")
+    monkeypatch.setattr(events.httpx, "AsyncClient", lambda **_: pytest.fail("Disabled reader contacted"))
+    response = await events.read_events("project", request(), setup.db, setup.actor)
+    assert response.status_code == 503
+    assert json.loads(response.body)["error"]["code"] == "feature_disabled"
+    setup.scope.assert_not_awaited()
+    setup.db.scalars.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_stale_cursor_and_revoked_source_release_no_rows_or_facets(setup, monkeypatch):
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def get(self, url, **kwargs):
+            if kwargs["params"].get("cursor"):
+                return httpx.Response(409, json={"detail": "stale_cursor"})
+            setup.binding.status = "revoked"
+            return httpx.Response(200, json=result())
+
+    monkeypatch.setattr(events.httpx, "AsyncClient", Client)
+    stale_scope = request().scope | {"query_string": request().scope["query_string"] + b"&cursor=old"}
+    stale = await events.read_events("project", Request(stale_scope), setup.db, setup.actor)
+    revoked = await events.read_events("project", request(), setup.db, setup.actor)
+    assert stale.status_code == 409
+    assert json.loads(stale.body)["error"]["code"] == "stale_cursor"
+    assert revoked.status_code == 403
+    for response in (stale, revoked):
+        assert response.headers["Cache-Control"] == "no-store"
+        assert "items" not in json.loads(response.body)
+        assert "sources" not in json.loads(response.body)
