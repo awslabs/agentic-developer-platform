@@ -256,6 +256,197 @@ class PreservationTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
 
+class MarkerInitializationUpgradeTests(unittest.TestCase):
+    account = "123456789012"
+    region = "us-east-1"
+    name = "adp/dev/webhook-ingress/marker-signing-key"
+    arn = f"arn:aws:secretsmanager:{region}:{account}:secret:{name}-AbCd12"
+    version = "12345678-1234-4234-8234-123456789012"
+    other_version = "87654321-1234-4234-8234-123456789012"
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = Path(self.directory.name)
+        self.original = {"lineage": "original-webhook-lineage", "resources": [
+            resource("aws_secretsmanager_secret", "marker_signing_key", {
+                "arn": self.arn, "name": self.name,
+                "kms_key_id": f"arn:aws:kms:{self.region}:{self.account}:key/original",
+                "tags_all": {"ManagedBy": "terraform", "Purpose": "marker-signing"}})]}
+        self.current = copy.deepcopy(self.original)
+        self.metadata = {"ARN": self.arn, "Name": self.name,
+                         "KmsKeyId": self.original["resources"][0]["instances"][0]["attributes"]["kms_key_id"],
+                         "Tags": [{"Key": "ManagedBy", "Value": "terraform"}]}
+        self.versions = []
+        self.scm = {"adp/dev/github-app/key": ["github-current"],
+                    "adp/dev/webhook-ingress/secret": ["webhook-current"]}
+        self.calls = []
+        self.receipt = {"phase": "verified", "secret_arn": self.arn,
+                        "state_lineage": self.original["lineage"], "version_id": self.version,
+                        "operation_id": self.version, "payload_sha256": "a" * 64}
+
+    def aws(self, *args):
+        self.calls.append(args[:2])
+        if args[:2] == ("sts", "get-caller-identity"):
+            return {"Account": self.account}
+        if args[:2] == ("s3api", "get-object"):
+            Path(args[-1]).write_text(json.dumps(self.current))
+            return {}
+        if args[:2] == ("secretsmanager", "list-secrets"):
+            return {"SecretList": [{"Name": name, "ARN": "arn:" + name} for name in self.scm]}
+        if args[:2] == ("secretsmanager", "describe-secret"):
+            if args[-1] == self.arn:
+                return copy.deepcopy(self.metadata)
+            name = args[-1].removeprefix("arn:")
+            return {"VersionIdsToStages": {version: ["AWSCURRENT"] for version in self.scm[name]}}
+        if args[:2] == ("secretsmanager", "list-secret-version-ids"):
+            self.assertIn("--include-deprecated", args)
+            return {"ARN": self.arn, "Name": self.name, "Versions": copy.deepcopy(self.versions)}
+        self.fail(f"Unexpected API operation (secret values and writes are forbidden): {args[:2]}")
+
+    def prepare(self):
+        with patch.object(state, "aws", self.aws):
+            baseline = state.integration_snapshot({"webhook-ingress": self.original}, "dev")
+        baseline.update(account=self.account, environment="dev", modules=["webhook-ingress"],
+                        outputs={"webhook-ingress": {}}, broker_function=None)
+        (self.root / "integration-before.json").write_text(json.dumps(baseline))
+        (self.root / "webhook-ingress-before.tfstate").write_text(json.dumps(self.original))
+        return baseline
+
+    def initialize(self):
+        self.versions = [{"VersionId": self.version, "VersionStages": ["AWSCURRENT"]}]
+        self.save_receipt()
+
+    def save_receipt(self):
+        (self.root / "marker-initialization.json").write_text(json.dumps(self.receipt))
+
+    def verify(self):
+        with patch.object(state, "aws", self.aws):
+            state.verify(SimpleNamespace(directory=str(self.root), require_module=[]))
+        return json.loads((self.root / "integration-verification.json").read_text())
+
+    def test_canonical_first_initialization_passes_using_metadata_only(self):
+        before = self.prepare()
+        self.assertEqual(before["secrets"][self.arn], [])
+        self.assertEqual(before["marker_key"]["versions"], [])
+        self.initialize()
+        result = self.verify()
+        self.assertEqual(result["status"], "passed")
+        self.assertTrue(result["preserved"])
+        self.assertEqual(result["first_marker_initialization"], {"secret_arn": self.arn, "version_id": self.version})
+        self.assertNotIn(("secretsmanager", "get-secret-value"), self.calls)
+        self.assertEqual(json.loads((self.root / "integration-before.json").read_text()), before)
+
+    def test_unchanged_populated_marker_is_not_reinitialized(self):
+        self.initialize()
+        self.prepare()
+        self.receipt.update(phase="reused")
+        self.save_receipt()
+        result = self.verify()
+        self.assertTrue(result["preserved"])
+        self.assertNotIn("first_marker_initialization", result)
+
+    def test_existing_marker_rotation_fails_even_with_verified_receipt(self):
+        self.versions = [{"VersionId": self.other_version, "VersionStages": ["AWSCURRENT"]}]
+        self.prepare()
+        self.initialize()
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+
+    def test_marker_with_historical_version_cannot_be_recovered_as_first_initialization(self):
+        self.versions = [{"VersionId": self.other_version, "VersionStages": []}]
+        self.prepare()
+        self.initialize()
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+
+    def test_unexpected_additional_marker_version_fails(self):
+        self.prepare()
+        self.initialize()
+        self.versions.append({"VersionId": self.other_version, "VersionStages": []})
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+
+    def test_no_receipt_cannot_authorize_a_new_marker_version(self):
+        self.prepare()
+        self.initialize()
+        (self.root / "marker-initialization.json").unlink()
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+
+    def test_receipt_must_bind_verified_original_owner_and_exact_operation(self):
+        self.prepare()
+        self.initialize()
+        valid = copy.deepcopy(self.receipt)
+        for key, value in (("phase", "pending"), ("phase", "reused"), ("secret_arn", "other-arn"),
+                           ("state_lineage", "different-lineage"), ("operation_id", self.other_version),
+                           ("version_id", self.other_version), ("payload_sha256", "invalid")):
+            with self.subTest(field=key, value=value):
+                self.receipt = dict(valid, **{key: value})
+                self.save_receipt()
+                with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+                    self.verify()
+
+    def test_marker_ownership_and_kms_changes_still_fail(self):
+        self.prepare()
+        self.initialize()
+        for kind in ("lineage", "state-kms", "live-kms", "tags"):
+            with self.subTest(kind=kind):
+                old_state, old_meta = copy.deepcopy(self.current), copy.deepcopy(self.metadata)
+                if kind == "lineage":
+                    self.current["lineage"] = "other-lineage"
+                elif kind == "state-kms":
+                    self.current["resources"][0]["instances"][0]["attributes"]["kms_key_id"] = "other-key"
+                elif kind == "live-kms":
+                    self.metadata["KmsKeyId"] = "other-key"
+                else:
+                    self.metadata["Tags"] = [{"Key": "ManagedBy", "Value": "another-owner"}]
+                with self.assertRaisesRegex(ValueError, "Worker marker ownership, KMS or metadata changed"):
+                    self.verify()
+                self.current, self.metadata = old_state, old_meta
+
+    def test_github_and_webhook_credential_rotations_still_fail_with_valid_marker_receipt(self):
+        self.prepare()
+        self.initialize()
+        for name in self.scm:
+            with self.subTest(secret=name):
+                original = self.scm[name]
+                self.scm[name] = ["unexpected-rotation"]
+                with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+                    self.verify()
+                self.scm[name] = original
+
+    def test_failed_followup_preserves_old_success_but_marks_current_receipts_failed(self):
+        self.prepare()
+        self.verify()
+        names = ("integration-verification.json", "module-verification.json")
+        originals = {name: (self.root / name).read_bytes() for name in names}
+        self.initialize()
+        self.versions[0]["VersionId"] = self.other_version
+        with self.assertRaisesRegex(ValueError, "Protected credential version changed"):
+            self.verify()
+        result = json.loads((self.root / names[0]).read_text())
+        attempt = self.root / result["attempt"]
+        for name in names:
+            latest = json.loads((self.root / name).read_text())
+            self.assertEqual(latest["status"], "failed")
+            self.assertFalse(latest["preserved"])
+            self.assertIn("Protected credential version changed", latest["error"])
+            self.assertEqual((attempt / ("previous-" + name)).read_bytes(), originals[name])
+
+    def test_current_receipt_is_running_before_first_aws_read(self):
+        self.prepare()
+        self.verify()
+        def interrupted(*args):
+            result = json.loads((self.root / "integration-verification.json").read_text())
+            self.assertEqual(result["status"], "running")
+            self.assertFalse(result["preserved"])
+            raise RuntimeError("Metadata read failed")
+        with patch.object(state, "aws", interrupted), self.assertRaisesRegex(RuntimeError, "Metadata read failed"):
+            state.verify(SimpleNamespace(directory=str(self.root), require_module=[]))
+        self.assertEqual(json.loads((self.root / "integration-verification.json").read_text())["status"], "failed")
+
+
 class RetainedEndpointTests(unittest.TestCase):
     account = "123456789012"
     old_url = "https://old.example.com/dev/github"
@@ -745,7 +936,10 @@ class RequiredFactoryTests(unittest.TestCase):
 
     def test_required_factory_is_checked_even_when_absent_from_original_snapshot(self):
         result = self.verify({"resources": [resource("aws_sqs_queue", "input", {"name": "factory-queue"})]})
-        self.assertEqual(result, {"required": ["agent-factory"], "verified": ["agent-factory"]})
+        self.assertEqual(result["required"], ["agent-factory"])
+        self.assertEqual(result["verified"], ["agent-factory"])
+        self.assertEqual(result["status"], "passed")
+        self.assertTrue(result["attempt"].startswith("verification-attempt-"))
 
     def test_missing_or_empty_required_state_cannot_report_success(self):
         with self.assertRaisesRegex(RuntimeError, "NoSuchKey"):

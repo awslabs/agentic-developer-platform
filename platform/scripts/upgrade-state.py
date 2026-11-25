@@ -13,6 +13,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 
@@ -479,6 +480,45 @@ def factory_settings(state):
     return result
 
 
+def marker_key_snapshot(states, environment):
+    """Read only metadata for the one Terraform-owned worker signing key."""
+    state = states.get("webhook-ingress", {})
+    owned = [instance["attributes"] for resource in state.get("resources", [])
+             if resource.get("mode") == "managed" and resource.get("type") == "aws_secretsmanager_secret"
+             and resource.get("name") == "marker_signing_key" and not resource.get("module")
+             for instance in resource.get("instances", []) if not instance.get("deposed")]
+    if not owned:
+        return None
+    name = f"adp/{environment}/webhook-ingress/marker-signing-key"
+    if (len(owned) != 1 or not state.get("lineage") or owned[0].get("name") != name
+            or not re.fullmatch(rf"arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{{12}}:secret:{re.escape(name)}-[A-Za-z0-9]{{6}}",
+                                owned[0].get("arn", ""))):
+        raise ValueError("Worker marker key has no unique canonical owner")
+    attrs = owned[0]
+    arn = attrs["arn"]
+    meta = aws("secretsmanager", "describe-secret", "--secret-id", arn)
+    if meta.get("ARN") != arn or meta.get("Name") != name or meta.get("DeletedDate"):
+        raise ValueError("Worker marker key metadata differs from its canonical owner")
+    # AWS CLI paginates this inventory, including versions without staging labels.
+    inventory = aws("secretsmanager", "list-secret-version-ids", "--secret-id", arn, "--include-deprecated")
+    versions = inventory.get("Versions")
+    if (inventory.get("ARN") != arn or inventory.get("Name") != name or inventory.get("NextToken")
+            or not isinstance(versions, list)
+            or any(not isinstance(v, dict) or not isinstance(v.get("VersionId"), str) or not v["VersionId"]
+                   or not isinstance(v.get("VersionStages", []), list)
+                   or any(not isinstance(stage, str) for stage in v.get("VersionStages", [])) for v in versions)
+            or len({v["VersionId"] for v in versions}) != len(versions)):
+        raise ValueError("Worker marker key version inventory is incomplete or invalid")
+    return {
+        "owner": {"address": "aws_secretsmanager_secret.marker_signing_key", "state_lineage": state["lineage"],
+                  **{key: attrs.get(key) for key in ("arn", "name", "kms_key_id", "tags_all")}},
+        "metadata": {"arn": arn, "name": name, "kms_key_id": meta.get("KmsKeyId"),
+                     "tags": sorted(meta.get("Tags", []), key=lambda tag: (tag["Key"], tag["Value"]))},
+        "versions": sorted(({"version_id": v["VersionId"], "stages": sorted(v.get("VersionStages", []))}
+                            for v in versions), key=lambda v: v["version_id"]),
+    }
+
+
 def integration_snapshot(states, environment):
     prefixes = (f"adp/{environment}/",)
     secrets = {}
@@ -503,17 +543,60 @@ def integration_snapshot(states, environment):
                     rows.append({k: v for k, v in row.items() if k in (
                         "identity_type", "identity_value", "org_id", "tenant_id", "installation_id", "app_id")})
             mappings[attrs["name"]] = rows
-    return {"secrets": secrets, "mappings": mappings}
+    result = {"secrets": secrets, "mappings": mappings}
+    marker = marker_key_snapshot(states, environment)
+    if marker is not None:
+        result["marker_key"] = marker
+        secrets[marker["owner"]["arn"]] = sorted(v["version_id"] for v in marker["versions"] if "AWSCURRENT" in v["stages"])
+    return result
 
 
-def assert_integrations_preserved(before, after):
+def verified_first_marker_initialization(before, after, arn, receipt):
+    """Permit the installer's first version, never key rotation or recovery."""
+    original, current = before.get("marker_key"), after.get("marker_key")
+    if not isinstance(original, dict) or not isinstance(current, dict) or not isinstance(receipt, dict):
+        return False
+    owner = original.get("owner", {})
+    version = receipt.get("version_id")
+    name = f"adp/{before.get('environment')}/webhook-ingress/marker-signing-key"
+    return (owner.get("address") == "aws_secretsmanager_secret.marker_signing_key"
+            and owner.get("arn") == arn and owner.get("name") == name
+            and bool(owner.get("state_lineage"))
+            and bool(re.fullmatch(rf"arn:aws:secretsmanager:[a-z0-9-]+:{re.escape(before.get('account', ''))}:secret:{re.escape(name)}-[A-Za-z0-9]{{6}}", arn))
+            and current.get("owner") == owner and current.get("metadata") == original.get("metadata")
+            and isinstance(original.get("metadata"), dict)
+            and original["metadata"].get("arn") == arn and original["metadata"].get("name") == name
+            and before["secrets"].get(arn) == [] and original.get("versions") == []
+            and receipt.get("phase") == "verified" and receipt.get("secret_arn") == arn
+            and receipt.get("state_lineage") == owner["state_lineage"]
+            and isinstance(version, str) and bool(re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", version))
+            and receipt.get("operation_id") == version
+            and isinstance(receipt.get("payload_sha256"), str)
+            and bool(re.fullmatch(r"[0-9a-f]{64}", receipt["payload_sha256"]))
+            and after["secrets"].get(arn) == [version]
+            and current.get("versions") == [{"version_id": version, "stages": ["AWSCURRENT"]}])
+
+
+def assert_integrations_preserved(before, after, marker_initialization=None):
+    original_marker = before.get("marker_key")
+    if original_marker is not None:
+        current_marker = after.get("marker_key", {})
+        if any(current_marker.get(key) != original_marker.get(key) for key in ("owner", "metadata")):
+            raise ValueError("Worker marker ownership, KMS or metadata changed during upgrade")
+    initialized_marker = None
     for arn, versions in before["secrets"].items():
         if after["secrets"].get(arn) != versions:
-            raise ValueError(f"GitHub credential version changed or disappeared: {arn}")
+            if verified_first_marker_initialization(before, after, arn, marker_initialization):
+                initialized_marker = {"secret_arn": arn, "version_id": marker_initialization["version_id"]}
+            else:
+                raise ValueError(f"Protected credential version changed or disappeared: {arn}")
+    if original_marker is not None and initialized_marker is None and after["marker_key"]["versions"] != original_marker["versions"]:
+        raise ValueError("Existing worker marker version inventory changed during upgrade")
     for table, rows in before["mappings"].items():
         for row in rows:
             if not any(all(candidate.get(k) == v for k, v in row.items()) for candidate in after["mappings"].get(table, [])):
                 raise ValueError(f"Existing GitHub installation mapping changed in {table}")
+    return initialized_marker
 
 
 def gateway_api_origin_settings(state, account, region):
@@ -772,6 +855,37 @@ def prepare_factory(args):
 
 
 def verify(args):
+    """Keep every prior result, and never expose a stale success as current."""
+    directory = Path(args.directory)
+    attempt = Path(tempfile.mkdtemp(prefix="verification-attempt-", dir=directory))
+    names = ("integration-verification.json", "module-verification.json")
+    for name in names:
+        current = directory / name
+        if current.exists():
+            prior = attempt / ("previous-" + name)
+            prior.write_bytes(current.read_bytes())
+            prior.chmod(0o600)
+
+    def publish(name, result):
+        result = dict(result, attempt=attempt.name)
+        write_json(attempt / name, result)
+        temporary = directory / (name + ".tmp")
+        write_json(temporary, result)
+        temporary.replace(directory / name)
+
+    for name in names:
+        publish(name, {"status": "running", "preserved": False})
+    try:
+        integration, modules = verify_integrations(args)
+    except (ValueError, RuntimeError, KeyError, OSError, TypeError) as error:
+        for name in names:
+            publish(name, {"status": "failed", "preserved": False, "error": str(error)})
+        raise
+    publish(names[0], dict(integration, status="passed"))
+    publish(names[1], dict(modules, status="passed"))
+
+
+def verify_integrations(args):
     directory = Path(args.directory)
     before = json.loads((directory / "integration-before.json").read_text())
     if aws("sts", "get-caller-identity")["Account"] != before["account"]:
@@ -802,16 +916,21 @@ def verify(args):
                 raise ValueError(f"Existing integration endpoint changed: {name}/{key}")
         states[name] = current
     after = integration_snapshot(states, before["environment"])
-    assert_integrations_preserved(before, after)
+    marker_path = directory / "marker-initialization.json"
+    marker_initialization = json.loads(marker_path.read_text()) if marker_path.exists() else None
+    initialized_marker = assert_integrations_preserved(before, after, marker_initialization)
     if before["broker_function"]:
         variables = aws("lambda", "get-function-configuration", "--function-name", before["broker_function"])["Environment"]["Variables"]
         for key, value in before["broker_settings"].items():
             if variables.get(key) != value:
                 raise ValueError(f"Existing GitHub broker setting changed: {key}")
-    write_json(directory / "integration-verification.json", {"preserved": True, "secret_count": len(before["secrets"]),
-               "installation_rows": sum(map(len, before["mappings"].values()))})
-    write_json(directory / "module-verification.json", {"required": sorted(required), "verified": sorted(modules)})
-    print("Existing GitHub credentials, installation mappings and broker settings preserved")
+    result = {"preserved": True, "secret_count": len(before["secrets"]),
+              "installation_rows": sum(map(len, before["mappings"].values()))}
+    if initialized_marker is not None:
+        result["first_marker_initialization"] = initialized_marker
+        print("Canonical first worker marker initialization verified")
+    print("Existing credentials, installation mappings and broker settings preserved")
+    return result, {"required": sorted(required), "verified": sorted(modules)}
 
 
 def main():
