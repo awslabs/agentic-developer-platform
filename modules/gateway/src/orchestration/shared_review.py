@@ -19,6 +19,7 @@ from src.shared.database import get_session_factory
 
 from .review_ingest import ingest_review_result
 from .reviewer_checks import review_checks
+from .reviewer_merge import review_merge
 
 router = APIRouter(prefix="/internal/v1/agent/report", dependencies=[Depends(require_agent_transport)])
 
@@ -123,3 +124,4 @@ async def upload_shared_review(body: SharedReviewUpload, request: Request, stora
 
 # Same authenticated report transport; the route cannot select a repository/run.
 router.add_api_route("/review-checks", review_checks, methods=["POST"])
+router.add_api_route("/review-merge", review_merge, methods=["POST"])

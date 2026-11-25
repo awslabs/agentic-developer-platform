@@ -1,9 +1,21 @@
 /** GitLab implementation of the shared review controller's repository contract. */
 import { gitlabApi, gitlabProject } from './gitlab.js';
 import type { ChecksState, GitHubClient } from './github.js';
+import { run } from './process.js';
+
+export async function mergeAssignedGitlabReview(sha: string, method: 'squash' | 'merge', base: string): Promise<string> {
+  const output = await run('python3', ['-m', 'lib.reviewer_merge', sha, method, base]);
+  const result = JSON.parse(output.stdout);
+  if (result.error) throw Object.assign(new Error(result.error), { code: result.error, retryable: result.retryable });
+  if (result.contract_version !== 1 || result.head_sha !== sha || result.merged !== true || !/^[a-f0-9]{40}$/.test(result.merge_sha ?? '')) {
+    throw new Error('GitLab merge outcome requires reconciliation');
+  }
+  return result.merge_sha;
+}
 
 export class GitlabReviewClient {
-  constructor(readonly repository: string, readonly mergeRequest?: number) {
+  constructor(readonly repository: string, readonly mergeRequest?: number,
+    private readonly assignedMerge?: typeof mergeAssignedGitlabReview) {
     if (repository !== process.env.TARGET_REPO) throw new Error('GitLab reviewer repository mismatch');
   }
   private async mr(number: number) {
@@ -111,8 +123,17 @@ export class GitlabReviewClient {
   async enqueue(_node: string, _sha: string, _operation: string): Promise<void> {
     throw new Error('GitLab merge trains require a separately supported adapter');
   }
+  async mergeReviewed(number: number, sha: string, method: 'squash' | 'merge' | 'rebase', base: string): Promise<string> {
+    if (!this.assignedMerge || number !== this.mergeRequest || !/^[a-f0-9]{40}$/.test(sha) || !/^[a-f0-9]{40}$/.test(base)) {
+      throw new Error('GitLab reviewer merge assignment mismatch');
+    }
+    if (method === 'rebase') throw new Error('GitLab merge method unavailable');
+    return this.assignedMerge(sha, method, base);
+  }
   async merge(number: number, sha: string, method?: "squash" | "merge" | "rebase"): Promise<string> {
     if (method === 'rebase') throw new Error('GitLab merge method unavailable');
+    if (number !== this.mergeRequest || !/^[a-f0-9]{40}$/.test(sha)) throw new Error('GitLab reviewer MR mismatch');
+    if (this.assignedMerge) throw new Error('Assigned GitLab merge requires the inspected base');
     const mr = await this.mr(number);
     if (mr.state === 'merged' && mr.sha === sha && (mr.merge_commit_sha || mr.squash_commit_sha)) return mr.merge_commit_sha || mr.squash_commit_sha;
     // GitLab evaluates current approval rules, discussions, permissions and

@@ -1,5 +1,5 @@
 import { meteredModelConfig } from './model-config.js';
-import { GitlabReviewClient } from "./gitlab-review.js";
+import { GitlabReviewClient, mergeAssignedGitlabReview } from "./gitlab-review.js";
 import { DEVELOPMENT_TIMEOUT_MS } from "./timeouts.js";
 import { parseReviewClosure, reconcileReviewedTasks, reviewClosureReport, reviewClosureSchema, type ReviewClosure } from './closure-report.js';
 import { reviewEvents, reviewSignal, reviewOperation } from "./review-observer.js";
@@ -166,7 +166,7 @@ export function createReviewServices(runtime: ReviewRuntime & { repository: stri
   // conversations separate. A retry resumes its own thread and working tree.
   const inspection = thread();
   const repair = thread();
-  const github = runtime.provider === "gitlab" ? new GitlabReviewClient(runtime.repository, runtime.mergeRequest) : new GitHubClient(runtime.repository ?? "", runtime.getGitHubToken ?? (async () => {
+  const github = runtime.provider === "gitlab" ? new GitlabReviewClient(runtime.repository, runtime.mergeRequest, mergeAssignedGitlabReview) : new GitHubClient(runtime.repository ?? "", runtime.getGitHubToken ?? (async () => {
       // The shared worker rotates this file; long reviews must not retain an expired token.
       try { return (await readFile(process.env.ADP_TOKEN_FILE ?? "/tmp/.adp-gh-token", "utf8")).trim() || runtime.githubToken; }
       catch { return runtime.githubToken; }

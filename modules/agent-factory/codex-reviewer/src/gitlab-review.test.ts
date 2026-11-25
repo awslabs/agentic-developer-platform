@@ -20,6 +20,22 @@ test('GitLab review envelope retains nested Product repository and gateway-bound
   assert.throws(() => parseEnvelope(JSON.stringify({ ...envelope, source_ref: { ...envelope.source_ref, pr: 10 } })), /binding/);
 });
 
+test('assigned GitLab reviewer uses the authenticated merge boundary without a project-token write', async t => {
+  const env = { ...process.env }, request = globalThis.fetch;
+  t.after(() => { process.env = env; globalThis.fetch = request; });
+  process.env.TARGET_REPO = 'tenant/product/repo';
+  globalThis.fetch = async () => { throw new Error('Assigned merge must not use the project token'); };
+  let calls = 0;
+  const client = new GitlabReviewClient('tenant/product/repo', 9, async (sha, method, base) => {
+    calls++; assert.equal(base, 'b'.repeat(40)); assert.equal(sha, 'a'.repeat(40)); assert.equal(method, 'squash'); return 'c'.repeat(40);
+  });
+  assert.equal(await client.mergeReviewed(9, 'a'.repeat(40), 'squash', 'b'.repeat(40)), 'c'.repeat(40));
+  await assert.rejects(client.mergeReviewed(10, 'a'.repeat(40), 'squash', 'b'.repeat(40)), /mismatch/);
+  await assert.rejects(client.mergeReviewed(9, 'bad', 'squash', 'b'.repeat(40)), /mismatch/);
+  await assert.rejects(client.mergeReviewed(9, 'a'.repeat(40), 'rebase', 'b'.repeat(40)), /unavailable/);
+  assert.equal(calls, 1);
+});
+
 test('GitLab review requires same-project head, reads actual jobs and preserves native merge requirements', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'gitlab-review-'));
   const env = { ...process.env }, request = globalThis.fetch;

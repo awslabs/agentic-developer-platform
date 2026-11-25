@@ -22,7 +22,9 @@ async function publish(result: EngineReviewResult, envelope: CodexEngineReviewEn
 }
 
 export async function deliverEngineReview(
-  github: Pick<GitHubClient, "getPullRequest" | "getBranch" | "merge" | "queueEntry" | "enqueue"> & Partial<Pick<GitHubClient, "markReady">>,
+  github: Pick<GitHubClient, "getPullRequest" | "getBranch" | "merge" | "queueEntry" | "enqueue"> & Partial<Pick<GitHubClient, "markReady">> & {
+    mergeReviewed?: (number: number, sha: string, method: 'squash' | 'merge' | 'rebase', base: string) => Promise<string>;
+  },
   result: EngineReviewResult, envelope: CodexEngineReviewEnvelope,
   publication = publish, checks: (head: string, forMerge: boolean) => Promise<ReviewerChecks> = observeReviewerChecks,
 ): Promise<ReviewerMerge> {
@@ -84,7 +86,8 @@ export async function deliverEngineReview(
         await github.enqueue(observed.pr_node_id, result.sha, operation);
       }
     } else {
-      await github.merge(number, result.sha, observed.merge_method);
+      if (github.mergeReviewed) await github.mergeReviewed(number, result.sha, observed.merge_method, result.reviewed_base_sha!);
+      else await github.merge(number, result.sha, observed.merge_method);
     }
   } catch (error) {
     const after = await github.getPullRequest(number);

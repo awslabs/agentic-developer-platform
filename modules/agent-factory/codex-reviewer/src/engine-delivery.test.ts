@@ -47,6 +47,19 @@ test("publishes evidence, checks current permission, merges expected head and ve
   assert.equal(f.events.filter(x => x === "merge").length, 1);
 });
 
+test("native reviewer delivery carries the inspected base to the control plane", async () => {
+  const f = fixture();
+  f.observation.merge_method = 'squash';
+  const github = { ...f.github,
+    merge: async () => { throw new Error('Project-token merge must not run'); },
+    mergeReviewed: async (number: number, sha: string, method: string, base: string) => {
+      assert.equal(number, 7); assert.equal(sha, f.result.sha); assert.equal(method, 'squash');
+      assert.equal(base, f.result.reviewed_base_sha); f.merged(); return 'c'.repeat(40);
+    },
+  };
+  assert.equal((await deliverEngineReview(github, f.result, f.envelope, f.publish, f.checks)).state, 'merged');
+});
+
 test("a merge with a lost response is observed without repeating review or merge", async () => {
   const f = fixture();
   f.github.merge = async () => { f.events.push("merge"); f.merged(); throw new Error("response lost"); };
