@@ -595,6 +595,31 @@ async def test_replacement_does_not_dispatch_over_live_reviewer(merge, monkeypat
     assert len(merge.calls) == calls_before and merge.mutations == []
 
 
+@pytest.mark.parametrize("merge", [{"reviewer_owned": True}], indirect=True)
+@pytest.mark.parametrize("cycle", [{"max_attempts": 1}, {"max_attempts": 3}], indirect=True)
+@pytest.mark.parametrize("outcome", ["complete", "failed"])
+async def test_finished_reviewer_delivery_retry_preserves_claim_and_allowance(merge, outcome):
+    before, old_claim, old_node, old_actions = await state(merge)
+    raw = merge.store._read(f"TENANT#{old_node.org_id}", f"EXEC#{old_claim.active_run_id}")
+    raw["terminal_outcome"] = {"S": outcome}
+    merge.store.client.put_item(TableName=merge.store.table, Item=raw)
+    await tick(merge)
+    result = await review_tick(merge)
+    after, claim, node, actions = await state(merge)
+    assert (claim.id, claim.generation, node.attempts) == (old_claim.id, old_claim.generation, old_node.attempts)
+    assert merge.mutations == []
+    assert actions[0].operation_key == old_actions[0].operation_key
+    if merge.policy.limits.max_attempts_per_node == 1:
+        assert after.block_code == "attempts_exhausted"
+        assert len(merge.calls) == 1 and len(actions) == 1
+    else:
+        assert result.effects_succeeded == 1, (result, after.block_detail)
+        assert after.attempts == before.attempts + 1
+        assert len(merge.calls) == 2 and len(actions) == 2
+        assert merge.calls[-1]["review_cycle_input"]["head_sha"] == merge.head
+        assert merge.calls[-1]["review_expect"]["author_run_id"] == merge.root
+
+
 @pytest.mark.parametrize("cycle", [{"max_attempts": 1}], indirect=True)
 async def test_replacement_cannot_reset_exhausted_review_allowance(merge, monkeypatch):
     await replace_implementation(merge, monkeypatch, same_head=True)

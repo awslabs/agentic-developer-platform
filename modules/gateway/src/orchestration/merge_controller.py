@@ -51,7 +51,7 @@ from .models import (
 )
 from .pr_bindings import active_binding_for_node, binding_scope_matches
 from .repository_connection import artifact_fields, artifact_scope
-from .review_cycle import CycleBlockedError, block
+from .review_cycle import DELIVERY_REQUEST_KIND, CycleBlockedError, block
 from .state import ActorKind, NodeState, transition
 
 logger = logging.getLogger(__name__)
@@ -852,7 +852,15 @@ class MergeController:
             if reviewer_finished_without_merge:
                 return MergeObservation(
                     ObservationKind.FAILED,
-                    snapshot={"return_to_review": True},
+                    snapshot={
+                        "return_to_review": True,
+                        "delivery_retry": {
+                            "binding_id": binding.id,
+                            "binding_revision": binding.revision,
+                            "head_sha": binding.head_sha,
+                            "reviewer_run_id": run,
+                        },
+                    },
                     detail="Reviewer-owned delivery ended without a merge on an eligible pull request; another delivery pass is required.",
                 )
             snapshot = self.services.snapshot(binding, state, eligibility, review, len(rows) + 1)
@@ -901,8 +909,38 @@ class MergeController:
                 progress_note="Code merged; deployment and evaluation remain separate requirements.",
             )
         if data.get("return_to_review"):
+            settle_retry = None
+            if retry := data.get("delivery_retry"):
+
+                async def settle_retry(session, current):
+                    key = OperationIdentity.from_context(
+                        current,
+                        DELIVERY_REQUEST_KIND,
+                        retry["binding_id"],
+                        str(retry["binding_revision"]),
+                        retry["head_sha"],
+                        retry["reviewer_run_id"],
+                    ).key
+                    prepared = await prepare_action(session, identity=current.identity, intent=ActionIntent(key, DELIVERY_REQUEST_KIND, detail=retry))
+                    if prepared.kind is not OutcomeKind.APPLIED:
+                        raise CycleBlockedError("review_delivery_handoff_changed")
+                    recorded = await record_observation(
+                        session,
+                        identity=current.identity,
+                        observation=Observation(
+                            key, ObservedOutcome.SUCCEEDED, receipt_ref="review-delivery/" + hashlib.sha256(key.encode()).hexdigest()
+                        ),
+                    )
+                    if recorded.kind is not OutcomeKind.APPLIED:
+                        raise CycleBlockedError("review_delivery_handoff_changed")
+
             return HandlerDecision(
-                DecisionKind.ADVANCE, phase=ExecutionPhase.AWAITING_REVIEW, progress_note="Review target changed; obtaining fresh review."
+                DecisionKind.ADVANCE,
+                phase=ExecutionPhase.AWAITING_REVIEW,
+                settlement=settle_retry,
+                progress_note="Reviewer finished without merging; requesting another delivery pass."
+                if retry
+                else "Review target changed; obtaining fresh review.",
             )
         if data.get("repair_conflict"):
 
