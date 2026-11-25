@@ -35,6 +35,12 @@ REQUIRED_SOURCE_SCENARIOS = {
     "SCN-CONT-03": "test_source_refresh.SourceRefreshTest.test_ci_02_03",
 }
 
+REQUIRED_NATIVE_SCENARIOS = {
+    "SCN-CONT-01": "test_native_refresh.NativeRefreshTest.test_ci_03_01",
+    "SCN-CONT-02": "test_native_refresh.NativeRefreshTest.test_ci_03_02",
+    "SCN-CONT-03": "test_native_refresh.NativeRefreshTest.test_ci_03_03",
+}
+
 REQUIRED_DEPLOYMENT_SCENARIOS = {
     "SCN-01": "test_deployment_evidence.DeploymentEvidenceTests.test_observed_attempts",
     "SCN-02": "test_deployment_evidence.DeploymentEvidenceTests.test_incomplete_evidence",
@@ -128,6 +134,15 @@ def publish(document, *, base_url, token, product_id, client=None, report_object
         destinations = [f"{path}/upload-sessions/{session_id}/objects/{index}" for index in range(len(contents))]
         if session["destinations"] != destinations:
             raise ValueError("admission returned unscoped report destinations")
+        if kind in ("native", "usage"):
+            committed = client.get(path + f"/admissions/{session_id}")
+            if committed.status_code != 404:
+                committed.raise_for_status()
+                receipt = committed.json()
+                digest = hashlib.sha256(json.dumps([sha256], separators=(",", ":")).encode()).hexdigest()
+                if receipt != {"admission_id": session_id, "digest": digest, "state": "admitted"}:
+                    raise ValueError("committed admission receipt does not match source records")
+                return receipt
         for destination, payload in zip(destinations, contents):
             response = client.put(destination, content=payload)
             if response.status_code != 409:
@@ -237,7 +252,7 @@ class RecordedResult(unittest.TextTestResult):
 
 
 def run_tests(destination, *, require_report_scenario=False, require_deployment_scenarios=False,
-              require_report_contracts=False):
+              require_report_contracts=False, require_native_scenarios=False):
     subject, source_timestamp = subprocess.check_output(
         ["git", "show", "-s", "--format=%H%n%ct", "HEAD"], cwd=INSIGHTS, text=True).splitlines()
     test_source_time = datetime.fromtimestamp(int(source_timestamp), UTC).isoformat().replace("+00:00", "Z")
@@ -259,6 +274,10 @@ def run_tests(destination, *, require_report_scenario=False, require_deployment_
     missing = set(REQUIRED_SOURCE_SCENARIOS.values()) - set(selection)
     if missing:
         raise ValueError("required source refresh scenarios not discovered: " + ", ".join(sorted(missing)))
+    if require_native_scenarios:
+        missing = set(REQUIRED_NATIVE_SCENARIOS.values()) - set(selection)
+        if missing:
+            raise ValueError("required native refresh scenarios not discovered: " + ", ".join(sorted(missing)))
     if require_deployment_scenarios:
         missing = set(REQUIRED_DEPLOYMENT_SCENARIOS.values()) - set(selection)
         if missing:
@@ -282,6 +301,8 @@ def run_tests(destination, *, require_report_scenario=False, require_deployment_
     actual_reports = {key.rsplit(".", 1)[-1]: value for key, value in result.observations.items()
                       if ".ReportEvidenceTests." in key}
     return (result.wasSuccessful() and source_scenarios_pass(selection, result.observations)
+            and (not require_native_scenarios or
+                 all(result.observations.get(case) == "passed" for case in REQUIRED_NATIVE_SCENARIOS.values()))
             and (not require_deployment_scenarios or deployment_scenarios_pass(selection, result.observations))
             and (not require_report_scenario or result.observations.get(required) == "passed")
             and (not require_report_contracts or
@@ -349,7 +370,8 @@ def main():
     args = parser.parse_args()
     if args.command == "run-tests":
         return 0 if run_tests(args.report, require_report_scenario=True,
-                              require_deployment_scenarios=True, require_report_contracts=True) else 1
+                              require_deployment_scenarios=True, require_report_contracts=True,
+                              require_native_scenarios=True) else 1
     if args.command == "publish-report":
         if args.metadata is None:
             parser.error("publish-report requires --metadata")

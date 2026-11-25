@@ -35,7 +35,7 @@ from src.products.models import (
 from src.products.routes import scoped_product
 from src.products.source_routes import binding_view, collection_connection_access, native_gitlab_repository_id
 from src.shared.database import get_db
-from src.shared.identity.product_scope import product_member
+from src.shared.identity.product_scope import product_member, service_product_scope
 from src.shared.models.base import new_uuid, utcnow
 from src.shared.models.vault import CredentialServiceDelegation
 from src.shared.schemas.auth import TokenContext
@@ -202,7 +202,32 @@ async def insights_selections(
             ):
                 continue
             feeds.append({"source_id": binding.id, "feed": mode, "grant_id": binding.id, "binding_generation": binding.generation})
-        if feeds:
+        native_delegations = {}
+        grants = (
+            await db.scalars(
+                select(CredentialServiceDelegation)
+                .where(
+                    CredentialServiceDelegation.tenant_id == cell.tenant_id,
+                    CredentialServiceDelegation.product_id == product.id,
+                    CredentialServiceDelegation.project_id == cell.project_id,
+                    CredentialServiceDelegation.service_id == service.agent_registry_id,
+                    CredentialServiceDelegation.revoked_at.is_(None),
+                    CredentialServiceDelegation.expires_at > utcnow(),
+                )
+                .limit(101)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        if len(grants) <= 100:
+            for grant in grants:
+                for source in ("adp.delivery", "adp.usage"):
+                    if (
+                        source in grant.sources
+                        and source not in native_delegations
+                        and await service_product_scope(db, service, grant.id, product.id, cell.project_id, "product:read") is not None
+                    ):
+                        native_delegations[source] = grant.id
+        if feeds or native_delegations:
             items.append(
                 {
                     "tenant_id": cell.tenant_id,
@@ -212,6 +237,7 @@ async def insights_selections(
                     "interval_seconds": policy.interval_seconds,
                     "cell_id": cell.id,
                     "feeds": feeds,
+                    "native_delegations": native_delegations,
                 }
             )
     response.headers["Cache-Control"] = "no-store"

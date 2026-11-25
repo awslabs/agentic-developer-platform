@@ -91,7 +91,7 @@ class ImageRuntimeTest(unittest.TestCase):
         }
         spec = importlib.util.spec_from_file_location("worker_server", ROOT / "worker" / "server.py")
         module = importlib.util.module_from_spec(spec)
-        with patch.dict(os.environ, settings), patch.object(sys, "path", [str(ROOT.parent), str(ROOT / "worker"), str(ROOT / "emitter"), *sys.path]):
+        with patch.dict(os.environ, settings), patch.object(sys, "path", [str(ROOT.parent), str(ROOT), str(ROOT / "worker"), str(ROOT / "emitter"), *sys.path]):
             spec.loader.exec_module(module)
         routes = {(path, tuple(sorted(method.upper() for method in methods)))
                   for path, methods in module.app.openapi()["paths"].items()}

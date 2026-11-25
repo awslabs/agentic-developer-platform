@@ -126,7 +126,7 @@ class StoryTraceIntegrationTest(unittest.TestCase):
 
         def page(product_id, project_id, *, limit, cursor):
             seen.append(cursor)
-            return {"schema_version": "lineage-source-v1", "tenant_id": "tenant-a",
+            return {"schema_version": "lineage-source-v1", "source_stream": "project", "tenant_id": "tenant-a",
                     "project_id": "project-a", "items": pages[0 if cursor is None else 1],
                     "next_cursor": "page-two" if cursor is None else None,
                     "high_watermark": "2026-11-21T14:04:00Z", "complete": cursor is not None}

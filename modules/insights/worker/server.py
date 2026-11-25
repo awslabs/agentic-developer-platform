@@ -67,7 +67,9 @@ app.include_router(source_router(authority(), store(),
     interval_seconds=lambda: os.environ.get("INSIGHTS_SOURCE_REFRESH_INTERVAL_SECONDS", "600"),
     selection=lambda: json.loads(os.environ["INSIGHTS_SOURCE_REFRESH_SELECTION"]),
     clock=lambda: datetime.now(UTC), opener=urlopen,
-    service_gateway=ServiceGateway(os.environ["INSIGHTS_GATEWAY_URL"], os.environ["AWS_REGION"])))
+    service_gateway=ServiceGateway(os.environ["INSIGHTS_GATEWAY_URL"], os.environ["AWS_REGION"]),
+    native_admission_url=(os.environ.get("INSIGHTS_NATIVE_ADMISSION_URL")
+                          if os.environ.get("INSIGHTS_NATIVE_REFRESH_ENABLED") == "true" else None)))
 
 
 @app.get("/health")

@@ -119,6 +119,7 @@ class FixtureSource:
         assert (product_id, project_id) == ("product-a", "project-a")
         return {
             "schema_version": "lineage-source-v1",
+            "source_stream": "project",
             "tenant_id": "tenant-a",
             "project_id": "project-a",
             "items": self.items,
@@ -325,6 +326,7 @@ def test_unbound_flow_quarantined_with_reason_once_and_counted():
             assert product_id is None and project_id is None
             return {
                 "schema_version": "lineage-source-v1",
+                "source_stream": "tenant-reconciliation",
                 "tenant_id": "tenant-a",
                 "project_id": None,
                 "items": [

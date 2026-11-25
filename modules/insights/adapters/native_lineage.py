@@ -5,6 +5,7 @@ import json
 import re
 
 KINDS = {"node", "run_report", "pr_binding", "action", "decision"}
+NON_PROJECTED_KINDS = {"flow", "execution"}
 
 
 def normalize(document, *, tenant_id, project_id, source_connection_id):
@@ -18,12 +19,14 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
         raise ValueError("invalid native lineage page")
     records = []
     for item in document["items"]:
-        if (item.get("record_type") not in KINDS or item.get("tenant_id") != tenant_id
+        if (item.get("record_type") not in KINDS | NON_PROJECTED_KINDS or item.get("tenant_id") != tenant_id
                 or item.get("project_id") != project_id or item.get("product_id") != document.get("product_id")
                 or not all(isinstance(item.get(key), str) and item[key]
                            for key in ("record_id", "event_time", "flow_id"))
                 or not isinstance(item.get("payload"), dict)):
             raise ValueError("native lineage item outside selected scope")
+        if item["record_type"] in NON_PROJECTED_KINDS:
+            continue
         if item["record_type"] == "node" and item["payload"].get("node_kind") != "story":
             continue
         payload = item["payload"]

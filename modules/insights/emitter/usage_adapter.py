@@ -4,6 +4,7 @@ import hashlib
 import json
 from decimal import Decimal
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -68,10 +69,11 @@ def basis_totals(lines, *, complete):
 
 
 class UsageAdapter:
-    def __init__(self, source, authorize, sink):
+    def __init__(self, source, authorize, sink, publish_page=None):
         self.source = source
         self.authorize = authorize
         self.sink = sink
+        self.publish_page = publish_page
 
     def ingest_page(self, *, tenant_id, product_id, project_id, publisher_id, limit=50,
                     cursor=None, source_stream="project"):
@@ -88,7 +90,15 @@ class UsageAdapter:
             if cursor is not None and cursor != stored_cursor:
                 raise UsageAdmissionError("source cursor outside committed checkpoint")
             cursor = stored_cursor
-        page = self.source.page(product_id, project_id, limit=limit, cursor=cursor, source_stream=source_stream)
+        pending = callable(getattr(type(self.sink), "pending_page", None))
+        page = self.sink.pending_page(previous) if pending else None
+        if page is None:
+            try:
+                page = self.source.page(product_id, project_id, limit=limit, cursor=cursor, source_stream=source_stream)
+            except HTTPError as error:
+                if error.code != 409 or cursor is None:
+                    raise
+                page = self.source.page(product_id, project_id, limit=limit, cursor=None, source_stream=source_stream)
         if not VALIDATOR.is_valid(page) or (page["tenant_id"], page["project_id"], page["source_stream"]) != (
             tenant_id, project_id, source_stream
         ):
@@ -105,6 +115,8 @@ class UsageAdapter:
             for line in page["items"]
         ):
             raise UsageAdmissionError("source page has inconsistent adjustment basis")
+        if pending:
+            previous = self.sink.prepare_page(page, cursor, previous)
         admitted = []
         for line in page["items"]:
             if not self.authorize(tenant_id, project_id, publisher_id, source_stream):
@@ -118,6 +130,9 @@ class UsageAdapter:
             admitted.append(line)
         if not self.authorize(tenant_id, project_id, publisher_id, source_stream):
             raise UsageAdmissionError("source grant unavailable")
+        page_receipt = None
+        if self.publish_page is not None:
+            page_receipt = self.publish_page(page)
         if checkpointed and not self.sink.advance(page["next_cursor"], previous):
             if self.sink.checkpoint()[0] != page["next_cursor"]:
                 raise UsageAdmissionError("source cursor raced; retry")
@@ -127,4 +142,5 @@ class UsageAdapter:
             "next_cursor": page["next_cursor"],
             "high_watermark": page["high_watermark"],
             "complete": page["complete"],
+            **({"admission_id": page_receipt["admission_id"]} if page_receipt is not None else {}),
         }

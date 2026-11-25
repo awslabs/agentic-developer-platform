@@ -136,11 +136,13 @@ class LineageS3(S3Admission):
             return "lineage/v1/tenant={}/reconciliation/".format(self._part(tenant_id))
         return self._lineage_prefix(tenant_id, project_id)
 
+    def _cursor_key(self, tenant_id, project_id):
+        key = self._stream_prefix(tenant_id, project_id) + "cursors/source=adp.delivery"
+        scope = getattr(self, "cursor_scope", None)
+        return key + ("/scope=" + self._part(scope) if scope else "") + ".json"
+
     def checkpoint(self, tenant_id, project_id):
-        key = (
-            self._stream_prefix(tenant_id, project_id)
-            + "cursors/source=adp.delivery.json"
-        )
+        key = self._cursor_key(tenant_id, project_id)
         saved = self._read(key)
         return (saved[0]["cursor"], saved[1]) if saved else (None, None)
 
@@ -181,10 +183,7 @@ class LineageS3(S3Admission):
         )
 
     def advance(self, tenant_id, project_id, next_cursor, previous_etag):
-        key = (
-            self._stream_prefix(tenant_id, project_id)
-            + "cursors/source=adp.delivery.json"
-        )
+        key = self._cursor_key(tenant_id, project_id)
         try:
             self._put(
                 key,
@@ -231,6 +230,7 @@ def emit_page(
         page.get("schema_version") != "lineage-source-v1"
         or page.get("tenant_id") != tenant_id
         or page.get("project_id") != project_id
+        or (project_id is not None and page.get("source_stream") != "project")
         or not isinstance(page.get("items"), list)
         or len(page["items"]) > limit
         or type(page.get("complete")) is not bool
@@ -242,10 +242,11 @@ def emit_page(
     records = []
     unbound = []
     for item in page["items"]:
-        if item.get("tenant_id") != tenant_id or item.get("project_id") not in (
+        if (item.get("tenant_id") != tenant_id or project_id is not None and item.get("product_id") != product_id
+                or item.get("project_id") not in (
             project_id,
             None,
-        ):
+        )):
             raise ValueError("source item outside authorized scope")
         if item.get("project_id") is None:
             unbound.append(item)

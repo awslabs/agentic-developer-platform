@@ -8,7 +8,14 @@ from fastapi import Request
 from sqlalchemy import func, select
 
 from src.internal.auth_deps import verify_internal_or_irsa
-from src.products.models import ConnectorCollectionGrant, ConnectorOperationContext, ProductInsightsPolicy, ProductOperation, ProductSourceBinding
+from src.products.models import (
+    ConnectorCollectionGrant,
+    ConnectorOperationContext,
+    Product,
+    ProductInsightsPolicy,
+    ProductOperation,
+    ProductSourceBinding,
+)
 from src.shared.models.vault import CredentialServiceDelegation, UserCredential
 from tests.products.test_collection_jobs import two_sources  # noqa: F401
 from tests.products.test_connector_grants import make_native_collection_selection, make_registered_selection
@@ -234,6 +241,29 @@ async def test_ci_02_service_discovers_current_owned_feeds_and_denies_stale_read
     (scope,) = discovered.json()["items"]
     assert scope["generation"] == "1" and scope["product_id"] == admission["product_id"]
     assert scope["feeds"] == [{"source_id": binding.id, "grant_id": binding.id, "feed": feed["mode"], "binding_generation": binding.generation}]
+    assert scope["native_delegations"] == {}
+    product = await db_session.get(Product, (two_sources["tenant"], admission["product_id"]))
+    native = CredentialServiceDelegation(
+        tenant_id=two_sources["tenant"],
+        credential_id=two_sources["credential"].id,
+        service_id=two_sources["service"].agent_registry_id,
+        product_id=admission["product_id"],
+        project_id=admission["project_id"],
+        created_by=product.owner_user_id,
+        operations=["product:read"],
+        sources=["adp.delivery", "adp.usage"],
+        capabilities=[],
+        visibility="restricted",
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    db_session.add(native)
+    await db_session.commit()
+    current = await test_client.get(path, params=params)
+    assert current.status_code == 200, current.text
+    assert current.json()["items"][0]["native_delegations"] == {"adp.delivery": native.id, "adp.usage": native.id}
+    native.revoked_at = datetime.now(UTC)
+    await db_session.commit()
+    assert (await test_client.get(path, params=params)).json()["items"][0]["native_delegations"] == {}
     created = await test_client.post(
         "/internal/v1/collection-jobs/insights-admission",
         json={**admission, "mode": feed["mode"]},
@@ -263,6 +293,17 @@ async def test_ci_02_service_discovers_current_owned_feeds_and_denies_stale_read
     assert (await test_client.get(path, params=params)).json() == {"items": [], "next_cursor": None}
     denied = await test_client.get(readback)
     assert denied.status_code == 409 and denied.json()["detail"]["code"] == "stale_insights_policy"
+    native.revoked_at = None
+    await db_session.commit()
+    native_only = await test_client.put(policy_path, json={**body, "expected_revision": 1, "feeds": []})
+    assert native_only.status_code == 200, native_only.text
+    selected = await test_client.get(path, params=params)
+    assert selected.status_code == 200, selected.text
+    assert selected.json()["items"][0]["feeds"] == []
+    assert selected.json()["items"][0]["native_delegations"] == {"adp.delivery": native.id, "adp.usage": native.id}
+    native.revoked_at = datetime.now(UTC)
+    await db_session.commit()
+    assert (await test_client.get(path, params=params)).json() == {"items": [], "next_cursor": None}
 
 
 @pytest.mark.asyncio

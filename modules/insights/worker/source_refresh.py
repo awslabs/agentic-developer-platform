@@ -12,6 +12,7 @@ from insights.datasets.catalog import digest, encoded
 from insights.datasets.publisher import document, put
 from insights.datasets.scheduler import DailyScheduler, NativeJobRejected
 from schedule_runtime import NativeCollectionJobs
+from native_refresh import refresh_scope
 
 
 class PublicationPending(Exception):
@@ -90,7 +91,8 @@ class CellTick(BaseModel):
     cursor: str | None = Field(default=None, min_length=1, max_length=36)
 
 
-def source_router(authority, sink, *, enabled, interval_seconds, selection, clock, opener, service_gateway=None):
+def source_router(authority, sink, *, enabled, interval_seconds, selection, clock, opener,
+                  service_gateway=None, native_admission_url=None, native_consumer=refresh_scope):
     router = APIRouter()
 
     def run_tick(authorization, scope=None):
@@ -113,7 +115,10 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
             if (actor["org_id"] != tenant_id or
                     any(not isinstance(value, str) or not value for value in
                         (tenant_id, project_id, product_id, generation)) or
-                    not isinstance(feeds, list) or not 1 <= len(feeds) <= 20 or
+                    not isinstance(feeds, list) or len(feeds) > 20 or
+                    (not feeds and (service_gateway is None or "cell_id" not in scope or
+                                    not isinstance(scope.get("native_delegations"), dict) or
+                                    not scope["native_delegations"])) or
                     any(not isinstance(feed, dict) or
                         any(not isinstance(feed.get(name), str) or not feed[name]
                             for name in ("source_id", "feed", "grant_id")) or
@@ -245,7 +250,21 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                 for scope in scopes:
                     if scope["tenant_id"] != actor["org_id"] or scope["cell_id"] != body.cell_id:
                         raise PermissionError("source selection denied")
-                    results.extend(run_tick(authorization, scope)["feeds"])
+                    try:
+                        results.extend(run_tick(authorization, scope)["feeds"])
+                        if native_admission_url is not None:
+                            results.extend(native_consumer(service_gateway, sink, authority, token, actor, scope,
+                                                           admission_url=native_admission_url, clock=clock))
+                    except HTTPException as error:
+                        if len(scopes) == 1:
+                            raise
+                        results.append({"product_id": scope["product_id"], "state": "skipped",
+                                        "reason": "scope_denied" if error.status_code == 403 else "scope_unavailable"})
+                    except (ValueError, KeyError, TypeError, HTTPError, URLError, TimeoutError):
+                        if len(scopes) == 1:
+                            raise
+                        results.append({"product_id": scope["product_id"], "state": "skipped",
+                                        "reason": "scope_unavailable"})
                 return {"feeds": results, "next_cursor": page.get("next_cursor")}
             except PermissionError:
                 raise HTTPException(403, detail="access_denied") from None

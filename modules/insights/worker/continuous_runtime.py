@@ -82,6 +82,33 @@ class ServiceGateway:
             cursor = next_cursor
         raise ValueError("selection pagination bound exceeded")
 
+    def allowed_native(self, scope, source, delegation_id):
+        cursor = None
+        for _ in range(20):
+            try:
+                page = self.selections(scope["cell_id"], cursor)
+            except HTTPError as error:
+                if error.code in (403, 404, 409, 422):
+                    return False
+                raise
+            if not isinstance(page.get("items"), list) or len(page["items"]) > 10:
+                raise ValueError("invalid selection page")
+            if any(item.get("tenant_id") == scope["tenant_id"]
+                   and item.get("project_id") == scope["project_id"]
+                   and item.get("product_id") == scope["product_id"]
+                   and item.get("generation") == scope["generation"]
+                   and isinstance(item.get("native_delegations"), dict)
+                   and item["native_delegations"].get(source) == delegation_id
+                   for item in page["items"]):
+                return True
+            next_cursor = page.get("next_cursor")
+            if not next_cursor:
+                return False
+            if not isinstance(next_cursor, str) or next_cursor == cursor:
+                raise ValueError("invalid selection cursor")
+            cursor = next_cursor
+        raise ValueError("selection pagination bound exceeded")
+
     def native(self, scope, feed):
         return PolicyCollectionJobs(self, scope, feed)
 

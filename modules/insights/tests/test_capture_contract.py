@@ -364,7 +364,8 @@ class CaptureContractTests(unittest.TestCase):
                     self.assertEqual(publisher.main(), expected_exit)
                     runner.assert_called_once_with(destination, require_report_scenario=True,
                                                    require_report_contracts=True,
-                                                   require_deployment_scenarios=True)
+                                                   require_deployment_scenarios=True,
+                                                   require_native_scenarios=True)
 
     def test_source_collision_does_not_complete_another_sources_selection(self):
         completed = {**ci(), "selection": ["t1"],
