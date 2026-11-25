@@ -91,7 +91,8 @@ class UsageSink:
 
 
 def refresh_scope(gateway, evidence, authority, token, actor, scope, *, admission_url, clock,
-                  native_publisher=publish_native_page, usage_publisher=publish_usage_page):
+                  native_publisher=publish_native_page, usage_publisher=publish_usage_page,
+                  admission_client=None):
     tenant, product, project = (scope[key] for key in ("tenant_id", "product_id", "project_id"))
     selections = scope.get("native_delegations", {})
     if not isinstance(selections, dict) or any(source not in ("adp.delivery", "adp.usage")
@@ -106,7 +107,7 @@ def refresh_scope(gateway, evidence, authority, token, actor, scope, *, admissio
             raise ValueError("invalid native delegation")
         try:
             if (not gateway.allowed_native(scope, source, delegation)
-                    or not authority.grant(token, actor, tenant, project, product, source)):
+                    or (admission_client is None and not authority.grant(token, actor, tenant, project, product, source))):
                 results.append({"source": source, "state": "skipped", "reason": "revoked"})
                 continue
             namespace = digest(encoded([tenant, project, product, scope["generation"], source, delegation]))
@@ -115,7 +116,7 @@ def refresh_scope(gateway, evidence, authority, token, actor, scope, *, admissio
 
             def authorized():
                 return (gateway.allowed_native(scope, source, delegation)
-                        and authority.grant(token, actor, tenant, project, product, source))
+                        and (admission_client is not None or authority.grant(token, actor, tenant, project, product, source)))
 
             if source == "adp.delivery":
                 evidence_scope.cursor_scope = namespace
@@ -123,8 +124,9 @@ def refresh_scope(gateway, evidence, authority, token, actor, scope, *, admissio
                 def publish_trace(page):
                     if not authorized():
                         raise PermissionError("native source revoked")
+                    options = {"client": admission_client} if admission_client is not None else {}
                     return publisher(page, product_id=product, policy_revision=page["policy_revision"],
-                                     base_url=admission_url, token=token)
+                                     base_url=admission_url, token=token, **options)
 
                 result = emit_page(source_api, evidence_scope, tenant_id=tenant, product_id=product,
                                    project_id=project, enabled=True, publish_trace=publish_trace)
@@ -136,9 +138,10 @@ def refresh_scope(gateway, evidence, authority, token, actor, scope, *, admissio
                 def publish_page(page):
                     if not authorized():
                         raise UsageAdmissionError("native source revoked")
+                    options = {"client": admission_client} if admission_client is not None else {}
                     return publisher(usage_sink.publication["page"], product_id=product,
                                      observed_at=usage_sink.publication["observed_at"],
-                                     base_url=admission_url, token=token)
+                                     base_url=admission_url, token=token, **options)
 
                 consumer = UsageAdapter(source_api, lambda *_: authorized(), usage_sink,
                                         publish_page=publish_page)

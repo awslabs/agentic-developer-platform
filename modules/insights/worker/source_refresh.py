@@ -13,6 +13,7 @@ from insights.datasets.publisher import document, put
 from insights.datasets.scheduler import DailyScheduler, NativeJobRejected
 from schedule_runtime import NativeCollectionJobs
 from native_refresh import refresh_scope
+from service_admission import ServiceAdmissionClient
 
 
 class PublicationPending(Exception):
@@ -95,7 +96,7 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                   service_gateway=None, native_admission_url=None, native_consumer=refresh_scope):
     router = APIRouter()
 
-    def run_tick(authorization, scope=None):
+    def run_tick(authorization, scope=None, *, service=False):
         if not enabled():
             raise HTTPException(403, detail="source_refresh_disabled")
         try:
@@ -104,7 +105,7 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                 interval = int(interval)
             if type(interval) is not int or not 300 <= interval <= 900:
                 raise HTTPException(422, detail="invalid_refresh_interval")
-            token, actor = authority.authenticate(authorization)
+            token, actor = (None, {"org_id": scope["tenant_id"], "user_id": "continuous:" + scope["cell_id"]}) if service else authority.authenticate(authorization)
             scope = scope if scope is not None else selection()
             tenant_id, project_id, product_id = (scope[name] for name in
                                                  ("tenant_id", "project_id", "product_id"))
@@ -127,7 +128,7 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                         for feed in feeds) or
                     len({(feed["source_id"], feed["feed"]) for feed in feeds}) != len(feeds)):
                 raise PermissionError("source selection denied")
-            if service_gateway is not None and "cell_id" in scope:
+            if service_gateway is not None and "cell_id" in scope and not service:
                 path = "/v1/products/{}/projects/{}/insights-policy".format(quote(product_id, safe=""), quote(project_id, safe=""))
                 policy = authority.get(path, token)
                 if not policy.get("enabled") or str(policy.get("revision")) != generation:
@@ -238,25 +239,32 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
         return run_tick(authorization)
 
     if service_gateway is not None:
-        @router.post("/internal/v2/sources/continuous/tick")
-        def continuous_tick(body: CellTick, authorization: str | None = Header(default=None)):
+        def run_cell_tick(body, authorization, *, service=False):
             if not enabled():
                 raise HTTPException(403, detail="source_refresh_disabled")
             try:
-                token, actor = authority.authenticate(authorization)
+                token, actor = (None, None) if service else authority.authenticate(authorization)
                 page = service_gateway.selections(body.cell_id, body.cursor)
                 scopes = page["items"]
                 if not isinstance(scopes, list) or len(scopes) > 10:
                     raise ValueError("invalid selection page")
                 results = []
                 for scope in scopes:
-                    if scope["tenant_id"] != actor["org_id"] or scope["cell_id"] != body.cell_id:
+                    if scope["cell_id"] != body.cell_id or (not service and scope["tenant_id"] != actor["org_id"]):
                         raise PermissionError("source selection denied")
+                    if service and scope.get("native_delegations") and native_admission_url is None:
+                        raise ValueError("native service publication requires a service admission binding")
                     try:
-                        results.extend(run_tick(authorization, scope)["feeds"])
+                        results.extend(run_tick(authorization, scope, service=service)["feeds"])
                         if native_admission_url is not None:
+                            if service:
+                                actor = {"org_id": scope["tenant_id"], "user_id": "continuous:" + body.cell_id}
+                                client = ServiceAdmissionClient(service_gateway, scope, sink, clock=clock)
+                            else:
+                                client = None
                             results.extend(native_consumer(service_gateway, sink, authority, token, actor, scope,
-                                                           admission_url=native_admission_url, clock=clock))
+                                                           admission_url=native_admission_url, clock=clock,
+                                                           **({"admission_client": client} if client is not None else {})))
                     except HTTPException as error:
                         if len(scopes) == 1:
                             raise
@@ -278,5 +286,11 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                 raise HTTPException(503, detail="source_authority_unavailable") from None
             except (URLError, TimeoutError, ValueError, KeyError, TypeError):
                 raise HTTPException(503, detail="source_authority_unavailable") from None
+
+        @router.post("/internal/v2/sources/continuous/tick")
+        def continuous_tick(body: CellTick, authorization: str | None = Header(default=None)):
+            return run_cell_tick(body, authorization)
+
+        router.run_service_tick = lambda cell_id, cursor=None: run_cell_tick(CellTick(cell_id=cell_id, cursor=cursor), None, service=True)
 
     return router

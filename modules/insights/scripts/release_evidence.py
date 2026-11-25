@@ -61,8 +61,8 @@ def evidence(env, read):
     if image and not re.fullmatch(r"[a-zA-Z0-9._:/-]+@sha256:[a-f0-9]{64}", image):
         raise ValueError("Release image is not immutable")
     stage = inputs["stage"]
-    if stage not in ("infra", "emitter", "worker", "distiller", "verify") or (
-        stage in ("infra", "verify") and image
+    if stage not in ("infra", "emitter", "worker", "distiller", "continuous", "disable-continuous", "verify") or (
+        stage in ("infra", "continuous", "disable-continuous", "verify") and image
     ):
         raise ValueError("Release stage and image do not match")
     workload = None

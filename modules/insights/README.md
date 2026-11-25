@@ -9,6 +9,41 @@ this module initially establishes their deployment boundary. No Insights resourc
 are provisioned by an agent or by pull-request CI. Platform administrators apply
 the one-time runner permissions before the first deployment.
 
+## Optional continuous release
+
+Fresh installations keep collection off. Ordinary infrastructure and image releases,
+including worker image recovery, retain the installed controller's source/native
+refresh flags and collector cell from Terraform state. They still require the
+protected runtime URLs, network admissions and workload identity configuration.
+An unreadable controller state stops planning instead of silently disabling collection.
+To remove the schedule and native-publication permissions deliberately, select
+the `disable-continuous` workflow stage or invoke `deploy.sh --disable-continuous`
+with the confirmed environment and region; `--plan` previews the change. This does
+not delete durable cursors, pending records or published facts.
+
+The `continuous` stage in `insights-deploy.yml` runs only on an explicit dev/apply
+dispatch with an engine-approved source, definition, correlation and contract digest.
+Its protected settings must identify the current collector cell, eleven source
+bindings, immutable emitter/worker/collector images and the installed Gateway image
+and source revision (`ADP_INSIGHTS_CONTINUOUS_GATEWAY_IMAGE`,
+`ADP_INSIGHTS_CONTINUOUS_GATEWAY_REVISION`). Frontend prerequisites are the separately authorized
+`gateway-frontend-deploy.yml` release's run ID, attempt, source revision and
+workflow-definition revision (`ADP_INSIGHTS_CONTINUOUS_FRONTEND_RUN_ID`,
+`ADP_INSIGHTS_CONTINUOUS_FRONTEND_RUN_ATTEMPT`,
+`ADP_INSIGHTS_CONTINUOUS_FRONTEND_REVISION`,
+`ADP_INSIGHTS_CONTINUOUS_FRONTEND_DEFINITION_REVISION`). The trusted deployment
+identity needs read access to the signed frontend release in the existing private
+deployment-evidence store, the frontend CloudFront domain parameter and the
+reviewed Gateway image tag. Source setup and checks must be staged under the
+existing Insights evidence bucket's `continuous/v1/` prefix. Apply the scoped
+deployment-role policy through its existing operator-owned infrastructure release
+before dispatch; this code does not change live IAM. The stage
+checks the currently served index against that release; it does not deploy Gateway
+or frontend. It accepts a healthy previously pinned worker before apply but requires
+the reviewed worker image afterward. Missing receipts or complete CONT/feed
+observations with evidence references block the release; fixture checks do not establish live
+qualification. Keep account, run, source and evidence values in private settings.
+
 ## Requirements and CI evidence capture
 
 The `source-evidence-v1` requirement input is the labelled **frozen #7299 fixture
@@ -141,7 +176,8 @@ connects the optional deployment identity, protected workflow configuration and
 flow target to the existing module state.
 
 The deployment entrypoint is `deploy.sh`. It supports `--infra`, `--emitter`,
-`--worker`, `--distiller`, `--verify`, `--plan` and policy-only `--bootstrap-ci`. Use a
+`--worker`, `--distiller`, `--continuous`, `--disable-continuous`, `--verify`,
+`--plan` and policy-only `--bootstrap-ci`. Use a
 confirmed account, region and protected deployment identity; application
 image stages require immutable digests; the worker must come from the selected
 account's worker repository. `--bootstrap-ci` also requires `--account` and

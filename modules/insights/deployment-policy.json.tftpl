@@ -43,6 +43,25 @@
       "Resource": "arn:aws:s3:::adp-terraform-state-${aws_account_id}/${environment}/platform/terraform.tfstate"
     },
     {
+      "Sid": "ContinuousSourceRead",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::adp-${environment}-insights-evidence/continuous/v1/*"
+    },
+    {
+      "Sid": "FrontendReleaseRead",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::adp-${environment}-deployment-evidence-${aws_account_id}/deployment-evidence/v1/*/release/gateway-frontend.json"
+    },
+    {
+      "Sid": "FrontendReleaseList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::adp-${environment}-deployment-evidence-${aws_account_id}",
+      "Condition": { "StringLike": { "s3:prefix": "deployment-evidence/v1/*/release/gateway-frontend.json" } }
+    },
+    {
       "Sid": "InsightsStateLockTable",
       "Effect": "Allow",
       "Action": "dynamodb:DescribeTable",
@@ -98,6 +117,12 @@
       "Resource": "arn:aws:ecr:${region}:${aws_account_id}:repository/adp-${environment}-insights-*"
     },
     {
+      "Sid": "ReviewedGatewayImageRead",
+      "Effect": "Allow",
+      "Action": "ecr:DescribeImages",
+      "Resource": "arn:aws:ecr:${region}:${aws_account_id}:repository/adp-gateway"
+    },
+    {
       "Sid": "ListRegionalKeyAliases",
       "Effect": "Allow",
       "Action": "kms:ListAliases",
@@ -141,7 +166,8 @@
       "Resource": [
         "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/platform/account-id",
         "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-consumer-verification-keys",
-        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-authority-gateway-url"
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-authority-gateway-url",
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/gateway/cloudfront-domain"
       ]
     },
     {

@@ -48,6 +48,8 @@ WORKER_CONTEXT_PATHS = (
     "modules/insights/worker/source_refresh.py",
     "modules/insights/worker/native_refresh.py",
     "modules/insights/worker/continuous_runtime.py",
+    "modules/insights/worker/service_admission.py",
+    "modules/insights/worker/controller.py",
     "modules/insights/emitter/lineage_export.py",
     "modules/insights/emitter/lineage_mappers.py",
     "modules/insights/emitter/usage_adapter.py",

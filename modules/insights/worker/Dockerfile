@@ -4,6 +4,7 @@ RUN apt-get update && apt-get -y upgrade && apt-get clean && rm -rf /var/lib/apt
 COPY modules/insights/emitter/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY modules/insights/worker/server.py /app/server.py
+COPY modules/insights/worker/controller.py /app/controller.py
 COPY modules/insights/worker/pipeline_runtime.py /app/pipeline_runtime.py
 COPY modules/insights/worker/story_runtime.py /app/story_runtime.py
 COPY modules/insights/worker/deployment_runtime.py /app/deployment_runtime.py
@@ -15,6 +16,7 @@ COPY modules/insights/worker/schedule_runtime.py /app/schedule_runtime.py
 COPY modules/insights/worker/source_refresh.py /app/source_refresh.py
 COPY modules/insights/worker/native_refresh.py /app/native_refresh.py
 COPY modules/insights/worker/continuous_runtime.py /app/continuous_runtime.py
+COPY modules/insights/worker/service_admission.py /app/service_admission.py
 COPY modules/insights/emitter/lineage_export.py modules/insights/emitter/lineage_mappers.py /app/
 COPY modules/insights/emitter/usage_adapter.py /app/insights/emitter/usage_adapter.py
 COPY modules/insights/scripts/publish_ci_evidence.py /app/insights/scripts/publish_ci_evidence.py

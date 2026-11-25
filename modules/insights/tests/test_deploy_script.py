@@ -59,6 +59,32 @@ if command == "terraform":
                 source = pathlib.Path(arg.removeprefix("-var-file="))
                 assert source.stat().st_mode & 0o077 == 0
                 pathlib.Path(os.environ["TEST_VARIABLES"]).write_text(source.read_text())
+        saved_plan = next((arg.removeprefix("-out=") for arg in args if arg.startswith("-out=")), None)
+        if saved_plan:
+            variables = dict(arg.removeprefix("-var=").split("=", 1) for arg in args if arg.startswith("-var="))
+            pathlib.Path(saved_plan).write_text(json.dumps(variables))
+    elif action == "apply":
+        pathlib.Path(os.environ["TEST_STATE"]).write_text(pathlib.Path(args[-1]).read_text())
+    elif action == "show":
+        if os.environ.get("TEST_STATE_FAIL"):
+            sys.exit(46)
+        state = pathlib.Path(os.environ["TEST_STATE"])
+        variables = json.loads(state.read_text()) if state.exists() else {}
+        resources = []
+        if variables.get("insights_source_refresh_enabled") == "true":
+            env = [{"name": name, "value": variables.get(variable, default)} for name, variable, default in (
+                ("INSIGHTS_SOURCE_REFRESH_ENABLED", "insights_source_refresh_enabled", "false"),
+                ("INSIGHTS_NATIVE_REFRESH_ENABLED", "insights_native_refresh_enabled", "false"),
+                ("INSIGHTS_CELL_ID", "insights_cell_id", ""),
+            )]
+            resources.append({"address": "kubernetes_cron_job_v1.continuous[0]", "values": {
+                "spec": [{"job_template": [{"spec": [{"template": [{"spec": [{"container": [
+                    {"name": "controller", "env": env}
+                ]}]}]}]}]}]
+            }})
+        print(os.environ.get("TEST_STATE_JSON", json.dumps({"format_version": "1.0", "values": {
+            "root_module": {"resources": resources}
+        }})))
     elif action == "output":
         if not backend.exists():
             sys.exit("Backend initialization required")
@@ -104,6 +130,7 @@ class DeployScriptTest(unittest.TestCase):
             "TEST_BACKEND": str(self.backend),
             "TEST_RECEIVER_READS": str(bin_dir / "receiver-reads"),
             "TEST_VARIABLES": str(bin_dir / "variables"),
+            "TEST_STATE": str(bin_dir / "state"),
             "TEST_RECEIVER_KEYS": json.dumps({"test-key": PUBLIC_PEM}),
             "TEST_RECEIVER_URL": AUTHORITY,
         }
@@ -148,6 +175,105 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(" apply -input=false ", self.log.read_text())
 
+    def test_continuous_stage_reuses_reviewed_images_and_requires_explicit_admission(self):
+        settings = self.env | {
+            "TEST_EXISTING_IMAGE": IMAGE, "TEST_EXISTING_WORKER_IMAGE": WORKER_IMAGE,
+            "ADP_CONTINUOUS_EMITTER_IMAGE": IMAGE, "ADP_CONTINUOUS_WORKER_IMAGE": WORKER_IMAGE,
+            "TF_VAR_insights_cell_id": "cell-a", "TF_VAR_enable_worker_repository": "true",
+        }
+        args = ("--continuous", "--env", "dev", "--region", "us-east-1")
+        for missing in ("ADP_CONTINUOUS_EMITTER_IMAGE", "ADP_CONTINUOUS_WORKER_IMAGE",
+                        "TF_VAR_insights_cell_id", "TF_VAR_enable_worker_repository"):
+            with self.subTest(missing=missing):
+                result = self.invoke(*args, env=settings | {missing: ""})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.log.exists() and " apply " in self.log.read_text())
+                self.log.unlink(missing_ok=True)
+        result = self.invoke(*args, env=settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.log.read_text()
+        for binding in ("-var=insights_source_refresh_enabled=true", "-var=insights_native_refresh_enabled=true",
+                        "-var=insights_cell_id=cell-a", "-var=worker_image=" + WORKER_IMAGE):
+            self.assertIn(binding, calls)
+        self.assertIn(" apply -input=false ", calls)
+
+    def test_enabled_collection_survives_worker_recovery_and_ordinary_releases(self):
+        settings = self.env | {
+            "TEST_EXISTING_IMAGE": IMAGE, "TEST_EXISTING_WORKER_IMAGE": WORKER_IMAGE,
+            "TEST_EXISTING_DISTILLER_IMAGE": DISTILLER_IMAGE,
+            "ADP_CONTINUOUS_EMITTER_IMAGE": IMAGE, "ADP_CONTINUOUS_WORKER_IMAGE": WORKER_IMAGE,
+            "TF_VAR_insights_cell_id": "cell-a", "TF_VAR_enable_worker_repository": "true",
+        }
+        result = self.invoke("--continuous", "--env", "dev", "--region", "us-east-1", env=settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ordinary = settings | {"TF_VAR_insights_cell_id": "", "TF_VAR_insights_source_refresh_enabled": "false",
+                               "TF_VAR_insights_native_refresh_enabled": "false"}
+        recovery_image = WORKER_IMAGE.rsplit(":", 1)[0] + ":" + "e" * 64
+        for stage in (("--worker", "--image", recovery_image), ("--infra",),
+                      ("--emitter", "--image", IMAGE), ("--distiller", "--image", DISTILLER_IMAGE)):
+            with self.subTest(stage=stage):
+                self.log.unlink()
+                result = self.invoke(*stage, "--env", "dev", "--region", "us-east-1", env=ordinary)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                plan = next(shlex.split(call) for call in self.log.read_text().splitlines() if " plan " in call)
+                self.assertIn("-var=insights_source_refresh_enabled=true", plan)
+                self.assertIn("-var=insights_native_refresh_enabled=true", plan)
+                self.assertIn("-var=insights_cell_id=cell-a", plan)
+                self.assertIn("-var=emitter_image=" + IMAGE, plan)
+                self.assertIn("-var=distiller_image=" + DISTILLER_IMAGE, plan)
+                if stage[0] == "--worker":
+                    self.assertIn("-var=worker_image=" + recovery_image, plan)
+                    ordinary["TEST_EXISTING_WORKER_IMAGE"] = recovery_image
+
+    def test_collection_is_default_off_and_requires_explicit_disable(self):
+        result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1",
+                             env=self.env | {"TEST_STATE_JSON": '{"format_version":"1.0"}'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = pathlib.Path(self.env["TEST_STATE"])
+        self.assertEqual(json.loads(state.read_text())["insights_source_refresh_enabled"], "false")
+        enabled = {"insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "true",
+                   "insights_cell_id": "cell-a"}
+        state.write_text(json.dumps(enabled))
+        result = self.invoke("--disable-continuous", "--plan", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(state.read_text()), enabled)
+        for stage in ("--disable-continuous", "--infra"):
+            result = self.invoke(stage, "--env", "dev", "--region", "us-east-1")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            saved = json.loads(state.read_text())
+            self.assertEqual(saved["insights_source_refresh_enabled"], "false")
+            self.assertEqual(saved["insights_native_refresh_enabled"], "false")
+
+    def test_ordinary_release_retains_source_only_collection(self):
+        pathlib.Path(self.env["TEST_STATE"]).write_text(json.dumps({
+            "insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "false",
+            "insights_cell_id": "cell-a",
+        }))
+        result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("-var=insights_source_refresh_enabled=true", self.log.read_text())
+        self.assertIn("-var=insights_native_refresh_enabled=false", self.log.read_text())
+
+    def test_ordinary_release_refuses_unreadable_or_invalid_controller_state(self):
+        for settings in ({"TEST_STATE_FAIL": "1"}, {"TEST_STATE_JSON": "not-json"},
+                         {"TEST_STATE_JSON": '{"format_version":"1.0","values":null}'}):
+            with self.subTest(settings=settings):
+                self.log.unlink(missing_ok=True)
+                result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1", env=self.env | settings)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(" plan ", self.log.read_text())
+
+        for settings in ({"insights_native_refresh_enabled": "invalid"}, {"insights_cell_id": ""}):
+            with self.subTest(settings=settings):
+                self.log.unlink()
+                pathlib.Path(self.env["TEST_STATE"]).write_text(json.dumps({
+                    "insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "true",
+                    "insights_cell_id": "cell-a",
+                } | settings))
+                result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn(" plan ", self.log.read_text())
+
     def test_bootstrap_emits_policy_without_aws_calls(self):
         result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -165,11 +291,21 @@ class DeployScriptTest(unittest.TestCase):
         self.assertIn("ecr:DescribeImages", str(policy))
         self.assertIn("s3:GetEncryptionConfiguration", str(policy))
         self.assertNotIn("s3:GetBucketEncryption", str(policy))
+        scoped = {statement.get("Sid"): statement for statement in policy["Statement"] if statement.get("Sid")}
+        self.assertEqual(scoped["ContinuousSourceRead"]["Resource"],
+                         "arn:aws:s3:::adp-dev-insights-evidence/continuous/v1/*")
+        self.assertEqual(scoped["FrontendReleaseRead"]["Resource"],
+                         "arn:aws:s3:::adp-dev-deployment-evidence-000000000000/deployment-evidence/v1/*/release/gateway-frontend.json")
+        self.assertEqual(scoped["FrontendReleaseList"]["Condition"], {
+            "StringLike": {"s3:prefix": "deployment-evidence/v1/*/release/gateway-frontend.json"}})
+        self.assertEqual(scoped["ReviewedGatewayImageRead"]["Resource"],
+                         "arn:aws:ecr:us-east-1:000000000000:repository/adp-gateway")
         ssm_read = next(statement for statement in policy["Statement"] if statement["Action"] == "ssm:GetParameter")
         self.assertEqual(set(ssm_read["Resource"]), {
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/platform/account-id",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-consumer-verification-keys",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-authority-gateway-url",
+            "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/gateway/cloudfront-domain",
         })
         network_read = next(statement for statement in policy["Statement"]
                             if "ec2:DescribeVpcEndpoints" in statement["Action"])

@@ -368,6 +368,45 @@ class NativeRefreshTest(unittest.TestCase):
         self.assertEqual({event["record_id"] for event in self.events("product-a")["items"]},
                          {"amount-1", "adjust-1"})
 
+    def test_ci_12_03_service_restart_replays_pending_native_upload_without_new_bytes(self):
+        from service_admission import ServiceAdmissionClient
+
+        self.scope["feeds"] = []
+        self.scope["native_delegations"] = {"adp.usage": "usage-grant"}
+        def controller(consumer=refresh_scope):
+            return source_router(self.authority, self.evidence, enabled=lambda: True,
+                                 interval_seconds=lambda: 600, selection=lambda: self.scope,
+                                 clock=lambda: self.now, opener=lambda *_: None,
+                                 service_gateway=self.gateway,
+                                 native_admission_url="https://insights.invalid",
+                                 native_consumer=consumer)
+
+        def lose_acknowledgement(page, **kwargs):
+            publish_usage_page(page, **kwargs)
+            raise RuntimeError("controller lost upload acknowledgement")
+
+        def interrupted(*arguments, **kwargs):
+            return refresh_scope(*arguments, **kwargs, usage_publisher=lose_acknowledgement)
+
+        with self.assertRaisesRegex(RuntimeError, "lost upload acknowledgement"):
+            controller(interrupted).run_service_tick("cell-a")
+        checkpoint = next(Path(self.directory.name).rglob("cursor.json"))
+        pending = checkpoint.read_bytes()
+        self.assertIn("pending", json.loads(pending))
+        admitted = self.events("product-a")["items"]
+        self.assertEqual(len(admitted), 1)
+        self.now += timedelta(minutes=10)
+        self.scopes = []
+        denied = controller().run_service_tick("cell-a")
+        self.assertEqual(denied["feeds"], [])
+        self.assertEqual(checkpoint.read_bytes(), pending)
+        self.scopes = [self.scope]
+        with patch.object(ServiceAdmissionClient, "put", side_effect=AssertionError("replay uploaded bytes")):
+            replay = controller().run_service_tick("cell-a")
+        self.assertEqual(replay["feeds"][0]["state"], "admitted")
+        self.assertEqual(json.loads(checkpoint.read_text()), {"cursor": None})
+        self.assertEqual(self.events("product-a")["items"], admitted)
+
     def test_ci_03_03(self):
         selected = self.scope["native_delegations"]
         self.scope["native_delegations"] = {}

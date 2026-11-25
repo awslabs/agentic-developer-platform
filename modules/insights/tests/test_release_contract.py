@@ -81,12 +81,22 @@ class ReleaseContractTest(unittest.TestCase):
             evidence_module.evidence(ENV, lambda parts: {"Account": ACCOUNT} if parts[0] == "sts" else
                                      {"cluster": {"name": CLUSTER, "arn": "wrong"}})
 
+    def test_explicit_disable_receipt_does_not_claim_an_image_release(self):
+        environment = ENV | {"ADP_INPUT_STAGE": "disable-continuous"}
+        context, release = evidence_module.evidence(environment, read)
+        self.assertEqual(context["inputs"]["stage"], "disable-continuous")
+        self.assertEqual(release["stage"], "disable-continuous")
+        self.assertIsNone(release["image_digest"])
+        with self.assertRaisesRegex(ValueError, "stage and image"):
+            evidence_module.evidence(environment | {"ADP_INPUT_IMAGE": WORKER_IMAGE}, read)
+
     def test_workflow_has_scoped_dispatch_and_run_bound_artifacts(self):
         workflow = WORKFLOW.read_text()
         self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", workflow)
         self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
         self.assertIn("options: [dev, prod]", workflow)
-        self.assertIn("options: [infra, emitter, worker, distiller, verify]", workflow)
+        self.assertIn("options: [infra, emitter, worker, distiller, continuous, disable-continuous, verify]", workflow)
+        self.assertIn('"$ADP_STAGE" == disable-continuous', workflow)
         self.assertIn("rollout status", workflow)
         self.assertIn('git show "$ADP_WORKFLOW_REVISION:.github/workflows/insights-deploy.yml"', workflow)
         self.assertIn("adp-deployment-context-${{ github.run_attempt }}", workflow)

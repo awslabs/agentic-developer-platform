@@ -11,7 +11,7 @@ from email.utils import format_datetime
 from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from botocore.credentials import Credentials
 
@@ -197,6 +197,77 @@ class SourceRefreshTest(unittest.TestCase):
         denied = client.post(path, headers={"Authorization": "Bearer fixture-token"}, json={"cell_id": "cell-a"})
         self.assertEqual(denied.json()["feeds"], [])
         self.assertEqual(len(admissions), 4)
+
+    def test_ci_12_03_restart_resumes_previous_claim_without_deleting_state(self):
+        self.enabled = True
+        scope = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a",
+                 "cell_id": "cell-a", "generation": "1", "interval_seconds": 600,
+                 "feeds": [{"source_id": "source-a", "grant_id": "source-a", "binding_generation": 2,
+                            "feed": "pipeline.runs.v1"}]}
+        admissions = []
+        states = {}
+        selected = [scope]
+
+        def gateway_opener(request, timeout):
+            self.assertEqual(timeout, 30)
+            self.assertTrue(request.get_header("Authorization", "").startswith("AWS4-HMAC-SHA256 "))
+            path = urlsplit(request.full_url).path
+            if path.endswith("/insights-selections"):
+                response = {"items": selected, "next_cursor": None}
+            elif path.endswith("/insights-admission"):
+                admissions.append((json.loads(request.data), request.get_header("Idempotency-key")))
+                job_id = "service-job-" + str(len(admissions))
+                states[job_id] = "running"
+                response = {"job_id": job_id}
+            else:
+                job_id = path.split("/")[-2]
+                response = {"job_id": job_id, "product_id": "product-a", "project_id": "project-a",
+                            "state": states[job_id], "created_at": (self.now - timedelta(minutes=3)).isoformat(),
+                            "backfill": {"complete": True}, "publication_required": False}
+            return io.BytesIO(json.dumps(response).encode())
+
+        def controller():
+            gateway = ServiceGateway("https://gateway.example", "us-east-1", opener=gateway_opener,
+                                     credentials=Credentials("fixture-key", "fixture-secret"))
+            return source_router(self.authority, self.sink, enabled=lambda: self.enabled,
+                                 interval_seconds=lambda: 600, selection=lambda: scope,
+                                 clock=lambda: self.now, opener=self.admit, service_gateway=gateway)
+
+        def crash_on_claim(key):
+            if key.endswith("active.json"):
+                raise RuntimeError("controller stopped before admission")
+
+        self.storage.after_put = crash_on_claim
+        with self.assertRaisesRegex(RuntimeError, "controller stopped"):
+            controller().run_service_tick("cell-a")
+        self.storage.after_put = None
+        self.assertEqual(admissions, [])
+        slot_key = next(key for _, key in self.storage.objects if key.startswith("sources/v2/slots/")
+                        and key.endswith(".json") and not key.endswith(("active.json", "retry.json", "freshness.json")))
+        original = self.storage.get_object(Bucket=self.sink.bucket, Key=slot_key)["Body"].read()
+        claimed = json.loads(original)
+        self.assertEqual(claimed["state"], "claimed")
+        self.enabled = False
+        with self.assertRaises(HTTPException):
+            controller().run_service_tick("cell-a")
+        self.enabled = True
+        selected.clear()
+        self.assertEqual(controller().run_service_tick("cell-a")["feeds"], [])
+        self.assertEqual(self.storage.get_object(Bucket=self.sink.bucket, Key=slot_key)["Body"].read(), original)
+        selected.append(scope)
+        self.now += timedelta(minutes=10)
+        resumed = controller().run_service_tick("cell-a")["feeds"][0]
+        self.assertEqual((resumed["state"], resumed["reason"]), ("missed", "overlap"))
+        self.assertEqual(len(admissions), 1)
+        self.assertEqual(admissions[0][0], claimed["native_request"]["body"])
+        self.assertEqual(admissions[0][1], claimed["idempotency_key"])
+        started = json.loads(self.storage.get_object(Bucket=self.sink.bucket, Key=slot_key)["Body"].read())
+        self.assertEqual((started["state"], started["actor_id"]), ("started", "continuous:cell-a"))
+        states["service-job-1"] = "succeeded"
+        self.now += timedelta(minutes=10)
+        self.assertEqual(controller().run_service_tick("cell-a")["feeds"][0]["state"], "started")
+        self.assertEqual(len(admissions), 2)
+        self.assertIn((self.sink.bucket, slot_key), self.storage.objects)
 
     def test_deployment_mode_cannot_enter_legacy_unpinned_slots(self):
         self.enabled = True

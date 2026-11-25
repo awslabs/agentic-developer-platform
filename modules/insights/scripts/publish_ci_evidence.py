@@ -75,8 +75,8 @@ def publish(document, *, base_url, token, product_id, client=None, report_object
     endpoint = urlsplit(base_url)
     if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password
             or endpoint.path not in ("", "/") or endpoint.query or endpoint.fragment
-            or not token or not product_id):
-        raise ValueError("controlled admission requires HTTPS, an authorized token and a Product")
+            or (client is None and not token) or not product_id):
+        raise ValueError("controlled admission requires HTTPS, an authorized transport and a Product")
     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", document["project_id"]) is None or ".." in document["project_id"]:
         raise ValueError("invalid Project path")
     kind = document["kind"]

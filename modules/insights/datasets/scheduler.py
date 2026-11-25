@@ -111,7 +111,8 @@ class DailyScheduler:
             if old is None or old["state"] == "claimed" and "native_request" not in old:
                 raise ValueError("previous admission identity unavailable")
             if old["state"] == "claimed":
-                old = self.missed(old_key, old["slot"], "abandoned", old_etag)
+                old = (self.submit(old_key, old, old_etag, actor_id) if self.resume_job is not None
+                       else self.missed(old_key, old["slot"], "abandoned", old_etag))
             elif old["state"] == "stopped" and self.resume_job is not None:
                 return self.missed(slot_key, slot, old["reason"], scheduled_etag)
             elif old["state"] == "submitting":

@@ -20,6 +20,11 @@ on:
         required: false
         default: ''
         type: string
+      adp_contract_digest:
+        description: Accepted native delivery contract digest
+        required: false
+        default: ''
+        type: string
       environment:
         description: Target deployment environment
         required: true
@@ -31,7 +36,7 @@ on:
         required: true
         default: infra
         type: choice
-        options: [infra, emitter, worker, distiller, verify]
+        options: [infra, emitter, worker, distiller, continuous, disable-continuous, verify]
       mode:
         description: Plan only, or apply after reviewing permissions
         required: true
@@ -62,7 +67,27 @@ jobs:
       ADP_MODE: ${{ inputs.mode || 'apply' }}
       ADP_IMAGE: ${{ inputs.image || '' }}
       ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision || github.sha }}
+      ADP_EXPECTED_SOURCE_REVISION: ${{ inputs.adp_source_revision || '' }}
+      ADP_EXPECTED_DEFINITION_REVISION: ${{ inputs.adp_definition_revision || '' }}
       ADP_WORKFLOW_REVISION: ${{ github.workflow_sha }}
+      ADP_CONTRACT_DIGEST: ${{ inputs.adp_contract_digest || '' }}
+      ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
+      ADP_CONTINUOUS_EMITTER_IMAGE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_EMITTER_IMAGE || '' }}
+      ADP_CONTINUOUS_WORKER_IMAGE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_WORKER_IMAGE || '' }}
+      ADP_CONTINUOUS_COLLECTOR_IMAGE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_COLLECTOR_IMAGE || '' }}
+      ADP_CONTINUOUS_EMITTER_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_EMITTER_REVISION || '' }}
+      ADP_CONTINUOUS_WORKER_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_WORKER_REVISION || '' }}
+      ADP_CONTINUOUS_COLLECTOR_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_COLLECTOR_REVISION || '' }}
+      ADP_CONTINUOUS_GATEWAY_IMAGE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_GATEWAY_IMAGE || '' }}
+      ADP_CONTINUOUS_GATEWAY_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_GATEWAY_REVISION || '' }}
+      ADP_CONTINUOUS_FRONTEND_RUN_ID: ${{ vars.ADP_INSIGHTS_CONTINUOUS_FRONTEND_RUN_ID || '' }}
+      ADP_CONTINUOUS_FRONTEND_RUN_ATTEMPT: ${{ vars.ADP_INSIGHTS_CONTINUOUS_FRONTEND_RUN_ATTEMPT || '' }}
+      ADP_CONTINUOUS_FRONTEND_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_FRONTEND_REVISION || '' }}
+      ADP_CONTINUOUS_FRONTEND_DEFINITION_REVISION: ${{ vars.ADP_INSIGHTS_CONTINUOUS_FRONTEND_DEFINITION_REVISION || '' }}
+      ADP_CONTINUOUS_GATEWAY_WORKLOAD: ${{ vars.ADP_INSIGHTS_GATEWAY_WORKLOAD || '' }}
+      ADP_CONTINUOUS_SOURCE_CONFIG: ${{ vars.ADP_INSIGHTS_CONTINUOUS_SOURCE_CONFIG || '' }}
+      ADP_CONTINUOUS_CHECKS_SOURCE: ${{ vars.ADP_INSIGHTS_CONTINUOUS_CHECKS_SOURCE || '' }}
+      TF_VAR_insights_cell_id: ${{ vars.ADP_INSIGHTS_CELL_ID || '' }}
       TF_VAR_deployment_role_boundaries: ${{ vars.ADP_INSIGHTS_ROLE_BOUNDARIES || '{}' }}
       TF_VAR_insights_gateway_url: ${{ vars.ADP_INSIGHTS_GATEWAY_URL || '' }}
       TF_VAR_insights_profile_url: ${{ vars.ADP_INSIGHTS_PROFILE_URL || '' }}
@@ -92,10 +117,15 @@ jobs:
           git fetch --no-tags origin "$ADP_WORKFLOW_REVISION"
           git show "$ADP_WORKFLOW_REVISION:.github/workflows/insights-deploy.yml" | cmp - .github/workflows/insights-deploy.yml
           [[ "$ADP_ENVIRONMENT" == dev || "$ADP_ENVIRONMENT" == prod ]]
-          [[ "$ADP_STAGE" == infra || "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller || "$ADP_STAGE" == verify ]]
+          [[ "$ADP_STAGE" == infra || "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller || "$ADP_STAGE" == continuous || "$ADP_STAGE" == disable-continuous || "$ADP_STAGE" == verify ]]
           [[ "$ADP_MODE" == plan || "$ADP_MODE" == apply ]]
           [[ "$ADP_STAGE" != verify || "$ADP_MODE" == apply ]]
           [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller || -z "$ADP_IMAGE" ]]
+          if [[ "$ADP_STAGE" == continuous ]]; then
+            [[ "$ADP_ENVIRONMENT" == dev && "$ADP_MODE" == apply ]]
+            [[ "$ADP_EXPECTED_SOURCE_REVISION" =~ ^[a-f0-9]{40}$ && "$ADP_EXPECTED_DEFINITION_REVISION" =~ ^[a-f0-9]{40}$ && "$ADP_WORKFLOW_REVISION" == "$ADP_EXPECTED_DEFINITION_REVISION" ]]
+            [[ "$ADP_CONTRACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          fi
           if [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller ]]; then
             [[ "$ADP_IMAGE" =~ ^[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/adp-${ADP_ENVIRONMENT}-insights-${ADP_STAGE}@sha256:[a-f0-9]{64}$ ]]
           fi
@@ -122,6 +152,17 @@ jobs:
         with:
           terraform_version: '1.9.8'
           terraform_wrapper: false
+      - name: Install native release evidence validators
+        if: env.ADP_STAGE == 'continuous'
+        run: python3 -m pip install pydantic==2.12.5 boto3==1.40.76 'PyJWT[crypto]==2.14.0'
+      - name: Check continuous release bindings before target mutation
+        if: env.ADP_STAGE == 'continuous'
+        run: |
+          set -euo pipefail
+          kubeconfig="$RUNNER_TEMP/insights-kubeconfig"
+          aws eks update-kubeconfig --name "adp-${ADP_ENVIRONMENT}-eks-cluster" --region "$AWS_REGION" --kubeconfig "$kubeconfig" >/dev/null
+          echo "KUBECONFIG=$kubeconfig" >> "$GITHUB_ENV"
+          KUBECONFIG="$kubeconfig" python3 modules/insights/scripts/verify_continuous_ingestion.py preflight
       - name: Run owning module stage
         run: |
           set -euo pipefail
@@ -131,6 +172,9 @@ jobs:
           if [[ "$ADP_MODE" == plan ]]; then args+=(--plan); fi
           if [[ -n "$ADP_IMAGE" ]]; then args+=(--image "$ADP_IMAGE"); fi
           bash modules/insights/deploy.sh "${args[@]}"
+      - name: Verify continuous release and write native evidence
+        if: env.ADP_STAGE == 'continuous' && env.ADP_MODE == 'apply'
+        run: python3 modules/insights/scripts/verify_continuous_ingestion.py verify
       - name: Observe selected ready workload
         if: env.ADP_MODE == 'apply' && env.ADP_IMAGE != '' && (env.ADP_STAGE == 'emitter' || env.ADP_STAGE == 'worker')
         run: |
@@ -162,5 +206,21 @@ jobs:
         with:
           name: adp-release-insights-${{ github.run_attempt }}
           path: ${{ runner.temp }}/adp-release-insights/release.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish continuous native delivery evidence
+        if: env.ADP_STAGE == 'continuous' && env.ADP_MODE == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: insights-continuous-delivery-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-continuous-delivery/delivery.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish continuous qualification summary
+        if: env.ADP_STAGE == 'continuous' && env.ADP_MODE == 'apply'
+        uses: actions/upload-artifact@v4
+        with:
+          name: insights-continuous-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/insights-continuous/summary.json
           if-no-files-found: error
           retention-days: 7

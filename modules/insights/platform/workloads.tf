@@ -50,7 +50,7 @@ resource "kubernetes_deployment_v1" "service" {
     }
     template {
       metadata {
-        labels = { app = "insights-${each.key}" }
+        labels = merge({ app = "insights-${each.key}" }, each.key == "worker" ? { component = "http-reader" } : {})
       }
       spec {
         service_account_name = kubernetes_service_account_v1.service[each.key == "worker" ? "worker-reader" : each.key].metadata[0].name
@@ -155,6 +155,86 @@ resource "kubernetes_deployment_v1" "service" {
   depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https]
 }
 
+resource "kubernetes_cron_job_v1" "continuous" {
+  count = var.insights_source_refresh_enabled ? 1 : 0
+  metadata {
+    name      = "insights-continuous"
+    namespace = kubernetes_namespace_v1.insights.metadata[0].name
+  }
+  spec {
+    schedule                      = "* * * * *"
+    concurrency_policy            = "Forbid"
+    starting_deadline_seconds     = 60
+    successful_jobs_history_limit = 1
+    failed_jobs_history_limit     = 1
+    job_template {
+      metadata {}
+      spec {
+        ttl_seconds_after_finished = 300
+        template {
+          metadata { labels = { app = "insights-worker" } }
+          spec {
+            service_account_name = kubernetes_service_account_v1.service["worker-reader"].metadata[0].name
+            restart_policy       = "Never"
+            security_context {
+              run_as_non_root = true
+              seccomp_profile { type = "RuntimeDefault" }
+            }
+            container {
+              name              = "controller"
+              image             = local.images["worker"]
+              image_pull_policy = "Always"
+              command           = ["python", "/app/controller.py"]
+              dynamic "env" {
+                for_each = {
+                  AWS_REGION                      = var.aws_region
+                  L5_INSIGHTS_EVIDENCE_BUCKET     = aws_s3_bucket.evidence.id
+                  L5_INSIGHTS_EVIDENCE_KMS_KEY    = aws_kms_key.evidence.arn
+                  INSIGHTS_GATEWAY_URL            = var.insights_gateway_url
+                  INSIGHTS_PROFILE_URL            = var.insights_profile_url
+                  INSIGHTS_CATALOG_URL            = var.insights_catalog_url
+                  INSIGHTS_CELL_ID                = var.insights_cell_id
+                  INSIGHTS_SOURCE_REFRESH_ENABLED = "true"
+                  INSIGHTS_NATIVE_REFRESH_ENABLED = tostring(var.insights_native_refresh_enabled)
+                  INSIGHTS_NATIVE_ADMISSION_URL   = var.insights_native_refresh_enabled ? "https://insights.invalid" : ""
+                }
+                content {
+                  name  = env.key
+                  value = env.value
+                }
+              }
+              resources {
+                requests = { cpu = "100m", memory = "256Mi" }
+                limits   = { cpu = "500m", memory = "2Gi" }
+              }
+              security_context {
+                allow_privilege_escalation = false
+                read_only_root_filesystem  = true
+                run_as_non_root            = true
+                run_as_user                = 10001
+                capabilities { drop = ["ALL"] }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  lifecycle {
+    precondition {
+      condition = var.worker_image != "" && var.insights_cell_id != "" && alltrue([
+        var.insights_gateway_url != "", var.insights_profile_url != "", var.insights_catalog_url != ""
+      ])
+      error_message = "Enable the controller only with an immutable worker image, admitted collector cell and HTTPS source origins."
+    }
+    precondition {
+      condition     = alltrue([for origin in local.registry_https_origins : contains(keys(var.registry_https_addresses), origin)])
+      error_message = "Admit exact HTTPS destinations for the controller before installation."
+    }
+  }
+  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https]
+}
+
 resource "kubernetes_network_policy_v1" "registry_https" {
   metadata {
     name      = "registry-https-egress"
@@ -211,7 +291,7 @@ resource "kubernetes_service_v1" "worker" {
   }
   spec {
     type     = "ClusterIP"
-    selector = { app = "insights-worker" }
+    selector = { app = "insights-worker", component = "http-reader" }
     port {
       port        = 8080
       target_port = 8080

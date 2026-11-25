@@ -131,6 +131,28 @@ variable "insights_admission_enabled" {
   description = "Enable authenticated sealed-batch admission after workload IAM and source authority are ready."
 }
 
+variable "insights_source_refresh_enabled" {
+  type        = bool
+  default     = false
+  description = "Install the optional one-minute Insights controller for an admitted collector cell."
+}
+
+variable "insights_native_refresh_enabled" {
+  type        = bool
+  default     = false
+  description = "Admit native source publication with current signed service selections and scoped evidence uploads."
+}
+
+variable "insights_cell_id" {
+  type        = string
+  default     = ""
+  description = "Existing authorized collector cell selected for the optional controller."
+  validation {
+    condition     = var.insights_cell_id == "" || can(regex("^[a-zA-Z0-9_-]{1,36}$", var.insights_cell_id))
+    error_message = "Provide an existing collector cell identifier, not a token or grant list."
+  }
+}
+
 variable "insights_dataset_publication_enabled" {
   type        = bool
   default     = false

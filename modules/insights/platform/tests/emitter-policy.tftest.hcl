@@ -152,6 +152,36 @@ run "collector_repository_does_not_activate_workloads" {
   }
 }
 
+run "continuous_controller_is_disabled_by_default" {
+  command = plan
+  assert {
+    condition     = length(kubernetes_cron_job_v1.continuous) == 0
+    error_message = "Optional controller must not create collection jobs by default."
+  }
+}
+
+run "continuous_controller_uses_admitted_worker" {
+  command = plan
+  variables {
+    insights_source_refresh_enabled = true
+    insights_cell_id                = "cell-a"
+    enable_worker_repository        = true
+    worker_image                    = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    deployment_role_boundaries = {
+      "arn:aws:iam::000000000000:role/adp-dev-insights-emitter"       = "arn:aws:iam::000000000000:policy/insights-emitter-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-distiller"     = "arn:aws:iam::000000000000:policy/insights-distiller-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-worker-reader" = "arn:aws:iam::000000000000:policy/insights-reader-ceiling"
+    }
+  }
+  assert {
+    condition = (length(kubernetes_cron_job_v1.continuous) == 1 &&
+      kubernetes_cron_job_v1.continuous[0].spec[0].schedule == "* * * * *" &&
+      kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].service_account_name == "insights-worker-reader" &&
+    kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].image == var.worker_image)
+    error_message = "Enabled controller must use the immutable worker and its own workload identity."
+  }
+}
+
 run "worker_reader_only_sees_registry_with_bucket_key_context" {
   command = plan
   variables {
@@ -177,9 +207,9 @@ run "worker_reader_only_sees_registry_with_bucket_key_context" {
   assert {
     condition = (length(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement) == 5 &&
       jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Action == ["s3:GetObject"] &&
-      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Resource) == toset(["arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/*", "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*", "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*"]) &&
-      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[0].Condition.StringLike["s3:prefix"]) == toset(["registry/v1/tenant=*/project=*/*", "pipelines/v1/*", "datasets/v2/*"]) &&
-      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource) == toset(["arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*", "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*"]) &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Resource) == toset(["arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/*", "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*", "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*", "arn:aws:s3:::adp-dev-insights-evidence/sources/v2/slots/*"]) &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[0].Condition.StringLike["s3:prefix"]) == toset(["registry/v1/tenant=*/project=*/*", "pipelines/v1/*", "datasets/v2/*", "sources/v2/slots/*"]) &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource) == toset(["arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*", "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*", "arn:aws:s3:::adp-dev-insights-evidence/sources/v2/slots/*"]) &&
       jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[4].Action == ["kms:GenerateDataKey"] &&
     !strcontains(aws_iam_role_policy.service["worker-reader"].policy, "s3:DeleteObject"))
     error_message = "Worker reads registry facts and writes only separate versioned pipeline objects."
@@ -485,9 +515,54 @@ run "admitted_worker_uses_secret_and_bounded_upload_writes" {
     condition = toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource) == toset([
       "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*",
       "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*",
+      "arn:aws:s3:::adp-dev-insights-evidence/sources/v2/slots/*",
       "arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/uploads/*",
       "arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/quarantine/*"
     ])
     error_message = "Story publication may seal uploads and quarantine failures, but must not write arbitrary registry facts or cursors."
+  }
+}
+
+run "native_service_release_limits_its_additional_writes" {
+  command = plan
+  variables {
+    enable_worker_repository        = true
+    insights_source_refresh_enabled = true
+    insights_native_refresh_enabled = true
+    insights_cell_id                = "cell-a"
+    worker_image                    = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    deployment_role_boundaries = {
+      "arn:aws:iam::000000000000:role/adp-dev-insights-emitter"       = "arn:aws:iam::000000000000:policy/insights-emitter-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-distiller"     = "arn:aws:iam::000000000000:policy/insights-distiller-ceiling"
+      "arn:aws:iam::000000000000:role/adp-dev-insights-worker-reader" = "arn:aws:iam::000000000000:policy/insights-reader-ceiling"
+    }
+  }
+  assert {
+    condition = (alltrue([for key, value in kubernetes_service_v1.worker[0].spec[0].selector :
+      lookup(kubernetes_deployment_v1.service["worker"].spec[0].template[0].metadata[0].labels, key, "") == value]) &&
+      !alltrue([for key, value in kubernetes_service_v1.worker[0].spec[0].selector :
+    lookup(kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].metadata[0].labels, key, "") == value]))
+    error_message = "The HTTP reader Service must select worker servers, never controller pods."
+  }
+  assert {
+    condition = (contains(kubernetes_network_policy_v1.registry_https.spec[0].pod_selector[0].match_expressions[0].values,
+      kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].metadata[0].labels["app"]) &&
+      kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].service_account_name ==
+    kubernetes_service_account_v1.service["worker-reader"].metadata[0].name)
+    error_message = "Isolating reader traffic must preserve the controller's HTTPS egress and workload identity."
+  }
+  assert {
+    condition = (one([for item in kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].env : item if item.name == "INSIGHTS_NATIVE_REFRESH_ENABLED"]).value == "true" &&
+      one([for item in kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].container[0].env : item if item.name == "INSIGHTS_NATIVE_ADMISSION_URL"]).value == "https://insights.invalid" &&
+      contains(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[2].Resource, "arn:aws:s3:::adp-dev-insights-evidence/lineage/v1/tenant=*/project=*/*") &&
+      toset(jsondecode(aws_iam_role_policy.service["worker-reader"].policy).Statement[3].Resource) == toset([
+        "arn:aws:s3:::adp-dev-insights-evidence/pipelines/v1/*",
+        "arn:aws:s3:::adp-dev-insights-evidence/datasets/v2/*",
+        "arn:aws:s3:::adp-dev-insights-evidence/sources/v2/slots/*",
+        "arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/uploads/*",
+        "arn:aws:s3:::adp-dev-insights-evidence/registry/v1/tenant=*/project=*/quarantine/*",
+        "arn:aws:s3:::adp-dev-insights-evidence/lineage/v1/tenant=*/project=*/*"
+    ]))
+    error_message = "Native service release must bind in-process admission and permit only scoped upload and lineage objects."
   }
 }
