@@ -966,16 +966,14 @@ platform account, and it refuses with a named input when any is missing. What it
    platform VPC (the VPC has ECR/S3 endpoints only), and the AMI CodeBuild project
    `adp-<env>-dev-box-image`. Handed to the next steps through SSM
    `/adp/<env>/dev-box/{kms-key-arn,ssm-endpoint-security-group-id,image-builder-project}`.
-2. **Image**: reuses `/adp/<env>/dev-box/image-id` or runs
-   `scripts/build-dev-box-image.sh` (Packer in CodeBuild, Session Manager transport,
-   private build instance) to publish it. Base image only by default; a Crew image
-   needs the approved bundle + profile (`--crew-bundle --crew-manifest --profile-revision`),
-   which `scripts/release-crew-image.sh --env <env> --crew-model-id <id> --apply` produces
-   from the pins in `image/crew-bundle.pins` (`scripts/build-crew-bundle.sh`, CodeBuild
-   `image/bundle-buildspec.yml`), builds, reads back against the AMI tags, pins in SSM
-   `image-id` / `image-revision` / `profile-revision` / `crew-model-id` + `dev-box.tfvars`
-   `crew_model_id`, and rolls out with `deploy-dev-box.sh --skip-image --skip-verify`
-   (README "Crew image pipeline"; validation lines in `deployment-manifest.md`).
+2. **Image**: verifies and reuses the published Crew AMI, or invokes
+   `scripts/release-crew-image.sh --pin` to build the bundle and Crew AMI when
+   absent or base-only. The model must be selected before provisioning. This
+   existing pipeline builds from `image/crew-bundle.pins`, checks the AMI tags,
+   and pins image/profile/model before the stage continues to the foundation.
+   No second manual image command is needed. Explicit `--crew-bootstrap user-data`
+   retains the separate base-AMI plus pinned-bundle path. For customer input
+   transport and owner enrollment, follow [Dev Box setup](dev-box-setup.md).
 3. **Foundation** (`infra`, key `<env>/modules/dev-box/terraform.tfstate`): guest and
    fenced controller roles, launch template, the controller runtime IRSA role, and
    SSM `/adp/<env>/dev-box/*` (deployment id, deployment-wide bounds, role ARNs).

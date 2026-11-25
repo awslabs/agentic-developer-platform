@@ -928,17 +928,20 @@ and one call into `scripts/deploy-dev-box.sh`.
 | `k8s/controller.yaml` | How `controller/worker.py` runs: Deployment `dev-box-controller` in `adp-gateway`, gateway image, code and release from ConfigMaps, IRSA `adp-<env>-dev-box-controller-runtime`. |
 | `.github/workflows/dev-box-deploy.yml` | The ADP-managed alternative for a customer connection (GitHub protected environment). Same foundation, same manifest. |
 
-Operator sequence on an environment whose gateway is deployed:
+For customer releases, use the private `--dev-box-config` path in
+[first-time Dev Box setup](../../../docs/adp-platform-deployment/dev-box-setup.md).
+The selected image-mode stage now builds and pins Crew automatically when absent;
+an existing Crew AMI is read back before reuse.
+
+Operator sequence for an existing source checkout whose gateway is deployed:
 
 ```bash
-# 1. inputs (dev ships them): environments/<env>/modules/dev-box.tfvars + dev-box-platform.tfvars
+# 1. target inputs: environments/<env>/modules/dev-box.tfvars + dev-box-platform.tfvars
+#    Include an approved crew_model_id; do not copy development account bindings.
 # 2. whole platform with the module, or the module alone on an existing environment
-./platform/scripts/deploy-all.sh --update --dev-box on        # or: --dev-box-only
-# 3. acceptance as the owner (also what the stage runs when `adp token` works)
-python3 modules/user-services/dev-box/scripts/verify-dev-box.py --env <env>
-# later: a Crew image with a pinned profile arms the guest's model route and the dashboard
-modules/user-services/dev-box/scripts/release-crew-image.sh --env <env> --crew-model-id <approved id> --apply
-# (bundle → Crew AMI → read-back → SSM + tfvars pin → stage; see "Crew image pipeline")
+ADP_DEV_BOX_VERIFY_LIVE=false ./platform/scripts/deploy-all.sh --update --dev-box on  # or: --dev-box-only
+# 3. Enroll/open the host and run an actual owner query; see first-time Dev Box setup.
+# The basic verifier releases a box; use it only when that lifecycle is intended.
 ```
 
 The seed never writes SQL from the operator box: `python -m src.cloud_desktop.seed`

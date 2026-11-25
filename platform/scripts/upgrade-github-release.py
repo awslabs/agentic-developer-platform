@@ -48,6 +48,8 @@ def upgrade(args):
         raise ValueError('--dev-box-only requires --update and cannot combine with another scope')
     if dev_box_only and getattr(args, 'dev_box', None) == 'off':
         raise ValueError('--dev-box-only cannot combine with --dev-box off')
+    if getattr(args, 'dev_box_config', None) and not (dev_box_only or getattr(args, 'dev_box', None) == 'on'):
+        raise ValueError('--dev-box-config requires --dev-box on or --dev-box-only')
     gitlab_only = getattr(args, 'gitlab_only', False)
     gitlab_plan_only = getattr(args, 'gitlab_plan_only', False)
     if getattr(args, 'product_onboarding', None) == 'on' and getattr(args, 'product_profile', None) == 'off':
@@ -81,7 +83,7 @@ def upgrade(args):
         flags.append('--gateway-only')
     if factory_only:
         flags.append('--agent-factory-only')
-    for option in ('chat', 'chat_exception', 'dev_box', 'product_profile', 'product_onboarding', 'gitlab', 'gitlab_config'):
+    for option in ('chat', 'chat_exception', 'dev_box', 'dev_box_config', 'product_profile', 'product_onboarding', 'gitlab', 'gitlab_config'):
         value = getattr(args, option, None)
         if value is not None:
             flags.extend(['--' + option.replace('_', '-'), value])
@@ -124,7 +126,7 @@ def upgrade(args):
     if os.environ.get('ADP_WORKER_MIGRATION_EVIDENCE') and not (source / 'platform/scripts/upgrade-workers.py').is_file():
         raise ValueError('This release does not support scripted worker migration')
     for flag in ('--confirm-destructive', '--allow-known-claude-gap', '--agent-factory-only',
-                 '--chat', '--chat-exception', '--dev-box', '--dev-box-only', '--product-profile',
+                 '--chat', '--chat-exception', '--dev-box', '--dev-box-only', '--dev-box-config', '--product-profile',
                  '--product-onboarding',
                  '--gitlab', '--gitlab-only', '--gitlab-plan-only', '--gitlab-config'):
         if flag in flags and flag + ')' not in script.read_text():
@@ -190,6 +192,8 @@ def main():
     parser.add_argument('--chat', choices=('retire', 'delegated', 'keep-legacy'))
     parser.add_argument('--chat-exception', help='Qualification/exception record for delegated chat')
     parser.add_argument('--dev-box', choices=('on', 'off'))
+    parser.add_argument('--dev-box-config', type=lambda value: str(Path(value).expanduser().resolve(strict=True)),
+                        help='Private JSON Dev Box target, network, model and admission limits')
     parser.add_argument('--product-profile', choices=('on', 'off'), help='Select Product profiles; omitted updates preserve the current setting')
     parser.add_argument('--product-onboarding', choices=('on', 'off'), help='Select guided Product onboarding; requires profiles and preserves omitted update settings')
     parser.add_argument('--dev-box-only', action='store_true', help='Upgrade platform and the optional Dev Box module')

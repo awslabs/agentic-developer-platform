@@ -354,3 +354,27 @@ class ConfigTests(unittest.TestCase):
             state.release_settings(fixture, 'gateway')
         fixture['outputs'] = {'release_configuration': {'value': {'create_test_users': True}}}
         self.assertEqual(state.release_settings(fixture, 'gateway'), {'create_test_users': True})
+
+    def test_portable_dev_box_is_off_and_foreign_backend_inputs_are_archived(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'source'
+            shutil.copytree(ROOT / 'config/release-defaults', root / 'config/release-defaults')
+            shutil.copytree(ROOT / 'environments/dev', root / 'environments/dev')
+            modules = root / 'environments/dev/modules'
+            names = ('dev-box', 'dev-box-platform', 'dev-box-backend', 'dev-box-platform-backend')
+            before = {name: (modules / f'{name}.tfvars').read_bytes() for name in names}
+            config.prepare(root, 'dev', 'us-east-1')
+            for name in names:
+                self.assertFalse((modules / f'{name}.tfvars').exists())
+                self.assertEqual((Path(temp) / f'original-environment-config/{name}.tfvars').read_bytes(), before[name])
+
+    def test_dev_box_overlay_refuses_before_replacing_core_inputs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / 'source'
+            shutil.copytree(ROOT / 'config/release-defaults', root / 'config/release-defaults')
+            shutil.copytree(ROOT / 'environments/dev', root / 'environments/dev')
+            before = {p: p.read_bytes() for p in (root / 'environments').rglob('*.tfvars')}
+            (root / 'environments/dev/modules/dev-box.tfvars.json').write_text('{}')
+            with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+                config.prepare(root, 'dev', 'us-east-1')
+            self.assertEqual(before, {p: p.read_bytes() for p in before})

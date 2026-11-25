@@ -39,6 +39,7 @@ set -euo pipefail
 #   --gitlab-only           Add/update GitLab on the existing platform (requires --update)
 #   --gitlab-plan-only      Save GitLab plans without applying (requires --gitlab-only)
 #   --gitlab-config FILE    Private JSON sizing, DNS and backup options
+#   --dev-box-config FILE   Private JSON Dev Box target, network, model and limits
 #
 # The script automatically rewrites environments/*.tfvars to match the target
 # region and account. Works with any AWS region (us-east-1, us-west-2, eu-west-1, etc.)
@@ -117,6 +118,10 @@ while [[ $# -gt 0 ]]; do
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--dev-box requires on or off" >&2; exit 2; }
       GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --dev-box-only)  DEV_BOX_ONLY=true; EXTRA_ARGS+=("$1"); shift ;;
+    --dev-box-config)
+      [ "$#" -ge 2 ] && [[ "$2" != -* ]] || { echo "--dev-box-config requires a private JSON file" >&2; exit 2; }
+      DEV_BOX_CONFIG=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).expanduser().resolve(strict=True))' "$2") || exit 2
+      GITLAB_CORE_OPTIONS=true; EXTRA_ARGS+=("$1" "$DEV_BOX_CONFIG"); shift 2 ;;
     --gitlab)
       [ "$#" -ge 2 ] && [[ "$2" =~ ^(on|off)$ ]] || { echo "--gitlab requires on or off" >&2; exit 2; }
       GITLAB_MODE="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;

@@ -70,6 +70,7 @@ CHAT_EXCEPTION="${ADP_CHAT_EXCEPTION:-}"
 # dev-box.tfvars stage_enabled); --dev-box-only runs platform + Dev Box alone.
 DEV_BOX_MODE="${ADP_DEV_BOX:-}"
 DEV_BOX_ONLY=false
+DEV_BOX_CONFIG=""
 GITLAB_MODE="${ADP_GITLAB:-}"
 GITLAB_ONLY=false
 GITLAB_PLAN_ONLY=false
@@ -113,6 +114,7 @@ while [ "$#" -gt 0 ]; do
     --chat-exception) CHAT_EXCEPTION="${2:?--chat-exception requires a qualification/exception record reference}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --dev-box) DEV_BOX_MODE="${2:?--dev-box requires on or off}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --dev-box-only) DEV_BOX_ONLY=true; DEV_BOX_MODE=on ;;
+    --dev-box-config) DEV_BOX_CONFIG="${2:?--dev-box-config requires a private JSON file}"; GITLAB_CORE_OPTIONS=true; shift ;;
     --gitlab) GITLAB_MODE="${2:?--gitlab requires on or off}"; shift ;;
     --gitlab-only) GITLAB_ONLY=true ;;
     --gitlab-plan-only) GITLAB_PLAN_ONLY=true ;;
@@ -178,6 +180,7 @@ while [ "$#" -gt 0 ]; do
       echo "                         recorded in the deployment journal"
       echo ""
       echo "Dev Box (Step 12, optional module; ADP_DEV_BOX sets the same value):"
+      echo "  --dev-box-config FILE  Private JSON target, network, Crew model and admission limits"
       echo "  --dev-box on|off       Run modules/user-services/dev-box/scripts/deploy-dev-box.sh after the"
       echo "                         agent factory (default: off unless environments/<env>/modules/dev-box.tfvars"
       echo "                         sets stage_enabled = true, as dev does). Off deploys exactly today's platform."
@@ -348,6 +351,13 @@ fi
 # An empty mode is decided by that tfvars file: `stage_enabled = true` turns the
 # stage on (dev), anything else leaves it off.
 DEV_BOX_TFVARS="$ROOT_DIR/environments/$ENVIRONMENT/modules/dev-box.tfvars"
+if [ -n "$DEV_BOX_CONFIG" ]; then
+  [ "$DEV_BOX_MODE" = on ] || fail "--dev-box-config requires --dev-box on or --dev-box-only"
+  DEV_BOX_ACCOUNT=$(aws sts get-caller-identity --query Account --output text) || fail "AWS CLI not configured"
+  python3 "$ROOT_DIR/modules/user-services/dev-box/scripts/prepare-config.py" \
+    --root "$ROOT_DIR" --env "$ENVIRONMENT" --region "$AWS_REGION" --account-id "$DEV_BOX_ACCOUNT" \
+    --config "$DEV_BOX_CONFIG" || fail "Dev Box configuration is invalid; refusing before any apply"
+fi
 if [ -z "$DEV_BOX_MODE" ]; then
   DEV_BOX_MODE=off
   if [ -f "$DEV_BOX_TFVARS" ] && grep -Eq '^[[:space:]]*stage_enabled[[:space:]]*=[[:space:]]*true' "$DEV_BOX_TFVARS"; then
@@ -356,7 +366,7 @@ if [ -z "$DEV_BOX_MODE" ]; then
 fi
 case "$DEV_BOX_MODE" in
   on)
-    [ -f "$DEV_BOX_TFVARS" ] || fail "--dev-box on requires environments/$ENVIRONMENT/modules/dev-box.tfvars (copy environments/dev/modules/dev-box.tfvars and set the platform-account values); refusing before any apply"
+    [ -f "$DEV_BOX_TFVARS" ] || fail "--dev-box on requires --dev-box-config FILE with this target's reviewed inputs; see docs/adp-platform-deployment/dev-box-setup.md; refusing before any apply"
     ok "Dev Box: on — Step 12 runs modules/user-services/dev-box/scripts/deploy-dev-box.sh ($DEV_BOX_TFVARS)" ;;
   off) [ "$DEV_BOX_ONLY" = false ] || fail "--dev-box-only cannot combine with --dev-box off"
        echo "Dev Box: off (optional module not selected; --dev-box on or stage_enabled = true in environments/$ENVIRONMENT/modules/dev-box.tfvars enables it)" ;;

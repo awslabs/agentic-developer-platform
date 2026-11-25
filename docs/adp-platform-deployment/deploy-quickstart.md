@@ -168,14 +168,18 @@ written to the deployment journal; the run refuses before any build without it.
 The EC2 developer desktop is not part of the core platform. `--dev-box on` (or
 `ADP_DEV_BOX=on`; passed through by `deploy.sh`) runs its stage after the agent
 factory; `--dev-box-only` adds it to an existing environment on its own. Both call
-`modules/user-services/dev-box/scripts/deploy-dev-box.sh`, which needs
-`environments/<env>/modules/dev-box.tfvars` and `dev-box-platform.tfvars` (dev ships
-them with `stage_enabled = true`, so dev runs the stage by default; `--dev-box off`
-skips it). Without the module nothing changes. See the "Dev Box" sections of
-[deployment-reference.md](deployment-reference.md).
+`modules/user-services/dev-box/scripts/deploy-dev-box.sh`. For a customer release,
+pass `--dev-box-config FILE` with the target's network, owner organization,
+approved model and capacity/cost limits. Published releases discard bundled
+development Dev Box inputs; the module is off unless selected. The installer
+renders the two module `.tfvars`, builds and pins a Crew AMI when missing, and
+continues through the foundation, controller and policy setup in the same run.
+See [first-time Dev Box setup](dev-box-setup.md) for the configuration and owner
+enrollment/query checks. Source checkouts still honor their own `stage_enabled`.
 
 ```bash
-./deploy.sh --aws-profile customer --env dev --region us-east-1 --update --dev-box-only
+./deploy.sh --aws-profile customer --env dev --region us-east-1 --update \
+  --release <exact-release> --dev-box-only --dev-box-config /private/dev-box.json
 
 # Upgrade a published release while leaving Dev Box uninstalled and chat retired:
 ./deploy.sh --aws-profile customer --env dev --region us-east-1 --update \

@@ -45,7 +45,9 @@ ADP_PORTABLE_RELEASE_CONFIG=true ./deploy.sh \
 ```
 
 The preparation script replaces the selected environment's platform, gateway
-and webhook `.tfvars` files. It refuses corresponding JSON overlays and archives
+and webhook `.tfvars` files, and removes bundled development Dev Box inputs
+and backend files. Select the optional module with `--dev-box-config` as described
+in [first-time Dev Box setup](dev-box-setup.md). It refuses corresponding JSON overlays and archives
 the original inputs in `original-environment-config` beside the checkout (existing
 backups are not overwritten). Use a dedicated private parent directory. Never
 run it casually over existing customer configuration or rerun it after adding

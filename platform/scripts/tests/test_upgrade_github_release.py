@@ -60,6 +60,13 @@ class ReleaseTests(unittest.TestCase):
                     release.upgrade(self.args(dev_box_only=True, **values))
             resolve.assert_not_called()
 
+    def test_dev_box_config_requires_selected_scope_before_network(self):
+        with patch.object(release, 'resolve') as resolve:
+            for mode in (None, 'off'):
+                with self.assertRaisesRegex(ValueError, 'dev-box-config requires'):
+                    release.upgrade(self.args(dev_box=mode, dev_box_config='/private/config.json'))
+            resolve.assert_not_called()
+
     def test_old_selected_release_refuses_product_mode_before_installation(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -186,7 +193,7 @@ class ReleaseTests(unittest.TestCase):
             (release_scripts / 'bootstrap.sh').write_text('exit 0\n')
             (release_scripts / 'deploy-all.sh').write_text(
                 '# --update) --confirm-destructive) --allow-known-claude-gap) --agent-factory-only)\n'
-                '# --chat) --chat-exception) --dev-box) --dev-box-only) --product-profile)\n'
+                '# --chat) --chat-exception) --dev-box) --dev-box-only) --dev-box-config) --product-profile)\n'
                 '# --gitlab) --gitlab-only) --gitlab-plan-only) --gitlab-config)\n'
                 'printf "%s\\0" "$@" > "$FORWARDED_FILE"\n')
             def git(*args):
@@ -225,6 +232,8 @@ class ReleaseTests(unittest.TestCase):
                 (True, ['--chat', 'delegated', '--chat-exception', '#6937 reviewed evidence', '--dev-box', 'on'], 'full'),
                 (True, ['--chat', 'keep-legacy'], 'full'),
                 (True, ['--dev-box-only'], 'dev-box-only'),
+                (True, ['--dev-box-only', '--dev-box-config', str(gitlab_config)], 'dev-box-only'),
+                (False, ['--dev-box', 'on', '--dev-box-config', str(gitlab_config)], 'full'),
                 (True, ['--agent-factory-only', '--confirm-destructive', '--allow-known-claude-gap', '--dev-box', 'off'], 'agent-factory-only'),
                 (False, ['--dev-box', 'off', '--chat', 'retire'], 'full'),
                 (False, ['--product-profile', 'on'], 'full'),
@@ -256,14 +265,14 @@ class ReleaseTests(unittest.TestCase):
                     iterator = iter(observed)
                     for flag in iterator:
                         flag_values[flag] = next(iterator) if flag in {
-                            '--env', '--region', '--chat', '--chat-exception', '--dev-box', '--product-profile', '--gitlab', '--gitlab-config'} else True
+                            '--env', '--region', '--chat', '--chat-exception', '--dev-box', '--dev-box-config', '--product-profile', '--gitlab', '--gitlab-config'} else True
                     expected = {'--env': 'staging', '--region': 'us-west-2'}
                     if update:
                         expected['--update'] = True
                     iterator = iter(options)
                     for flag in iterator:
                         expected[flag] = next(iterator) if flag in {
-                            '--chat', '--chat-exception', '--dev-box', '--product-profile', '--gitlab', '--gitlab-config'} else True
+                            '--chat', '--chat-exception', '--dev-box', '--dev-box-config', '--product-profile', '--gitlab', '--gitlab-config'} else True
                     self.assertEqual(flag_values, expected)
                     mode = 'upgrade' if update else 'install'
                     receipt_path, = case_directory.glob(f'adp-github-release-*/release-{mode}.json')
