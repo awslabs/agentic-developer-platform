@@ -129,7 +129,7 @@ def test_positive_absence_rebinds_only_two_stale_addresses_with_private_backups(
     for call in mutations(target):
         assert '-lock=false' not in call
         if call[1] == 'import':
-            assert len(call) == 7 and call[4].startswith('-config=')
+            assert len(call) == 8 and call[4].startswith('-config=') and call[5].startswith('-var-file=')
             config = Path(call[4].removeprefix('-config='))
             assert config.is_absolute() and config.stat().st_mode & 0o077 == 0
             path = config / 'main.tf.json'
@@ -143,6 +143,10 @@ def test_positive_absence_rebinds_only_two_stale_addresses_with_private_backups(
             entry = next(entry for entry in receipt['operations'] if entry['address'] == call[-2])
             assert entry['import_config'] == str(path)
             assert entry['import_config_sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
+            output_vars = Path(call[5].removeprefix('-var-file='))
+            assert output_vars.stat().st_mode & 0o077 == 0 and json.loads(output_vars.read_text()) == {}
+            assert entry['import_output_vars'] == str(output_vars)
+            assert entry['import_output_vars_sha256'] == hashlib.sha256(output_vars.read_bytes()).hexdigest()
 
 
 def test_partially_imported_state_retains_empty_records_and_lifecycle_metadata(target):
@@ -213,6 +217,75 @@ def test_import_return_is_recorded_but_retained_resource_changes_still_block(tar
     assert private_value not in json.dumps(receipt) + str(error.value)
 
 
+@pytest.mark.parametrize('change', ['value', 'type', 'sensitivity', 'remove', 'add'])
+def test_import_output_changes_remain_private_and_block_completion(target, monkeypatch, change):
+    checked_state(target)
+    real_command = app.command
+    private_value = 'synthetic-private-output'
+
+    def changed_import(args, directory):
+        result = real_command(args, directory)
+        if args[1] == 'import':
+            outputs = target.data['state']['outputs']
+            if change == 'value':
+                outputs['guarded']['value'] = private_value
+            elif change == 'type':
+                outputs['guarded']['type'] = 'number'
+            elif change == 'sensitivity':
+                outputs['guarded']['sensitive'] = True
+            elif change == 'remove':
+                outputs.clear()
+            elif change == 'add':
+                outputs['other'] = {'type': 'string', 'value': private_value}
+        return result
+
+    monkeypatch.setattr(app, 'command', changed_import)
+    with pytest.raises(ValueError, match='changed original state outputs') as error:
+        target.run()
+    receipt = json.loads(next(target.evidence.glob('reconciliation-*.json')).read_text())
+    assert receipt['status'] == 'incomplete'
+    assert receipt['operations'][0]['status'] == 'import_returned'
+    assert len(mutations(target)) == 2
+    assert private_value not in json.dumps(receipt) + str(error.value)
+
+
+@pytest.mark.parametrize('output', [
+    {'type': 'string', 'value': None},
+    {'type': ['object', {'${unsupported}': 'string'}], 'value': {'${unsupported}': 'private'}},
+    {'type': ['unknown-type', 'string'], 'value': []},
+])
+def test_unrepresentable_output_refuses_before_state_mutation(target, output):
+    target.data['state']['outputs'] = {'legacy': output}
+    with pytest.raises(ValueError):
+        target.run()
+    assert not mutations(target)
+    assert not list(target.evidence.glob('before-*.tfstate'))
+
+
+def test_exact_decimal_handling_is_confined_to_import_output_values():
+    document = '{"outputs":{"exact":{"type":"number","value":0.123456789012345678901}},"resources":[{"value":0.123456789012345678901,"enabled":true}]}'
+    state = app.PulledState(document)
+    assert app.state_outputs(state)['exact']['value'] == '0.123456789012345678901'
+    assert type(state['resources'][0]['value']) is float
+    assert type(state['resources'][0]['enabled']) is bool
+    assert json.dumps(state, sort_keys=True) == json.dumps(json.loads(document), sort_keys=True)
+    app.same_state(state, json.loads(document))
+
+
+def retained_output_fixture():
+    return {
+        'literal': {'type': 'string', 'value': '${literal} %{ if false } untouched', 'sensitive': True},
+        'number': {'type': 'number', 'value': 123}, 'boolean': {'type': 'bool', 'value': True},
+        'decimal': {'type': 'number', 'value': '__EXACT_DECIMAL__'},
+        'map': {'type': ['map', 'string'], 'value': {}}, 'object': {'type': ['object', {}], 'value': {}},
+        'list': {'type': ['list', 'string'], 'value': []},
+        'tuple': {'type': ['tuple', ['string', 'number', 'bool']], 'value': ['text', 2, False]},
+        'set': {'type': ['set', 'string'], 'value': ['alpha', 'omega']},
+        'nulls': {'type': ['object', {'string': 'string', 'number': 'number', 'path-list': ['list', 'string']}],
+                  'value': {'string': None, 'number': None, 'path-list': None}},
+    }
+
+
 @pytest.mark.parametrize('partial', [False, True])
 def test_real_terraform_app_only_import_preserves_original_and_partial_state(tmp_path, partial):
     terraform = shutil.which('terraform')
@@ -235,9 +308,10 @@ def test_real_terraform_app_only_import_preserves_original_and_partial_state(tmp
     def run(*args):
         result = subprocess.run([terraform, *args], cwd=module, env=env, text=True, capture_output=True, timeout=30)
         assert result.returncode == 0, result.stdout + result.stderr
+        return result.stdout
 
     def state():
-        return json.loads((module / 'terraform.tfstate').read_text())
+        return app.PulledState(run('state', 'pull'))
 
     def rows(value):
         return {r['name']: r for r in value['resources']}
@@ -263,15 +337,32 @@ def test_real_terraform_app_only_import_preserves_original_and_partial_state(tmp
     if not partial:
         # Reset only this synthetic local file to exercise the pre-import shape.
         (module / 'terraform.tfstate').write_text(json.dumps(original))
+    initial = state()
+    if partial:
+        for row in initial['resources']:
+            if row['name'].startswith('disabled_') and int(row['name'].removeprefix('disabled_')) >= 45:
+                row['module'] = 'module.optional'
+    initial['outputs'] = retained_output_fixture()
+    (module / 'terraform.tfstate').write_text(json.dumps(initial).replace(
+        '"__EXACT_DECIMAL__"', '0.12345678901234567890123456789'))
     prior = state()
     preserved = copy.deepcopy(rows(prior)['retained'])
+    preserved_outputs = copy.deepcopy(app.state_outputs(prior))
     imported_names = []
     for name in ('first', 'second'):
         if rows(prior).get(name, {}).get('instances'):
             continue
-        config = tmp_path / ('import-' + name)
-        write_config(config, {name: {}})
-        run('import', '-input=false', '-lock-timeout=60s', '-config=' + str(config),
+        address = 'aws_secretsmanager_secret.github_app_' + ('id' if name == 'first' else 'key')
+        config, output_vars = app.import_configuration(address, 'synthetic', ACCOUNT, 'us-east-1', tmp_path, prior)
+        definition = json.loads(config.read_text())
+        # Exercise the production output configuration with only the built-in
+        # provider/local backend. Never initialize or invoke a cloud provider.
+        definition['terraform'] = {'backend': {'local': {}}}
+        definition.pop('provider')
+        definition['resource'] = {'terraform_data': {name: {}}}
+        config.write_text(json.dumps(definition))
+        run('import', '-input=false', '-lock-timeout=60s', '-config=' + str(config.parent),
+            '-var-file=' + str(output_vars),
             'terraform_data.' + name, 'synthetic-' + name)
         actual = state()
         app.state_transition(prior, actual, 'terraform_data.' + name)
@@ -282,7 +373,9 @@ def test_real_terraform_app_only_import_preserves_original_and_partial_state(tmp
         prior = actual
     assert imported_names == (['second'] if partial else ['first', 'second'])
     assert rows(prior)['retained'] == preserved
+    assert app.state_outputs(prior) == preserved_outputs
     assert len([r for r in prior['resources'] if r['instances'] == []]) == (51 if partial else 0)
+    assert len([r for r in prior['resources'] if r.get('module')]) == (6 if partial else 0)
     assert all(rows(prior)[name]['instances'] for name in ('first', 'second'))
 
 

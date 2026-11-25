@@ -22,6 +22,20 @@ ADDRESSES = {'aws_secretsmanager_secret.github_app_id': 'id',
              'aws_secretsmanager_secret.github_app_key': 'key'}
 
 
+class PulledState(dict):
+    def __init__(self, document):
+        super().__init__(json.loads(document))
+        # Typed import variables can accept exact decimal strings. Keep them
+        # separately so preserving outputs cannot round a Terraform number
+        # through Python's binary float representation. State comparisons and
+        # serialized evidence continue to use only the original mapping.
+        self.import_outputs = json.loads(document, parse_float=str).get('outputs', {})
+
+
+def state_outputs(state):
+    return getattr(state, 'import_outputs', (state or {}).get('outputs', {}))
+
+
 def require(condition, message):
     if not condition:
         raise ValueError(message)
@@ -100,7 +114,7 @@ def pull(s3, binding, directory):
         if error.response['Error']['Code'] in ('404', 'NoSuchKey', 'NotFound'):
             return None
         raise ValueError('Cannot verify original App state backend: ' + error.response['Error']['Code']) from None
-    state = json.loads(command(['terraform', 'state', 'pull'], directory))
+    state = PulledState(command(['terraform', 'state', 'pull'], directory))
     require(state.get('lineage') and type(state.get('serial')) is int, 'Original App state has no lineage/serial')
     return state
 
@@ -164,6 +178,8 @@ def state_transition(before, after, address):
         return sorted(json.dumps(r, sort_keys=True) for r in (state or {}).get('resources', [])
                       if r.get('mode') == 'managed' and (r.get('module') or r['type'] + '.' + r['name'] != address))
     require(retained(before) == retained(after), 'App reconciliation changed another managed state resource')
+    require(json.dumps(state_outputs(before), sort_keys=True) == json.dumps(state_outputs(after), sort_keys=True),
+            'App reconciliation changed original state outputs')
 
 
 def import_arguments(args):
@@ -180,7 +196,26 @@ def import_arguments(args):
     return args
 
 
-def import_configuration(address, name, account, region, directory):
+def terraform_type(value):
+    """Render a persisted cty type without inferring types from JSON values."""
+    if isinstance(value, str) and value in ('string', 'number', 'bool', 'dynamic'):
+        return 'any' if value == 'dynamic' else value
+    require(isinstance(value, list) and len(value) == 2, 'Invalid retained App output type')
+    kind, members = value
+    if kind in ('list', 'set', 'map'):
+        return f'{kind}({terraform_type(members)})'
+    if kind == 'tuple' and isinstance(members, list):
+        return 'tuple([' + ','.join(terraform_type(member) for member in members) + '])'
+    if kind == 'object' and isinstance(members, dict):
+        require(all(re.fullmatch(r'[A-Za-z_][A-Za-z0-9_-]*', key) for key in members),
+                'Retained App output has an unsupported object attribute name')
+        return 'object({' + ','.join(
+            key + ':' + terraform_type(member)
+            for key, member in members.items()) + '})'
+    raise ValueError('Invalid retained App output type')
+
+
+def import_configuration(address, name, account, region, directory, state):
     """Keep import from walking unrelated module resources and lifecycle edges.
 
     Terraform's full-config import can persist empty resource records and force
@@ -194,12 +229,24 @@ def import_configuration(address, name, account, region, directory):
     config = Path(directory).resolve() / ('import-' + uuid.uuid4().hex)
     config.mkdir(mode=0o700)
     path = config / 'main.tf.json'
-    private_write(path, json.dumps({
+    definition = {
         'terraform': {'backend': {'s3': {}}, 'required_providers': {'aws': {'source': 'hashicorp/aws'}}},
         'provider': {'aws': {'region': region, 'allowed_account_ids': [account]}},
         'resource': {'aws_secretsmanager_secret': {address.split('.')[1]: {'name': name}}},
-    }, indent=2) + '\n')
-    return path
+    }
+    values = {}
+    outputs = state_outputs(state)
+    for index, (output_name, output) in enumerate(outputs.items()):
+        require(output['value'] is not None, 'Cannot preserve a null root output during App import')
+        variable = f'adp_reconciliation_output_{index}'
+        sensitive = output.get('sensitive', False)
+        definition.setdefault('variable', {})[variable] = {'type': terraform_type(output['type']), 'sensitive': sensitive}
+        definition.setdefault('output', {})[output_name] = {'value': '${var.' + variable + '}', 'sensitive': sensitive}
+        values[variable] = output['value']
+    private_write(path, json.dumps(definition, indent=2) + '\n')
+    variable_path = config / 'outputs.tfvars.json'
+    private_write(variable_path, json.dumps(values, indent=2, allow_nan=False) + '\n')
+    return path, variable_path
 
 
 def reconcile(account, region, environment, directory, variables):
@@ -265,8 +312,9 @@ def reconcile(account, region, environment, directory, variables):
             if previous:
                 require(describe(secrets, previous['arn']) is None, 'Old App ARN reappeared before state reconciliation')
             same_state(state, pull(s3, binding, directory), receipt=receipt)
-            config = import_configuration(address, name, account, region, directory)
-            entry.update(import_config=str(config), import_config_sha256=hashlib.sha256(config.read_bytes()).hexdigest())
+            config, output_vars = import_configuration(address, name, account, region, directory, state)
+            entry.update(import_config=str(config), import_config_sha256=hashlib.sha256(config.read_bytes()).hexdigest(),
+                         import_output_vars=str(output_vars), import_output_vars_sha256=hashlib.sha256(output_vars.read_bytes()).hexdigest())
             backup = directory / f'before-{run_id}-{ADDRESSES[address]}.tfstate'
             private_write(backup, json.dumps(state, indent=2) + '\n')
             entry.update(backup=str(backup), backup_sha256=hashlib.sha256(backup.read_bytes()).hexdigest(), status='backed_up')
@@ -283,7 +331,7 @@ def reconcile(account, region, environment, directory, variables):
             require(describe(secrets, name) == current, 'App container changed before import')
             same_state(state, pull(s3, binding, directory), receipt=receipt)
             command(['terraform', 'import', '-input=false', '-lock-timeout=60s',
-                     '-config=' + str(config.parent), address, current['ARN']], directory)
+                     '-config=' + str(config.parent), '-var-file=' + str(output_vars), address, current['ARN']], directory)
             entry['status'] = 'import_returned'
             save()
             refreshed = pull(s3, binding, directory)
