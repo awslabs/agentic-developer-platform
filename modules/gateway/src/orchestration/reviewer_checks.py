@@ -141,13 +141,12 @@ async def observe_reviewer_checks(session, *, credential=None, head_sha, for_mer
             actions_available = False
     async with httpx.AsyncClient(timeout=10, follow_redirects=False, trust_env=False) as client:
         if gitlab:
-            from .gitlab_merge import GitlabMergeObserver
-            from .gitlab_provider import GitlabFlowClient
+            from .gitlab_merge import observe_gitlab
 
-            observer = GitlabMergeObserver(await GitlabFlowClient.for_binding(binding, client=client))
+            observation, _ = await observe_gitlab(binding, client=client)
         else:
             observer = GitHubMergeObserver(client, token, lambda: datetime.now(UTC))
-        observation = await observer.observe(binding)
+            observation = await observer.observe(binding)
         if observation.head_sha != head_sha:
             raise RunReportError("review_checks_head_changed", retryable=False)
         reasons, checks = evaluate_required_checks(observation)

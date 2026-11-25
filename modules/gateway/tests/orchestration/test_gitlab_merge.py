@@ -1,5 +1,6 @@
 """GitLab evidence must name this MR, its current head, and real native CI."""
 
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -108,6 +109,14 @@ async def remote(monkeypatch):
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         api = GitlabFlowClient(binding, {"token": "fixture-only"}, client=client)
         monkeypatch.setattr(GitlabFlowClient, "for_binding", AsyncMock(return_value=api))
+
+        @asynccontextmanager
+        async def owner(binding, *, client=None, reauthorize=None):
+            if reauthorize:
+                await reauthorize()
+            yield api
+
+        monkeypatch.setattr("src.orchestration.gitlab_merge.owner_client", owner)
         state.api, state.client = api, client
         yield state
 
