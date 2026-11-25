@@ -1,6 +1,7 @@
-"""Gateway-only native owner access for accepted GitLab flow review and merge.
+"""Control-plane native owner access for accepted GitLab flow review and merge.
 
-Project bots remain Developers. The accepting human supplies native permissions;
+Gateway and the scheduled engine use the accepting human’s native permissions.
+Project bots remain Developers;
 no owner token reaches a worker or survives this context. Read transactions end
 before provider I/O so subsequent authority checks cannot lock themselves out.
 """
@@ -131,7 +132,7 @@ class OwnerClient(GitlabFlowClient):
         self.authorize, self.merge = authorize, merge
 
     async def request(self, method, path, **kwargs):
-        # Even Gateway callers cannot reuse the native owner for arbitrary writes.
+        # Even control-plane callers cannot reuse the native owner for arbitrary writes.
         if method != "GET" and not (
             self.merge
             and method == "PUT"

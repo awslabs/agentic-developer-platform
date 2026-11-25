@@ -57,6 +57,22 @@ automation cannot expose a superseded static registration. Adoption preserves
 the original bot identity and allows already signed static runs to finish only
 while their current Product and persona authority still holds.
 
+## Delivery-flow review and merge
+
+Workers keep Developer project bots. Gateway and the scheduled delivery-flow
+engine use the accepting human's temporary native OAuth to inspect CI settings
+and merge protected branches. The current accepted plan, repository binding,
+Product membership and native permissions are rechecked; tokens are revoked
+when each operation finishes. Native CI and branch protections still apply.
+
+For the scheduled engine, set `flow_engine_role_name` in the existing GitLab
+`infra` deployment to `adp-<environment>-orchestration-tick-role`. Review and
+apply the signing-key resource policy and engine policy together. They grant
+only the exact signing-key read and GitLab URL lookup, while denying key writes
+and GitLab administrator credentials. Shared worker roles cannot be enrolled.
+The engine uses its existing `ENVIRONMENT` setting; Gateway's `BG_ENVIRONMENT`
+takes precedence when present. Browser-session secrets are not engine inputs.
+
 ## One-time platform deployment
 
 All provisioning resources live in `automation/infra`, within the GitLab module.
