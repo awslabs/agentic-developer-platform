@@ -15,11 +15,20 @@ Existing Gateway migrations cannot change; the current migration heads must
 match the released source. Other component identities and the Context schema
 are inherited unchanged from the original receipt.
 
-Publish a new immutable receipt; never replace the original receipt. Bind its
-URI as `ADP_CONTEXT_DECLARATION_RECOVERY_URI` in both existing protected Context
-and Gateway deployment environments. Keep the original release URI and parser
-bindings intact. Dispatch on main with the reviewed `source_revision`, receipt
-`recovery_sha256`, and environment. Reserve `gateway-release-dev` through the
+Publish the receipt to the existing deployment-evidence bucket at
+`product-context/release/continuations/<recovery_sha256>.json`, using
+`If-None-Match: *` and server-side encryption. Compute the digest from the exact
+published bytes; never replace the original receipt. Each phase derives this
+S3 location from the protected deployment account/environment and the dispatch
+digest, then verifies the bytes, encryption and object version under its existing
+AWS role. The digest selects evidence; it does not grant permission to publish it.
+No new GitHub environment variable or Environments API permission is needed.
+Existing release, parser, engine and activation-ledger bindings remain protected
+workflow inputs and are checked during execution. Operators do not need to read
+those variables through the GitHub API to dispatch this continuation.
+
+Dispatch on main with the reviewed `source_revision`, receipt `recovery_sha256`,
+and environment. Reserve `gateway-release-dev` through the
 existing maintenance workflow before preparing the receipt, and keep that
 reservation active until the continuation has terminated. The continuation
 holds `agent-context-deploy` throughout its three jobs.

@@ -3,8 +3,10 @@
 from copy import deepcopy
 import hashlib
 import io
+import json
 from pathlib import Path
 import runpy
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -199,6 +201,66 @@ def test_actual_s3_read_records_version_and_request_id():
         )
 
 
+@pytest.mark.parametrize("digest", ["", "main", "../other", "a" * 63, "A" * 64])
+def test_continuation_rejects_untrusted_selectors(digest):
+    with pytest.raises(ValueError, match="exact document digest"):
+        r["continuation_uri"]("deployment-bucket", digest)
+
+
+@pytest.mark.parametrize("phase", ["verify", "reserve", "declare"])
+@pytest.mark.parametrize("override", [None, "s3://other-bucket/attacker.json"])
+def test_every_phase_reads_s3_without_github_pointer_and_refuses_changed_bytes(
+    monkeypatch, tmp_path, phase, override
+):
+    import boto3
+
+    digest = "a" * 64
+    account = "123456789012"
+    bucket = f"adp-dev-deployment-evidence-{account}"
+    key = f"product-context/release/continuations/{digest}.json"
+    calls = []
+
+    class S3:
+        def get_object(self, **kwargs):
+            calls.append(kwargs)
+            return {
+                "Body": io.BytesIO(b'{"changed": true}'),
+                "VersionId": "version",
+                "ServerSideEncryption": "AES256",
+                "ResponseMetadata": {"RequestId": "request"},
+            }
+
+    def client(name):
+        if name == "sts":
+            return SimpleNamespace(
+                get_caller_identity=lambda: {"Account": account, "Arn": "protected-role"}
+            )
+        assert name == "s3"
+        return S3()
+
+    monkeypatch.setattr(boto3, "Session", lambda: SimpleNamespace(client=client))
+    monkeypatch.setenv("ACCOUNT_ID", account)
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    if override is None:
+        monkeypatch.delenv("ADP_CONTEXT_DECLARATION_RECOVERY_URI", raising=False)
+    else:
+        monkeypatch.setenv("ADP_CONTEXT_DECLARATION_RECOVERY_URI", override)
+    proof_path = tmp_path / "proof.json"
+    monkeypatch.setattr(
+        r["main"].__globals__["sys"],
+        "argv",
+        ["recovery", phase, "--sha256", digest, "--proof", str(proof_path)],
+    )
+    with pytest.raises(ValueError, match="Evidence bytes differ"):
+        r["main"]()
+    assert calls == [{"Bucket": bucket, "Key": key}]
+    proof = json.loads(proof_path.read_text())
+    assert proof["status"] == "failed"
+    assert proof["recovery_uri"] == f"s3://{bucket}/{key}"
+    assert proof["reads"] == []
+    assert "activation_count" not in proof
+
+
 def test_recovery_workflow_uses_existing_identity_and_never_deploys_services():
     workflow = yaml.safe_load(
         (ROOT / ".github/workflows/agent-context-declaration-recovery.yml").read_text()
@@ -209,6 +271,10 @@ def test_recovery_workflow_uses_existing_identity_and_never_deploys_services():
     assert jobs["reserve"]["needs"] == "verify"
     assert jobs["declare"]["needs"] == "reserve"
     for phase, job in jobs.items():
+        assert all(
+            "ADP_CONTEXT_DECLARATION_RECOVERY_URI" not in step.get("env", {})
+            for step in job["steps"]
+        )
         assert "github.run_attempt == 1" in job["if"]
         assert ("context" if phase == "reserve" else "gateway") in job["environment"]
         assert not any(

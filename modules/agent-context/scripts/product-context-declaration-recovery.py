@@ -40,6 +40,12 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def continuation_uri(bucket, digest):
+    """Resolve immutable evidence within the deployment's existing S3 authority."""
+    require(SHA.fullmatch(digest or "") is not None, "Missing exact document digest")
+    return f"s3://{bucket}/product-context/release/continuations/{digest}.json"
+
+
 def read(args):
     return subprocess.check_output(args, cwd=ROOT, text=True, timeout=90)
 
@@ -272,9 +278,11 @@ def main():
         proof["principal"] = identity["Arn"]
         s3 = session.client("s3")
         bucket = f"adp-{environment}-deployment-evidence-{account}"
+        recovery_uri = continuation_uri(bucket, args.sha256)
+        proof["recovery_uri"] = recovery_uri
         raw, c = private_document(
             s3,
-            os.environ["ADP_CONTEXT_DECLARATION_RECOVERY_URI"],
+            recovery_uri,
             args.sha256,
             bucket,
             "product-context/release/",
@@ -317,7 +325,7 @@ def main():
                 raw,
                 args.sha256,
                 ledger_uri,
-                os.environ["ADP_CONTEXT_DECLARATION_RECOVERY_URI"],
+                recovery_uri,
                 "agent-context",
                 os.environ["GITHUB_RUN_ID"] + "/" + os.environ["GITHUB_RUN_ATTEMPT"],
             )
