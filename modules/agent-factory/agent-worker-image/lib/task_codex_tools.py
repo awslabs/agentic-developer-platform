@@ -6,13 +6,15 @@ an SDK continuation, and a duplicate claim never executes a tool again.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
+import time
 
 import rfc8785
 
-from lib.task_run_client import TaskRunClientError
+from lib.task_run_client import TaskRunClientError, TaskRunClientUnavailable
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
 
@@ -83,8 +85,18 @@ def execute_codex_tool(client, *, task_id, attempt, frame, invoke):
         raise TaskRunClientError("Codex tool claim ownership unavailable")
 
     def settle(status, content=None, *, is_error=False):
-        return client.tool_operation({"schema_version": "1.0", "action": "settle", "attempt": attempt,
-            "call_id": call["call_id"], "owner_token": owner, "status": status, "content": content, "is_error": is_error})
+        body = {"schema_version": "1.0", "action": "settle", "attempt": copy.deepcopy(attempt),
+                "call_id": call["call_id"], "owner_token": owner, "status": status, "content": content, "is_error": is_error}
+        for retry in range(3):
+            try:
+                return client.tool_operation(copy.deepcopy(body))
+            except TaskRunClientUnavailable:
+                # The gateway accepts an identical settlement after a lost ACK,
+                # under current attempt/owner/authority checks. Retry only this
+                # immutable receipt, never the claim, tool or artifact upload.
+                if retry == 2:
+                    raise
+                time.sleep(retry + 1)
 
     try:
         from lib.task_board_milestones import board_milestone_correction
