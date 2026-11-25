@@ -242,8 +242,8 @@ async def test_final_native_fence_requires_current_enrollment_and_complete_sourc
     monkeypatch.setattr("src.shared.identity.product_authority.stored_product_actor", AsyncMock(return_value=SimpleNamespace()))
     monkeypatch.setattr("src.agentauth.task_service_policy.TaskServicePolicyStore", lambda: SimpleNamespace(get=lambda **kwargs: policy))
     if change is None:
-        await flow.require_target_repair_scope(SimpleNamespace(), run)
+        await flow.require_target_repair_scope(SimpleNamespace(), run, files=(run.manifest or {}).get("files"))
     else:
         with pytest.raises(HTTPException) as caught:
-            await flow.require_target_repair_scope(SimpleNamespace(), run)
+            await flow.require_target_repair_scope(SimpleNamespace(), run, files=(run.manifest or {}).get("files"))
         assert caught.value.detail["code"] == "remediation_branch_scope_changed"

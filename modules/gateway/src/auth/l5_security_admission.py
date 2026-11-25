@@ -2,7 +2,8 @@
 
 Source capture may take time. A grant or repository pin checked before capture
 cannot authorize a later commit after revocation or a Product source transition.
-This callback owns no commit and performs no provider I/O.
+This callback owns no commit. Captured inventory reads precede Product locks;
+current authority and capture bindings are fenced before execution can commit.
 """
 
 from datetime import UTC, datetime
@@ -40,6 +41,11 @@ async def require_current_security_admission(db, run):
     if run.service_id != "security":
         raise ValueError("Security admission fence requires a Security run")
     scope = (run.admission or {}).get("scope") or {}
+    branch_repair = run.input.get("continuum_target") is not None and run.input.get("capability") == "vulnerability_remediation"
+    if branch_repair:
+        from src.products.continuum_admission_source import captured_repair_inventory
+
+        captured_files = await captured_repair_inventory(db, run)
     if run.input.get("continuum_verification") is not None:
         from src.auth import l5_continuum_scope as continuum
 
@@ -165,7 +171,9 @@ async def require_current_security_admission(db, run):
     if any(not any(source_ref_authorized(grant, binding, source) for binding in visible) for source in sources):
         raise _denied()
 
-    if run.input.get(branch.TARGET) is not None and run.input.get("capability") == "vulnerability_remediation":
+    if branch_repair:
         from src.l5_continuum_task_source import require_target_repair_scope
+        from src.products.continuum_admission_source import require_captured_binding
 
-        await require_target_repair_scope(db, run)
+        await require_captured_binding(db, run, lock=True)
+        await require_target_repair_scope(db, run, files=captured_files)

@@ -111,8 +111,8 @@ async def ensure_continuum_branch_enrollment(
     }
 
 
-async def require_target_repair_scope(db, run):
-    """Final source fence before billing: current policy and every sealed path."""
+async def require_target_repair_scope(db, run, *, files):
+    """Final source fence before billing: current policy and verified capture paths."""
     from src.agentauth.task_repository_policy import freeze_continuum_source, repositories, repository_digest
     from src.agentauth.task_repository_scope import selected
     from src.agentauth.task_service_policy import TaskServicePolicyStore
@@ -141,7 +141,6 @@ async def require_target_repair_scope(db, run):
         if repository_digest(frozen) != enrollment["repository_policy_sha256"]:
             raise ValueError("repair policy changed")
         binding = freeze_continuum_source(frozen, {"target": target, "repository": enrollment["repository"]})["binding"]
-        files = (run.manifest or {}).get("files")
         if not files or any(
             item.get("source_ref") != target["source_ref"] or binding.get("path_prefixes") and not selected(item["path"], binding["path_prefixes"])
             for item in files
