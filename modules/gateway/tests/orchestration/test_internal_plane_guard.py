@@ -548,6 +548,9 @@ class TestOrchestrationRouterIsOperatorPlane:
             # node and edge rows, so it is promotion activity of the strongest
             # kind — PLAN_APPROVE and nothing weaker.
             ("/orchestration/flows", "POST"): "Permission.PLAN_APPROVE",
+            # Observation is read-only; enabling paid supervision requires flow control.
+            ("/orchestration/flows/{flow_id}/supervisor", "GET"): "Permission.USAGE_READ",
+            ("/orchestration/flows/{flow_id}/supervisor", "PUT"): "Permission.PLAN_APPROVE",
             # Issue #4869: the flows list — the engine's entry point in the UI.
             # Same path as the POST above, deliberately weaker permission, and the
             # two must not be confused for each other. This handler reads

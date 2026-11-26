@@ -23,7 +23,7 @@ class TestPersonaCatalogueEndpoint:
             assert resp.status_code == 200
             body = resp.json()
             assert "personas" in body
-            assert len(body["personas"]) == 31
+            assert len(body["personas"]) == 32
             setup = next(row for row in body["personas"] if row["key"] == "agent-task-l5-setup")
             assert setup["configurable"] is True
             assert setup["compatibility_class"] == "anthropic_messages"

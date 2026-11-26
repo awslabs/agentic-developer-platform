@@ -136,6 +136,7 @@ from src.orchestration.shared_budget_routes import router as shared_budget_route
 from src.orchestration.shared_concurrency_routes import router as shared_concurrency_router
 from src.orchestration.shared_retry_routes import router as shared_retry_router
 from src.orchestration.shared_window_routes import router as shared_window_router
+from src.orchestration.supervisor_routes import router as supervisor_router
 from src.orchestration.timeline_read import MAX_TIMELINE_NODES, FlowTimelineResponse, load_flow_timeline
 from src.shared.database import get_db
 from src.shared.schemas.auth import TokenContext
@@ -2756,6 +2757,7 @@ async def get_flow_execution(
 router.include_router(continuation_router)
 router.include_router(legacy_binding_router)
 router.include_router(flow_controls_router)
+router.include_router(supervisor_router)
 router.include_router(shared_amendment_router)
 router.include_router(shared_budget_router)
 router.include_router(budget_read_router)

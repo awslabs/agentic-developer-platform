@@ -318,6 +318,8 @@ def test_ordinary_ci_uploads_use_s3_and_handoffs_remain_explicit():
         'insights-deploy.yml': {
             'adp-deployment-context-${{ github.run_attempt }}',
             'adp-release-insights-${{ github.run_attempt }}',
+            # Operator receipt pins the SSM configuration version used by this attempt.
+            'insights-deployment-config-${{ github.run_attempt }}',
             # Native continuous delivery and repository qualification readers
             # consume these separate, attempt-bound release documents.
             'insights-continuous-delivery-${{ github.run_attempt }}',

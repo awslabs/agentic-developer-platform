@@ -35,6 +35,7 @@ from src.orchestration.models import (
     OrchestrationPullRequestBinding,
     OrchestrationWorkClaim,
 )
+from src.orchestration.supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
 from src.shared.models.base import Base
 from src.shared.models.onboarding import TenantMembership
 from src.shared.models.organization import Department, Organization, Team, TeamMembership, User
@@ -89,6 +90,9 @@ if os.environ.get("ADP_GRAPH_TEST_DATABASE_URL"):
             OrchestrationExecution.__table__,
             OrchestrationAction.__table__,
             OrchestrationPullRequestBinding.__table__,
+            FlowSupervisor.__table__,
+            SupervisorCheck.__table__,
+            SupervisorGuidance.__table__,
         ]
         async with database.begin() as connection:
             await connection.run_sync(lambda conn: Base.metadata.create_all(conn, tables=tables))

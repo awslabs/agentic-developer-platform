@@ -113,6 +113,10 @@ async def deliver_queued_steer(runtime, body, *, target, generation, raw, now=No
     clock = now or (lambda: datetime.now(UTC))
     key = _key(target.tenant_id, target.invocation_id, generation, body.command_id)
     item = await run_in_threadpool(runtime.store._read, key["pk"]["S"], key["sk"]["S"])
+    if item is None:
+        from src.orchestration.supervisor_controls import deliver_supervisor_guidance
+
+        return await deliver_supervisor_guidance(runtime, body, target=target, generation=generation, raw=raw)
     try:
         if (
             body.action is not AgentAction.STEER

@@ -1015,6 +1015,8 @@ class ReservationStore:
         request_id: str,
         actual_usd: Decimal,
         targets: list[ReservationTarget],
+        *,
+        require_ack: bool = False,
     ) -> None:
         """Adjust this request's reservation from estimate to settled actual.
 
@@ -1030,8 +1032,8 @@ class ReservationStore:
         than revived: by then its spend is settling into Postgres, so re-adding it
         would count it twice.
 
-        Failures are swallowed: this runs on the response path, and the
-        per-reservation deadline already bounds the damage.
+        Response-path callers swallow failures. Durable outbox owners can
+        require an acknowledgement before recording their release as complete.
         """
         if not targets:
             return
@@ -1046,6 +1048,8 @@ class ReservationStore:
                 client=client,
             )
         except Exception as exc:
+            if require_ack:
+                raise
             logger.warning(f"Budget reservation reconcile failed (TTL will reap): {exc}")
 
     async def initialize_project_meter(self, target: ReservationTarget, balance: Decimal) -> None:

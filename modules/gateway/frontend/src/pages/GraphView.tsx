@@ -2,6 +2,7 @@ import { ExecutionWindowControl } from '@/components/orchestration/ExecutionWind
 import { BudgetEnforcementControl } from '@/components/budget/BudgetEnforcementControl';
 import { FlowBudgetSummary, StoryRunBudgets } from '@/components/orchestration/FlowBudgetSummary';
 import { FlowExecutionControl } from '@/components/orchestration/FlowExecutionControl';
+import { FlowSupervisorCard } from '@/components/orchestration/FlowSupervisorCard';
 import { FlowArchiveControl } from '@/components/orchestration/FlowArchiveControl';
 import { openGates, shortTime } from '@/utils/openGates';
 /** Delivery flow: BOLTs contain their engine phases; other waves retain their cards. */
@@ -273,6 +274,7 @@ export function GraphView() {
           }}>{tab}{tab === 'Plan changes' && <AmendmentCount flowId={flowId!} />}</button>)}
       </div>
       <section id="flow-panel-0" role="tabpanel" aria-labelledby="flow-tab-0" hidden={activeTab !== 'Overview'} className="space-y-4">
+      <FlowSupervisorCard key={`supervisor-${flowId}`} flowId={flowId!} archived={Boolean(data.archived_at)} />
       {(activeTab === 'Overview' || visitedTabs[tabKey('Overview')]) && <>
       <FlowBudgetSummary key={flowId} flowId={flowId!} active={activeTab === 'Overview'} />
       <details className="rounded border border-gray-200 p-3 dark:border-gray-700">

@@ -19,7 +19,7 @@ it.each(Object.keys(profiles) as (keyof typeof profiles)[])('qualifies exact bou
   const { gateway } = fixture(persona);
   const native = persona.startsWith('agent-task-gpt-');
   const nativeTools = ['agent-task-gpt-developer', 'agent-task-gpt-l5-service-setup'].includes(persona);
-  const text = persona === 'agent-task-investigator' || persona === 'agent-task-l5-setup';
+  const text = persona === 'agent-task-investigator' || persona === 'agent-task-l5-setup' || persona === 'agent-task-flow-supervisor';
   const body = native ? { object: 'response', id: 'resp_fixture', status: 'completed', output: nativeTools
     ? [{ type: 'function_call', namespace: 'mcp__adp', name: 'task_probe', call_id: 'call_fixture', arguments: '{"value":"OK"}' }]
     : [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'OK' }] }] }

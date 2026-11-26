@@ -79,8 +79,7 @@ def test_capacity_original_run_transport(hosted, tmp_path, action, suffix, metho
     row = next(row for row in manifest["commands"] if row["command"] == "adp superplane capacity " + action)
     assert row["request"]["methods"] == [request.method]
     path_template = (
-        request.full_url.removeprefix("http://127.0.0.1:12345")
-        .replace(WORKSPACE, "{workspace_id}").replace(PARENT, "{capacity_request_id}")
+        request.full_url.removeprefix("http://127.0.0.1:12345").replace(WORKSPACE, "{workspace_id}").replace(PARENT, "{capacity_request_id}")
     )
     assert row["request"]["paths"] == [path_template]
     assert not request.has_header("Authorization")

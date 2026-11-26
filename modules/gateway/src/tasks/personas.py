@@ -77,6 +77,7 @@ TASK_PERSONAS = MappingProxyType(
             "codex-sdk", TASK_MODEL_INPUT_REVISION, json.dumps(TASK_MODEL_INPUT_PROBE_BODY, sort_keys=True, separators=(",", ":"))
         ),
         "agent-task-investigator": _profile("task-messages-v1", _TEXT_PROBE),
+        "agent-task-flow-supervisor": _profile("task-messages-v1", _TEXT_PROBE),
         "agent-task-l5-setup": _profile("task-messages-v1", _TEXT_PROBE),
         "agent-task-cyber": _profile("task-cyber-sdk-messages-v1", _TOOL_PROBE),
         "agent-task-claude-developer": _profile("task-coding-sdk-messages-v1", _TOOL_PROBE),

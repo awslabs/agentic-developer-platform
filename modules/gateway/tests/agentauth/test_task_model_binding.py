@@ -227,3 +227,35 @@ async def test_task_pricing_uses_selected_profile_and_endpoint(monkeypatch, case
     else:
         with pytest.raises(ModelPolicyError, match="task_model_pricing_unavailable"):
             await module.resolve_task_model(db, **kwargs)
+
+
+@pytest.mark.asyncio
+async def test_supervisor_platform_default_still_requires_current_mapping_and_model_policy(monkeypatch):
+    persona = "agent-task-flow-supervisor"
+    policy = SimpleNamespace(
+        principal_status="active", service_policy_unavailable_reason=None, tenant_patterns=["*"], service_restriction_pattern_sets=[]
+    )
+    monkeypatch.setattr(module, "_resolve_active_allowlist_policy", AsyncMock(return_value=policy))
+    db = SimpleNamespace(
+        scalar=AsyncMock(return_value=None),
+        get=AsyncMock(return_value=SimpleNamespace(canonical_model_id="global.anthropic.claude-opus-5-5", revision=3)),
+    )
+    with pytest.raises(ModelPolicyError, match="task_model_policy_version_changed"):
+        await module.resolve_task_model(
+            db,
+            tenant="tenant",
+            principal="principal",
+            persona=persona,
+            deadline=datetime.now(UTC) + timedelta(minutes=5),
+            expected_policy_version="2",
+        )
+    policy.tenant_patterns = ["global.anthropic.claude-haiku-*"]
+    with pytest.raises(ModelPolicyError, match="task_model_not_permitted"):
+        await module.resolve_task_model(
+            db,
+            tenant="tenant",
+            principal="principal",
+            persona=persona,
+            deadline=datetime.now(UTC) + timedelta(minutes=5),
+            expected_policy_version="3",
+        )

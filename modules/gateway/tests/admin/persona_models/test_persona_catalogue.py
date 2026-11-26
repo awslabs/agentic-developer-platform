@@ -24,10 +24,10 @@ from src.admin.persona_models.catalogue_service import build_persona_catalogue
 class TestPersonaCatalogue:
     """AC-01 and AC-02: the persona catalogue reads from the authoritative source."""
 
-    def test_catalogue_has_exactly_31_personas(self):
-        """AC-02: all 30 registered keys, including automatic personas."""
+    def test_catalogue_has_exactly_32_personas(self):
+        """AC-02: all 32 registered keys, including automatic personas."""
         catalogue = build_persona_catalogue()
-        assert len(catalogue) == 31, f"Expected 31 personas, got {len(catalogue)}: {[p.key for p in catalogue]}"
+        assert len(catalogue) == 32, f"Expected 32 personas, got {len(catalogue)}: {[p.key for p in catalogue]}"
 
     def test_catalogue_keys_match_valid_personas(self):
         """AC-01/AC-02: keys are exactly VALID_PERSONAS, no more, no less."""
@@ -112,6 +112,7 @@ class TestPersonaCatalogue:
             "agent-task-gpt-product",
             "agent-task-gpt-pm",
             "agent-task-investigator",
+            "agent-task-flow-supervisor",
             "agent-task-l5-setup",
             "agent-task-cyber",
             "agent-task-claude-developer",

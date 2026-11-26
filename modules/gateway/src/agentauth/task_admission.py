@@ -48,13 +48,37 @@ class TaskAdmission:
             "idempotent_replay": replayed,
         }
 
-    async def admit(self, *, caller, submit, idempotency_key, db):
+    async def admit(self, *, caller, submit, idempotency_key, db, limit_overrides=None):
         caller.require("adp-tasks/submit")
         policy = await run_in_threadpool(self.policies.get, tenant_id=caller.tenant_id, canonical_principal_id=caller.principal_id)
         if not policy or policy["status"] != "active" or "submit" not in policy["task_scopes"]:
             raise TaskAdmissionError("disallowed_scope", 403)
         if submit["persona"] not in policy["allowed_personas"]:
             raise TaskAdmissionError("disallowed_persona", 403)
+        if limit_overrides is not None:
+            # Internal callers may reduce enrolled limits, never extend them.
+            # This is not a public SubmitRequest field or caller-supplied authority.
+            from decimal import Decimal
+
+            allowed = {"max_duration_minutes", "max_turns", "max_output_tokens_per_turn", "max_usd_per_task"}
+            from decimal import InvalidOperation
+
+            try:
+                invalid = set(limit_overrides) - allowed or any(
+                    isinstance(v, bool)
+                    or not Decimal(str(v)).is_finite()
+                    or Decimal(str(v)) <= 0
+                    or (key != "max_usd_per_task" and type(v) is not int)
+                    for key, v in limit_overrides.items()
+                )
+            except (InvalidOperation, TypeError, ValueError):
+                invalid = True
+            if invalid:
+                raise TaskAdmissionError("invalid_limits", 422)
+            policy = {**policy, "limits": {**policy["limits"]}}
+            for key, value in limit_overrides.items():
+                value = float(value) if key == "max_usd_per_task" else value
+                policy["limits"][key] = min(policy["limits"][key], value)
         from src.agentauth.task_tool_policy import TaskToolPolicyError, freeze_tools
 
         try:
@@ -217,6 +241,27 @@ class TaskAdmission:
         from src.tasks.personas import TASK_PERSONAS
 
         profile = TASK_PERSONAS.get(submit["persona"])
+        expected_model_version = policy.get("model_policy_versions", {}).get(submit["persona"], policy["model_policy_version"])
+        if submit["persona"] == "agent-task-flow-supervisor" and human_owner:
+            # Each check uses its consenting owner's current persona mapping.
+            # The resolved version remains pinned in the Task grant and is
+            # revalidated on every model call. This cannot select another model
+            # or relax the enrolled allowlist, destination, or probe evidence.
+            from sqlalchemy import select
+
+            from src.shared.models.persona_models import PersonaModelPreference, PersonaPlatformDefault
+
+            preference = await db.scalar(
+                select(PersonaModelPreference).where(
+                    PersonaModelPreference.org_id == caller.tenant_id,
+                    PersonaModelPreference.principal_kind == "human",
+                    PersonaModelPreference.principal_id == caller.principal_id.removeprefix("human:"),
+                    PersonaModelPreference.persona_key == submit["persona"],
+                )
+            )
+            preference = preference or await db.get(PersonaPlatformDefault, submit["persona"])
+            if preference is not None:
+                expected_model_version = str(preference.revision)
         input_transport = task_board is not None or (
             tool_profile and profile is not None and profile.harness_contract_revision == TASK_MODEL_INPUT_REVISION
         )
@@ -225,7 +270,7 @@ class TaskAdmission:
             tenant=caller.tenant_id,
             principal=caller.principal_id,
             deadline=deadline,
-            expected_policy_version=policy.get("model_policy_versions", {}).get(submit["persona"], policy["model_policy_version"]),
+            expected_policy_version=expected_model_version,
             persona=submit["persona"],
             **({"responses_tools": True} if tool_profile else {}),
             **({"responses_input_transport": True} if input_transport else {}),
