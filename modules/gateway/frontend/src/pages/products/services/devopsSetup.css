@@ -23,15 +23,13 @@
 .devops-workspace .devops-capability-summary { margin: 0 0 16px; color: var(--devops-muted); font-size: 13px; overflow-wrap: anywhere; }
 .devops-workspace .devops-capability-card .devops-saved-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 16px 0; }
 .devops-workspace .devops-capability-card a.devops-run-link { color: var(--color-primary-600, #2563eb); text-decoration: underline; font-weight: 500; }
-.devops-workspace .devops-capability-fields,
 .devops-workspace .devops-capability-card .l5-disclosure { border: 0; border-top: 1px solid var(--devops-line); border-radius: 0; background: transparent; padding: 0; }
-.devops-workspace .devops-capability-fields > summary,
 .devops-workspace .devops-capability-card .l5-disclosure > summary { padding: 12px 0; cursor: pointer; font-weight: 600; border: 0; }
 .devops-workspace .devops-capability-card .l5-disclosure > summary { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .devops-workspace .devops-capability-card .l5-disclosure > summary > span { margin-left: auto; }
 .devops-workspace .devops-capability-card .l5-disclosure-content { padding: 0 0 12px; }
-.devops-workspace .devops-capability-fields[open] > * + * { margin-top: 16px; }
-.devops-workspace .devops-capability-fields[open] { padding-bottom: 16px; }
+.devops-workspace .devops-capability-fields > * + * { margin-top: 16px; }
+.devops-workspace .devops-capability-fields { padding-bottom: 16px; }
 .devops-workspace .devops-capability-fields :is(fieldset, details) { min-width: 0; }
 .devops-workspace .devops-capability-card .l5-setup-agent label:has(> input[type=checkbox]) { flex-direction: row; }
 .devops-workspace .devops-setup-notes { overflow-wrap: anywhere; }

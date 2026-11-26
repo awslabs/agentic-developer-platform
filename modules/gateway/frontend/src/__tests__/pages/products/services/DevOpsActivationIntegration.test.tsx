@@ -34,9 +34,7 @@ describe('activation configuration handoff', () => {
     fireEvent.change(policy, { target: { value: '{"unsaved":"policy draft"}' } });
     fireEvent.change(screen.getByLabelText('AWS Region'), { target: { value: 'us-west-2' } });
     await userEvent.click(screen.getByRole('button', { name: 'Close Edit DevOps setup' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Configure investigation', exact: true }));
     await userEvent.click(screen.getByRole('button', { name: 'Confirm reviewed activation' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Close Configure investigation' }));
     await userEvent.click(screen.getByRole('button', { name: 'Change setup' }));
     expect(accounts).toHaveValue('[{"unsaved":"account draft"}]');
     expect(policy).toHaveValue('{"unsaved":"policy draft"}');

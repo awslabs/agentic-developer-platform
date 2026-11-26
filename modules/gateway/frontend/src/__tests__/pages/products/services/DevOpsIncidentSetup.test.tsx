@@ -8,12 +8,12 @@ import { saveDevOpsConfiguration, type DevOpsConfiguration } from '@/services/l5
 vi.mock('@/services/api', () => ({ apiClient: { get: vi.fn(), requestWithEtag: vi.fn(), requestWithOptionalEtag: vi.fn(), request: vi.fn() } }));
 vi.mock('@/services/l5OwnerConsent', () => ({ listOwnerGrants: vi.fn() }));
 vi.mock('@/services/l5Services', async original => ({ ...await original<typeof import('@/services/l5Services')>(), saveDevOpsConfiguration: vi.fn() }));
-vi.mock('@/pages/products/services/DevOpsReleaseSetup', () => ({ ReleaseForm: () => <p>ADP Agent setup progress</p> }));
+vi.mock('@/pages/products/services/DevOpsReleaseSetup', () => ({ ReleaseForm: ({ children }: { children: React.ReactNode }) => <>{children}<p>ADP Agent setup progress</p></> }));
 const arn = 'arn:aws:cloudwatch:us-east-1:123456789012:alarm:adp-devops-errors';
 const environment = { record_id: 'environment', record_type: 'environment' };
 const manual = { trigger_id: 'manual', kind: 'manual', binding_id: 'binding', resource_refs: [{ record_id: 'arn:aws:lambda:us-east-1:123456789012:function:app' }], telemetry_refs: [] };
 const value = { configuration_id: 'config', revision: 1, hash: 'hash', settings: { enabled: true, source_refs: [environment],
-  devops: { trigger_policies: [manual], incident_sources: [] } } } as unknown as DevOpsConfiguration;
+  devops: { hosting_connection_ref: { record_id: 'connection' }, region: 'us-east-1', trigger_policies: [manual], incident_sources: [] } } } as unknown as DevOpsConfiguration;
 beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
@@ -25,12 +25,10 @@ afterEach(cleanup);
 it('creates a first allowance without an existing revision, using create-only preconditions', async () => {
   vi.mocked(apiClient.requestWithOptionalEtag).mockResolvedValue({ value: { budget_amount_usd: null, exposure_usd: '0', policy_ref: null }, etag: null });
   render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={vi.fn()} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   await waitFor(() => expect(apiClient.requestWithOptionalEtag).toHaveBeenCalled());
   expect(screen.queryByText(/did not return a revision token/)).not.toBeInTheDocument();
   await userEvent.click(await screen.findByLabelText(/Application errors/));
   await userEvent.click(screen.getByLabelText('Automatically investigate selected alarms'));
-  await userEvent.click(screen.getByText('Advanced: investigation allowance'));
   await userEvent.type(screen.getByLabelText(/Daily allowance/), '5');
   await userEvent.click(screen.getByRole('button', { name: 'Save alarm routing' }));
   await waitFor(() => expect(apiClient.requestWithEtag).toHaveBeenCalledWith(expect.stringContaining('/budget/daily'), expect.objectContaining({
@@ -41,7 +39,6 @@ it('creates a first allowance without an existing revision, using create-only pr
 it('still rejects an existing allowance without its revision token', async () => {
   vi.mocked(apiClient.requestWithOptionalEtag).mockResolvedValue({ value: { budget_amount_usd: '5', exposure_usd: '0', policy_ref: { record_id: 'product-allowance' } }, etag: null });
   render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={vi.fn()} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   expect(await screen.findByRole('alert')).toHaveTextContent('did not return a revision token');
   expect(apiClient.requestWithEtag).not.toHaveBeenCalled();
 });
@@ -53,7 +50,6 @@ it.each([
   const selected = { ...value, settings: { ...value.settings, devops: { ...value.settings.devops,
     trigger_policies: [{ ...manual, resource_refs: [{ record_id: `arn:aws:${resource}` }] }] } } } as unknown as DevOpsConfiguration;
   render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value: selected, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={vi.fn()} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   await userEvent.click(await screen.findByText('Create a workload alarm'));
   await userEvent.click(screen.getByRole('button', { name: label }));
   await waitFor(() => expect(apiClient.request).toHaveBeenCalledWith('/v1/products/p/projects/j/services/devops/bindings/binding/alarms', {
@@ -65,7 +61,6 @@ it.each([
 it('saves selected workload alarms and retains the same request after a lost response', async () => {
   vi.mocked(saveDevOpsConfiguration).mockRejectedValueOnce(new Error('Response lost')).mockResolvedValueOnce({ value, etag: 'next' });
   render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={vi.fn()} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   await userEvent.click(await screen.findByLabelText(/Application errors/));
   await userEvent.click(screen.getByLabelText('Automatically investigate selected alarms'));
   await userEvent.click(screen.getByRole('button', { name: 'Save alarm routing' }));
@@ -82,7 +77,6 @@ it('shows missing permission and keeps the controlled alarm test unavailable unt
   const selected = { ...value, settings: { ...value.settings, devops: { ...value.settings.devops,
     trigger_policies: [manual, { ...manual, kind: 'native_event', paused: false }], incident_sources: [{ alarm_arn: arn }] } } } as unknown as DevOpsConfiguration;
   render(<DevOpsIncidentSetup productId="p" projectId="j" tenantId="t" configuration={{ value: selected, etag: 'etag' }} onSaved={vi.fn()} onManageAccess={onManageAccess} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   await waitFor(() => expect(listOwnerGrants).toHaveBeenCalled());
   expect(screen.getByText(/Access approval needed/)).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Grant investigation access' }));
@@ -94,14 +88,12 @@ it('shows missing permission and keeps the controlled alarm test unavailable unt
 it('refreshes saved routing on a new configuration revision while retaining user edits', async () => {
   const props = { productId: 'p', projectId: 'j', tenantId: 't', onSaved: vi.fn(), onManageAccess: vi.fn() };
   const { rerender } = render(<DevOpsIncidentSetup {...props} configuration={{ value, etag: 'etag' }} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   await screen.findByLabelText(/Application errors/);
   await userEvent.type(screen.getByLabelText('Investigation guidance'), 'Keep my guidance');
   const saved = { ...value, revision: 2, settings: { ...value.settings, devops: { ...value.settings.devops,
     trigger_policies: [manual, { ...manual, kind: 'native_event', paused: false }],
     incident_sources: [{ alarm_arn: arn, investigation_guidance: 'Agent guidance' }] } } } as unknown as DevOpsConfiguration;
   rerender(<DevOpsIncidentSetup {...props} configuration={{ value: saved, etag: 'new' }} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   await waitFor(() => expect(screen.getByLabelText('Automatically investigate selected alarms')).toBeChecked());
   expect(screen.getByLabelText(/Application errors/)).toBeChecked();
   expect(screen.getByLabelText('Investigation guidance')).toHaveValue('Keep my guidance');
@@ -111,7 +103,6 @@ it('retains original save preconditions when configuration refreshes after a los
   vi.mocked(saveDevOpsConfiguration).mockRejectedValue(new Error('Response lost'));
   const props = { productId: 'p', projectId: 'j', tenantId: 't', onSaved: vi.fn(), onManageAccess: vi.fn() };
   const { rerender } = render(<DevOpsIncidentSetup {...props} configuration={{ value, etag: 'original-etag' }} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   await userEvent.click(await screen.findByLabelText(/Application errors/));
   await userEvent.click(screen.getByLabelText('Automatically investigate selected alarms'));
   await userEvent.click(screen.getByRole('button', { name: 'Save alarm routing' }));
@@ -119,7 +110,6 @@ it('retains original save preconditions when configuration refreshes after a los
   vi.mocked(apiClient.get).mockResolvedValue({ configuration_revision: 2, receiver: { state: 'ready' },
     alarms: [{ alarm_arn: arn, name: 'Application errors', state: 'OK', alarm_revision: 'revision' }] });
   rerender(<DevOpsIncidentSetup {...props} configuration={{ value: { ...value, revision: 2 }, etag: 'new-etag' }} />);
-  await userEvent.click(screen.getByText('Configure alarms', { exact: true }));
   await waitFor(() => expect(apiClient.get).toHaveBeenCalledTimes(2));
   await userEvent.click(screen.getByRole('button', { name: 'Retry save' }));
   expect(vi.mocked(saveDevOpsConfiguration).mock.calls[1]).toEqual(vi.mocked(saveDevOpsConfiguration).mock.calls[0]);
