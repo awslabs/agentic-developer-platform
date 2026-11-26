@@ -349,3 +349,15 @@ async def test_completed_task_guidance_requires_verified_success(monkeypatch, ch
     else:
         raw["deadline_at"] = "2000-01-01T00:00:00Z"
     assert not await checking_task_authorizes_guidance(check, datetime.now(UTC))
+
+
+async def test_activity_includes_current_worker_explanations_without_a_pr(session, scope, monkeypatch):
+    from src.orchestration import supervisor_activity
+
+    snapshot = {"nodes": [{"node_id": scope.node.id, "attempt": 1, "run_id": "verified-run"}]}
+    monkeypatch.setattr(supervisor, "bounded_evidence", AsyncMock(return_value=snapshot))
+    read = AsyncMock(return_value={"status": "observed", "recent": [{"text": "Considering a generator; need guidance"}]})
+    monkeypatch.setattr(supervisor_activity, "read_worker_explanations", read)
+    result = await tools.inspect(session, scope.flow, scope.check, body("inspect", {"kind": "activity", "node_id": scope.node.id}).payload)
+    read.assert_awaited_once_with(scope.flow, "verified-run")
+    assert result["worker_explanations"]["recent"][0]["text"] == "Considering a generator; need guidance"
