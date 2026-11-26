@@ -412,15 +412,6 @@ resource "aws_iam_role_policy" "image_builder" {
         Condition = { StringEquals = local.image_builder_resource_tags }
       },
       {
-        Sid      = "BuilderEnaAttribute"
-        Effect   = "Allow"
-        Action   = ["ec2:ModifyInstanceAttribute"]
-        Resource = "${local.image_builder_ec2_arn}:instance/*"
-        Condition = { StringEquals = merge(local.image_builder_resource_tags, {
-          "ec2:Attribute" = "enaSupport"
-        }) }
-      },
-      {
         Sid       = "ImageFromBuilderInstance"
         Effect    = "Allow"
         Action    = ["ec2:CreateImage"]
@@ -437,13 +428,33 @@ resource "aws_iam_role_policy" "image_builder" {
         Condition = { StringEquals = local.image_builder_request_tags }
       },
       {
-        Sid      = "BuilderImageAttributes"
+        # Packer uses the typed Description.Value field, not the primitive
+        # Attribute selector. Its base description ends with a 40-char commit;
+        # the Crew description is constant. Both require current ownership.
+        Sid      = "BuilderImageDescription"
         Effect   = "Allow"
         Action   = ["ec2:ModifyImageAttribute"]
         Resource = "arn:aws:ec2:${var.region}::image/*"
-        Condition = { StringEquals = merge(local.image_builder_resource_tags, {
-          "ec2:Attribute" = ["description", "imdsSupport"]
-        }) }
+        Condition = {
+          StringEquals = local.image_builder_resource_tags
+          StringLike = {
+            "ec2:Attribute/Description" = [
+              "Clean Dev Box Linux base, source ????????????????????????????????????????",
+              "Pinned Crew profile on approved private Dev Box base",
+            ]
+          }
+          Null = { "ec2:Attribute" = "true", "ec2:Attribute/ImdsSupport" = "true" }
+        }
+      },
+      {
+        Sid      = "BuilderImageImdsSupport"
+        Effect   = "Allow"
+        Action   = ["ec2:ModifyImageAttribute"]
+        Resource = "arn:aws:ec2:${var.region}::image/*"
+        Condition = {
+          StringEquals = merge(local.image_builder_resource_tags, { "ec2:Attribute/ImdsSupport" = "v2.0" })
+          Null         = { "ec2:Attribute" = "true", "ec2:Attribute/Description" = "true" }
+        }
       },
       {
         Sid    = "BuilderCleanup"

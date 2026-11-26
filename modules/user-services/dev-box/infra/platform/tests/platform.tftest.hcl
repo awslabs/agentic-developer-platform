@@ -84,7 +84,7 @@ run "endpoints_key_and_builder" {
       for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement : statement.Action
       ])), toset([
       "ec2:CopyImage", "ec2:RegisterImage", "ec2:CreateVolume", "ec2:AttachVolume", "ec2:DetachVolume",
-      "ec2:ModifySnapshotAttribute", "ec2:AuthorizeSecurityGroupIngress", "ec2:DeleteTags",
+      "ec2:ModifySnapshotAttribute", "ec2:ModifyInstanceAttribute", "ec2:AuthorizeSecurityGroupIngress", "ec2:DeleteTags",
     ]))) == 0
     error_message = "The fixed amazon-ebs build must not gain copy, sharing, network mutation, arbitrary volume or ownership-removal permissions."
   }
@@ -151,16 +151,42 @@ run "endpoints_key_and_builder" {
     error_message = "Tag-on-create authorization must not permit standalone ownership claims; later tagging must preserve already-owned caller and builder tags."
   }
   assert {
+    condition = toset([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement : statement.Sid
+      if contains(statement.Action, "ec2:ModifyImageAttribute")
+    ]) == toset(["BuilderImageDescription", "BuilderImageImdsSupport"])
+    error_message = "Only the two typed AMI field requests used by the pinned Packer plugin may be authorized."
+  }
+  assert {
     condition = one([
       for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
-      toset(statement.Condition.StringEquals["ec2:Attribute"]) == toset(["description", "imdsSupport"])
-      if statement.Sid == "BuilderImageAttributes"
+      toset(statement.Condition.StringLike["ec2:Attribute/Description"]) == toset([
+        "Clean Dev Box Linux base, source ${join("", [for index in range(40) : "?"])}",
+        "Pinned Crew profile on approved private Dev Box base",
+      ]) &&
+      statement.Condition.Null["ec2:Attribute"] == "true" &&
+      statement.Condition.Null["ec2:Attribute/ImdsSupport"] == "true"
+      if statement.Sid == "BuilderImageDescription"
       ]) && one([
       for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
-      statement.Condition.StringEquals["ec2:Attribute"] == "enaSupport"
-      if statement.Sid == "BuilderEnaAttribute"
+      statement.Condition.StringEquals["ec2:Attribute/ImdsSupport"] == "v2.0" &&
+      statement.Condition.Null["ec2:Attribute"] == "true" &&
+      statement.Condition.Null["ec2:Attribute/Description"] == "true"
+      if statement.Sid == "BuilderImageImdsSupport"
     ])
-    error_message = "Attribute permissions must not permit AMI sharing or changing a builder's security groups."
+    error_message = "Typed Description/ImdsSupport keys must match Packer values and reject mixed typed fields or primitive selectors; the primitive ec2:Attribute key cannot authorize typed requests."
+  }
+  assert {
+    condition = (
+      regex("ami_description[[:space:]]*=[[:space:]]*\"([^\"]+)\"", file("${path.module}/../../image/base.pkr.hcl"))[0] == "Clean Dev Box Linux base, source $${var.source_revision}" &&
+      regex("ami_description[[:space:]]*=[[:space:]]*\"([^\"]+)\"", file("${path.module}/../../image/crew.pkr.hcl"))[0] == "Pinned Crew profile on approved private Dev Box base" &&
+      alltrue([for template in ["base", "crew"] :
+        regex("imds_support[[:space:]]*=[[:space:]]*\"([^\"]+)\"", file("${path.module}/../../image/${template}.pkr.hcl"))[0] == "v2.0" &&
+        strcontains(file("${path.module}/../../image/${template}.pkr.hcl"), "regex(\"^[0-9a-f]{40}$\", var.source_revision)") &&
+        !can(regex("(?m)^[[:space:]]*ena_support[[:space:]]*=", file("${path.module}/../../image/${template}.pkr.hcl")))
+      ])
+    )
+    error_message = "Template description, revision, IMDS or ENA changes must update the matching IAM grants before a build can be released."
   }
   assert {
     condition = one([
