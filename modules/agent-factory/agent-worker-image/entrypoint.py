@@ -1185,6 +1185,17 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
         with tempfile.TemporaryDirectory(prefix="adp-gitlab-") as directory:
             session = post_self("/gitlab/session", {})
             env = prepare(session, envelope, WORK_DIR, directory)
+            # Match GitHub's dispatch model for every native SDK child, including
+            # reviewer repairs and AI-DLC stages, without changing the worker's defaults.
+            for field in ("model_requested", "model_resolved"):
+                name = f"ADP_{field.upper()}"
+                if envelope.get(field):
+                    env[name] = envelope[field]
+                else:
+                    env.pop(name, None)
+            env["ANTHROPIC_MODEL"] = envelope.get("model_resolved") or env.get(
+                "ANTHROPIC_MODEL", "global.anthropic.claude-sonnet-5"
+            )
             session.pop("token", None)
             if flow_delivery is not None or persona == "aidlc":
                 for name in ("ADP_REPOSITORY_PROVIDER", "ADP_GITLAB_INSTANCE", "ADP_GITLAB_PROJECT_ID", "ADP_GITLAB_TOKEN_FILE", "TARGET_REPO", "ISSUE_NUMBER"):

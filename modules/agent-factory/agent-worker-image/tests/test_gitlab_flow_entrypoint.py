@@ -132,3 +132,94 @@ def test_aidlc_runs_host_with_claude_gateway_and_uses_native_planning_result(wor
     worker.finish.assert_not_called()
     worker.agent.assert_called_once()
     assert '#note_1' in worker.entry.update_invocation_status.call_args.kwargs['summary']
+
+
+@pytest.mark.parametrize("persona", [
+    "agent-codex-developer", "agent-codex-architect", "agent-codex-reviewer",
+    "agent-codex-product", "agent-codex-intent-refinement", "agent-codex-pm",
+    "agent-codex-operations",
+])
+@pytest.mark.parametrize("requested", [None, "gpt6-luna"])
+def test_gitlab_codex_launch_preserves_dispatch_model(worker, monkeypatch, persona, requested):
+    import os
+    from lib import gitlab_checkout
+
+    inherited = {
+        "ADP_MODEL_RESOLVED": "openai.gpt-6-astra",
+        "ADP_MODEL_REQUESTED": "gpt6-astra",
+        "ANTHROPIC_MODEL": "global.anthropic.claude-sonnet-5",
+        "CODEX_DEVELOPER_MODEL": "openai.gpt-6-sol",
+        "CODEX_REVIEWER_MODEL": "openai.gpt-6-sol",
+        "CODEX_ARCHITECT_MODEL": "openai.gpt-6-sol",
+    }
+    for name, value in inherited.items():
+        monkeypatch.setenv(name, value)
+    prepare = gitlab_checkout.prepare
+    monkeypatch.setattr(gitlab_checkout, "prepare", lambda *args: {**prepare(*args), **inherited})
+    worker.envelope.update(persona=persona, model_resolved="openai.gpt-6-luna")
+    if requested is not None:
+        worker.envelope["model_requested"] = requested
+
+    assert run(worker) == 0
+    launched = worker.agent.call_args.kwargs["env"]
+    assert launched["ADP_MODEL_RESOLVED"] == "openai.gpt-6-luna"
+    assert launched["ANTHROPIC_MODEL"] == "openai.gpt-6-luna"
+    assert launched.get("ADP_MODEL_REQUESTED") == requested
+    for name in ("CODEX_DEVELOPER_MODEL", "CODEX_REVIEWER_MODEL", "CODEX_ARCHITECT_MODEL"):
+        assert launched[name] == inherited[name]
+    # The selected model belongs to this child, not to a later run or the host.
+    assert {name: os.environ.get(name) for name in inherited} == inherited
+
+
+def test_gitlab_without_assignment_does_not_reuse_prior_model_hints(worker, monkeypatch):
+    from lib import gitlab_checkout
+
+    prepare = gitlab_checkout.prepare
+    monkeypatch.setattr(gitlab_checkout, "prepare", lambda *args: {
+        **prepare(*args), "ADP_MODEL_RESOLVED": "openai.gpt-6-astra",
+        "ADP_MODEL_REQUESTED": "gpt6-astra", "ANTHROPIC_MODEL": "deployment-default",
+        "CODEX_DEVELOPER_MODEL": "openai.gpt-6-sol",
+    })
+    assert run(worker) == 0
+    launched = worker.agent.call_args.kwargs["env"]
+    assert "ADP_MODEL_RESOLVED" not in launched
+    assert "ADP_MODEL_REQUESTED" not in launched
+    assert launched["ANTHROPIC_MODEL"] == "deployment-default"
+    assert launched["CODEX_DEVELOPER_MODEL"] == "openai.gpt-6-sol"
+
+
+def test_gitlab_aidlc_stages_inherit_the_dispatch_model(worker, monkeypatch):
+    import os
+    from pathlib import Path
+    from lib import gitlab_aidlc, gitlab_checkout, gitlab_flow_delivery
+
+    selected = "global.anthropic.claude-opus-5-5"
+    worker.envelope.update(persona="aidlc", model_resolved=selected, model_requested="opus")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "global.anthropic.claude-sonnet-5")
+    prepare = gitlab_checkout.prepare
+    monkeypatch.setattr(gitlab_checkout, "prepare", lambda *args: {
+        **prepare(*args), "ANTHROPIC_MODEL": os.environ["ANTHROPIC_MODEL"],
+    })
+    monkeypatch.setattr(gitlab_flow_delivery, "prepare", lambda _: None)
+    monkeypatch.setattr(gitlab_aidlc, "broker", Mock())
+
+    def agent(command, **kwargs):
+        assert command == ["node", "/app/dist/gitlab-aidlc-entry.js"]
+        env = kwargs["env"]
+        assert env["ANTHROPIC_MODEL"] == selected
+        assert env["ADP_MODEL_RESOLVED"] == selected
+        assert env["ADP_MODEL_REQUESTED"] == "opus"
+        Path(env["ADP_AIDLC_STAGE_OUTPUT"]).write_text('{"report":"Plan"}')
+        return SimpleNamespace(returncode=0)
+
+    worker.agent.side_effect = agent
+
+    def planning(workspace, env, generate):
+        assert generate("Plan") == {"report": "Plan"}
+        assert generate("Revise") == {"report": "Plan"}
+        return "https://gitlab.example.test/group/planning/-/issues/3#note_1"
+
+    monkeypatch.setattr(gitlab_aidlc, "run", planning)
+    assert run(worker) == 0
+    assert worker.agent.call_count == 2
+    assert os.environ["ANTHROPIC_MODEL"] == "global.anthropic.claude-sonnet-5"
