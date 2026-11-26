@@ -100,8 +100,10 @@ def validate(config, account, environment, region):
             or foundation['snapshot_max_gb_per_owner'] < 1):
         raise ValueError('Dev Box disk, snapshot or running limits are inconsistent')
     return {
+        # Bootstrap mode is omitted deliberately: the stage retains the live
+        # SSM selection, and defaults to image only when no mode is published.
         'dev-box': {**foundation, 'account_id': account, 'environment': environment, 'region': region,
-                    'stage_enabled': True, 'crew_bootstrap': 'image'},
+                    'stage_enabled': True},
         'dev-box-platform': {**platform, 'image_builder_enabled': True},
     }
 

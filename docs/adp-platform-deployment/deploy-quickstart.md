@@ -168,7 +168,8 @@ written to the deployment journal; the run refuses before any build without it.
 The EC2 developer desktop is not part of the core platform. `--dev-box on` (or
 `ADP_DEV_BOX=on`; passed through by `deploy.sh`) runs its stage after the agent
 factory; `--dev-box-only` adds it to an existing environment on its own. Both call
-`modules/user-services/dev-box/scripts/deploy-dev-box.sh`. For a customer release,
+`modules/user-services/dev-box/scripts/deploy-dev-box.sh`. For a customer release
+on an existing compatible gateway,
 pass `--dev-box-config FILE` with the target's network, owner organization,
 approved model and capacity/cost limits. Published releases discard bundled
 development Dev Box inputs; the module is off unless selected. The installer

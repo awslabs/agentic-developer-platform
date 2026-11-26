@@ -38,6 +38,7 @@ elif args[:2] == ['ssm', 'get-parameter']:
     if value is None: sys.exit(255)
     print(value)
 elif args[0] == 'dynamodb': print('[]' if '--output' in args and flag('--output') == 'json' else 'None')
+elif args[:2] == ['ec2', 'describe-images']: print(json.dumps(state.get('image_tags', [])))
 elif args[0] == 'ec2': print('[]')
 elif args[0] == 'eks': print('https://oidc.eks.us-east-1.amazonaws.com/id/ABC')
 elif args[0] == 'rds': print('db-ABC')
@@ -92,7 +93,8 @@ def stage(tmp_path):
         (binaries / command).chmod(0o755)
     state, log = tmp_path / 'state.json', tmp_path / 'calls.jsonl'
     state.write_text('{}')
-    env = dict(os.environ, PATH=f'{binaries}:{os.environ["PATH"]}', FIXTURE_STATE=str(state), FIXTURE_LOG=str(log))
+    env = {key: value for key, value in os.environ.items() if not key.startswith('ADP_')}
+    env.update(PATH=f'{binaries}:{os.environ["PATH"]}', FIXTURE_STATE=str(state), FIXTURE_LOG=str(log))
 
     class Stage:
         def run(self, *args):
@@ -103,6 +105,26 @@ def stage(tmp_path):
             state.write_text(json.dumps({PREFIX+key: value for key, value in {
                 'image-id': AMI, 'image-revision': 'base-crew-'+profile if profile else 'base-r1',
                 'image-source-revision': SOURCE, 'profile-revision': profile}.items()}))
+
+        def configure_through_launcher(self):
+            # Exercise the real top-level --update --dev-box-only config route.
+            # Halt at the subsequent Terraform helper boundary, then use the
+            # same rendered files in the actual module stage below.
+            for name in ('deploy-all.sh', 'deploy-prerequisites.sh', 'gateway-rollout.sh', 'load-deploy-config.sh'):
+                shutil.copy(ROOT / 'platform/scripts' / name, platform / name)
+            (platform / 'terraform-update.sh').write_text('exit 79\n')
+            shutil.copy(MODULE / 'scripts/prepare-config.py', scripts)
+            doc = (ROOT / 'docs/adp-platform-deployment/dev-box-setup.md').read_text()
+            data = json.loads(doc.split('```json\n', 1)[1].split('\n```', 1)[0])
+            data['foundation']['crew_model_id'] = 'approved-model'
+            private_config = tmp_path / 'customer dev-box.json'
+            private_config.write_text(json.dumps(data))
+            result = subprocess.run(['bash', str(platform / 'deploy-all.sh'), '--update', '--dev-box-only',
+                                     '--env', 'dev', '--region', 'us-east-1', '--dev-box-config', str(private_config)],
+                                    env=env, text=True, capture_output=True)
+            assert result.returncode == 79, result.stderr + result.stdout
+            assert 'Prepared target-bound Dev Box inputs' in result.stdout
+            assert 'crew_bootstrap' not in foundation.read_text()
 
         @property
         def calls(self):
@@ -185,3 +207,76 @@ def test_user_data_keeps_existing_base_image_and_pinned_bundle(stage):
     assert result.returncode == 73, result.stderr + result.stdout
     assert not any(call[0] == 'crew-release' for call in stage.calls)
     assert 'Crew bootstrap: user-data' in result.stdout
+
+
+@pytest.mark.parametrize('mode', [None, 'image', 'user-data'])
+def test_actual_config_route_retains_live_mode_and_defaults_only_new_install(stage, mode):
+    if mode:
+        stage.published(profile='r1' if mode == 'image' else '')
+        values = json.loads(stage.state.read_text())
+        values.update({PREFIX+'crew-bootstrap': mode, PREFIX+'crew-bundle-sha256': 'b'*64,
+                       PREFIX+'crew-bundle-revision': 'bundle-r1'})
+        stage.state.write_text(json.dumps(values))
+    stage.configure_through_launcher()
+    result = stage.run()
+    assert result.returncode == 73, result.stderr + result.stdout
+    pipelines = [call for call in stage.calls if call[0] == 'crew-release']
+    if mode == 'user-data':
+        assert not pipelines and 'Crew bootstrap: user-data' in result.stdout
+    else:
+        pipeline, = pipelines
+        assert ('--pin' if mode is None else '--skip-image') in pipeline
+
+
+def base_with_stale_profile(stage, extra_tags=None):
+    stage.published()
+    values = json.loads(stage.state.read_text())
+    values[PREFIX+'image-revision'] = 'base-r1'
+    tags = {'adp:component': 'dev-box', 'adp:image-revision': 'base-r1', 'adp:source-revision': SOURCE}
+    tags.update(extra_tags or {})
+    values['image_tags'] = [{'Key': key, 'Value': value} for key, value in tags.items()]
+    stage.state.write_text(json.dumps(values))
+
+
+def test_verified_base_ami_with_stale_ssm_profile_is_rebuilt(stage):
+    base_with_stale_profile(stage)
+    result = stage.run()
+    assert result.returncode == 73, result.stderr + result.stdout
+    pipeline, = [call for call in stage.calls if call[0] == 'crew-release']
+    assert '--pin' in pipeline and '--skip-image' not in pipeline
+    tag_read = next(call for call in stage.calls if call[:3] == ['aws', 'ec2', 'describe-images'])
+    assert tag_read[tag_read.index('--image-ids')+1] == AMI
+    assert stage.calls.index(tag_read) < stage.calls.index(pipeline)
+
+
+@pytest.mark.parametrize('tags', [
+    {'adp:profile-revision': 'r1'}, {'adp:component': 'unrelated'},
+    {'adp:image-revision': 'base-crew-r1'}, {'adp:source-revision': 'b'*40},
+])
+def test_inconsistent_base_tags_do_not_trigger_automatic_rebuild(stage, tags):
+    base_with_stale_profile(stage, tags)
+    result = stage.run()
+    assert result.returncode == 2 and 'base-image tags disagree' in result.stderr
+    assert not any(call[0] == 'crew-release' for call in stage.calls)
+
+
+@pytest.mark.parametrize('skip,mode', [('false', 'false'), ('true', 'auto'), ('true', 'true')])
+def test_owner_verification_opt_out_never_discovers_credentials(tmp_path, skip, mode):
+    # Execute the original stage's verification boundary, with fake owner tools;
+    # earlier infrastructure stages are independent of credential discovery.
+    source = (MODULE / 'scripts/deploy-dev-box.sh').read_text()
+    verification = source.split('step "[7/7] Live verification"', 1)[1].split('\necho ""', 1)[0]
+    calls = tmp_path / 'owner-calls'
+    adp = tmp_path / 'adp'
+    adp.write_text('#!/bin/sh\necho token >> "$OWNER_CALLS"\nexit 0\n')
+    adp.chmod(0o755)
+    for name in ('verify-dev-box.py', 'verify-owner-paths.py'):
+        (tmp_path / name).write_text('raise AssertionError("owner verifier must not run")\n')
+    env = {key: value for key, value in os.environ.items() if not key.startswith('ADP_')}
+    env.update(PATH=f'{tmp_path}:{os.environ["PATH"]}', HOME=str(tmp_path), OWNER_CALLS=str(calls),
+               SKIP_VERIFY=skip, VERIFY_LIVE=mode, SCRIPT_DIR=str(tmp_path), ENVIRONMENT='dev', AWS_REGION='us-east-1')
+    result = subprocess.run(['bash', '-c', 'set -eu\nwarn() { echo "$1"; }\n' + verification],
+                            env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert not calls.exists()
+    assert 'No operator token available' not in result.stdout

@@ -46,7 +46,7 @@ def test_rendered_modules_preserve_explicit_limits_and_existing_parser(tmp_path)
     foundation = modules / 'dev-box.tfvars'
     content = foundation.read_text()
     assert 'budget_usd = "10"' in content and 'stage_enabled = true' in content
-    assert 'crew_bootstrap = "image"' in content and '879318057152' not in content
+    assert 'crew_bootstrap' not in content and '879318057152' not in content
     assert foundation.stat().st_mode & 0o777 == 0o600
     assert 'image_builder_enabled = true' in (modules / 'dev-box-platform.tfvars').read_text()
     # Terraform parses actual output and confirms JSON map/list values form HCL.

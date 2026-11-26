@@ -1,7 +1,8 @@
 # First-time optional Dev Box setup
 
-Select Dev Box through the normal release installer. It provisions the module's
-EC2 image builder, encrypted storage, networking, IAM, launch template, controller
+Add Dev Box to an existing compatible ADP gateway through the normal release
+installer. It provisions the module's EC2 image builder, encrypted storage,
+networking, IAM, launch template, controller
 and admission policy. The first image build includes the pinned Crew profile,
 Claude Code, Codex and ADP CLI through the existing Crew release pipeline.
 Owner login and host enrollment happen through ADP after installation.
@@ -89,10 +90,12 @@ ADP_DEV_BOX_VERIFY_LIVE=false ./deploy.sh --aws-profile customer \
   --dev-box-only --dev-box-config /private/dev-box.json
 ```
 
-For a full install/update, use `--dev-box on --dev-box-config /private/dev-box.json`
-instead of `--dev-box-only`. A fresh full install also needs the administrator
-email described in the quickstart. Pass the same reviewed JSON on future
-published-release Dev Box updates; the launcher does not copy a dirty checkout's
+For an existing target's full platform update, use
+`--update --dev-box on --dev-box-config /private/dev-box.json` instead of
+`--dev-box-only`. This configuration path requires the gateway's actual network,
+API, organization and qualified model to exist already; it does not discover
+future bindings for a fresh full-platform installation. Pass the same reviewed
+JSON on future published-release Dev Box updates; the launcher does not copy a dirty checkout's
 inputs. `--dev-box off` skips the module and cannot combine with its config.
 
 The JSON's account, environment and region must match the active target before
@@ -106,8 +109,10 @@ The stage builds the bundle and Crew AMI using `release-crew-image.sh --pin`
 when no image/profile is published. It verifies the resulting profile and AMI
 tags before the foundation runs. Subsequent runs verify and reuse an existing
 Crew AMI; deliberate rebuilds remain `deploy-dev-box.sh --build-image`. Existing
-explicit `--crew-bootstrap user-data` deployments retain their pinned-bundle
-path. No recursive stage apply or manual second image command is needed for a
+`user-data` deployments retain their persisted mode and pinned-bundle path when
+the JSON is rendered again. The config renderer leaves bootstrap mode omitted;
+the stage uses the live SSM selection and defaults to image only when absent.
+No recursive stage apply or manual second image command is needed for a
 first image-mode install.
 
 ## Owner setup and a real query
