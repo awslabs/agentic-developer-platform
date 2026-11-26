@@ -541,6 +541,8 @@ async def list_workspaces(
         for ws in pending:
             await observe_registration(db, ws)
         await db.commit()
+        for ws in pending:
+            await db.refresh(ws)
     cluster_ids = {ws.cluster_id for ws in workspaces if ws.cluster_id}
     account_ids = {ws.aws_account_id for ws in workspaces if ws.aws_account_id}
     clusters = (
@@ -648,6 +650,9 @@ async def get_workspace(
 
         await observe_registration(db, workspace)
         await db.commit()
+        # Registration expires the database-generated updated_at value.
+        # Load it asynchronously before the synchronous response serializer.
+        await db.refresh(workspace)
     elif workspace.shared_cluster_id is None:
         await _reconcile_workspace_teardown(
             workspace, org_id, db, open_if_missing=False
@@ -895,10 +900,10 @@ async def generate_kubeconfig(
 ) -> KubeconfigResponse:
     """Generate a scoped kubeconfig for direct cluster access.
 
-    Exceptional path: brokered API operations are the default for workload access. The
-    exported config carries no credential — it uses an ``aws eks get-token`` exec plugin,
-    so the holder must still be authorized to assume the workspace role — and it always
-    pins the cluster's CA so clients verify the cluster's identity.
+    Registered namespace workspaces export their verified, short-lived member
+    credential. Dedicated exports require full execution activation and use an
+    ``aws eks get-token`` exec plugin under the caller's workspace role authority.
+    Both paths pin the cluster CA.
     """
     from app.services.eks_auth import EksAuthError, describe_cluster_ca
     from app.services.kubeconfig import KubeconfigError
@@ -926,6 +931,11 @@ async def generate_kubeconfig(
         result = await kubeconfig(db, workspace)
         response.headers["Cache-Control"] = "no-store"
         return result
+
+    from app.management import management_only
+
+    if management_only():
+        raise HTTPException(503, "Workspace execution is not activated")
 
     if workspace.status not in {STATUS_ACTIVE, "Active"}:
         raise HTTPException(

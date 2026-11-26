@@ -255,6 +255,50 @@ async def test_two_workspaces_share_cluster_with_independent_namespaces_and_retr
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["detail", "list"])
+async def test_registered_workspace_response_loads_database_updated_timestamp(
+    installation, monkeypatch, endpoint
+):
+    from sqlalchemy import inspect
+    from app.routers.workspaces import get_workspace, list_workspaces
+    from superplane_executor.workspace import Workspace as KubernetesWorkspace
+
+    result = await register(installation, body())
+    await credentials(result["workspace_id"])
+    monkeypatch.setattr(KubernetesWorkspace, "__init__", lambda *a, **kw: None)
+    monkeypatch.setattr(KubernetesWorkspace, "credentials", lambda *a, **kw: None)
+    original = registration.observe_registration
+    expired_after_update = []
+
+    async def observe(db, workspace):
+        await original(db, workspace)
+        # Exercise SQLAlchemy's real onupdate=func.now() expiration. Do not fake
+        # the session, force expiration, or supply a preloaded response object.
+        expired_after_update.append(
+            "updated_at" in inspect(workspace).expired_attributes
+        )
+
+    monkeypatch.setattr(registration, "observe_registration", observe)
+    workspace_id = uuid.UUID(result["workspace_id"])
+    async with async_session_test() as db:
+        if endpoint == "detail":
+            response = await get_workspace(workspace_id, org_id=installation.org, db=db)
+        else:
+            listing = await list_workspaces(
+                installation.request, org_id=installation.org, db=db
+            )
+            assert listing.total == 1
+            response = listing.workspaces[0]
+        assert expired_after_update == [True]
+        assert response.id == workspace_id
+        assert response.status == "registered"
+        assert response.updated_at == await db.scalar(
+            select(Workspace.updated_at).where(Workspace.id == workspace_id)
+        )
+        assert response.model_dump(mode="json")["updated_at"]
+
+
+@pytest.mark.asyncio
 async def test_namespace_uid_survives_failure_after_creation(installation, monkeypatch):
     data = body()
 
@@ -537,14 +581,82 @@ def test_unfiltered_workspace_list_retains_old_response_shape():
 
 
 @pytest.mark.asyncio
+async def test_namespace_kubeconfig_route_requires_explicit_direct_mode(monkeypatch):
+    from starlette.requests import Request
+    from app.management import enforce_management_surface
+
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", "true")
+    monkeypatch.setattr(settings, "superplane_direct_execution_enabled", False)
+    request = Request({
+        "type": "http", "method": "POST", "headers": [],
+        "route": SimpleNamespace(path="/workspaces/{workspace_id}/kubeconfig"),
+    })
+    with pytest.raises(HTTPException) as error:
+        await enforce_management_surface(request)
+    assert error.value.status_code == 503
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("management_mode", [False, True])
+async def test_direct_mode_does_not_enable_dedicated_kubeconfig(
+    installation, monkeypatch, management_mode
+):
+    from app.routers.workspaces import generate_kubeconfig
+    from app.services import eks_auth, kubeconfig, proxy
+
+    result = await register(installation, body())
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", str(management_mode).lower())
+    monkeypatch.setattr(settings, "superplane_direct_execution_enabled", True)
+    cloud_calls = []
+
+    def assume(*args, **kwargs):
+        cloud_calls.append("assume")
+        return {}
+
+    monkeypatch.setattr(proxy, "assume_role_for_cluster", assume)
+    monkeypatch.setattr(eks_auth, "describe_cluster_ca", lambda **kw: "offline-ca")
+    monkeypatch.setattr(
+        kubeconfig, "generate_kubeconfig",
+        lambda **kw: ("offline-dedicated-config", datetime.now(UTC)),
+    )
+    async with async_session_test() as db:
+        workspace = await db.get(Workspace, uuid.UUID(result["workspace_id"]))
+        workspace.shared_cluster_id = None
+        workspace.status = "active"
+        await db.commit()
+        if management_mode:
+            with pytest.raises(HTTPException) as error:
+                await generate_kubeconfig(
+                    workspace.id, Response(), org_id=installation.org, db=db
+                )
+            assert error.value.status_code == 503
+            assert not cloud_calls
+        else:
+            response = await generate_kubeconfig(
+                workspace.id, Response(), org_id=installation.org, db=db
+            )
+            assert response.kubeconfig == "offline-dedicated-config"
+            assert cloud_calls == ["assume"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("management_mode", [False, True])
 async def test_namespace_token_exports_current_mutator_and_rejects_wrong_namespace(
-    installation, monkeypatch, tmp_path
+    installation, monkeypatch, tmp_path, management_mode
 ):
     import base64
     import ssl
     import yaml
-    from app.services.management_access import kubeconfig
+    from starlette.requests import Request
+    from app.management import enforce_management_surface
+    from app.routers.workspaces import generate_kubeconfig
 
+    monkeypatch.setenv("SUPERPLANE_MANAGEMENT_ONLY", str(management_mode).lower())
+    monkeypatch.setattr(settings, "superplane_direct_execution_enabled", management_mode)
+    await enforce_management_surface(Request({
+        "type": "http", "method": "POST", "headers": [],
+        "route": SimpleNamespace(path="/workspaces/{workspace_id}/kubeconfig"),
+    }))
     result = await register(installation, body())
     await credentials(result["workspace_id"])
     monkeypatch.setattr(settings, "superplane_workspace_credentials_dir", str(tmp_path))
@@ -611,7 +723,11 @@ async def test_namespace_token_exports_current_mutator_and_rejects_wrong_namespa
         file.write_text(yaml.safe_dump(value))
         await registration.observe_registration(db, ws)
         assert ws.status == "registered"
-        response = await kubeconfig(db, ws)
+        http_response = Response()
+        response = await generate_kubeconfig(
+            ws.id, http_response, org_id=installation.org, db=db
+        )
+        assert http_response.headers["Cache-Control"] == "no-store"
         exported = yaml.safe_load(response.kubeconfig)
         assert exported["users"][0]["user"] == {"token": "offline-namespace-token"}
         assert exported["contexts"][0]["context"]["namespace"] == member.namespace
@@ -619,7 +735,14 @@ async def test_namespace_token_exports_current_mutator_and_rejects_wrong_namespa
         value["contexts"][0]["context"]["namespace"] = "superplane"
         file.write_text(yaml.safe_dump(value))
         with pytest.raises(HTTPException) as error:
-            await kubeconfig(db, ws)
+            await generate_kubeconfig(ws.id, Response(), org_id=installation.org, db=db)
+        assert error.value.status_code == 503
+        value["contexts"][0]["context"]["namespace"] = member.namespace
+        file.write_text(yaml.safe_dump(value))
+        row.state = "projected"
+        await db.flush()
+        with pytest.raises(HTTPException) as error:
+            await generate_kubeconfig(ws.id, Response(), org_id=installation.org, db=db)
         assert error.value.status_code == 503
 
 

@@ -116,6 +116,9 @@ MANAGEMENT_ROUTES = frozenset(
 
 DIRECT_ISSUE_ROUTES = frozenset(
     {
+        # Direct agents use the existing namespace credential export. The
+        # handler still refuses legacy dedicated exports in management mode.
+        ("POST", "/workspaces/{workspace_id}/kubeconfig"),
         ("POST", "/workspaces/{workspace_id}/capacity-requests/preview"),
         ("POST", "/workspaces/{workspace_id}/capacity-requests"),
         (
