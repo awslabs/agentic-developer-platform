@@ -1,4 +1,5 @@
 """Real git fixtures cover portable preparation without relaxing executable source."""
+import hashlib
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -27,6 +28,17 @@ def source(tmp_path):
     return root, sha, paths
 
 
+def test_matching_committed_bytes_produce_sha256_execution_receipts(source):
+    root, sha, paths = source
+    assert foundation.execution_sources(sha, paths, root=root) == {
+        name: hashlib.sha256(contents).hexdigest() for name, contents in {
+            'runner/main.tf': b'resource "test" "foundation" {}\n',
+            'scripts/planner.py': b'print("selected source")\n',
+            'codebuild/build.yml': b'version: 0.2\n',
+        }.items()
+    }
+
+
 def test_portable_environment_and_backend_generation_do_not_change_executable_inputs(source):
     root, sha, paths = source
     before = foundation.execution_sources(sha, paths, root=root)
@@ -36,10 +48,11 @@ def test_portable_environment_and_backend_generation_do_not_change_executable_in
     assert foundation.execution_sources(sha, paths, root=root) == before
 
 
-def test_tracked_code_changes_refuse_even_when_git_stat_checks_are_disabled(source):
+@pytest.mark.parametrize('contents', [b'print("different executable")\n', b'print("selected source")\r\n'])
+def test_tracked_code_changes_refuse_even_when_git_stat_checks_are_disabled(source, contents):
     root, sha, paths = source
     subprocess.run(['git', '-C', str(root), 'update-index', '--assume-unchanged', 'scripts/planner.py'], check=True)
-    (root / 'scripts/planner.py').write_text('print("different executable")\n')
+    (root / 'scripts/planner.py').write_bytes(contents)
     with pytest.raises(ValueError, match='differs from selected commit'):
         foundation.execution_sources(sha, paths, root=root)
 

@@ -124,8 +124,11 @@ def execution_sources(revision, paths, *, root=ROOT):
         path = root / relative
         require(path.is_file() and not path.is_symlink(), 'Source file is missing or replaced by a symlink')
         value = path.read_bytes()
-        actual = hashlib.sha1(b'blob ' + str(len(value)).encode() + b'\0' + value).hexdigest()
-        require(actual == oid.decode(), 'Executable source differs from selected commit')
+        # Compare the committed bytes directly; a Git object ID alone is not
+        # a security digest for the executable source we are about to use.
+        committed = subprocess.run(['git', '-C', str(root), 'cat-file', 'blob', oid.decode()],
+                                   capture_output=True, check=True).stdout
+        require(value == committed, 'Executable source differs from selected commit')
         manifest[relative] = hashlib.sha256(value).hexdigest()
     require(manifest, 'Selected executable source is absent from the commit')
     for selected_path in paths:
