@@ -46,15 +46,20 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     async with c.sessions.kw["bind"].begin() as connection:
         for model in (CapacityRequest, CapacityAllocation, CapacitySlot):
             await connection.run_sync(model.__table__.create)
-    native_aws = getattr(request, "param", "nebius") == "aws-native"
-    prejoin_recovery = getattr(request, "param", "nebius") == "aws-prejoin"
-    aws_hybrid = getattr(request, "param", "nebius") in {
+    scenario = getattr(request, "param", "nebius")
+    options = scenario if isinstance(scenario, dict) else {"provider": scenario}
+    native_aws = options["provider"] == "aws-native"
+    prejoin_recovery = options["provider"] == "aws-prejoin"
+    aws_hybrid = options["provider"] in {
         "aws",
         "aws-prejoin",
         "aws-native",
     }
     count = 1 if prejoin_recovery else 2
     c.aws_hybrid = aws_hybrid
+    c.physical_gpus = options.get("physical_gpus", 1)
+    c.allocatable_gpus = c.physical_gpus
+    c.join_gpu_counts = []
     from app.services.provisioning import get_operation_facade
 
     c.composition.ledger = get_operation_facade()._service.ledger
@@ -96,6 +101,11 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         plan.pop("region")
         plan["regions"] = [regional_profile_fixture(uuid.uuid4())["regions"][1]]
         plan.update(provider="aws", spot=True, accelerators=["A10G:1"])
+        if "gpu_ceiling" in options:
+            plan.update(
+                max_gpus_per_node=options["gpu_ceiling"],
+                physical_gpus=options["gpu_ceiling"],
+            )
     observed_binding = plan["regions"][0] if aws_hybrid else None
     if native_aws:
         observed_binding["region"] = "ap-south-2"
@@ -495,6 +505,8 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                         **common,
                         "id": iid,
                         "state": "RUNNING",
+                        "gpu_model": "A10G",
+                        "gpu_count": c.physical_gpus,
                         "addresses": [f"192.168.0.{i + 2}"],
                         "disk_ids": [did],
                         "gpu_cluster_id": "",
@@ -504,6 +516,9 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                     }
                 )
                 current["disks"].append({**common, "id": did, "state": "IN_USE"})
+                if not getattr(c, "report_gpu_shape", True):
+                    current["instances"][-1].pop("gpu_model")
+                    current["instances"][-1].pop("gpu_count")
                 if prejoin_recovery:
                     current["network_interfaces"].append(
                         {**common, "id": "eni-00000000000000003", "state": "IN_USE"}
@@ -634,6 +649,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                     "workload_verified": False,
                 }
                 if payload["action"] == "join":
+                    c.join_gpu_counts.append(payload["expected_gpus"])
                     cloud.managed[mid] = {
                         "InstanceId": mid,
                         "ActivationId": payload["activation_id"],
@@ -659,7 +675,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                                 }
                             ],
                             "conditions": [{"type": "Ready", "status": "True"}],
-                            "allocatable": {"nvidia.com/gpu": "1"},
+                            "allocatable": {"nvidia.com/gpu": str(c.allocatable_gpus)},
                         },
                     }
             envelope = {
@@ -905,6 +921,62 @@ async def test_original_issue_nebius_full_lifecycle_replays_and_cleans(
             await connection.fetchval("SELECT state FROM controller_capacity")
             == "retired"
         )
+
+
+@pytest.mark.parametrize(
+    "nebius_run",
+    [
+        {"provider": provider, "gpu_ceiling": 8, "physical_gpus": count}
+        for provider in ("aws", "aws-native")
+        for count in (1, 8)
+    ],
+    indirect=True,
+)
+async def test_join_and_finalize_use_actual_physical_gpus_within_ceiling(nebius_run):
+    c = nebius_run
+    await c.invoke("launch")
+    await c.invoke("wireguard-node-0")
+    await c.invoke("wireguard-gateway-0")
+    joined = await c.invoke("join-node-0")
+    assert joined["requests"][-1]["observed"]
+    assert c.join_gpu_counts == [c.physical_gpus]
+    finalized = await c.invoke("finalize-node-0")
+    assert finalized["requests"][-1]["observed"]
+    assert finalized["nodes"][0]["gpus"] == c.physical_gpus
+
+
+@pytest.mark.parametrize(
+    "nebius_run",
+    [
+        {"provider": "aws-native", "gpu_ceiling": 8, "physical_gpus": 1},
+        {"provider": "aws-native", "gpu_ceiling": 8, "physical_gpus": 8},
+    ],
+    indirect=True,
+)
+async def test_finalize_rejects_allocatable_count_different_from_physical_instance(
+    nebius_run,
+):
+    c = nebius_run
+    await c.invoke("launch")
+    for action in ("wireguard-node-0", "wireguard-gateway-0", "join-node-0"):
+        await c.invoke(action)
+    c.allocatable_gpus = 8 if c.physical_gpus == 1 else 1
+    result = await c.invoke("finalize-node-0")
+    assert result["requests"][-1]["status"] == "SUCCEEDED"
+    assert not result["requests"][-1]["observed"]
+
+
+@pytest.mark.parametrize("nebius_run", ["aws-native"], indirect=True)
+async def test_join_requires_observed_gpu_count_before_creating_activation(nebius_run):
+    c = nebius_run
+    await c.invoke("launch")
+    await c.invoke("wireguard-node-0")
+    await c.invoke("wireguard-gateway-0")
+    c.report_gpu_shape = False
+    with pytest.raises(OperationRefused, match="physical GPU count is unavailable"):
+        await c.invoke("join-node-0")
+    assert not c.join_gpu_counts
+    assert "create_activation" not in c.cloud.actions
 
 
 async def test_changed_compute_consent_cannot_create_or_observe(nebius_run):

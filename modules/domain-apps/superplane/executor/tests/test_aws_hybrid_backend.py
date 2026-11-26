@@ -11,6 +11,7 @@ import time
 from types import ModuleType, SimpleNamespace as NS
 
 import pytest
+from harness_jobs.identity import OperationRefused
 
 from superplane_executor.aws_hybrid_backend import AWSHybridBackend
 from superplane_executor.nebius_backend import SCRIPT_DIGESTS
@@ -194,6 +195,95 @@ async def test_real_client_retains_spot_and_eni_absence(plugins, monkeypatch):
     assert gone["observation"]["absent_instance_ids"] == [INSTANCE]
     assert gone["observation"]["absent_spot_request_ids"] == [SIR]
     assert gone["observation"]["absent_network_interface_ids"] == [ENI]
+
+
+@pytest.mark.parametrize(
+    "choices,model,count,allowed",
+    [
+        (["H100:1"], "H100", 1, True),
+        (["H100:1"], "H100", 8, True),
+        (["H100:1", "A100:8"], "H100", 4, True),
+        (["H100:1", "A100:8"], "A100", 4, False),
+        (["H100:1"], "A100", 1, False),
+        (["H100:1"], "H100", 9, False),
+        (["H100:1"], "H100", 0, False),
+        (["H100:1"], "H100", 1.5, False),
+        (["H100:1"], "H100", True, False),
+    ],
+)
+async def test_actual_instance_gpu_shape_meets_requested_minimum_and_ceiling(
+    plugins, monkeypatch, choices, model, count, allowed
+):
+    _, aws = plugins
+    provider = Provider(aws)
+    binding = selected()
+    binding.update(accelerators=choices, max_gpus_per_node=8)
+    provider.binding = binding
+    monkeypatch.setattr(aws, "handle_for", lambda name: None)
+    monkeypatch.setattr(
+        sys.modules["sky.catalog"],
+        "get_accelerators_from_instance_type",
+        lambda *a, **kw: {model: count},
+    )
+
+    async def authorize():
+        pass
+
+    class Sky:
+        async def request(self, method, path, **kwargs):
+            return NS(json=lambda: aws.inventory(kwargs["json"], provider=provider))
+
+    backend = AWSHybridBackend(Sky(), binding, authorize)
+    scope = selection()
+    previous = backend.inventory_seed(scope, scope["cluster_name"] + "-12345678")
+    if allowed:
+        result = await backend.inventory(scope, previous=previous)
+        row = result["observation"]["instances"][0]
+        assert (row["gpu_model"], row["gpu_count"]) == (model, count)
+    else:
+        with pytest.raises(OperationRefused):
+            await backend.inventory(scope, previous=previous)
+
+
+@pytest.mark.parametrize(
+    "shape,allowed",
+    [
+        ({"gpu_model": "A10G", "gpu_count": 1}, True),
+        ({}, True),  # Historical rows remain readable for cleanup.
+        ({"gpu_model": "A10G"}, False),
+        ({"gpu_count": 1}, False),
+        ({"gpu_model": "H100", "gpu_count": 1}, False),
+        ({"gpu_model": "A10G", "gpu_count": 8}, False),
+        ({"gpu_model": "A10G", "gpu_count": True}, False),
+    ],
+)
+async def test_executor_revalidates_provider_gpu_shape(
+    plugins, monkeypatch, shape, allowed
+):
+    _, aws = plugins
+    provider = Provider(aws)
+    monkeypatch.setattr(aws, "handle_for", lambda name: None)
+
+    async def authorize():
+        pass
+
+    class Sky:
+        async def request(self, method, path, **kwargs):
+            value = aws.inventory(kwargs["json"], provider=provider)
+            for row in value["instances"]:
+                row.pop("gpu_model")
+                row.pop("gpu_count")
+                row.update(shape)
+            return NS(json=lambda: value)
+
+    backend = AWSHybridBackend(Sky(), selected(), authorize)
+    scope = selection()
+    previous = backend.inventory_seed(scope, scope["cluster_name"] + "-12345678")
+    if allowed:
+        await backend.inventory(scope, previous=previous)
+    else:
+        with pytest.raises(OperationRefused):
+            await backend.inventory(scope, previous=previous)
 
 
 def test_eni_inventory_uses_actual_ec2_response_tag_field(plugins, monkeypatch):

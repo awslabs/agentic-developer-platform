@@ -26,6 +26,20 @@ class IssueAWSHybridProvider(hybrid.IssueNebiusProvider):
     def launch_config(self):
         return launch_overrides(self.plan)
 
+    async def expected_gpus(self, index):
+        instance_id = self.allocated(index)
+        observation = await self.inventory(fresh=True)
+        matches = [row for row in observation["instances"] if row["id"] == instance_id]
+        hybrid.require(
+            len(matches) == 1
+            and matches[0]["state"] == "RUNNING"
+            and type(matches[0].get("gpu_count")) is int,
+            "Original AWS physical GPU count is unavailable; refresh provider inventory support",
+        )
+        # AWSHybridBackend already validated model, minimum requested sizing and
+        # approved ceiling against the actual EC2 instance type.
+        return matches[0]["gpu_count"]
+
     async def reconcile_failure(self, observations):
         resolved, changed = await super().reconcile_failure(observations)
         if resolved:

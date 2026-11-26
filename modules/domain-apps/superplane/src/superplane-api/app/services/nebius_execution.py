@@ -314,6 +314,11 @@ class IssueNebiusProvider(Provider):
         )
         return ids[index]
 
+    async def expected_gpus(self, index):
+        # Nebius profiles retain their existing fixed physical shape. AWS
+        # overrides this with the observed instance chosen by SkyPilot.
+        return self.plan.data["max_gpus_per_node"]
+
     async def managed(self, index):
         original = self.meta.get("activations", {}).get(str(index))
         require(
@@ -1216,6 +1221,7 @@ async def node_input(provider, call, index):
             "action": "finalize",
             "managed_node_id": managed["InstanceId"],
         }
+    expected_gpus = await provider.expected_gpus(index)
     activation = await create_activation(provider, call, index)
     return {
         **common,
@@ -1224,7 +1230,7 @@ async def node_input(provider, call, index):
         "activation_id": activation["ActivationId"],
         "activation_code": activation["ActivationCode"],
         "nodeadm_sha256": h["nodeadm_sha256"],
-        "expected_gpus": plan.data["max_gpus_per_node"],
+        "expected_gpus": expected_gpus,
     }
 
 
@@ -1457,7 +1463,8 @@ async def observe(provider, row, status, result):
             if (
                 node is None
                 or not node["ready"]
-                or node["gpus"] != plan.data["max_gpus_per_node"]
+                or node["gpus"]
+                != await provider.expected_gpus(int(kind.rsplit("-", 1)[1]))
             ):
                 return
     await context.verify()

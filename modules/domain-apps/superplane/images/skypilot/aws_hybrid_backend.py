@@ -242,8 +242,16 @@ def inventory(value, provider=None, handle=None):
             require(isinstance(gpus, dict) and len(gpus) == 1)
             model, count = next(iter(gpus.items()))
             require(
-                f"{model}:{int(count)}" in binding["accelerators"]
+                isinstance(count, (int, float))
+                and not isinstance(count, bool)
+                and int(count) == count
+                and count >= 1
                 and count <= binding["max_gpus_per_node"]
+                and any(
+                    choice.rsplit(":", 1)[0] == model
+                    and int(choice.rsplit(":", 1)[1]) <= count
+                    for choice in binding["accelerators"]
+                )
             )
             disks = [
                 d["Ebs"]["VolumeId"]
@@ -275,6 +283,8 @@ def inventory(value, provider=None, handle=None):
                     "id": item["InstanceId"],
                     "name": cloud_name,
                     "state": item["State"]["Name"].upper(),
+                    "gpu_model": model,
+                    "gpu_count": int(count),
                     "addresses": addresses,
                     "disk_ids": sorted(disks),
                     "gpu_cluster_id": "",

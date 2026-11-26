@@ -175,7 +175,7 @@ class AWSHybridBackend(NebiusBackend):
             retained[key] = sorted(set(known[key]) | current[key])
         for row in value["instances"]:
             require(
-                set(row)
+                set(row) - {"gpu_model", "gpu_count"}
                 == {
                     "id",
                     "name",
@@ -188,6 +188,19 @@ class AWSHybridBackend(NebiusBackend):
                     "security_group_ids",
                 }
             )
+            # Old inventory is sufficient for retained-resource cleanup. New
+            # joins require both observed fields; never infer them from a ceiling.
+            if "gpu_model" in row or "gpu_count" in row:
+                require(
+                    isinstance(row.get("gpu_model"), str)
+                    and type(row.get("gpu_count")) is int
+                    and 1 <= row["gpu_count"] <= self.selected["max_gpus_per_node"]
+                    and any(
+                        choice.rsplit(":", 1)[0] == row["gpu_model"]
+                        and int(choice.rsplit(":", 1)[1]) <= row["gpu_count"]
+                        for choice in self.selected["accelerators"]
+                    )
+                )
             require(row["name"] == value["cloud_cluster_name"])
             require(isinstance(row["addresses"], list) and len(row["addresses"]) <= 16)
             require(all(str(ipaddress.ip_address(v)) == v for v in row["addresses"]))
