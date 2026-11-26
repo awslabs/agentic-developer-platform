@@ -454,6 +454,76 @@ def connection(context):
             process.wait()
 
 
+def management_node_request(request, executions, receipt):
+    """Fresh service-owned Node reads; namespace kubeconfigs never list Nodes."""
+    originals = []
+    for value in executions:
+        value = value.get("detail", value)
+        require(
+            value.get("management_namespace") is True,
+            "Use original management execution receipts",
+        )
+        require(
+            all(
+                value["target"][k] == receipt["target"][k]
+                for k in ("cluster_arn", "namespace")
+            ),
+            "Child target differs from workload",
+        )
+        originals.append(value)
+
+    def current(method, path, body=None):
+        if not path.startswith("/api/v1/nodes/"):
+            return request(method, path, body)
+        require(method == "GET" and body is None, "Node access is observation-only")
+        name = path.removeprefix("/api/v1/nodes/")
+        selected = [
+            value
+            for value in originals
+            if any(n["name"] == name for n in value.get("nodes", []))
+        ]
+        require(len(selected) == 1, "Node lacks one original child execution")
+        original = selected[0]
+        result = subprocess.run(
+            [
+                "adp",
+                "superplane",
+                "deploy",
+                "execution",
+                "--workspace",
+                receipt["workspace_id"],
+                "--id",
+                original["deployment_id"],
+                "--json",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        require(
+            result.returncode == 0, "Fresh original execution observation unavailable"
+        )
+        value = json.loads(result.stdout)
+        value = value.get("detail", value)
+        require(
+            value.get("management_namespace") is True
+            and all(
+                value.get(k) == original[k]
+                for k in ("deployment_id", "operation_id", "cluster_name", "target")
+            ),
+            "Original execution identity changed",
+        )
+        found = [
+            node
+            for node in value.get("node_observations", [])
+            if node.get("metadata", {}).get("name") == name
+        ]
+        require(len(found) <= 1, "Ambiguous original Node observation")
+        return (200, found[0]) if found else (404, {})
+
+    return current
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("apply", "status", "cleanup"))
@@ -463,6 +533,12 @@ def main():
     parser.add_argument(
         "--nodes-file",
         help="Original node receipts from each admitted child's execution response",
+    )
+    parser.add_argument(
+        "--execution-file",
+        action="append",
+        default=[],
+        help="Original management child execution response; repeat for each child",
     )
     args = parser.parse_args()
     path = Path(args.receipt_file)
@@ -525,6 +601,12 @@ def main():
         )
 
     with connection(args.context) as request:
+        if args.execution_file:
+            request = management_node_request(
+                request,
+                [json.loads(Path(p).read_text()) for p in args.execution_file],
+                value or receipt,
+            )
         if value:
             result = apply(value, receipt, request, persist)
         elif args.action == "status":

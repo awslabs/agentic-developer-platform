@@ -44,6 +44,10 @@ on:
       - 'modules/domain-apps/superplane/infra/release-builders/**'
       - 'modules/domain-apps/superplane/infra/cluster-connectivity/**'
       - 'modules/domain-apps/superplane/infra/installer-access/**'
+      - 'modules/domain-apps/superplane/infra/management-credentials/**'
+      - 'modules/domain-apps/superplane/infra/management-hybrid/**'
+      - 'modules/domain-apps/superplane/executor/superplane_executor/hybrid_scripts/hybrid_wireguard.py'
+      - 'modules/domain-apps/superplane/installation/cluster-connectivity/k8s/registered-gpu-device-plugin.yaml'
       - 'modules/domain-apps/superplane/infra/bootstrap-registrar-cleanup/**'
       - 'modules/domain-apps/superplane/infra/bootstrap-acquisition-cleanup/**'
       - 'modules/domain-apps/superplane/infra/closed-cleanup-access/**'
@@ -118,6 +122,10 @@ jobs:
             dir: modules/domain-apps/superplane/infra/cluster-connectivity
           - name: execution-prerequisites
             dir: modules/domain-apps/superplane/infra/cluster-connectivity/execution-prerequisites
+          - name: management-credentials
+            dir: modules/domain-apps/superplane/infra/management-credentials
+          - name: management-hybrid
+            dir: modules/domain-apps/superplane/infra/management-hybrid
           - name: workspaces
             dir: modules/domain-apps/superplane/infra/workspaces
           - name: domain-runtime
@@ -170,7 +178,7 @@ jobs:
         with:
           # Reader identity preconditions use plan-time mocks so tests never
           # attempt teardown of persistent resources protected from deletion.
-          terraform_version: ${{ (matrix.name == 'control-plane' || matrix.name == 'cluster-connectivity' || matrix.name == 'execution-prerequisites') && '1.14.0' || '1.9.8' }}
+          terraform_version: ${{ (matrix.name == 'control-plane' || matrix.name == 'cluster-connectivity' || matrix.name == 'execution-prerequisites' || matrix.name == 'management-credentials' || matrix.name == 'management-hybrid') && '1.14.0' || '1.9.8' }}
           # The wrapper intercepts stdout, which the test-count guard below parses.
           terraform_wrapper: false
 

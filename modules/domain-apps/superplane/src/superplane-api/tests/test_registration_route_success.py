@@ -30,7 +30,7 @@ from tests.test_registration_readiness import (
 from tests.test_registration_runtime import runtime as runtime
 from tests.test_workspace_access import Memberships
 
-pytest_plugins = ("tests.test_auth",)
+from tests.test_auth import enforcing as enforcing, rsa_keys as rsa_keys
 
 
 @pytest.mark.asyncio

@@ -63,13 +63,23 @@ execution path supplies the fixed reviewed gateway script and checks its exact
 host, ENI and peer before use. This permission does not itself constrain shell
 content. Kubernetes execution/CSR permissions remain a separate opt-in profile.
 
-AWS requires `ssm:AddTagsToResource` for activation creation with tags. Tagging
-is limited to the operation's five tag keys, the selected workspace, and cannot
-replace another workspace's ownership tag. AWS `DeleteActivation` supports no
-resource ARN or tag condition: its IAM grant is region-wide, and the execution
-path must verify the exact activation against its original operation before
-deletion. This is an explicit IAM limitation, not a claim of per-activation IAM
-isolation. See the [Systems Manager authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssystemsmanager.html).
+AWS requires `ssm:AddTagsToResource` for activation creation with tags. The
+creation action and its tagging dependency use separate statements with the
+same required workspace and operation tags. The tagging statement excludes
+all documented direct-tag resource ARNs with explicit SSM, EC2 and ECS
+`NotResource` exclusions, so it cannot tag an existing SSM, EC2 or
+ECS resource, including an untagged managed node. The executor does not need an
+existing-resource tagging grant. IAM simulation checks this separation; a real
+tagged `CreateActivation` must verify the service's unresourced dependency.
+
+`DeleteActivation` supports no resource ARN or tag condition. Its regional grant
+is omitted by default. Before running a workload, set an explicit
+`hybrid_execution.activation_cleanup_window` with RFC3339 `starts_at` and
+`ends_at`; the resulting IAM date conditions bound the grant to that window.
+Allow enough time for failure cleanup and verify the grant before provisioning.
+The executor still verifies original activation ownership; this is not a claim
+of per-activation IAM isolation. See the
+[Systems Manager authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssystemsmanager.html).
 
 Gateway IP allocation, hybrid-node image setup and actual provisioning are
 separate prerequisites. Policy simulation is not a completed live join test.

@@ -800,7 +800,8 @@ async def test_registered_catalog_discovers_current_regional_profiles_without_ad
     foreign["selector"]["project_id"] = "other-project"
     profiles["foreign-project"] = foreign
     stale = deepcopy(profiles[regions[0]])
-    stale["plan"]["namespace"] = "stale-namespace"
+    # Selector namespaces bind from the receipt; cluster identity remains pinned.
+    stale["plan"]["endpoint"] = "https://stale.example.invalid"
     profiles["stale-target"] = stale
     malformed = deepcopy(profiles[regions[0]])
     malformed["plan"]["workload"]["image"] = "not-a-pinned-image"

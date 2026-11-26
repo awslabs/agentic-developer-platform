@@ -183,8 +183,28 @@ class RenewalHarness:
                     allowed = (
                         attrs.get("namespace") == namespace
                         and name.startswith("sp-mutator-")
-                        and attrs["resource"] in {"pods", "jobs", "superplanenodes"}
-                        and attrs["verb"] in {"create", "patch", "delete"}
+                        and (
+                            attrs["resource"]
+                            in {
+                                "pods",
+                                "jobs",
+                                "superplanenodes",
+                                "services",
+                                "endpoints",
+                                "deployments",
+                                "replicasets",
+                            }
+                            and attrs["verb"] in {"create", "patch", "delete"}
+                            or attrs["resource"] == "secrets"
+                            and attrs["verb"] in {"create", "delete"}
+                            or attrs["resource"]
+                            in {
+                                "services/proxy",
+                                "pods/exec",
+                                "pods/portforward",
+                            }
+                            and attrs["verb"] == "create"
+                        )
                     )
                     return {"status": {"allowed": allowed}}
                 raise AssertionError("unscoped projected consumer request")

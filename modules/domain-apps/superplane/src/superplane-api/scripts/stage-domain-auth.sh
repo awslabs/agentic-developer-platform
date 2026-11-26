@@ -131,6 +131,12 @@ stage_one() {
   mkdir -p "$staged"
   cp "$src/pyproject.toml" "$staged/"
   cp -R "$src/$pkg" "$staged/$pkg"
+  if [[ "$pkg" == "superplane_executor" ]]; then
+    # The source symlink reuses the maintained issue-agent CSR validator. Wheels
+    # and Docker component contexts must contain its bytes, not an outside link.
+    rm "$staged/$pkg/serving_csr.py"
+    cp -L "$src/$pkg/serving_csr.py" "$staged/$pkg/serving_csr.py"
+  fi
 
   # Preserve the authoritative non-Python runtime inputs inside the wheel.
   # They remain generated build scratch, refreshed from source on every stage.

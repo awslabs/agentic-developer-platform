@@ -247,3 +247,34 @@ async def test_cancellation_propagates(state):
     state.db.get.side_effect = asyncio.CancelledError()
     with pytest.raises(asyncio.CancelledError):
         await run(state)
+
+
+@pytest.mark.parametrize("access", [True, False])
+async def test_management_workspaces_inherit_current_product_access_without_grants(state, monkeypatch, access):
+    from fastapi import HTTPException
+
+    from src.auth import product_aws_authority
+    from tests.internal.test_domain_registered_target import shared_row
+
+    member = AsyncMock(side_effect=None if access else HTTPException(403, "Product membership removed"))
+    project = AsyncMock(return_value="project-a")
+    monkeypatch.setattr(product_aws_authority, "require_product_member", member)
+    monkeypatch.setattr(product_aws_authority, "current_project", project)
+    state.rows.clear()
+    expected_workspaces = set()
+    for name in ("workspace-a", "workspace-b"):
+        target = shared_row(name)
+        target["platform_eligible"] = True
+        target["actual_state_json"]["external_registration"]["management_namespace"] = True
+        workspace_id = target["workspace_id"]
+        expected_workspaces.add(workspace_id)
+        state.targets[workspace_id] = target
+        state.rows.append(dict(workspace_id=workspace_id, operation_request_json=target["operation_request_json"], permissions=None, revoked_at=None))
+    result = await run(state)
+    if access:
+        assert result["status"] == "selection_required"
+        assert {item["id"] for item in result["workspaces"]} == expected_workspaces
+        member.assert_awaited_once_with(state.db, user_id="owner", org_id="tenant-a", product_id="product-a")
+        project.assert_awaited_once()
+    else:
+        assert result["workspaces"] == []

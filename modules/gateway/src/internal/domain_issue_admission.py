@@ -121,18 +121,26 @@ async def admit(binding, body, request, db):
             binding.org_id,
             subject,
         )
-    if (
-        len(grants) != 1
-        or grants[0]["revoked_at"] is not None
-        or not ({"workspace:provision", "workspace:administer"} & set(grants[0]["permissions"].split()))
-    ):
-        raise HTTPException(403, "registered issue workspace provisioning authority unavailable")
+    explicit_workspace_access = (
+        len(grants) == 1
+        and grants[0]["revoked_at"] is None
+        and bool({"workspace:provision", "workspace:administer"} & set(grants[0]["permissions"].split()))
+    )
     try:
         selected = json.loads(raw)
         account, credential_id = selected["aws_account_id"], selected["credential_reference_id"]
     except (KeyError, TypeError, ValueError):
         raise HTTPException(403, "registered issue target unavailable") from None
-    target = await registered_target(binding, {"workspace_id": body.workspace_id}, account=account, credential_id=credential_id, region=None)
+    # Management namespaces inherit the live Product authority checked below.
+    # Other registered clusters retain their existing workspace grant requirement.
+    target = await registered_target(
+        binding,
+        {"workspace_id": body.workspace_id},
+        account=account,
+        credential_id=credential_id,
+        region=None,
+        require_management=not explicit_workspace_access,
+    )
     if project is None:
         selected_project = await authorize_project_selection(
             db,

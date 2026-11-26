@@ -86,8 +86,8 @@ async def _lookup(db, tenant_id, human_id, product_id, project_id):
     async with domain_connect(binding) as connection:
         rows = await connection.fetch(
             "SELECT w.id::text AS workspace_id, w.operation_request_json, g.permissions, g.revoked_at "
-            "FROM workspaces w JOIN workspace_grants g ON g.workspace_id=w.id AND g.org_id=w.org_id "
-            "WHERE w.org_id::text=$1 AND w.status='registered' AND g.principal=$2 AND g.principal_type='human' "
+            "FROM workspaces w LEFT JOIN workspace_grants g ON g.workspace_id=w.id AND g.org_id=w.org_id "
+            "AND g.principal=$2 AND g.principal_type='human' WHERE w.org_id::text=$1 AND w.status='registered' "
             "ORDER BY w.id LIMIT $3",
             binding.org_id,
             subject,
@@ -97,12 +97,12 @@ async def _lookup(db, tenant_id, human_id, product_id, project_id):
         return _result("unavailable", code="workspace_lookup_limit")
     counts = Counter(row["workspace_id"] for row in rows)
     choices = []
+    product_access_checked = False
     for row in rows:
-        if counts[row["workspace_id"]] != 1 or row["revoked_at"] is not None:
+        if counts[row["workspace_id"]] != 1:
             continue
         permissions = row["permissions"]
-        if not isinstance(permissions, str) or not READ_PERMISSIONS.intersection(permissions.split()):
-            continue
+        explicit_access = row["revoked_at"] is None and isinstance(permissions, str) and bool(READ_PERMISSIONS.intersection(permissions.split()))
         try:
             raw = row["operation_request_json"]
             if not isinstance(raw, str) or len(raw) > 65536:
@@ -116,7 +116,14 @@ async def _lookup(db, tenant_id, human_id, product_id, project_id):
                 account=receipt["aws_account_id"],
                 credential_id=receipt["credential_reference_id"],
                 region=None,
+                require_management=not explicit_access,
             )
+            if not explicit_access and not product_access_checked:
+                from src.auth.product_aws_authority import current_project, require_product_member
+
+                await require_product_member(db, user_id=human_id, org_id=tenant_id, product_id=product_id)
+                await current_project(db, org_id=tenant_id, product_id=product_id, project_id=project_id)
+                product_access_checked = True
             # The authoritative second read can have changed since discovery.
             if (target["product_id"], target["project_id"]) != (product_id, project_id):
                 continue

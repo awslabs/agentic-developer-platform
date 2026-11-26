@@ -262,6 +262,7 @@ def validate(
         "execution",
         "controller_profiles",
         "credential_controller",
+        "management_workspace",
         "dedicated_readers",
         "api_adapters",
         "require_distinct_approver",

@@ -1,6 +1,8 @@
 """Original issue identity and response-lost inference publication regressions."""
 
 import hashlib
+import json
+import uuid
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
@@ -93,7 +95,13 @@ async def source_context(db_session, monkeypatch):
     await db_session.commit()
     row = domain_row()
     row["adp_org_id"] = "tenant"
-    registered = receipt()
+    workspace_id = "20000000-0000-0000-0000-000000000002"
+    registered = receipt() | {"namespace": "sp-ws-" + uuid.UUID(workspace_id).hex}
+    row["namespace_name"] = registered["namespace"]
+    row["operation_request_json"] = json.dumps(registered)
+    row["actual_state_json"]["external_registration"]["binding_digest"] = hashlib.sha256(
+        domain_serving_results.canonical(registered).encode()
+    ).hexdigest()
     parameters = {
         "product_run_id": "original-run",
         "provider_account_id": registered["aws_account_id"],
@@ -107,7 +115,7 @@ async def source_context(db_session, monkeypatch):
     approved = OperationRequest("provision", "approved-key", parameters)
     operation = {
         "requester": "human",
-        "workspace_id": "20000000-0000-0000-0000-000000000002",
+        "workspace_id": workspace_id,
         "request_payload": encode_payload(approved),
         "plan_digest": payload_digest(approved),
     }
@@ -134,13 +142,15 @@ async def source_context(db_session, monkeypatch):
     monkeypatch.setattr(domain_current_identity, "cognito_user_pool_id", lambda: "fixture-pool")
     monkeypatch.setattr(domain_current_identity, "aws_client", lambda service: Cognito())
 
+    workspace_grants = [{"permissions": "workspace:read", "revoked_at": None}]
+
     class Domain:
         async def fetchrow(self, query, *args):
             return deepcopy(row)
 
         async def fetch(self, query, *args):
             assert args == (operation["workspace_id"], "10000000-0000-0000-0000-000000000001", "human")
-            return [{"permissions": "workspace:read", "revoked_at": None}]
+            return deepcopy(workspace_grants)
 
     @asynccontextmanager
     async def connect(binding):
@@ -159,16 +169,44 @@ async def source_context(db_session, monkeypatch):
         credential=credential,
         run=run,
         records=records,
+        workspace_row=row,
+        workspace_grants=workspace_grants,
     )
 
 
 @pytest.mark.parametrize(
     "change", ["none", "revoked_installation", "disputed", "foreign_installation", "membership", "product", "consent", "run", "source"]
 )
-async def test_actual_gateway_ownership_and_product_rows_gate_original_source(source_context, change):
+@pytest.mark.parametrize("workspace_mode", ["dedicated", "management"])
+async def test_actual_gateway_ownership_and_product_rows_gate_original_source(source_context, change, workspace_mode):
     from src.internal.domain_serving_results import original_source
 
     context = source_context
+    if workspace_mode == "management":
+        from tests.internal.test_domain_registered_target import shared_row
+
+        original_row = deepcopy(context.workspace_row)
+        row = shared_row(context.operation["workspace_id"])
+        for key in ("workspace_name", "namespace_name", "operation_request_json", "adp_org_id"):
+            row[key] = original_row[key]
+        row["org_id"] = context.binding.org_id
+        row["membership"].update(org_id=context.binding.org_id, namespace=original_row["namespace_name"], namespace_uid="namespace-uid")
+        row["registration"].update(
+            org_id=context.binding.org_id,
+            binding_digest=original_row["actual_state_json"]["external_registration"]["binding_digest"],
+        )
+        generation = hashlib.sha256(
+            (
+                "superplane-membership:v1:"
+                + json.dumps([row["org_id"], row["workspace_id"], row["cluster_id"], row["operation_id"]], separators=(",", ":"))
+            ).encode()
+        ).hexdigest()
+        row["membership"].update(generation=generation, credential_reference_id="membership:" + generation)
+        row["platform_eligible"] = True
+        row["actual_state_json"]["external_registration"]["management_namespace"] = True
+        context.workspace_row.clear()
+        context.workspace_row.update(row)
+        context.workspace_grants.clear()
     if change == "revoked_installation":
         context.db.add(InstallationRevocation(installation_id="5", org_id="tenant"))
     elif change == "disputed":

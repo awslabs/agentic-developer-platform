@@ -18,6 +18,67 @@ WORKER = "superplane-paid-worker"
 UNAVAILABLE = "paid-worker-binding-attestation-unavailable"
 
 
+def nebius_profile(env, profile):
+    """Nebius compute credentials are distinct from its AWS EKS/SSM identity."""
+    from .controller_profiles import registered_contract
+
+    if not registered_contract()(profile):
+        return False
+    plan = profile["plan"]
+    target = profile.get("selector", profile.get("binding"))
+    account = target["aws_account_id"]
+    credential = plan.get("credential_reference", {})
+    if not (
+        isinstance(credential, dict)
+        and plan.get("provider_account_id") == account
+        and re.fullmatch(
+            rf"arn:aws:eks:[a-z0-9-]+:{account}:cluster/[A-Za-z0-9_-]+",
+            str(plan.get("cluster_arn", "")),
+        )
+        and credential.get("credential_service") == "aws"
+        and credential.get("credential_id") == target["credential_reference_id"]
+        and isinstance(credential.get("credential_label"), str)
+        and credential["credential_label"]
+        and re.fullmatch(
+            rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]+",
+            str(plan.get("hybrid", {}).get("role_arn", "")),
+        )
+    ):
+        return False
+    if "binding" in profile and any(
+        plan.get(key) != target[key] for key in ("cluster_arn", "endpoint", "namespace")
+    ):
+        return False
+    management = env.get("management_workspace")
+    if management:
+        authorities = [
+            a["document"]
+            for a in env.get("credential_controller", {}).get("authorities", [])
+            if a["document"]["cluster_id"] == management["cluster_id"]
+        ]
+        if len(authorities) != 1:
+            return False
+        authority = authorities[0]
+        expected = authority["target"]
+        if (
+            plan.get("cluster_id") != management["cluster_id"]
+            and plan.get("cluster_arn") != expected["cluster_arn"]
+        ):
+            return True
+        if plan.get("cluster_id") != management["cluster_id"]:
+            return False
+        return authority["target"] == authority["management_target"] and all(
+            plan.get(key) == expected[field]
+            for key, field in {
+                "provider_account_id": "account_id",
+                "cluster_arn": "cluster_arn",
+                "endpoint": "endpoint",
+                "certificate_authority": "certificate_authority_data",
+            }.items()
+        )
+    return True
+
+
 def validate(env, lock, *, retain_worker=False):
     require(type(retain_worker) is bool, "retain_worker must be a boolean")
     if "paid_worker" not in env:
@@ -142,11 +203,13 @@ def validate(env, lock, *, retain_worker=False):
         )
         require(
             all(
-                profile.get("binding", profile.get("selector", {})).get("role_arn")
+                nebius_profile(env, profile)
+                if profile.get("plan", {}).get("provider") == "nebius"
+                else profile.get("binding", profile.get("selector", {})).get("role_arn")
                 == config["provider_role_arn"]
                 for profile in registered.values()
             ),
-            "registered profiles must match the installed SkyPilot provider identity",
+            "registered AWS profiles must match the installed SkyPilot provider identity; Nebius profiles require their own compute and AWS hybrid bindings",
         )
     schema = config["operation_schema"]
     require(

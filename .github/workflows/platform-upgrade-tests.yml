@@ -310,7 +310,7 @@ jobs:
       - run: bash platform/scripts/tests/test-configmap-render-parity.sh
       - run: terraform init -backend=false -input=false
         working-directory: platform/infra/modules/eks
-      - run: terraform test -no-color -filter=tests/legacy_bootstrap_admin.tftest.hcl -filter=tests/endpoint_access.tftest.hcl -filter=tests/additional_capacity_subnets.tftest.hcl
+      - run: terraform test -no-color -filter=tests/legacy_bootstrap_admin.tftest.hcl -filter=tests/endpoint_access.tftest.hcl -filter=tests/additional_capacity_subnets.tftest.hcl -filter=tests/remote_networks.tftest.hcl
         working-directory: platform/infra/modules/eks
       - run: terraform init -backend=false -input=false
         working-directory: platform/infra/modules/ecr

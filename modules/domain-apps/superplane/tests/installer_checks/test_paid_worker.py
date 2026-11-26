@@ -856,3 +856,145 @@ def test_controller_api_uses_shared_operation_schema_without_lifecycle_storage(n
     assert json.loads(
         docs[1]["data"]["binding.json"]
     ) == lifecycle_worker.expected_binding(env, lock)
+
+
+@pytest.fixture
+def mixed_nebius_management(native):
+    from .test_controller_profiles import _with_nebius_profile
+    from .test_management_workspace import configured
+
+    env, lock, authority, *_ = configured(*native)
+    env["api_adapters"]["dispatcher"]["role_arn"] = env["management_workspace"][
+        "bootstrap_role_arn"
+    ]
+    old = copy.deepcopy(
+        _with_registered_profile(env)["registered_profiles"]["approved-spot"]
+    )
+    profile = _with_nebius_profile(env)
+    target = authority["target"]
+    authority["issuer"]["access_entry_arn"] = authority["issuer"][
+        "access_entry_arn"
+    ].replace("access-entry/shared/", f"access-entry/{target['cluster_name']}/")
+    profile["selector"] = {
+        key: value
+        for key, value in profile.pop("binding").items()
+        if key
+        in {
+            "aws_account_id",
+            "product_id",
+            "project_id",
+            "credential_reference_id",
+            "role_arn",
+        }
+    }
+    profile["selector"].update(
+        aws_account_id=target["account_id"],
+        role_arn=f"arn:aws:iam::{target['account_id']}:role/management-product",
+    )
+    profile["plan"].update(
+        cluster_id=authority["cluster_id"],
+        cluster_arn=target["cluster_arn"],
+        provider_account_id=target["account_id"],
+        endpoint=target["endpoint"],
+        certificate_authority=target["certificate_authority_data"],
+        namespace=env["namespace"],
+        credential_reference={
+            "credential_service": "aws",
+            "credential_label": "management",
+            "credential_id": profile["selector"]["credential_reference_id"],
+        },
+        hybrid={"role_arn": f"arn:aws:iam::{target['account_id']}:role/hybrid-node"},
+    )
+    env["controller_profiles"]["tenants"][env["org_id"]]["registered_profiles"][
+        "approved-spot"
+    ] = old
+    return env, lock, profile, old
+
+
+@pytest.mark.parametrize("retain_worker", [False, True])
+def test_nebius_join_identity_is_not_aws_compute_identity(
+    mixed_nebius_management, retain_worker
+):
+    from installation.config import validate
+
+    env, lock, profile, old = mixed_nebius_management
+    before = copy.deepcopy(env["paid_worker"])
+    assert profile["selector"]["role_arn"] != before["provider_role_arn"]
+    assert old["binding"]["role_arn"] == before["provider_role_arn"]
+    # The ordinary automatic-release path and paused maintenance use this same
+    # full environment validation; neither needs a new bypass/retention flag.
+    validate(
+        env,
+        lock,
+        control_plane_only=env.get("control_plane_only", False),
+        retain_worker=retain_worker,
+    )
+    assert env["paid_worker"] == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "aws-role",
+        "compute-credential",
+        "aws-account",
+        "aws-credential",
+        "aws-credential-shape",
+        "hybrid-role",
+        "management-endpoint",
+        "management-cluster-id",
+    ],
+)
+def test_mixed_profiles_retain_compute_and_hybrid_binding_checks(
+    mixed_nebius_management, fault
+):
+    env, lock, profile, old = mixed_nebius_management
+    if fault == "aws-role":
+        old["binding"]["role_arn"] = "arn:aws:iam::000000000002:role/other"
+    elif fault == "compute-credential":
+        profile["plan"]["compute_connection"]["credential_id"] = "invalid"
+    elif fault == "aws-account":
+        profile["plan"]["provider_account_id"] = "000000000003"
+    elif fault == "aws-credential":
+        profile["plan"]["credential_reference"]["credential_id"] = "wrong"
+    elif fault == "aws-credential-shape":
+        profile["plan"]["credential_reference"] = []
+    elif fault == "hybrid-role":
+        profile["plan"]["hybrid"]["role_arn"] = "arn:aws:iam::000000000003:role/foreign"
+    elif fault == "management-endpoint":
+        profile["plan"]["endpoint"] = "https://other.example.test"
+    else:
+        profile["plan"]["cluster_id"] = "00000000-0000-4000-8000-000000000099"
+    with pytest.raises(Refusal, match="provider identity"):
+        paid_worker.validate(env, lock)
+
+
+def test_nebius_dedicated_target_remains_valid_beside_management(
+    mixed_nebius_management,
+):
+    env, lock, profile, _ = mixed_nebius_management
+    plan = profile["plan"]
+    plan.update(
+        cluster_id="00000000-0000-4000-8000-000000000099",
+        cluster_arn=f"arn:aws:eks:us-west-2:{plan['provider_account_id']}:cluster/other",
+        endpoint="https://other.example.test",
+    )
+    paid_worker.validate(env, lock)
+
+
+def test_nebius_full_binding_must_match_its_target(mixed_nebius_management):
+    env, lock, profile, _ = mixed_nebius_management
+    plan = profile["plan"]
+    profile["binding"] = {
+        **profile.pop("selector"),
+        "region": env["region"],
+        "cluster_arn": plan["cluster_arn"],
+        "endpoint": plan["endpoint"],
+        "namespace": plan["namespace"],
+        "namespace_uid": "00000000-0000-4000-8000-000000000001",
+        "cluster_created_at": "2026-01-01T00:00:00+00:00",
+    }
+    paid_worker.validate(env, lock)
+    profile["binding"]["endpoint"] = "https://other.example.test"
+    with pytest.raises(Refusal, match="provider identity"):
+        paid_worker.validate(env, lock)

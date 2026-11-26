@@ -74,6 +74,10 @@ async def register_existing_cluster(
     response: Response,
     org_id: uuid.UUID = Depends(get_current_org),
 ):
+    if body.placement == "management":
+        from app.services.management_registration import register_management_workspace
+
+        return await register_management_workspace(body, request, response, org_id)
     from app.adapters.product_aws_session import product_session, refusal
     from app.config import settings
     from app.services.existing_cluster_registration import (

@@ -10955,7 +10955,7 @@
       "status": "shipped",
       "mutates": true,
       "operation": "superplane.workspace.write",
-      "flags": ["--account", "--cluster", "--credential-reference", "--dry-run", "--json", "--name", "--namespace", "--operation-id", "--product", "--project", "--region", "--yes"],
+      "flags": ["--account", "--cluster", "--credential-reference", "--dry-run", "--json", "--name", "--namespace", "--operation-id", "--placement", "--product", "--project", "--region", "--yes"],
       "arguments": [],
       "request": {
         "kind": "http",

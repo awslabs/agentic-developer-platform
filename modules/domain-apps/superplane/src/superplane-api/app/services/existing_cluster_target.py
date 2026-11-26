@@ -17,7 +17,9 @@ from app.config import settings
 from app.services.eks_auth import EksAuthError, build_cluster_token
 
 
-async def inspect_existing_target(body, connection, credentials):
+async def inspect_existing_target(
+    body, connection, credentials, *, verified_namespace_uid=None
+):
     deadline = (
         asyncio.get_running_loop().time()
         + settings.superplane_registration_timeout_seconds
@@ -128,6 +130,19 @@ async def inspect_existing_target(body, connection, credentials):
         raise refusal(
             422, "target_tls_invalid", "EKS certificate authority or token is invalid"
         ) from None
+    if verified_namespace_uid is not None:
+        # The management composition obtained this UID through its installed
+        # issuer. Product compute credentials need no management Kubernetes RBAC.
+        if not isinstance(verified_namespace_uid, str) or not verified_namespace_uid:
+            raise refusal(
+                422, "namespace_identity_mismatch", "Verified namespace UID is invalid"
+            )
+        return {
+            "cluster_arn": expected_arn,
+            "endpoint": endpoint,
+            "namespace_uid": verified_namespace_uid,
+            "cluster_created_at": cluster["createdAt"].isoformat(),
+        }
     namespace_path = "/api/v1/namespaces/" + quote(body.namespace, safe="")
     try:
         async with (

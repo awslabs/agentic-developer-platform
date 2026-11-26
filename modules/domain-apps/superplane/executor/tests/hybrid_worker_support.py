@@ -74,7 +74,13 @@ async def register_target(connection, operation, binding):
         "name": "workspace",
         "cluster_name": "workspace",
     }
-    await connection.execute("""ALTER TABLE workspaces ADD COLUMN name text, ADD COLUMN operation_request_json text;
+    # Dedicated registrations have no membership rows, but the canonical target
+    # query still joins the same tables used by namespace registrations.
+    await connection.execute("""ALTER TABLE workspaces ADD COLUMN name text,
+ ADD COLUMN operation_request_json text, ADD COLUMN operation_id uuid;
+ CREATE TABLE cluster_memberships(workspace_id uuid,org_id uuid,cluster_id uuid,
+ generation text,namespace text,state text);
+ CREATE TABLE cluster_registration_requests(workspace_id uuid,org_id uuid,operation_id uuid);
  ALTER TABLE clusters ADD COLUMN name text, ADD COLUMN cloud_provider text, ADD COLUMN actual_state_json jsonb;
  ALTER TABLE cloud_accounts ADD COLUMN adp_credential_ids_json text, ADD COLUMN cross_account_role_arn text;""")
     await connection.execute(

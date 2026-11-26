@@ -9,6 +9,20 @@ import pytest
 from tests.cli.test_superplane_contract import cli
 
 
+def test_namespace_kubeconfig_uses_only_original_issue_transport(monkeypatch):
+    api = object.__new__(cli.IssueRunApi)
+    api.run_id = "original-run"
+    request = Mock(return_value={"kubeconfig": "private"})
+    monkeypatch.setattr(cli.Api, "request", request)
+    path = "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/kubeconfig"
+    assert api.request("POST", path, {"product_run_id": "original-run"}) == {"kubeconfig": "private"}
+    request.assert_called_once_with("POST", path, {"product_run_id": "original-run"}, authenticated=False)
+    with pytest.raises(cli.CliError):
+        api.request("POST", path, {"product_run_id": "another-run"})
+    with pytest.raises(cli.CliError):
+        api.request("POST", path, {"product_run_id": "original-run", "role_arn": "other"})
+
+
 @pytest.mark.parametrize("supplied", [None, "actual-run", "foreign-run"])
 def test_issue_create_derives_original_invocation_and_never_logs_in(monkeypatch, tmp_path, supplied):
     import base64

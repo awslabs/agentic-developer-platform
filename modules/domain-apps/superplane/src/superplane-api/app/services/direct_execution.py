@@ -57,7 +57,10 @@ class IssueWorkspace(Workspace):
     """Reuse the maintained Kubernetes checks with the current Product session."""
 
     def __init__(self, context):
-        super().__init__("/unused", settings.superplane_management_api_server)
+        super().__init__(
+            settings.superplane_workspace_credentials_dir or "/unused",
+            settings.superplane_management_api_server,
+        )
         self.context = context
 
     def objects(self, operation, target, plan):
@@ -67,6 +70,13 @@ class IssueWorkspace(Workspace):
     def approved_workload(self, operation, target, plan):
         return super().objects(operation, target, plan)
 
+    def require_dedicated_node_authority(self, target):
+        from app.services.management_nodes import eligible
+
+        if eligible(target) and getattr(self, "provider", None) is not None:
+            return
+        super().require_dedicated_node_authority(target)
+
     async def request(
         self, operation, target, method, path, *, body=None, headers=None
     ):
@@ -75,6 +85,44 @@ class IssueWorkspace(Workspace):
         if method != "GET" or body is not None or headers:
             raise OperationRefused("direct API Kubernetes access is observation-only")
         await self.context.verify()
+        if target.get("membership_credential") is not None:
+            from app.services.management_nodes import eligible, owned_read, require
+            from urllib.parse import parse_qs, urlsplit
+
+            require(eligible(self.context.target) and target == self.context.target)
+            provider = getattr(self, "provider", None)
+            if path.startswith("/api/v1/nodes/"):
+                require(provider is not None)
+                return await owned_read(provider, path.removeprefix("/api/v1/nodes/"))
+            if path.startswith("/api/v1/nodes?"):
+                require(provider is not None)
+                query = parse_qs(urlsplit(path).query)
+                require(
+                    query
+                    == {
+                        "labelSelector": [
+                            "superplane.ai/capacity=" + provider.plan.cluster_name
+                        ],
+                        "limit": ["17"],
+                    }
+                )
+                nodes = []
+                for index in range(provider.plan.data["node_count"]):
+                    managed = await provider.managed(index)
+                    if managed:
+                        observed = await owned_read(provider, managed["InstanceId"])
+                        if observed.status_code == 200:
+                            nodes.append(observed.json())
+                return httpx.Response(200, json={"items": nodes, "metadata": {}})
+            # This adapter never authenticates to management with the Product
+            # role. Workload reads retain the projected namespace member token.
+            namespace = "/namespaces/" + target["namespace"] + "/"
+            require(
+                namespace in path
+                and ".." not in path
+                and "%" not in path.split("?", 1)[0]
+            )
+            return await Workspace.request(self, operation, target, method, path)
         binding = target["registered_binding"]
         if target["endpoint"].rstrip("/") == self.management_endpoint:
             raise OperationRefused("registered target is the management API")
@@ -187,11 +235,12 @@ class Context:
         if principal is None or principal.subject != current["subject"]:
             raise OperationRefused("current workspace execution authority refused")
         async with self.owner.domain_connect() as domain:
-            binding = await require_current(
+            binding, member_target = await require_current(
                 domain,
                 self.original.request,
                 org_id=str(self.intent.org_id),
                 workspace_id=str(self.intent.workspace_id),
+                with_membership=True,
             )
             registration = await domain.fetchrow(
                 "SELECT * FROM controller_deployment_operations WHERE deployment_id=$1 AND org_id=$2 AND workspace_id=$3 AND action='provision'",
@@ -263,6 +312,7 @@ class Context:
             "domain_org_id": str(self.intent.org_id),
             "namespace_uid": binding["namespace_uid"],
             "registered_binding": binding,
+            **member_target,
         }
         if lease is not None:
             self.operation = VerifiedOperation(
@@ -681,6 +731,11 @@ async def terminal_report(context):
             )
     return {
         "deployment_id": str(context.intent.id),
+        **(
+            {"management_namespace": True}
+            if context.target.get("membership_credential") is not None
+            else {}
+        ),
         "operation_id": context.record.operation_id,
         "operation_state": context.record.state.value,
         "budget_released": budget_released,

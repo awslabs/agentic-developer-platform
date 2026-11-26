@@ -5,6 +5,7 @@ import hashlib
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import pytest
 from fastapi import HTTPException
@@ -227,3 +228,165 @@ async def test_dns_case_preserves_original_receipt_and_authority_restrictions(mo
         with pytest.raises(HTTPException) as failure:
             await selector.registered_target(*arguments, **kwargs)
         assert failure.value.status_code == 403
+
+
+def shared_row(name):
+    name = str(name)
+    try:
+        workspace_id = str(UUID(name))
+    except ValueError:
+        workspace_id = str(uuid5(NAMESPACE_URL, name))
+    namespace = "sp-ws-" + UUID(workspace_id).hex
+    row = domain_row()
+    value = receipt() | {"name": name, "namespace": namespace, "namespace_uid": name + "-uid"}
+    row.update(
+        workspace_id=workspace_id,
+        org_id="domain-a",
+        operation_id=name + "-create",
+        cluster_id="shared-cluster",
+        shared_cluster_id="shared-cluster",
+        isolation_mode="namespace",
+        sharing_enabled=True,
+        workspace_name=name,
+        namespace_name=namespace,
+        operation_request_json=json.dumps(value),
+    )
+    # The physical cluster has no single member's namespace/receipt identity.
+    row["actual_state_json"]["external_registration"] = {"cluster_created_at": value["cluster_created_at"]}
+    generation = hashlib.sha256(
+        ("superplane-membership:v1:" + json.dumps(["domain-a", workspace_id, "shared-cluster", name + "-create"], separators=(",", ":"))).encode()
+    ).hexdigest()
+    row["membership"] = dict(
+        org_id="domain-a",
+        workspace_id=workspace_id,
+        cluster_id="shared-cluster",
+        namespace=namespace,
+        namespace_uid=name + "-uid",
+        generation=generation,
+        operation_id=name + "-create",
+        credential_reference_id="membership:" + generation,
+        state="active",
+    )
+    row["registration"] = dict(
+        org_id="domain-a",
+        workspace_id=workspace_id,
+        operation_id=name + "-create",
+        binding_digest=hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        project_id="project-a",
+    )
+    return row
+
+
+@pytest.mark.parametrize("change", [None, "other-membership", "other-receipt", "removed", "namespace-replaced", "generation", "sharing-disabled"])
+async def test_shared_registered_target_uses_its_own_current_membership(monkeypatch, change):
+    rows = {name: shared_row(name) for name in ("workspace-a", "workspace-b")}
+    row = rows["workspace-a"]
+    first_id, other_id = (rows[name]["workspace_id"] for name in ("workspace-a", "workspace-b"))
+    by_id = {value["workspace_id"]: value for value in rows.values()}
+    if change == "other-membership":
+        row["membership"] = rows["workspace-b"]["membership"]
+    elif change == "other-receipt":
+        row["registration"] = rows["workspace-b"]["registration"]
+    elif change == "removed":
+        row["membership"]["state"] = "removed"
+    elif change == "namespace-replaced":
+        row["membership"]["namespace_uid"] = "new-incarnation"
+    elif change == "generation":
+        row["membership"]["generation"] = "0" * 64
+    elif change == "sharing-disabled":
+        row["sharing_enabled"] = False
+
+    class Connection:
+        async def fetchrow(self, sql, workspace, org):
+            assert "w.id::text=$1 AND w.org_id::text=$2" in sql
+            assert "m.workspace_id=w.id AND m.org_id=w.org_id" in sql
+            assert "r.operation_id=w.operation_id" in sql
+            assert org == "domain-a"
+            return copy.deepcopy(by_id[workspace])
+
+    @asynccontextmanager
+    async def domain_connect(_binding):
+        yield Connection()
+
+    monkeypatch.setattr(selector, "domain_connect", domain_connect)
+    binding = SimpleNamespace(org_id="domain-a", adp_org_id="tenant-a")
+    kwargs = dict(account="123456789012", credential_id="credential-a", region=None)
+    if change:
+        with pytest.raises(HTTPException) as failure:
+            await selector.registered_target(binding, {"workspace_id": first_id}, **kwargs)
+        assert failure.value.status_code == 403
+    else:
+        target = await selector.registered_target(binding, {"workspace_id": first_id}, **kwargs)
+        assert (target["namespace"], target["namespace_uid"]) == (row["namespace_name"], "workspace-a-uid")
+    # A revoked/broken member does not invalidate another workspace on the cluster.
+    other = await selector.registered_target(binding, {"workspace_id": other_id}, **kwargs)
+    assert (other["namespace"], other["namespace_uid"]) == (rows["workspace-b"]["namespace_name"], "workspace-b-uid")
+
+
+@pytest.mark.parametrize("change", [None, "dedicated", "not-platform", "not-management", "foreign-member"])
+async def test_inherited_product_access_requires_installed_management_membership(monkeypatch, change):
+    row = shared_row("workspace-a")
+    row["platform_eligible"] = True
+    row["actual_state_json"]["external_registration"]["management_namespace"] = True
+    if change == "dedicated":
+        row = domain_row()
+    elif change == "not-platform":
+        row["platform_eligible"] = False
+    elif change == "not-management":
+        row["actual_state_json"]["external_registration"].pop("management_namespace")
+    elif change == "foreign-member":
+        row["membership"]["workspace_id"] = "other"
+
+    @asynccontextmanager
+    async def connect(_binding):
+        class Connection:
+            async def fetchrow(self, *args):
+                return copy.deepcopy(row)
+
+        yield Connection()
+
+    monkeypatch.setattr(selector, "domain_connect", connect)
+    args = (SimpleNamespace(org_id="domain-a", adp_org_id="tenant-a"), {"workspace_id": row.get("workspace_id", "workspace-a")})
+    kwargs = dict(account="123456789012", credential_id="credential-a", region=None, require_management=True)
+    if change:
+        with pytest.raises(HTTPException) as error:
+            await selector.registered_target(*args, **kwargs)
+        assert error.value.status_code == 403
+    else:
+        assert (await selector.registered_target(*args, **kwargs))["namespace"] == row["namespace_name"]
+
+
+@pytest.mark.parametrize("change", [None, "receipt-role", "receipt-credential", "credential-revoked"])
+async def test_shared_target_uses_member_receipt_instead_of_retained_account_role(monkeypatch, change):
+    row = shared_row("workspace-a")
+    original = json.loads(row["operation_request_json"])
+    row["cross_account_role_arn"] = "arn:aws:iam::123456789012:role/retained-account-role"
+    if change in {"receipt-role", "receipt-credential"}:
+        forged = dict(original)
+        if change == "receipt-role":
+            forged["role_arn"] = row["cross_account_role_arn"]
+        else:
+            forged["credential_reference_id"] = "credential-b"
+        row["operation_request_json"] = json.dumps(forged)
+    elif change == "credential-revoked":
+        row["adp_credential_ids_json"] = "[]"
+
+    @asynccontextmanager
+    async def connect(_binding):
+        class Connection:
+            async def fetchrow(self, *_args):
+                return copy.deepcopy(row)
+
+        yield Connection()
+
+    monkeypatch.setattr(selector, "domain_connect", connect)
+    args = (SimpleNamespace(org_id="domain-a", adp_org_id="tenant-a"), {"workspace_id": row["workspace_id"]})
+    kwargs = dict(account="123456789012", credential_id="credential-a", region=None)
+    if change:
+        with pytest.raises(HTTPException) as error:
+            await selector.registered_target(*args, **kwargs)
+        assert error.value.status_code == 403
+    else:
+        target = await selector.registered_target(*args, **kwargs)
+        assert target == original
+        assert target["role_arn"] != row["cross_account_role_arn"]

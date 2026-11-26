@@ -383,7 +383,9 @@ def valid_provider_probe(plan, target):
     return seen == set(names)
 
 
-def binding_for_registered_target(workspace, cluster, account, organization):
+def binding_for_registered_target(
+    workspace, cluster, account, organization, membership=None, registration=None
+):
     """Read the registration receipt, not a caller's mutable target description."""
     try:
         binding = json.loads(workspace.operation_request_json)
@@ -392,13 +394,29 @@ def binding_for_registered_target(workspace, cluster, account, organization):
         digest = hashlib.sha256(
             json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
+        shared = getattr(workspace, "shared_cluster_id", None) is not None
+        if shared:
+            from .registered_membership import registered_membership
+
+            namespace_uid = registered_membership(
+                workspace,
+                cluster,
+                membership,
+                registration,
+                binding=binding,
+                digest=digest,
+            )
+        else:
+            if membership is not None:
+                raise ValueError("dedicated registration has shared membership")
+            namespace_uid = external["namespace_uid"]
         if (
             workspace.org_id != organization.id
             or workspace.org_id != cluster.org_id
             or workspace.org_id != account.org_id
             or workspace.cluster_id != cluster.id
             or workspace.aws_account_id != account.id
-            or cluster.workspace_id != workspace.id
+            or (not shared and cluster.workspace_id != workspace.id)
             or workspace.status != "registered"
             or cluster.status != "registered"
             or cluster.cloud_provider != "aws"
@@ -415,12 +433,13 @@ def binding_for_registered_target(workspace, cluster, account, organization):
             or binding["cluster_arn"] != cluster.eks_cluster_arn
             or binding["endpoint"] != cluster.endpoint
             or binding["namespace"] != workspace.namespace_name
-            or binding["namespace_uid"] != external["namespace_uid"]
+            or binding["namespace_uid"] != namespace_uid
             or binding["cluster_created_at"] != external["cluster_created_at"]
-            or external["binding_digest"] != digest
+            or (not shared and external["binding_digest"] != digest)
             or binding["project_id"] is None
             or (
-                account.cross_account_role_arn
+                not shared
+                and account.cross_account_role_arn
                 and account.cross_account_role_arn != binding["role_arn"]
             )
             or not binding["role_arn"].startswith(
@@ -545,4 +564,10 @@ def installed_profile(path, org_id, adp_org_id, profile_id, binding):
         or not matches_registered_target(profile, binding)
     ):
         raise ValueError("installed profile changed")
+    # Selectors describe reusable account/Product templates. Namespace authority
+    # comes from the canonical registration receipt; fully bound profiles retain
+    # their exact namespace. Bind before readiness hashes or request compilation
+    # so every consumer observes the same workspace-specific profile.
+    if "selector" in profile and "namespace" in profile["plan"]:
+        profile["plan"]["namespace"] = binding["namespace"]
     return profile

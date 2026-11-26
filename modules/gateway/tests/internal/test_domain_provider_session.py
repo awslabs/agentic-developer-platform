@@ -373,7 +373,7 @@ async def test_registered_target_discovery_requires_current_product_authority(mo
     assert context.changed.sts == 0
 
 
-@pytest.mark.parametrize("change", [None, "requester", "consent", "secret_account", "secret_version", "entry"])
+@pytest.mark.parametrize("change", [None, "requester", "consent", "secret_account", "secret_version", "entry", "product_role"])
 async def test_registered_product_session_is_bound_to_current_run_and_target(monkeypatch, context, change):
     from src.auth import aws_connection_authority
     from src.internal import domain_registered_target
@@ -412,6 +412,8 @@ async def test_registered_product_session_is_bound_to_current_run_and_target(mon
         "role_arn": ROLE,
     }
     product = {"product_id": "product-a", "project_id": "project-a", "product_run_id": "run-a", "role_arn": ROLE}
+    if change == "product_role":
+        product["role_arn"] = "arn:aws:iam::123456789012:role/replaced-product-connection"
     connection = SimpleNamespace(
         id="credential",
         user_id=None,

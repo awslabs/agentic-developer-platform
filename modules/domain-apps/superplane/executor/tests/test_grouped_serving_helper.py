@@ -197,6 +197,70 @@ def test_status_counts_original_ready_nodes_and_rejects_changed_workloads():
         helper.observe(receipt, nodes, request, value)
 
 
+def test_management_status_reads_live_node_from_original_execution(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    value, receipt, request, pod, node, rs = status_fixture()
+    node["metadata"]["name"] = "node"
+    nodes = [{"name": "node", "uid": "node-uid", "provider_id": "original-provider-id"}]
+    original = {
+        "deployment_id": "child",
+        "operation_id": "original",
+        "cluster_name": "capacity",
+        "management_namespace": True,
+        "target": receipt["target"],
+        "nodes": nodes,
+    }
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(
+            returncode=0, stdout=json.dumps({**original, "node_observations": [node]})
+        )
+
+    monkeypatch.setattr(helper.subprocess, "run", run)
+
+    def namespace(method, path, body=None):
+        assert not path.startswith("/api/v1/nodes")
+        return request(method, path, body)
+
+    shared = helper.management_node_request(namespace, [original], receipt)
+    assert helper.observe(receipt, nodes, shared, value)["distinct_ready_nodes"] == 1
+    assert calls and "execution" in calls[0] and "child" in calls[0]
+    node["metadata"]["uid"] = "replacement"
+    with pytest.raises(ValueError, match="Original node UID/provider changed"):
+        helper.observe(receipt, nodes, shared, value)
+
+
+def test_namespace_kubeconfig_export_is_private_and_does_not_overwrite(tmp_path):
+    from types import SimpleNamespace
+
+    export_spec = importlib.util.spec_from_file_location(
+        "workspace_kubeconfig", SOURCE.with_name("workspace_kubeconfig.py")
+    )
+    module = importlib.util.module_from_spec(export_spec)
+    export_spec.loader.exec_module(module)
+    calls = []
+
+    def request(method, path, body):
+        calls.append((method, path, body))
+        return {
+            "kubeconfig": "private-bearer",
+            "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        }
+
+    api = SimpleNamespace(run_id="original-run", request=request)
+    path = tmp_path / "namespace.kubeconfig"
+    result = module.export(api, "00000000-0000-4000-8000-000000000001", path)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "private-bearer" not in str(result)
+    assert calls[0][2] == {"product_run_id": "original-run"}
+    with pytest.raises(FileExistsError):
+        module.export(api, "00000000-0000-4000-8000-000000000001", path)
+
+
 @pytest.mark.parametrize("changed", ["node_uid", "owner_uid"])
 def test_status_does_not_count_same_name_replacement_or_foreign_pod(changed):
     value, receipt, request, pod, node, rs = status_fixture()

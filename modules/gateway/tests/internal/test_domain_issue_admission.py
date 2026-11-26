@@ -40,8 +40,11 @@ kubernetes = paid_fixtures.kubernetes
         "ambiguous_owner",
     ],
 )
+@pytest.mark.parametrize("workspace_mode", ["dedicated", "management"])
 @pytest.mark.parametrize("with_compute", [False, True])
-async def test_first_registered_issue_uses_protected_invocation_and_current_authority(paid, source_context, monkeypatch, fault, with_compute):
+async def test_first_registered_issue_uses_protected_invocation_and_current_authority(
+    paid, source_context, monkeypatch, fault, with_compute, workspace_mode
+):
     context = source_context
     if fault in {"placed_owner", "unverified_owner", "ambiguous_owner"}:
         from src.shared.identity.workspaces import PLACEMENT_VERIFICATION
@@ -144,6 +147,26 @@ async def test_first_registered_issue_uses_protected_invocation_and_current_auth
     from tests.internal.test_domain_registered_target import domain_row
 
     row = domain_row()
+    if workspace_mode == "management":
+        import hashlib
+
+        from tests.internal.test_domain_registered_target import shared_row
+
+        row = shared_row(context.operation["workspace_id"])
+        row["org_id"] = context.binding.org_id
+        row["membership"]["org_id"] = context.binding.org_id
+        row["registration"]["org_id"] = context.binding.org_id
+        generation = hashlib.sha256(
+            (
+                "superplane-membership:v1:"
+                + json.dumps([row["org_id"], row["workspace_id"], row["cluster_id"], row["operation_id"]], separators=(",", ":"))
+            ).encode()
+        ).hexdigest()
+        row["membership"].update(generation=generation, credential_reference_id="membership:" + generation)
+        row["platform_eligible"] = True
+        row["actual_state_json"]["external_registration"]["management_namespace"] = True
+        if fault == "workspace":
+            row["membership"]["state"] = "removed"
     row["adp_org_id"] = "tenant"
 
     class Domain:
@@ -155,6 +178,8 @@ async def test_first_registered_issue_uses_protected_invocation_and_current_auth
 
         async def fetch(self, query, *args):
             assert args[-1] == "human"
+            if workspace_mode == "management":
+                return []
             return [{"permissions": "workspace:provision", "revoked_at": "revoked" if fault == "workspace" else None}]
 
     from contextlib import asynccontextmanager

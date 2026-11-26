@@ -15,7 +15,7 @@ def validate(value, node_count, cluster_arn):
         account = cluster_arn.split(":")[4]
         if (
             not isinstance(value, dict)
-            or set(value)
+            or set(value) - {"private_api_dns", "remote_pod_cidr"}
             != {
                 "version",
                 "role_arn",
@@ -35,6 +35,15 @@ def validate(value, node_count, cluster_arn):
             or value["version"] != 1
         ):
             raise ValueError()
+        if "private_api_dns" in value and type(value["private_api_dns"]) is not bool:
+            raise ValueError()
+        if "remote_pod_cidr" in value:
+            pod = ipaddress.IPv4Network(value["remote_pod_cidr"])
+            if not 16 <= pod.prefixlen <= 28 or not any(
+                pod.subnet_of(ipaddress.IPv4Network(c))
+                for c in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
+            ):
+                raise ValueError()
         patterns = {
             "role_arn": rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_-]{{1,64}}",
             "role_id": r"AROA[A-Z0-9]{16,32}",
@@ -69,6 +78,8 @@ def validate(value, node_count, cluster_arn):
         ):
             raise ValueError()
         vpc = ipaddress.IPv4Network(gateway["vpc_cidr"])
+        if "remote_pod_cidr" in value and pod.overlaps(vpc):
+            raise ValueError()
         for k in ("endpoint", "tunnel_ip"):
             ipaddress.IPv4Address(gateway[k])
         if (
@@ -121,6 +132,11 @@ def validate(value, node_count, cluster_arn):
             for cidr in value[k]:
                 if ipaddress.IPv4Network(cidr).prefixlen < 8:
                     raise ValueError()
+        if "remote_pod_cidr" in value and any(
+            pod.overlaps(ipaddress.IPv4Network(c))
+            for c in value["eks_remote_node_cidrs"]
+        ):
+            raise ValueError()
         skips = value["nodeadm_validation_skips"]
         if (
             not isinstance(skips, list)

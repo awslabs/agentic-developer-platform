@@ -297,7 +297,9 @@ def registration_job(env, lock, run_id):
     template = deepcopy(deployment["spec"]["template"])
     pod = template["spec"]
     pod["restartPolicy"] = "Never"
-    pod["containers"][0]["args"] = ["--register"]
+    pod["containers"][0]["args"] = [
+        "--register-management" if env.get("management_workspace") else "--register"
+    ]
     pod["containers"][0].pop("readinessProbe")
     pod["volumes"][1]["secret"]["secretName"] = env["credential_controller"][
         "registration_database_secret"

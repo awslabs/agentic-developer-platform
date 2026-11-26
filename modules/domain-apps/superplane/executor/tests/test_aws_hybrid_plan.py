@@ -253,3 +253,33 @@ def test_final_admission_cannot_change_hybrid_region_spot_or_execution(field, va
             args["target"],
             **kwargs,
         )
+
+
+def test_optional_management_hybrid_network_preserves_legacy_inputs():
+    from superplane_executor.nebius_hybrid_plan import validate
+
+    value = profile()
+    legacy = value["hybrid"]
+    assert validate(legacy, 1, value["cluster_arn"]) == legacy
+    upgraded = {**legacy, "private_api_dns": True, "remote_pod_cidr": "10.211.0.0/22"}
+    assert validate(upgraded, 1, value["cluster_arn"]) == upgraded
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"private_api_dns": "true"},
+        {"private_api_dns": 1},
+        {"remote_pod_cidr": "10.211.0.1/22"},
+        {"remote_pod_cidr": "10.0.0.0/22"},
+        {"remote_pod_cidr": "10.250.0.0/24"},
+        {"remote_pod_cidr": "192.0.2.0/24"},
+        {"remote_pod_cidr": "10.211.0.0/29"},
+    ],
+)
+def test_optional_management_hybrid_network_refuses_invalid_scope(extra):
+    from superplane_executor.nebius_hybrid_plan import validate
+
+    value = profile()
+    with pytest.raises(OperationRefused):
+        validate({**value["hybrid"], **extra}, 1, value["cluster_arn"])

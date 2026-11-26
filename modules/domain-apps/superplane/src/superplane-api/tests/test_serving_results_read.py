@@ -16,7 +16,7 @@ from harness_jobs.identity import OperationRequest, encode_payload, payload_dige
 
 from tests.test_auth import _mint, _seed_workspace
 
-pytest_plugins = ("tests.test_auth",)
+from tests.test_auth import enforcing as enforcing, rsa_keys as rsa_keys
 
 
 @pytest.mark.parametrize(

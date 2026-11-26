@@ -88,6 +88,21 @@ def route_conflicts(routes, allowed):
         )
 
 
+def private_dns_hooks(value):
+    if not value.get("private_api_dns"):
+        return ""
+    run(["systemctl", "is-active", "systemd-resolved"])
+    return (
+        "PostUp = ip link show dummy0 >/dev/null 2>&1 || ip link add dummy0 type dummy\n"
+        "PostUp = ip address replace " + value["gateway_vpc_ip"] + "/32 dev dummy0\n"
+        "PostUp = ip link set dummy0 up\n"
+        "PostUp = resolvectl dns %i " + value["gateway_tunnel_ip"] + "\n"
+        "PostUp = resolvectl domain %i ~eks.amazonaws.com\n"
+        "PostUp = resolvectl default-route %i no\n"
+        "PostDown = resolvectl revert %i 2>/dev/null || true\n"
+    )
+
+
 def node(value, marker):
     gateway_key = public_key(value["gateway_public_key"])
     allowed = [ipaddress.IPv4Network(cidr) for cidr in value["allowed_cidrs"]]
@@ -149,12 +164,15 @@ def node(value, marker):
     )
     private = key_path.read_text().strip()
     peer = public_key(run(["wg", "pubkey"], data=private + "\n")[0])
+    dns_hooks = private_dns_hooks(value)
     text = (
         "[Interface]\nAddress = "
         + value["node_tunnel_ip"]
         + "/32\nPrivateKey = "
         + private
-        + "\n\n[Peer]\nPublicKey = "
+        + "\n"
+        + dns_hooks
+        + "\n[Peer]\nPublicKey = "
         + gateway_key
         + "\nEndpoint = "
         + value["gateway_endpoint"]
@@ -183,6 +201,11 @@ def node(value, marker):
         "The running node WireGuard key differs from this operation",
     )
     run(["systemctl", "enable", "wg-quick@wg0"])
+    if value.get("private_api_dns"):
+        # Reconcile an already-running original interface as well as reboot hooks.
+        run(["resolvectl", "dns", "wg0", value["gateway_tunnel_ip"]])
+        run(["resolvectl", "domain", "wg0", "~eks.amazonaws.com"])
+        run(["resolvectl", "default-route", "wg0", "no"])
     _, exists = run(["ip", "link", "show", "dummy0"], allowed=(0, 1))
     if exists:
         run(["ip", "link", "add", "dummy0", "type", "dummy"])
@@ -284,6 +307,57 @@ def gateway_rules(value):
     return rules
 
 
+def pod_route(value, marker, saved, peers):
+    """Extend only this operation's existing peer with its verified Pod slice."""
+    require(saved is not None, "Pod routing requires the original installed peer")
+    cidr = str(ipaddress.IPv4Network(value["pod_cidr"]))
+    pool = ipaddress.IPv4Network(value["remote_pod_cidr"])
+    network = ipaddress.IPv4Network(cidr)
+    require(
+        network.subnet_of(pool) and 16 <= network.prefixlen <= 28,
+        "Pod range is outside installed remote networks",
+    )
+    require(
+        not network.overlaps(ipaddress.IPv4Network(value["gateway_vpc_cidr"])),
+        "Pod range overlaps the VPC",
+    )
+    key = value["node_public_key"]
+    tunnel = value["node_tunnel_ip"] + "/32"
+    require(saved.get("pod_cidr") in (None, cidr), "Original peer Pod range changed")
+    require(
+        saved.get("remote_pod_cidr") in (None, str(pool)),
+        "Original peer Pod pool changed",
+    )
+    for peer, ranges in peers.items():
+        if peer != key:
+            require(
+                all(
+                    r == "(none)" or not network.overlaps(ipaddress.ip_network(r))
+                    for r in ranges
+                ),
+                "Another peer owns an overlapping Pod range",
+            )
+    routes = json.loads(run(["ip", "-j", "route", "show", "exact", cidr])[0])
+    require(
+        not routes
+        or (
+            saved.get("pod_cidr") == cidr
+            and len(routes) == 1
+            and routes[0].get("dev") == "wg0"
+            and not routes[0].get("gateway")
+        ),
+        "Refusing to adopt or replace an existing Pod route",
+    )
+    if "pod_cidr" not in saved:
+        saved["pod_cidr"] = cidr
+        saved["remote_pod_cidr"] = str(pool)
+        save(marker, saved)
+    run(["wg", "set", "wg0", "peer", key, "allowed-ips", tunnel + "," + cidr])
+    if not routes:
+        run(["ip", "route", "add", cidr, "dev", "wg0"])
+    return {"status": "gateway-pod-route-configured", "pod_cidr": cidr}
+
+
 def gateway(value, marker):
     key = public_key(value["node_public_key"])
     require(
@@ -308,17 +382,34 @@ def gateway(value, marker):
         not peer_conflicts(peers, key, value["node_tunnel_ip"]),
         "Another gateway peer owns this node tunnel IP",
     )
-    require(key not in peers or peers[key] == [tunnel], "Gateway peer address differs")
     rules = gateway_rules(value)
-    original = {k: v for k, v in value.items() if k != "action"}
+    original = {
+        k: v
+        for k, v in value.items()
+        if k not in {"action", "pod_cidr", "remote_pod_cidr"}
+    }
     saved = json.loads(marker.read_text()) if marker.exists() else None
+    expected = [tunnel] + (
+        [saved["pod_cidr"]] if saved and saved.get("pod_cidr") else []
+    )
+    require(
+        key not in peers or set(peers[key]) in (set([tunnel]), set(expected)),
+        "Gateway peer address differs",
+    )
     owned_rules = []
     if saved is not None:
         require(saved["binding"] == original, "Original gateway peer binding changed")
+        require(
+            value["action"] == "remove" or saved.get("desired") != "absent",
+            "Original gateway peer was removed",
+        )
         # Older markers own only kubelet rules. A retry may add VXLAN only after
         # proving its rules absent, then journaling them before the first write.
         owned_rules = saved.get("rules", rules[:2])
         require(owned_rules in (rules[:2], rules), "Original gateway rules changed")
+    if value["action"] == "route":
+        require(key in peers, "Original gateway peer is absent")
+        return pod_route(value, marker, saved, peers)
     require(
         not conflicting_dnat(
             run(["iptables", "-t", "nat", "-S", "PREROUTING"])[0],
@@ -351,6 +442,24 @@ def gateway(value, marker):
         save(marker, saved)
         owned_rules = rules
     if value["action"] == "remove":
+        # Persist removal intent first so boot replay cannot resurrect a peer
+        # when the process stops partway through cleanup.
+        saved["desired"] = "absent"
+        save(marker, saved)
+        if saved.get("pod_cidr"):
+            cidr = saved["pod_cidr"]
+            routes = json.loads(run(["ip", "-j", "route", "show", "exact", cidr])[0])
+            require(
+                not routes
+                or (
+                    len(routes) == 1
+                    and routes[0].get("dev") == "wg0"
+                    and not routes[0].get("gateway")
+                ),
+                "Owned Pod route was replaced",
+            )
+            if routes:
+                run(["ip", "route", "del", cidr, "dev", "wg0"])
         if key in peers:
             run(["wg", "set", "wg0", "peer", key, "remove"])
         for rule, present in zip(rules, present_rules):
@@ -363,11 +472,44 @@ def gateway(value, marker):
         return {"status": "gateway-peer-removed", "shared_gateway_preserved": True}
     if not ip_present:
         run(["ip", "address", "add", value["gateway_vpc_ip"] + "/32", "dev", device])
-    run(["wg", "set", "wg0", "peer", key, "allowed-ips", tunnel])
+    run(["wg", "set", "wg0", "peer", key, "allowed-ips", ",".join(expected)])
     for rule, present in zip(rules, present_rules):
         if not present:
             run(["iptables", "-t", "nat", "-A", *rule])
     return {"status": "gateway-peer-configured", "verified": False}
+
+
+def restore_gateway():
+    """Boot-only replay of root-owned markers, using the same guarded commands."""
+    for marker in sorted(STATE.glob("*.json")):
+        require(
+            not marker.is_symlink()
+            and marker.stat().st_uid == 0
+            and marker.stat().st_mode & 0o077 == 0,
+            "Gateway marker must remain private",
+        )
+        saved = json.loads(marker.read_text())
+        value = saved.get("binding")
+        require(
+            isinstance(value, dict) and value.get("role") == "gateway",
+            "Unknown gateway marker",
+        )
+        if saved.get("desired") == "absent":
+            # A cold boot already cleared transient peer/routes/NAT. A newer
+            # allocation can reuse this slot; old removal markers must not act
+            # against its restored peer or route.
+            continue
+        gateway({**value, "action": "add"}, marker)
+        if saved.get("pod_cidr"):
+            gateway(
+                {
+                    **value,
+                    "action": "route",
+                    "pod_cidr": saved["pod_cidr"],
+                    "remote_pod_cidr": saved["remote_pod_cidr"],
+                },
+                marker,
+            )
 
 
 def verify(value):
@@ -404,6 +546,20 @@ def verify(value):
 def main():
     try:
         require(os.geteuid() == 0, "Run on the selected host as root")
+        if sys.argv[1:] == ["--restore-gateway"]:
+            STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+            require(
+                STATE.stat().st_uid == 0 and STATE.stat().st_mode & 0o077 == 0,
+                "WireGuard state directory must remain private",
+            )
+            descriptor = os.open(
+                STATE / "host.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+            )
+            with os.fdopen(descriptor, "w") as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                restore_gateway()
+            return 0
+        require(not sys.argv[1:], "Unknown WireGuard command")
         raw = sys.stdin.buffer.read(32769)
         require(0 < len(raw) <= 32768, "Invalid WireGuard input size")
         value = json.loads(raw)
@@ -426,8 +582,11 @@ def main():
             if value.get("role") == "node"
             else {"node_public_key", "gateway_eni_mac"}
         )
+        if value.get("role") == "gateway" and value.get("action") == "route":
+            fields |= {"pod_cidr", "remote_pod_cidr"}
         require(
-            set(value) == common | fields,
+            set(value) - ({"private_api_dns"} if value.get("role") == "node" else set())
+            == common | fields,
             "WireGuard input must contain only the documented public peer fields",
         )
         require(
@@ -436,7 +595,7 @@ def main():
         )
         require(
             value["role"] in {"node", "gateway"}
-            and value["action"] in {"add", "remove", "verify"},
+            and value["action"] in {"add", "remove", "verify", "route"},
             "Invalid WireGuard action",
         )
         for name in ("gateway_vpc_ip", "node_tunnel_ip"):
@@ -448,7 +607,12 @@ def main():
         )
         if value["role"] == "node":
             require(
-                value["action"] != "remove",
+                "private_api_dns" not in value
+                or type(value["private_api_dns"]) is bool,
+                "Invalid private API DNS option",
+            )
+            require(
+                value["action"] not in {"remove", "route"},
                 "Owned node teardown follows provider removal",
             )
             value["gateway_endpoint"] = ipv4(value["gateway_endpoint"])

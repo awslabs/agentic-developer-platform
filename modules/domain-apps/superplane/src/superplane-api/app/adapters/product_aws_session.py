@@ -54,7 +54,6 @@ async def product_session(token, body):
         + settings.superplane_registration_timeout_seconds
     )
     product_path = quote(body.product_id, safe="")
-    connection_path = quote(str(body.credential_reference_id), safe="")
 
     async with httpx.AsyncClient(
         follow_redirects=False,
@@ -158,12 +157,44 @@ async def product_session(token, body):
         )
         if not isinstance(connections, list):
             raise refusal(503, "gateway_unavailable", "Connection list is unusable")
+        selected_reference = body.credential_reference_id
+        if selected_reference is None:
+            # Management placement already supplies its installed account/cluster;
+            # reuse the Product's existing connection instead of another setup map.
+            candidates = [
+                item
+                for item in connections
+                if isinstance(item, dict)
+                and isinstance(item.get("scopes"), dict)
+                and item["scopes"].get("account_id") == body.aws_account_id
+                and item.get("service") == "aws"
+                and item.get("credential_type") == "aws_role"
+            ]
+            exact = [
+                item
+                for item in candidates
+                if item["scopes"].get("purpose") == "superplane"
+                and item["scopes"].get("superplane_cluster_name") == body.cluster_name
+                and item["scopes"].get("superplane_region") == body.region
+            ]
+            candidates = exact or [
+                item
+                for item in candidates
+                if item["scopes"].get("purpose", "general") == "general"
+            ]
+            if len(candidates) != 1:
+                raise refusal(
+                    409,
+                    "management_connection_selection_required",
+                    "Select one Product AWS connection for the management cluster",
+                )
+            selected_reference = candidates[0].get("id")
+        connection_path = quote(str(selected_reference), safe="")
         connection = next(
             (
                 item
                 for item in connections
-                if isinstance(item, dict)
-                and item.get("id") == str(body.credential_reference_id)
+                if isinstance(item, dict) and item.get("id") == str(selected_reference)
             ),
             None,
         )

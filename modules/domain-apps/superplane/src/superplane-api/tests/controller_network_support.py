@@ -76,8 +76,10 @@ async def attach(pool, cloud, workload):
     aws = native.AWS()
     await native.schema(pool)
     async with pool.acquire() as c:
-        await c.execute("""CREATE TABLE cluster_memberships(workspace_id uuid,org_id uuid,cluster_id uuid,generation text,namespace text,state text);
-            INSERT INTO cluster_memberships SELECT id,org_id,cluster_id,repeat('a',64),namespace_name,'active' FROM workspaces;""")
+        await c.execute("""INSERT INTO cluster_memberships
+            (id, workspace_id, org_id, cluster_id, generation, namespace, state)
+            SELECT gen_random_uuid(),id,org_id,cluster_id,repeat('a',64),namespace_name,'active'
+            FROM workspaces WHERE status <> 'registered';""")
     original = aws.respond
 
     def respond(region, service, name, args):

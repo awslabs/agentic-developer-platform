@@ -96,7 +96,10 @@ class Workspace:
     async def request(
         self, operation, target, method, path, *, body=None, headers=None
     ):
-        if is_registered_aws_request(operation.request.parameters):
+        if (
+            is_registered_aws_request(operation.request.parameters)
+            and target.get("membership_credential") is None
+        ):
             from .registered_credentials import credentials
 
             token, tls = await credentials(

@@ -159,6 +159,15 @@ variable "eks_security_group_id" {
   description = "Security group ID for EKS cluster"
 }
 
+variable "remote_network_config" {
+  description = "Optional remote node/Pod CIDRs. Null retains networks from capacity_existing_cluster, or omits them on fresh installs. Explicit empty sets remove remote networks."
+  type = object({
+    remote_node_cidrs = set(string)
+    remote_pod_cidrs  = optional(set(string), [])
+  })
+  default = null
+}
+
 variable "cluster_version" {
   type        = string
   description = "Kubernetes version for EKS cluster"

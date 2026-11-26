@@ -1,5 +1,12 @@
 # Superplane authoritative design
 
+Management namespace executions reuse the installed member credential projection
+for workloads and the installed issuer for original-allocation Node operations.
+The existing issue-agent finalization and cleanup actions retain SSM/provider/UID
+checks; current Pod placement reads Nodes through the same execution API. See
+[management workspace Node access](installation/MANAGEMENT-WORKSPACE-NODES.md)
+for the optional installation inputs and external actor-role trust prerequisite.
+
 Serving replicas are part of the approved workload plan and actual Kubernetes
 Deployment. Readiness verifies every original replica and provider placement.
 Nebius capacity supports serving as well as batch; node count follows the selected

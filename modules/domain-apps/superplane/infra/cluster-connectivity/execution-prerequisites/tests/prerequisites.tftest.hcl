@@ -66,9 +66,9 @@ run "existing_hybrid_identity_only" {
   assert {
     condition = (
       jsondecode(aws_iam_policy.hybrid[0].policy).Statement[4].Condition.StringEquals["aws:RequestTag/superplane-workspace"] == var.hybrid_execution.workspace_id &&
-      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[4].Condition.StringEqualsIfExists["aws:ResourceTag/superplane-workspace"] == var.hybrid_execution.workspace_id &&
+      toset(jsondecode(aws_iam_policy.hybrid[0].policy).Statement[5].NotResource) == toset(["arn:aws:ssm:*:*:*", "arn:aws:ec2:*:*:*", "arn:aws:ecs:*:*:*"]) &&
       jsondecode(aws_iam_policy.hybrid[0].policy).Statement[6].Condition.StringEquals["ssm:resourceTag/superplane-workspace"] == var.hybrid_execution.workspace_id &&
-      jsondecode(aws_iam_policy.hybrid[0].policy).Statement[5].Resource == "*" &&
+      !contains([for statement in jsondecode(aws_iam_policy.hybrid[0].policy).Statement : statement.Sid], "DeleteRecordedRegionalActivation") &&
       jsondecode(aws_iam_policy.hybrid[0].policy).Statement[5].Condition.StringEquals["aws:RequestedRegion"] == var.region
     )
     error_message = "Activation tags and managed-node cleanup must bind the workspace; unsupported activation ARN scoping must not be invented."
@@ -250,4 +250,45 @@ run "four_slot_gateway_interface" {
     )
     error_message = "Only the new interface must use the selected gateway's existing subnet/security groups and four explicit addresses."
   }
+}
+
+run "bounded_activation_cleanup" {
+  command = plan
+  variables {
+    hybrid_execution = {
+      product_role_name         = "ADP-Agent-example"
+      workspace_id              = "00000000-0000-4000-8000-000000000001"
+      hybrid_node_role_arn      = "arn:aws:iam::444455556666:role/existing-hybrid-node"
+      hybrid_access_entry_arn   = "arn:aws:eks:us-east-1:444455556666:access-entry/example-target/role/444455556666/existing-hybrid-node/entry"
+      gateway_instance_id       = "i-00000000000000001"
+      activation_cleanup_window = { starts_at = "2026-01-01T12:00:00Z", ends_at = "2026-01-01T14:00:00Z" }
+    }
+  }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_policy.hybrid[0].policy).Statement :
+      statement.Sid != "DeleteRecordedRegionalActivation" ? true : (
+        statement.Resource == "*" &&
+        statement.Condition.StringEquals["aws:RequestedRegion"] == var.region &&
+        statement.Condition.DateGreaterThanEquals["aws:CurrentTime"] == "2026-01-01T12:00:00Z" &&
+        statement.Condition.DateLessThan["aws:CurrentTime"] == "2026-01-01T14:00:00Z"
+      )
+    ]) && contains([for statement in jsondecode(aws_iam_policy.hybrid[0].policy).Statement : statement.Sid], "DeleteRecordedRegionalActivation")
+    error_message = "Activation deletion must be limited to the exact reviewed region and time window."
+  }
+}
+
+run "reject_reversed_cleanup_window" {
+  command = plan
+  variables {
+    hybrid_execution = {
+      product_role_name         = "ADP-Agent-example"
+      workspace_id              = "00000000-0000-4000-8000-000000000001"
+      hybrid_node_role_arn      = "arn:aws:iam::444455556666:role/existing-hybrid-node"
+      hybrid_access_entry_arn   = "arn:aws:eks:us-east-1:444455556666:access-entry/example-target/role/444455556666/existing-hybrid-node/entry"
+      gateway_instance_id       = "i-00000000000000001"
+      activation_cleanup_window = { starts_at = "2026-01-01T14:00:00Z", ends_at = "2026-01-01T12:00:00Z" }
+    }
+  }
+  expect_failures = [aws_iam_policy.hybrid]
 }

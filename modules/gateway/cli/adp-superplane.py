@@ -281,7 +281,12 @@ class IssueRunApi(Api):
                 r"/superplane/v1/workspaces/[0-9a-f-]{36}/capacity-requests/[0-9a-f-]{36}(?:/workload)?", path
             )
         )
-        if not admission and not execution and not catalog and not capacity:
+        member_kubeconfig = (
+            method == "POST"
+            and re.fullmatch(r"/superplane/v1/workspaces/[0-9a-f-]{36}/kubeconfig", path)
+            and body == {"product_run_id": self.run_id}
+        )
+        if not admission and not execution and not catalog and not capacity and not member_kubeconfig:
             raise CliError("Protected issue transport only submits registered deployment plans.", "usage_error", 1)
         return super().request(method, path, body, authenticated=False)
 
@@ -776,6 +781,16 @@ def replay_safe_create(api, command, path, body, *, expected_name, id_field, ope
 
 
 def register_existing_cluster(args, api):
+    if getattr(args, "placement", "dedicated") == "management":
+        return lifecycle_helper().register_management(
+            args,
+            api,
+            mutation_guard=mutation_guard,
+            prepare_recovery=_prepare_create_recovery,
+            save_recovery=save_create_recovery,
+        )
+    if any(getattr(args, field, None) is None for field in ("credential_reference", "account", "region", "cluster", "namespace")):
+        raise CliError("Existing cluster registration requires credential-reference, account, region, cluster and namespace.", "usage_error", 1)
     command = "superplane cluster register"
     path = API_BASE + "/workspaces/register-existing-cluster"
     body = {

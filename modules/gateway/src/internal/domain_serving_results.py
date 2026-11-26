@@ -68,8 +68,7 @@ async def original_source(db, store, binding, operation, run_id):
         )
     read_grants = {"workspace:read", "workspace:spend", "workspace:provision", "workspace:renew_credential", "workspace:administer"}
     permissions = set(grants[0]["permissions"].split()) if len(grants) == 1 else set()
-    if not permissions or not permissions <= read_grants or grants[0]["revoked_at"] is not None:
-        raise HTTPException(403, "serving report workspace access withdrawn")
+    explicit_workspace_access = bool(permissions) and permissions <= read_grants and grants[0]["revoked_at"] is None
 
     run = await db.get(ProjectRun, (binding.adp_org_id, run_id), populate_existing=True)
     identity = await current_human_identity(db, subject=operation["requester"], adp_org_id=binding.adp_org_id)
@@ -116,7 +115,12 @@ async def original_source(db, store, binding, operation, run_id):
     from src.internal.domain_registered_target import FIELDS, registered_target
 
     receipt = await registered_target(
-        binding, operation, account=parameters["provider_account_id"], credential_id=parameters["credential_id"], region=None
+        binding,
+        operation,
+        account=parameters["provider_account_id"],
+        credential_id=parameters["credential_id"],
+        region=None,
+        require_management=not explicit_workspace_access,
     )
     if (
         receipt["product_id"] != run.product_id

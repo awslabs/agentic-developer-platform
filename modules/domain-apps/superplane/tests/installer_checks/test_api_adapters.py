@@ -232,6 +232,13 @@ def test_dedicated_role_does_not_accept_worker_or_wildcard_authority(adapters):
     policy["Statement"][0]["Resource"].extend(
         [prefix + "partial-apply-observation", prefix + "repair-partial-apply"]
     )
+    policy["Statement"][0]["Resource"].extend(
+        [
+            prefix + "issue-admission",
+            prefix + "serving-result",
+            prefix.removesuffix("controller-execution/") + "credential-assume-role",
+        ]
+    )
     verify_role(adapters, role, [policy], "https://" + issuer)
     policy["Statement"][0]["Resource"].append("*")
     with pytest.raises(Refusal):
@@ -395,8 +402,10 @@ def test_snapshot_refuses_different_cluster_before_role_lookup(adapters, monkeyp
     [
         (3, True, True),
         (6, True, True),
-        (16, False, True),
-        (16, True, False),
+        (19, False, True),
+        (19, True, False),
+        (16, False, False),
+        (16, True, True),
         (15, False, False),
         (14, False, False),
         (13, False, False),

@@ -3,6 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { createScope, getProduct, linkScope, listProductScopes, listProjectBindings, listProjects, productPath, unlinkScope, updateProduct, updateProject, productReceipt, type GovernedProject, type ProductProfile } from '@/services/products';
 import { Button, Modal } from '@/components/ui';
 import { useAuth } from '@/hooks/useAuth';
+import { useFeatures } from '@/hooks/useFeatures';
+import { ProductWorkspaces } from '@superplane-ui/ProductWorkspaces';
 import ProductOnboarding from './ProductOnboarding';
 import ProductProfileSections from './ProductProfileSections';
 import ProductOrganization from './ProductOrganization';
@@ -42,6 +44,7 @@ export default function ProductOverview() {
   const tab = workspaceFromPath(location.pathname);
   const setTab = (value: ProductWorkspace) => { if (productId && projectId) navigate(workspacePath(productId, projectId, value)); };
   const { user } = useAuth();
+  const features = useFeatures();
   const key = productDraftKey(user?.id, user?.orgId, `${productId}:${projectId}`);
   const bindingKey = productDraftKey(user?.id, user?.orgId, `binding:${productId}`);
   const projectKey = productDraftKey(user?.id, user?.orgId, `project:${productId}:${projectId}`);
@@ -422,10 +425,11 @@ export default function ProductOverview() {
 
       </header>
       <nav aria-label="Product workspace" className="product-tabs">
-        {productWorkspaces.map(([value, label]) =>
+        {productWorkspaces.filter(([value]) => value !== 'superplane' || features.superplane).map(([value, label]) =>
           <button type="button" key={value} aria-current={tab === value ? 'page' : undefined} onClick={() => setTab(value)}>{label}</button>)}
       </nav>
       {tab === 'knowledge' && productId && <Knowledge productId={productId} projectId={projectId} />}
+      {tab === 'superplane' && features.superplane && productId && projectId && <ProductWorkspaces key={key} productId={productId} projectId={projectId} />}
       {tab === 'architecture' && productId && projectId && <ProductArchitecture key={productId} productId={productId} projectId={projectId} />}
       <div hidden={tab !== 'budget'} className="space-y-5">
         {tab === 'budget' && productId && projectId && <ProductBudget key={key} productId={productId} projectId={projectId} />}

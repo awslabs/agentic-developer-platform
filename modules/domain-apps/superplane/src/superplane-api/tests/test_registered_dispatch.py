@@ -626,6 +626,11 @@ def test_native_registration_uses_exact_installed_profile_without_lifecycle(
         settings, "superplane_controller_profiles_file", str(scope["profile_path"])
     )
     monkeypatch.setattr(settings, "superplane_lifecycle_config_file", "")
+    # Explicitly bound profiles retain the existing exact-namespace contract.
+    profile = {"binding": scope["binding"], "plan": scope["profile"]["plan"]}
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"gpu": profile})
+    )
     binding = {**scope["binding"], "name": "gpu-check"}
     if changed:
         binding[changed] = {
@@ -812,3 +817,108 @@ def test_reusable_nebius_serving_profile_resolves_each_request(
         changed.request.parameters["controller_request_sha256"]
         != preview.request.parameters["controller_request_sha256"]
     )
+
+
+async def test_selector_profile_reuses_one_installation_for_two_workspace_namespaces(
+    tmp_path, monkeypatch
+):
+    from app.config import settings
+    from app.services.registration_target_policy import require_registered_target_policy
+    from app.services.registered_profiles import (
+        installed_profile,
+        probe_installed_adapter,
+    )
+    from superplane_executor.deployment_plan import document_digest, validate_request
+
+    _, handoff, scope, target, _ = registered_scope(tmp_path)
+    path = scope["profile_path"]
+    original = path.read_bytes()
+    monkeypatch.setattr(settings, "superplane_controller_profiles_file", str(path))
+    digests = []
+    for suffix in ("1" * 32, "2" * 32):
+        namespace = "sp-ws-" + suffix
+        binding = {**scope["binding"], "namespace": namespace}
+        require_registered_target_policy(
+            "org-a", "adp-a", scope["operation_id"], {**binding, "name": "gpu-check"}
+        )
+        profile = installed_profile(path, "org-a", "adp-a", "gpu", binding)
+        assert profile["plan"]["namespace"] == namespace
+        assert profile["plan"]["cluster_arn"] == target["cluster_arn"]
+
+        async def inspect(observed_binding, profile_id, observed_profile):
+            assert observed_binding == binding
+            assert observed_profile == profile
+            return {
+                "version": 1,
+                "binding_digest": document_digest(binding),
+                "profile_digest": document_digest(profile),
+                "operation_id": scope["operation_id"],
+                "profile_id": profile_id,
+                "checked_at": datetime.now(UTC).isoformat(),
+                "checks": {"execution_plan": True},
+            }
+
+        readiness = await probe_installed_adapter(
+            path,
+            "org-a",
+            "adp-a",
+            binding,
+            inspect,
+            operation_id=scope["operation_id"],
+            required_checks=("execution_plan",),
+        )
+        assert readiness == {"available": True, "profiles": ["gpu"], "missing": []}
+        selected_scope = {**scope, "binding": binding, "profile": profile}
+        selected_target = {**target, "namespace": namespace}
+        preview = approved_preview(
+            handoff,
+            target=selected_target,
+            name="model-server",
+            model_options=profile["plan"]["model_options"],
+            **selected_scope,
+        )
+        validated = validate_request(
+            preview.request,
+            preview.deployment_target,
+            org_id=scope["principal"].org_id,
+            workspace_id=scope["principal"].workspace_id,
+        )
+        assert validated.data["namespace"] == namespace
+        assert preview.request.parameters[
+            "registered_profile_sha256"
+        ] == document_digest(profile)
+        digests.append(document_digest(profile))
+        assert path.read_bytes() == original
+    assert digests[0] != digests[1]
+
+
+@pytest.mark.parametrize(
+    "changed", ["cluster_arn", "endpoint", "aws_account_id", "credential_reference_id"]
+)
+def test_selector_namespace_binding_keeps_installed_cluster_identity(
+    tmp_path, monkeypatch, changed
+):
+    from app.config import settings
+    from app.services.registration_target_policy import require_registered_target_policy
+    from fastapi import HTTPException
+
+    _, _, scope, _, _ = registered_scope(tmp_path)
+    monkeypatch.setattr(
+        settings, "superplane_controller_profiles_file", str(scope["profile_path"])
+    )
+    binding = {
+        **scope["binding"],
+        "name": "gpu-check",
+        "namespace": "sp-ws-" + "1" * 32,
+    }
+    binding[changed] = {
+        "cluster_arn": f"arn:aws:eks:us-west-2:{ACCOUNT}:cluster/other",
+        "endpoint": "https://other.example.invalid",
+        "aws_account_id": "000000000003",
+        "credential_reference_id": "other-credential",
+    }[changed]
+    with pytest.raises(HTTPException) as error:
+        require_registered_target_policy(
+            "org-a", "adp-a", scope["operation_id"], binding
+        )
+    assert error.value.status_code == 403

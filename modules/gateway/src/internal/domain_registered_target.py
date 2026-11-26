@@ -3,6 +3,7 @@
 import hashlib
 import json
 import re
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
@@ -35,19 +36,28 @@ def registered_aws_request(parameters):
     return is_registered_aws_request(parameters)
 
 
-async def registered_target(binding, operation, *, account, credential_id, region):
+async def registered_target(binding, operation, *, account, credential_id, region, require_management=False):
     """The operation selects a row; its request never supplies target authority."""
     async with domain_connect(binding) as connection:
         row = await connection.fetchrow(
-            "SELECT w.name AS workspace_name, w.status AS workspace_status, "
+            "SELECT w.id::text AS workspace_id, w.org_id::text AS org_id, "
+            "w.operation_id::text AS operation_id, w.cluster_id::text AS cluster_id, "
+            "w.shared_cluster_id::text AS shared_cluster_id, w.isolation_mode, "
+            "w.name AS workspace_name, w.status AS workspace_status, "
             "w.namespace_name, w.operation_request_json, "
             "c.name AS cluster_name, c.status AS cluster_status, c.cloud_provider, "
-            "c.eks_cluster_arn, c.endpoint, c.actual_state_json, "
+            "c.eks_cluster_arn, c.endpoint, c.actual_state_json, c.sharing_enabled, c.platform_eligible, "
+            "to_jsonb(m) AS membership, to_jsonb(r) AS registration, "
             "a.provider, a.status AS account_status, a.account_identifier, "
             "a.cross_account_role_arn, a.adp_credential_ids_json, o.adp_org_id "
             "FROM workspaces w JOIN organizations o ON o.id=w.org_id "
-            "JOIN clusters c ON c.id=w.cluster_id AND c.org_id=w.org_id AND c.workspace_id=w.id "
+            "JOIN clusters c ON c.id=w.cluster_id AND c.org_id=w.org_id "
+            "AND (c.workspace_id=w.id OR w.shared_cluster_id=c.id) "
             "JOIN cloud_accounts a ON a.id=w.aws_account_id AND a.org_id=w.org_id "
+            "LEFT JOIN cluster_memberships m ON m.workspace_id=w.id AND m.org_id=w.org_id "
+            "AND m.cluster_id=c.id AND m.state='active' "
+            "LEFT JOIN cluster_registration_requests r ON r.workspace_id=w.id AND r.org_id=w.org_id "
+            "AND r.operation_id=w.operation_id "
             "WHERE w.id::text=$1 AND w.org_id::text=$2",
             operation["workspace_id"],
             binding.org_id,
@@ -61,6 +71,15 @@ async def registered_target(binding, operation, *, account, credential_id, regio
         references = json.loads(row["adp_credential_ids_json"])
         endpoint = urlsplit(receipt["endpoint"])
         receipt_digest = hashlib.sha256(json.dumps(receipt, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        shared = row.get("shared_cluster_id") is not None
+        if require_management and not (
+            shared and row.get("platform_eligible") is True and external.get("external_registration", {}).get("management_namespace") is True
+        ):
+            raise ValueError("Product access requires an installed management namespace")
+        if shared:
+            namespace_uid = _member_namespace(row, receipt, receipt_digest)
+        else:
+            namespace_uid = external["external_registration"]["namespace_uid"]
         allowed_regions = {receipt["region"]}
         if region is not None and region != receipt["region"]:
             identity = harness("identity")
@@ -102,12 +121,12 @@ async def registered_target(binding, operation, *, account, credential_id, regio
             or receipt["aws_account_id"] != account
             or receipt["credential_reference_id"] != credential_id
             or (region is not None and region not in allowed_regions)
-            or receipt["namespace_uid"] != external["external_registration"]["namespace_uid"]
+            or receipt["namespace_uid"] != namespace_uid
             or receipt["cluster_created_at"] != external["external_registration"]["cluster_created_at"]
-            or receipt_digest != external["external_registration"]["binding_digest"]
+            or (not shared and receipt_digest != external["external_registration"]["binding_digest"])
             or not isinstance(references, list)
             or credential_id not in references
-            or row["cross_account_role_arn"] not in (None, "", receipt["role_arn"])
+            or (not shared and row["cross_account_role_arn"] not in (None, "", receipt["role_arn"]))
             or not re.fullmatch(r"[0-9]{12}", account)
             or not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-[0-9]", receipt["region"])
             or not re.fullmatch(r"arn:aws:iam::" + re.escape(account) + r":role/[A-Za-z0-9+=,.@_/-]+", receipt["role_arn"])
@@ -125,3 +144,28 @@ async def registered_target(binding, operation, *, account, credential_id, regio
         return receipt
     except (TypeError, ValueError, KeyError, AttributeError):
         raise HTTPException(403, "registered target unavailable") from None
+
+
+def _member_namespace(row, receipt, digest):
+    """Use the domain's canonical membership check, not a second grant model."""
+    from src.internal.domain_closed_cleanup_source import native_paths
+
+    native_paths()
+    from superplane_contracts.registered_membership import registered_membership
+
+    def record(value):
+        if isinstance(value, str):
+            value = json.loads(value)
+        return SimpleNamespace(**value) if isinstance(value, dict) else None
+
+    workspace = SimpleNamespace(
+        id=row["workspace_id"],
+        org_id=row["org_id"],
+        operation_id=row["operation_id"],
+        cluster_id=row["cluster_id"],
+        shared_cluster_id=row["shared_cluster_id"],
+        isolation_mode=row["isolation_mode"],
+        namespace_name=row["namespace_name"],
+    )
+    cluster = SimpleNamespace(id=row["cluster_id"], sharing_enabled=row["sharing_enabled"])
+    return registered_membership(workspace, cluster, record(row["membership"]), record(row["registration"]), binding=receipt, digest=digest)

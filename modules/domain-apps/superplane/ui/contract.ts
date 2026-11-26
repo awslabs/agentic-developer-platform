@@ -112,6 +112,7 @@ export const ENDPOINTS = {
   getWorkspaceAccess: { method: 'GET', path: '/workspaces/{workspace_id}/access/v1/me', served: true },
   grantWorkspaceAccess: { method: 'POST', path: '/workspaces/{workspace_id}/access/v1/grants', served: true },
   createWorkspace: { method: 'POST', path: '/workspaces', served: true },
+  registerExistingCluster: { method: 'POST', path: '/workspaces/register-existing-cluster', served: true },
   batchResult: { method: 'GET', path: '/workspaces/{workspace_id}/batch-jobs/{job_id}/result', served: true },
   batchAccounting: { method: 'GET', path: '/workspaces/{workspace_id}/batch-jobs/{job_id}/accounting', served: true },
   servingAccounting: { method: 'GET', path: '/workspaces/{workspace_id}/deployments/{dep_id}/accounting', served: true },

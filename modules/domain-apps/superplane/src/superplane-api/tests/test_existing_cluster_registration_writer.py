@@ -32,7 +32,7 @@ from tests.conftest import async_session_test
 from tests.test_auth import _mint
 from tests.test_workspace_access import Memberships
 
-pytest_plugins = ("tests.test_auth",)
+from tests.test_auth import enforcing as enforcing, rsa_keys as rsa_keys
 
 
 def request(**changes):

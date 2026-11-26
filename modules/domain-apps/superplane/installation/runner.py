@@ -1309,6 +1309,8 @@ class Installer:
         from .terraform_sources import stage_control_plane
 
         stage_control_plane(tf, self.lock)
+        from .management_workspace import actor_roles
+
         variables = {
             "environment": self.env["environment"],
             "account_id": self.env["account_id"],
@@ -1320,6 +1322,7 @@ class Installer:
             "jwt_secret_name": self.env["secrets"]["observation"],
             "cors_allowed_origins": [self.env["origin"]],
             "api_producer_role": self.env.get("api_producer_role"),
+            "management_workspace_actor_roles": actor_roles(self.env),
             "lifecycle_observation_regions": self.env.get(
                 "lifecycle_observation", {}
             ).get("regions", []),
@@ -1698,19 +1701,27 @@ class Installer:
                 d
                 for d in self.docs
                 if not managed(self.env, d)
-                and d["kind"]
-                in {
-                    "Namespace",
-                    "ServiceAccount",
-                    "NetworkPolicy",
-                    "ConfigMap",
-                    "Service",
-                    "PodDisruptionBudget",
-                    "ScaledJob",
-                    "TriggerAuthentication",
-                    "Role",
-                    "RoleBinding",
-                }
+                and (
+                    d["kind"]
+                    in {
+                        "Namespace",
+                        "ServiceAccount",
+                        "NetworkPolicy",
+                        "ConfigMap",
+                        "Service",
+                        "PodDisruptionBudget",
+                        "ScaledJob",
+                        "TriggerAuthentication",
+                        "Role",
+                        "RoleBinding",
+                    }
+                    or (
+                        self.env.get("management_workspace")
+                        and d["kind"] in {"ClusterRole", "ClusterRoleBinding"}
+                        and d["metadata"]["name"]
+                        == "superplane-management-allocation-nodes"
+                    )
+                )
             ]
         )
         mappings = [

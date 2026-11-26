@@ -5,6 +5,40 @@ selected provider reference for its supported actions and constraints. All value
 below come from the registered workspace, admitted execution and original node
 receipts; compute regions and models can differ between children.
 
+For an execution response with `management_namespace: true`, use the namespace
+credential and platform-owned preparation path below. The registered Product AWS
+connection remains the compute provider credential; it does not authorize a
+management-cluster kubeconfig or Node access.
+
+```sh
+python /app/skills/skypilot/scripts/workspace_kubeconfig.py \
+  --workspace "$WORKSPACE" --output-file "$PRIVATE_KUBECONFIG_PATH"
+export KUBECONFIG="$PRIVATE_KUBECONFIG_PATH"
+```
+
+Choose a new absolute filename in a private temporary directory; the helper
+creates it with mode 0600 and refuses existing files. It uses the current original
+issue's signing proxy and the existing workspace kubeconfig API. It prints only
+the path and expiry. Refresh into a new file before expiry, switch `KUBECONFIG`,
+and unlink the old file. Remove the final file during cleanup.
+
+Continue the existing `launch`, `wireguard-node-N`, `wireguard-gateway-N`,
+`join-node-N`, and `finalize-node-N` actions. The installed API labels and prepares
+only the original activation-bound node and validates its serving CSR during
+finalization. Do not run the brokered `prepare_nodes.py` preflight or preparation
+commands below for management namespaces. Continue observing until the actual
+Ready and GPU checks succeed.
+
+Use this namespace kubeconfig for the approved workload, logs and exec. For
+`grouped_serving.py status`, retain the ordinary `--nodes-file` and add
+`--execution-file child-execution.json` for each original child. The helper reads
+Pods through the namespace token and re-reads exact native Node observations
+through each child's existing execution API; saved receipts alone are not current
+placement proof. After deleting the workload and observing provider `down`, the
+existing `cleanup-node-N` action performs the UID-bound original Node deletion.
+Preserve its final settlement checks. The remaining instructions apply to
+dedicated registered clusters.
+
 ## Before any paid launch
 
 Discover the existing AWS connection with `adp-cred list` (a metadata array with

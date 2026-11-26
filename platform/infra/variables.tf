@@ -113,6 +113,15 @@ variable "additional_private_subnet_ids_by_az" {
   default     = {}
 }
 
+variable "eks_remote_network_config" {
+  description = "Optional remote node/Pod CIDRs. Null retains the exact existing cluster's networks through capacity_existing_cluster; fresh installs omit them. Explicit empty sets remove remote networks."
+  type = object({
+    remote_node_cidrs = set(string)
+    remote_pod_cidrs  = optional(set(string), [])
+  })
+  default = null
+}
+
 variable "eks_cluster_version" {
   description = "Kubernetes version for the EKS cluster"
   type        = string

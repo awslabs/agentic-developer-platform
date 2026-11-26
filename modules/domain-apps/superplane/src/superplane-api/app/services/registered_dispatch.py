@@ -588,7 +588,11 @@ async def registered_destination(db, org_id, workspace_id, *, for_update=False):
     if row is None:
         raise RegisteredDispatchRefused("registered deployment destination unavailable")
     try:
-        binding = binding_for_registered_target(*row)
+        from app.services.registered_membership import registration_membership
+
+        binding = binding_for_registered_target(
+            *row, *await registration_membership(db, row[0], for_update=for_update)
+        )
     except ValueError:
         raise RegisteredDispatchRefused(
             "registered deployment destination changed"

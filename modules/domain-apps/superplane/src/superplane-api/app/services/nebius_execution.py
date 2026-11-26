@@ -141,6 +141,7 @@ class IssueNebiusProvider(Provider):
             execution_pool=SimpleNamespace(acquire=context.owner.operation_connect),
         )
         self.context = self.registry = context
+        self.workspace.provider = self
         self.plan = plan
         self.backend = self.make_backend(sky, plan, context)
         lease = context.operation.grant.lease
@@ -238,6 +239,22 @@ class IssueNebiusProvider(Provider):
             ]
             == hybrid["eks_remote_node_cidrs"]
         )
+        if "remote_pod_cidr" in hybrid:
+            require(
+                self.context.target.get("membership_credential") is not None,
+                "Routed Pod setup requires installed management authority",
+            )
+            require(
+                [
+                    c
+                    for n in cluster.get("remoteNetworkConfig", {}).get(
+                        "remotePodNetworks", []
+                    )
+                    for c in n["cidrs"]
+                ]
+                == [hybrid["remote_pod_cidr"]],
+                "Installed remote Pod ranges differ",
+            )
         role = (
             await self.aws(
                 "iam", "get_role", RoleName=hybrid["role_arn"].rsplit("/", 1)[1]
@@ -953,8 +970,23 @@ async def execute(context, action, *, provider_type=None):
                             if failed_cleaned
                             else "Compute allocation and hybrid dependencies observed absent",
                         )
+                node_observations = {}
+                if context.target.get("membership_credential") is not None:
+                    from app.services.management_nodes import (
+                        observations as observe_nodes,
+                    )
+
+                    node_observations = {
+                        "node_observations": await observe_nodes(provider)
+                    }
                 return {
+                    **node_observations,
                     "deployment_id": str(context.intent.id),
+                    **(
+                        {"management_namespace": True}
+                        if context.target.get("membership_credential") is not None
+                        else {}
+                    ),
                     "operation_id": context.record.operation_id,
                     "cluster_name": plan.cluster_name,
                     "requests": observations,
@@ -1122,6 +1154,10 @@ async def submit(provider, action):
             not any(inventory[k] for k in provider.kinds),
             "Observe complete compute resource deletion before hybrid cleanup",
         )
+        if context.target.get("membership_credential") is not None:
+            from app.services.management_nodes import delete
+
+            await delete(provider, index)
         node = provider.meta.get("nodes", {}).get(str(index))
         if not node and provider.meta.get("activations", {}).get(str(index), {}).get(
             "activation_id"
@@ -1276,6 +1312,11 @@ async def node_input(provider, call, index):
             "gateway_endpoint": gateway["endpoint"],
             "port": gateway["port"],
             "allowed_cidrs": h["allowed_cidrs"],
+            **(
+                {"private_api_dns": h["private_api_dns"]}
+                if "private_api_dns" in h
+                else {}
+            ),
         }
     common = {
         "operation_id": scope["operation_id"],
@@ -1354,7 +1395,7 @@ async def create_activation(provider, call, index):
     return result
 
 
-def gateway_command(plan, scope, metadata, index, *, remove):
+def gateway_command(plan, scope, metadata, index, *, remove, pod_cidr=None):
     """Build the reviewed exact gateway command for execution and receipt checks."""
     from superplane_executor.nebius_backend import SCRIPT_DIGESTS
 
@@ -1380,6 +1421,11 @@ def gateway_command(plan, scope, metadata, index, *, remove):
             "eni_mac"
         ],
     }
+    if pod_cidr is not None:
+        require(not remove and "remote_pod_cidr" in h)
+        payload.update(
+            action="route", pod_cidr=pod_cidr, remote_pod_cidr=h["remote_pod_cidr"]
+        )
     import superplane_executor
 
     code = (
@@ -1429,6 +1475,99 @@ async def gateway_submit(provider, call, index, *, remove):
     await provider.remember(
         call, provider.plan, request_id, provider.plan.cluster_region
     )
+
+
+async def prepare_pod_route(provider, index):
+    """Complete the original finalize step only after its gateway route receipt."""
+    from app.services.management_nodes import pod_range
+
+    binding = await pod_range(provider, index)
+    if binding is None:
+        return False
+    entries = provider.meta.setdefault("pod_routes", {})
+    saved = entries.get(str(index))
+    require(
+        saved is None or saved["binding"] == binding,
+        "Original Cilium Pod assignment changed",
+    )
+    import ipaddress
+
+    for key, other in entries.items():
+        if key != str(index):
+            require(
+                not ipaddress.IPv4Network(binding["pod_cidr"]).overlaps(
+                    ipaddress.IPv4Network(other["binding"]["pod_cidr"])
+                ),
+                "Original nodes have overlapping Pod ranges",
+            )
+    if saved is None:
+        saved = {"binding": binding}
+        entries[str(index)] = saved
+        await provider.save()
+    gateway = provider.plan.hybrid["gateway"]
+    if not saved.get("request_id"):
+        command, _ = gateway_command(
+            provider.plan,
+            provider.scope,
+            provider.meta,
+            index,
+            remove=False,
+            pod_cidr=binding["pod_cidr"],
+        )
+        # The host journals ownership before adding the exact idempotent peer
+        # prefix and route. Retrying a lost SendCommand response cannot reassign
+        # another peer or replace a route, even when the first command succeeded.
+        result = await provider.aws(
+            "ssm",
+            "send_command",
+            InstanceIds=[gateway["instance_id"]],
+            DocumentName="AWS-RunShellScript",
+            Parameters={"commands": [command], "executionTimeout": ["120"]},
+            TimeoutSeconds=120,
+            Comment="ADP original hybrid Pod route "
+            + provider.scope["operation_id"]
+            + ":"
+            + str(index),
+        )
+        request_id = result["Command"]["CommandId"]
+        require(str(uuid.UUID(request_id)) == request_id)
+        saved["request_id"] = request_id
+        await provider.save()
+        return False
+    try:
+        result = await provider.aws(
+            "ssm",
+            "get_command_invocation",
+            CommandId=saved["request_id"],
+            InstanceId=gateway["instance_id"],
+        )
+    except Exception as exc:
+        if (
+            getattr(exc, "response", {}).get("Error", {}).get("Code")
+            == "InvocationDoesNotExist"
+        ):
+            return False
+        raise
+    require(
+        result["CommandId"] == saved["request_id"]
+        and result["InstanceId"] == gateway["instance_id"]
+    )
+    if result["Status"] in {"Pending", "InProgress", "Delayed"}:
+        return False
+    require(
+        result["Status"] == "Success" and result["ResponseCode"] == 0,
+        "Original gateway Pod route failed",
+    )
+    output = result.get("StandardOutputContent", "")
+    require(len(output) <= 16384)
+    require(
+        json.loads(output)
+        == {"status": "gateway-pod-route-configured", "pod_cidr": binding["pod_cidr"]},
+        "Gateway Pod route receipt differs",
+    )
+    saved["configured"] = True
+    await provider.save()
+    return True
 
 
 async def status_for(provider, row):
@@ -1532,6 +1671,18 @@ async def observe(provider, row, status, result):
                 "Hybrid result differs from the original SSM registration",
             )
         if kind.startswith("finalize-node-"):
+            if context.target.get("membership_credential") is not None:
+                from app.services.management_nodes import prepare
+
+                if not await prepare(provider, int(kind.rsplit("-", 1)[1])):
+                    return
+            if "remote_pod_cidr" in plan.hybrid:
+                require(
+                    context.target.get("membership_credential") is not None,
+                    "Routed Pod setup requires installed management authority",
+                )
+                if not await prepare_pod_route(provider, int(kind.rsplit("-", 1)[1])):
+                    return
             node = await provider.observe_node(int(kind.rsplit("-", 1)[1]))
             if (
                 node is None

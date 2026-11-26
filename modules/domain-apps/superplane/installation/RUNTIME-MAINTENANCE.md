@@ -139,3 +139,42 @@ Gateway/Harness bindings/releases, provider enrollment renewal, authenticated
 runtime verification, native recovery and activation remain separate owner gates.
 Use the [shared binding owner procedure](../infra/shared-operation-authority/BINDING-MAINTENANCE.md)
 for its isolated Terraform saved plan and exact-digest ConfigMap maintenance.
+
+## Add management namespace execution to an existing installation
+
+Use the same maintenance command with `--management-setup --retain-worker`.
+Prepare the optional `management_workspace` and `credential_controller` environment
+inputs described in [management namespace setup](MANAGEMENT-WORKSPACE-NODES.md).
+The selected release must independently qualify both the API and executor build
+contexts: the executor image runs the credential registration Job and controller.
+Keep the installed worker's actual image/source and the existing recovery sidecar.
+Prepare IAM actors/trust, EKS entries, admission, delegation RBAC, database Secrets
+and projection Secrets through their existing owners first. This option verifies
+the projection UIDs and never creates, replaces or prints credential Secrets.
+
+Add management-bound profiles to the existing profile document. Existing tenants,
+workspace settings and dedicated profile entries must remain unchanged. The saved
+plan includes the new immutable profile/config maps, credential ServiceAccount and
+NetworkPolicy, issuer Node grants, registration Job and credential controller.
+Already-existing exact foundations remain unchanged. The API gains only the
+reviewed management/profile mounts and settings alongside its normal image update.
+
+```sh
+python -m installation.runtime_maintenance \
+  --environment "$MAINTENANCE_ENVIRONMENT" \
+  --release-lock "$MAINTENANCE_RELEASE_LOCK" \
+  --output "$MAINTENANCE_OUTPUT" \
+  --plan --retain-worker --management-setup --direct-execution
+```
+
+Review the ordinary saved plan and apply with the existing `--apply
+--approved-plan-sha256` command above. Under the same installation lock, the
+operation creates only the selected foundations, waits for the maintained
+`--register-management` Job, verifies the credential-controller rollout, then
+updates the API. Worker image, binding, configuration, pause and recovery sidecar
+stay unchanged. It does not run Terraform, migrations, platform installation,
+workspace creation or a GPU launch. Existing `--observe` and `--recover-lock`
+commands use the same receipt, including partial management setup effects.
+
+After completion, register the Product workspace through the normal CLI/UI and
+verify its projected credential and actual workload execution separately.

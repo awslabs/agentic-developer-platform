@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
 import { getInsightsPolicy, getSharedProductProfile, getProductPeople, getProduct, listProductScopes, listProductSources, listSourceBindings, updateProduct, type ProductProfile } from '@/services/products';
 
+vi.mock('@/hooks/useFeatures', () => ({ useFeatures: () => ({ superplane: false }) }));
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'actor-a', orgId: 'tenant-a' } }) }));
 vi.mock('@/pages/products/ProductGitlabHome', () => ({ default: () => null }));
 vi.mock('@/pages/products/ProductAwsAccess', () => ({ default: () => null }));

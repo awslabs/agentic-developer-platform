@@ -13,6 +13,12 @@ from app.models.workspace import Workspace
 
 
 async def candidate(request, db, *, compute_connection=None):
+    namespace_access = re.fullmatch(
+        r"/workspaces/([0-9a-f-]{36})/kubeconfig",
+        request.url.path,
+    )
+    if namespace_access is not None and request.method != "POST":
+        raise HTTPException(403, "unsupported namespace access route")
     capacity_create = re.fullmatch(
         r"/workspaces/([0-9a-f-]{36})/capacity-requests(?:/preview)?",
         request.url.path,
@@ -52,6 +58,7 @@ async def candidate(request, db, *, compute_connection=None):
             and catalog is None
             and capacity_create is None
             and capacity_member is None
+            and namespace_access is None
         )
         or (catalog is not None and request.method != "GET")
         or request.method not in {"POST", "GET"}
@@ -63,7 +70,12 @@ async def candidate(request, db, *, compute_connection=None):
             403, "issue authority is limited to registered deployment admission"
         )
     workspace_id = (
-        execution or matched or catalog or capacity_create or capacity_member
+        execution
+        or matched
+        or catalog
+        or capacity_create
+        or capacity_member
+        or namespace_access
     )[1]
     try:
         workspace_uuid = uuid.UUID(workspace_id)
@@ -82,6 +94,18 @@ async def candidate(request, db, *, compute_connection=None):
         raise HTTPException(403, "registered issue workspace unavailable")
     from app.services.compute_connection import from_operation, validate_descriptor
 
+    if namespace_access is not None:
+        namespace_workspace = await db.get(Workspace, workspace_uuid)
+        if (
+            namespace_workspace is None
+            or namespace_workspace.shared_cluster_id is None
+            or namespace_workspace.provisioning_operation_id is not None
+            or namespace_workspace.status != "registered"
+        ):
+            raise HTTPException(
+                403,
+                "issue namespace credential requires a registered management workspace",
+            )
     original = None
     capacity_parent = None
     if capacity_member is not None:
@@ -255,13 +279,15 @@ async def candidate(request, db, *, compute_connection=None):
         if (
             not isinstance(body, dict)
             or (
-                capacity_create is None
+                namespace_access is None
+                and capacity_create is None
                 and not (
                     capacity_member is not None
                     and capacity_member[3] == "workload-receipt"
                 )
                 and not isinstance(body.get("planning"), dict)
             )
+            or (namespace_access is not None and set(body) != {"product_run_id"})
             or body.get("product_run_id") != admitted["product_run_id"]
         ):
             raise HTTPException(

@@ -277,6 +277,18 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
     allowed.add(prefix + "recover-settled-bootstrap")
     original_fifteen = set(allowed)
     allowed.add(prefix + "recover-interrupted-planning")
+    original_sixteen = set(allowed)
+    allowed.update(
+        {
+            prefix + "issue-admission",
+            prefix + "serving-result",
+            prefix.removesuffix("controller-execution/") + "credential-assume-role",
+        }
+    )
+    from .management_workspace import iam_statements
+
+    management_statements = iam_statements(env)
+    observed_management = []
     observed = set()
     for document in documents:
         statements = document.get("Statement", [])
@@ -285,6 +297,9 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
         require(isinstance(statements, list), "API role policy statement is invalid")
         for statement in statements:
             if statement.get("Effect") == "Deny":
+                continue
+            if statement in management_statements:
+                observed_management.append(statement)
                 continue
             action = statement.get("Action")
             resources = statement.get("Resource")
@@ -303,8 +318,14 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
             )
             observed.update(resources)
     require(
+        observed_management == management_statements
+        or (legacy_routes and not observed_management),
+        "API management authority differs from the exact installed actors",
+    )
+    require(
         observed
         in (
+            allowed if management_statements else set(),
             original_three,
             original_six,
             original_seven,
@@ -315,6 +336,7 @@ def verify_role(env, role, documents, oidc, *, legacy_routes=False):
             original_thirteen,
             original_fourteen,
             original_fifteen,
+            original_sixteen,
         )
         if legacy_routes
         else observed == allowed,

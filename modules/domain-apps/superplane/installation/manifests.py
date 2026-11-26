@@ -839,6 +839,10 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
     render_recovery_transport(env, lock, docs)
     if env.get("direct_execution"):
         project_direct_execution(env, api_pod)
+    if env.get("management_workspace"):
+        from .management_workspace import project
+
+        project(env, docs, api_pod)
     from .nebius_connection import project as project_nebius
 
     project_nebius(env, docs)

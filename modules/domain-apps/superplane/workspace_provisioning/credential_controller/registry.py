@@ -269,7 +269,7 @@ async def verify(connection, authority, holder, fence, binding=None, action=None
         "AND m.namespace=$7 AND k.namespace_uid=$8 "
         "AND c.eks_cluster_arn=$9 AND c.endpoint=$10 "
         "AND ($11 OR (w.cluster_id=m.cluster_id AND w.shared_cluster_id=m.cluster_id "
-        "AND w.namespace_name=m.namespace AND c.sharing_enabled AND c.status IN ('Ready','Active') "
+        "AND w.namespace_name=m.namespace AND c.sharing_enabled AND c.status IN ('Ready','Active','registered') "
         "AND ($12=false OR c.platform_eligible)))",
         member.org_id,
         member.workspace_id,
@@ -292,7 +292,7 @@ async def verify(connection, authority, holder, fence, binding=None, action=None
             raise BootstrapRefused("credential cleanup was not durably fenced")
     elif (
         row["state"] != "active"
-        or row["status"] not in {"Ready", "active"}
+        or row["status"] not in {"Ready", "active", "registering", "registered"}
         or row["credential_state"] not in {"reserved", "issued", "projected", "active"}
     ):
         raise BootstrapRefused("membership no longer authorizes credential renewal")

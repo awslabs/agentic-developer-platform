@@ -98,6 +98,34 @@ def test_nccl_provider_local_route_is_not_stolen_by_wireguard():
         network.route_conflicts(routes, [ipaddress.IPv4Network("10.0.0.0/8")])
 
 
+def test_split_dns_is_opted_in_narrow_and_persistent(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        network, "run", lambda args: (calls.append(args) or "active", 0)
+    )
+    assert network.private_dns_hooks({}) == ""
+    assert calls == []
+    hooks = network.private_dns_hooks(
+        {
+            "private_api_dns": True,
+            "gateway_tunnel_ip": "10.210.0.1",
+            "gateway_vpc_ip": "10.0.1.10",
+        }
+    )
+    assert calls == [["systemctl", "is-active", "systemd-resolved"]]
+    assert hooks.splitlines() == [
+        "PostUp = ip link show dummy0 >/dev/null 2>&1 || ip link add dummy0 type dummy",
+        "PostUp = ip address replace 10.0.1.10/32 dev dummy0",
+        "PostUp = ip link set dummy0 up",
+        "PostUp = resolvectl dns %i 10.210.0.1",
+        "PostUp = resolvectl domain %i ~eks.amazonaws.com",
+        "PostUp = resolvectl default-route %i no",
+        "PostDown = resolvectl revert %i 2>/dev/null || true",
+    ]
+    for line in hooks.splitlines():
+        subprocess.run(["bash", "-n", "-c", line.split(" = ", 1)[1]], check=True)
+
+
 def test_gateway_refuses_shared_node_ip_even_with_broad_or_comma_routes(monkeypatch):
     monkeypatch.setattr(
         network, "run", lambda args: ("other\t10.100.0.0/24,10.101.0.2/32\n", 0)
@@ -185,12 +213,15 @@ def gateway_host(monkeypatch, tmp_path):
         marker=tmp_path / "marker.json",
         peers={},
         rules=[],
+        routes={},
         writes=[],
         ip_present=True,
         fail_on=None,
     )
 
     def run(args, **kwargs):
+        if args[:5] == ["ip", "-j", "route", "show", "exact"]:
+            return json.dumps(host.routes.get(args[5], [])), 0
         if args[:4] == ["ip", "-j", "route", "get"]:
             return '[{"dev":"wg0"}]', 0
         if args[:3] == ["ip", "-j", "address"]:
@@ -233,12 +264,138 @@ def gateway_host(monkeypatch, tmp_path):
                 host.peers[args[4]] = args[-1]
         elif args[:2] == ["ip", "address"]:
             host.ip_present = args[2] == "add"
+        elif args[:3] == ["ip", "route", "add"]:
+            host.routes[args[3]] = [{"dev": "wg0", "dst": args[3]}]
+        elif args[:3] == ["ip", "route", "del"]:
+            del host.routes[args[3]]
         else:
             raise AssertionError(args)
         return "", 0
 
     monkeypatch.setattr(network, "run", run)
     return host
+
+
+def test_gateway_pod_route_retry_and_original_cleanup(gateway_host):
+    host = gateway_host
+    host.value["gateway_vpc_cidr"] = "10.192.0.0/16"
+    network.gateway(host.value, host.marker)
+    request = {
+        **host.value,
+        "action": "route",
+        "pod_cidr": "10.211.0.0/24",
+        "remote_pod_cidr": "10.211.0.0/22",
+    }
+    expected = {"status": "gateway-pod-route-configured", "pod_cidr": "10.211.0.0/24"}
+    assert network.gateway(request, host.marker) == expected
+    assert network.gateway(request, host.marker) == expected
+    assert host.peers[host.value["node_public_key"]] == "10.100.0.2/32,10.211.0.0/24"
+    assert len([a for a in host.writes if a[:3] == ["ip", "route", "add"]]) == 1
+    # A retry of the original initial gateway action retains the routed prefix.
+    network.gateway(host.value, host.marker)
+    assert "10.211.0.0/24" in host.peers[host.value["node_public_key"]]
+    network.gateway({**host.value, "action": "remove"}, host.marker)
+    assert host.routes == {} and host.peers == {}
+
+
+def test_gateway_boot_restores_active_peer_and_skips_reused_slot_tombstone(
+    gateway_host, monkeypatch
+):
+    host = gateway_host
+    host.value["gateway_vpc_cidr"] = "10.192.0.0/16"
+    network.gateway(host.value, host.marker)
+    route = {
+        **host.value,
+        "action": "route",
+        "pod_cidr": "10.211.0.0/24",
+        "remote_pod_cidr": "10.211.0.0/22",
+    }
+    network.gateway(route, host.marker)
+    saved = json.loads(host.marker.read_text())
+    old = host.marker.with_name("z-old.json")
+    old.write_text(
+        json.dumps(
+            {
+                **saved,
+                "desired": "absent",
+                "binding": {
+                    **saved["binding"],
+                    "operation_id": "22222222-2222-4222-8222-222222222222",
+                },
+            }
+        )
+    )
+    host.peers.clear()
+    host.routes.clear()
+    host.rules.clear()
+    host.writes.clear()
+
+    # Only replace filesystem ownership metadata; exercise the real guarded
+    # replay and command reconciliation using the recorded active allocation.
+    class RootMarker:
+        def __init__(self, path):
+            self.path = path
+
+        def __lt__(self, other):
+            return self.path.name < other.path.name
+
+        def is_symlink(self):
+            return False
+
+        def stat(self):
+            return SimpleNamespace(st_uid=0, st_mode=0o100600)
+
+        def read_text(self):
+            return self.path.read_text()
+
+    monkeypatch.setattr(
+        network,
+        "STATE",
+        SimpleNamespace(
+            glob=lambda pattern: [RootMarker(old), RootMarker(host.marker)]
+        ),
+    )
+    original_gateway = network.gateway
+    calls = []
+
+    def replay(value, marker):
+        calls.append((value["action"], marker.path))
+        return original_gateway(value, marker.path)
+
+    monkeypatch.setattr(network, "gateway", replay)
+    network.restore_gateway()
+    assert calls == [("add", host.marker), ("route", host.marker)]
+    assert host.peers[host.value["node_public_key"]] == "10.100.0.2/32,10.211.0.0/24"
+    assert host.routes["10.211.0.0/24"] == [{"dev": "wg0", "dst": "10.211.0.0/24"}]
+    assert host.rules
+
+
+@pytest.mark.parametrize(
+    "conflict", ["outside", "foreign-route", "overlapping-peer", "reassigned"]
+)
+def test_gateway_pod_route_refuses_foreign_authority(gateway_host, conflict):
+    host = gateway_host
+    host.value["gateway_vpc_cidr"] = "10.192.0.0/16"
+    network.gateway(host.value, host.marker)
+    request = {
+        **host.value,
+        "action": "route",
+        "pod_cidr": "10.211.0.0/24",
+        "remote_pod_cidr": "10.211.0.0/22",
+    }
+    if conflict == "outside":
+        request["pod_cidr"] = "10.212.0.0/24"
+    elif conflict == "foreign-route":
+        host.routes["10.211.0.0/24"] = [{"dev": "wg0"}]
+    elif conflict == "overlapping-peer":
+        host.peers["another"] = "10.211.0.0/23"
+    else:
+        network.gateway(request, host.marker)
+        request["pod_cidr"] = "10.211.1.0/24"
+    before = list(host.writes)
+    with pytest.raises(network.Refusal):
+        network.gateway(request, host.marker)
+    assert host.writes == before
 
 
 def test_gateway_add_retry_and_cleanup_exact_kubelet_and_vxlan(gateway_host):

@@ -8,6 +8,10 @@ variable "hybrid_execution" {
     hybrid_node_role_arn    = string
     hybrid_access_entry_arn = string
     gateway_instance_id     = string
+    activation_cleanup_window = optional(object({
+      starts_at = string
+      ends_at   = string
+    }))
   })
   default = null
   validation {
@@ -22,12 +26,31 @@ variable "hybrid_execution" {
   }
 }
 
+locals {
+  activation_tag_conditions = var.hybrid_execution == null ? null : {
+    StringEquals = {
+      "aws:RequestedRegion"                 = var.region
+      "aws:RequestTag/superplane-workspace" = var.hybrid_execution.workspace_id
+    }
+    Null = {
+      "aws:RequestTag/superplane-org"        = "false"
+      "aws:RequestTag/superplane-operation"  = "false"
+      "aws:RequestTag/superplane-allocation" = "false"
+      "aws:RequestTag/superplane-instance"   = "false"
+    }
+    "ForAllValues:StringEquals" = {
+      "aws:TagKeys" = ["superplane-org", "superplane-workspace", "superplane-operation", "superplane-allocation", "superplane-instance"]
+    }
+  }
+  activation_cleanup_window = try(var.hybrid_execution.activation_cleanup_window, null)
+}
+
 resource "aws_iam_policy" "hybrid" {
   count = var.hybrid_execution == null ? 0 : 1
   name  = "adp-superplane-${var.connection_name}-hybrid-execution"
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid    = "ReadSelectedHybridIdentity", Effect = "Allow"
         Action = "iam:GetRole", Resource = var.hybrid_execution.hybrid_node_role_arn
@@ -47,34 +70,20 @@ resource "aws_iam_policy" "hybrid" {
         Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
       },
       {
-        # AWS CreateActivation has no resource ARN. Tagging is a dependent
-        # permission; request tags bind both calls to this registered workspace.
-        Sid    = "CreateWorkspaceActivation", Effect = "Allow", Resource = "*"
-        Action = ["ssm:CreateActivation", "ssm:AddTagsToResource"]
-        Condition = {
-          StringEquals = {
-            "aws:RequestedRegion"                 = var.region
-            "aws:RequestTag/superplane-workspace" = var.hybrid_execution.workspace_id
-          }
-          StringEqualsIfExists = { "aws:ResourceTag/superplane-workspace" = var.hybrid_execution.workspace_id }
-          Null = {
-            "aws:RequestTag/superplane-org"        = "false"
-            "aws:RequestTag/superplane-operation"  = "false"
-            "aws:RequestTag/superplane-allocation" = "false"
-            "aws:RequestTag/superplane-instance"   = "false"
-          }
-          "ForAllValues:StringEquals" = {
-            "aws:TagKeys" = ["superplane-org", "superplane-workspace", "superplane-operation", "superplane-allocation", "superplane-instance"]
-          }
-        }
+        # CreateActivation has no resource ARN. Its required tagging permission
+        # is separate so it cannot authorize tagging existing managed nodes.
+        Sid       = "CreateWorkspaceActivation", Effect = "Allow", Resource = "*"
+        Action    = "ssm:CreateActivation"
+        Condition = local.activation_tag_conditions
       },
       {
-        # AWS DeleteActivation supports neither resource ARNs nor resource-tag
-        # conditions. The execution path verifies its recorded activation before
-        # deletion; do not represent this regional permission as ARN-scoped.
-        Sid       = "DeleteRecordedRegionalActivation", Effect = "Allow"
-        Action    = "ssm:DeleteActivation", Resource = "*"
-        Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
+        # Allow only an unresourced creation dependency; a real CreateActivation
+        # verifies SSM's context. All documented direct AddTags targets have ARNs
+        # (SSM, EC2, ECS); exclude those ARNs, including untagged managed nodes.
+        Sid         = "TagNewActivationOnly", Effect = "Allow"
+        Action      = "ssm:AddTagsToResource"
+        NotResource = ["arn:aws:ssm:*:*:*", "arn:aws:ec2:*:*:*", "arn:aws:ecs:*:*:*"]
+        Condition   = local.activation_tag_conditions
       },
       {
         Sid       = "DeregisterWorkspaceManagedNode", Effect = "Allow"
@@ -91,9 +100,26 @@ resource "aws_iam_policy" "hybrid" {
         ]
         Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
       }
-    ]
+      ], local.activation_cleanup_window == null ? [] : [{
+        # AWS has no per-activation ARN/tag authorization for deletion. The
+        # regional permission is absent unless an explicit time window is set.
+        Sid    = "DeleteRecordedRegionalActivation", Effect = "Allow"
+        Action = "ssm:DeleteActivation", Resource = "*"
+        Condition = {
+          StringEquals          = { "aws:RequestedRegion" = var.region }
+          DateGreaterThanEquals = { "aws:CurrentTime" = local.activation_cleanup_window.starts_at }
+          DateLessThan          = { "aws:CurrentTime" = local.activation_cleanup_window.ends_at }
+        }
+    }])
   })
   lifecycle {
+    precondition {
+      condition = local.activation_cleanup_window == null ? true : try(
+        timecmp(local.activation_cleanup_window.ends_at, local.activation_cleanup_window.starts_at) > 0,
+        false
+      )
+      error_message = "Activation cleanup requires valid RFC3339 timestamps with an end after the start."
+    }
     precondition {
       condition = (
         startswith(var.hybrid_execution.hybrid_node_role_arn, "arn:aws:iam::${var.account_id}:role/") &&

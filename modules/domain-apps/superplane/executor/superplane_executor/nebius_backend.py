@@ -27,7 +27,7 @@ SCOPE_FIELDS = {
 BINDING_FIELDS = {"provider", "credential_id", "tenant_id", "project_id", "region"}
 SCRIPT_DIGESTS = {
     "hybrid_node": "bbafee3607cfb36a8d3526f4a738559c6e421e92bf0ae0520964591756bc8f7e",
-    "hybrid_wireguard": "a5ff89ca21516bb1d47a7e7e1bd3c5e64e2a79363392d4b29b9f8d2c0dca3cf5",
+    "hybrid_wireguard": "913ea6b431853da6b2d2c9f0a050c66afd24cb947daee139464e785e328af52e",
 }
 
 
@@ -96,7 +96,7 @@ def private_input(scope, script, value):
             value.get("role") == "node" and value.get("action") in {"add", "verify"}
         )
         require(
-            set(value)
+            set(value) - {"private_api_dns"}
             == {
                 "operation_id",
                 "role",
@@ -110,6 +110,9 @@ def private_input(scope, script, value):
                 "port",
                 "allowed_cidrs",
             }
+        )
+        require(
+            "private_api_dns" not in value or type(value["private_api_dns"]) is bool
         )
     else:
         require(value.get("action") in {"join", "finalize"})

@@ -249,6 +249,7 @@ module "eks" {
   eks_public_access_cidrs      = var.eks_public_access_cidrs
   endpoint_public_access       = var.eks_endpoint_public_access
   endpoint_private_access      = var.eks_endpoint_private_access
+  remote_network_config        = var.eks_remote_network_config
   cluster_admin_principal_arns = local.cluster_admin_principal_arns
 
   cluster_version           = var.eks_cluster_version
