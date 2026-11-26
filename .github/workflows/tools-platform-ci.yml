@@ -1,7 +1,6 @@
 name: Tools platform Terraform CI
 on:
   pull_request:
-    branches: [main]
     paths:
       - 'modules/tools/installer.py'
       - 'modules/tools/FIRST-INSTALL.md'
