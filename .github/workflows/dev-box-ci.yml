@@ -88,6 +88,7 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: '1.9.8'
+          terraform_wrapper: false
       - name: Verify portable config and default Crew installation
         run: |
           # Config fixtures use real Terraform fmt; stage fixtures replace cloud/build commands.
