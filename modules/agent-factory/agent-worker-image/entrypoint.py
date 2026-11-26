@@ -1221,6 +1221,10 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
             board_file = Path(directory) / "task-board.json"
             env["ADP_TASK_BOARD_SNAPSHOT_FILE"] = str(board_file)
             env["ADP_STORY_CHECKPOINT_FILE"] = str(board_file) + ".checkpoint"
+            # Match the GitHub worker: streamed developer output is not captured,
+            # so its native terminal error arrives through the private report.
+            diagnostic_file = Path(directory) / "failure.json"
+            env["ADP_FAILURE_REPORT_FILE"] = str(diagnostic_file)
             aidlc_link = None
             with TaskBoardReporter(board_file, message_id):
                 if persona == "aidlc":
@@ -1255,6 +1259,9 @@ def _run_gitlab_developer(envelope, queue_url, region, receipt_handle, task_hear
                 else:
                     result = run_agent(worker_command(persona, operations_story=persona == "agent-codex-operations"), cwd=WORK_DIR, env=env, timeout=110 * 60, input=review_input,
                                        capture_output=persona == "agent-codex-reviewer")
+            if persona != "agent-codex-reviewer" and result.returncode != 0 and diagnostic_file.is_file():
+                with diagnostic_file.open() as diagnostic:
+                    result.stdout = diagnostic.read(16 * 1024)
             _record_session_id(message_id, arrived_at)
             meta = _read_result_metadata() or {}
             _, transcript = _read_run_reports()
