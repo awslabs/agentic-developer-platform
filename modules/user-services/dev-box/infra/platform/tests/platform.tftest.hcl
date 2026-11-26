@@ -192,13 +192,14 @@ run "endpoints_key_and_builder" {
     condition = one([
       for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
       statement.Resource == "arn:aws:ec2:us-east-1:000000000000:instance/*" &&
-      statement.Condition.StringEquals["aws:ResourceTag/adp:builder-caller"] == "$${aws:userid}" &&
-      statement.Condition.StringEquals["aws:ResourceTag/adp:image-builder"] == "adp-example-dev-box-image" &&
-      statement.Condition.Bool["ssm:SessionDocumentAccessCheck"] == "true"
+      statement.Condition.StringEquals["ssm:resourceTag/adp:builder-caller"] == "$${aws:userid}" &&
+      statement.Condition.StringEquals["ssm:resourceTag/adp:image-builder"] == "adp-example-dev-box-image" &&
+      statement.Condition.BoolIfExists["ssm:SessionDocumentAccessCheck"] == "true"
       if statement.Sid == "SessionManagerBuilder"
       ]) && one([
       for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
-      statement.Resource == "arn:aws:ssm:us-east-1::document/AWS-StartPortForwardingSession"
+      statement.Resource == "arn:aws:ssm:us-east-1::document/AWS-StartPortForwardingSession" &&
+      statement.Condition.BoolIfExists["ssm:SessionDocumentAccessCheck"] == "true"
       if statement.Sid == "SessionManagerForwardingDocument"
       ]) && one([
       for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
@@ -207,6 +208,15 @@ run "endpoints_key_and_builder" {
       if statement.Sid == "SessionManagerOwnSessions"
     ])
     error_message = "Session Manager must use the exact forwarding document, caller-owned build instances and only sessions started by this STS caller."
+  }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      try(statement.Condition.BoolIfExists["ssm:SessionDocumentAccessCheck"] == "true" &&
+      !can(statement.Condition.Bool["ssm:SessionDocumentAccessCheck"]), false)
+      if contains(statement.Action, "ssm:StartSession")
+    ])
+    error_message = "Every StartSession allow must check document access without requiring the optional context key to exist."
   }
   assert {
     condition = one([

@@ -500,20 +500,28 @@ resource "aws_iam_role_policy" "image_builder" {
         Resource = aws_iam_instance_profile.image_builder_instance[0].arn
       },
       {
+        # Use SSM's tag context for the same project/caller ownership as EC2.
+        # The document-check key is optional; AWS specifies BoolIfExists for
+        # StartSession. A present false value must still fail, and the named
+        # document needs its own exact-resource allow below.
         Sid      = "SessionManagerBuilder"
         Effect   = "Allow"
         Action   = ["ssm:StartSession"]
         Resource = "${local.image_builder_ec2_arn}:instance/*"
         Condition = {
-          StringEquals = local.image_builder_resource_tags
-          Bool         = { "ssm:SessionDocumentAccessCheck" = "true" }
+          StringEquals = {
+            "ssm:resourceTag/adp:image-builder"  = local.image_project_name
+            "ssm:resourceTag/adp:builder-caller" = "$${aws:userid}"
+          }
+          BoolIfExists = { "ssm:SessionDocumentAccessCheck" = "true" }
         }
       },
       {
-        Sid      = "SessionManagerForwardingDocument"
-        Effect   = "Allow"
-        Action   = ["ssm:StartSession"]
-        Resource = "arn:aws:ssm:${var.region}::document/AWS-StartPortForwardingSession"
+        Sid       = "SessionManagerForwardingDocument"
+        Effect    = "Allow"
+        Action    = ["ssm:StartSession"]
+        Resource  = "arn:aws:ssm:${var.region}::document/AWS-StartPortForwardingSession"
+        Condition = { BoolIfExists = { "ssm:SessionDocumentAccessCheck" = "true" } }
       },
       {
         # SSM adds this system tag with the caller's STS UserId, including the

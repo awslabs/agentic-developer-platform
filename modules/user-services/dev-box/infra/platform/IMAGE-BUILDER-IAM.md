@@ -22,7 +22,7 @@ resources, even if it supplies the earlier tag value.
 | ModifyImageAttribute | Typed `Description.Value` and `ImdsSupport.Value` in separate requests | Existing ownership; typed `ec2:Attribute/Description` matches the template descriptions, or `ec2:Attribute/ImdsSupport` equals `v2.0`. No instance-attribute permission is needed: templates leave ENA unset. |
 | Stop/terminate, delete key/volume/snapshot, deregister image | Packer's normal and failed-build cleanup | Existing ownership, explicit regional resource types. No untagged or other-session cleanup permission. |
 | CreateTags | Atomic create authorization, then final image/snapshot metadata | `ec2:CreateAction` only for RunInstances, CreateKeyPair and CreateImage. Standalone calls require existing ownership **and** matching requested ownership, so they cannot claim or transfer resources. |
-| StartSession | Exact `AWS-StartPortForwardingSession` document and build instance | Existing instance ownership, document-access check, separate exact AWS document ARN. |
+| StartSession | Exact `AWS-StartPortForwardingSession` document and build instance | Both `ssm:resourceTag` ownership values, `BoolIfExists` document-access check on both allows, separate exact AWS document ARN. |
 | Resume/terminate session and OpenDataChannel | Session Manager client lifecycle | Regional/account session ARN plus SSM's system `aws:ssmmessages:session-id` tag equal to `${aws:userid}`. This tag identifies the caller, not a guessed session ARN prefix. |
 | PassRole / GetInstanceProfile | Supplied platform builder profile | Exact generated role, EC2-only PassRole; profile read is a separate exact-resource statement. |
 
@@ -32,6 +32,39 @@ for existing AMIs/snapshots allows use of the selected accessible base image. It
 does not authorize mutation of those input resources. KMS permissions remain on
 the exact workspace key. Image/snapshot EC2 ARNs have an empty account segment;
 other listed EC2 resource ARNs include the platform account.
+
+## Session Manager conditions
+
+The pinned plugin's [session input](https://github.com/hashicorp/packer-plugin-amazon/blob/v1.3.10/builder/common/ssm/session.go)
+explicitly sets `DocumentName` to `AWS-StartPortForwardingSession`. Both the
+instance and that AWS-owned document must be authorized. The instance statement
+uses `ssm:resourceTag/adp:image-builder` and `ssm:resourceTag/adp:builder-caller`,
+matching AWS's tag-scoped Session Manager examples. Their values are unchanged
+from the EC2 ownership conditions. The SSM authorization reference lists both
+global and service tag keys for StartSession; this is not a claim that the global
+key is unsupported for every SSM request.
+
+AWS's [document-check guidance](https://github.com/awsdocs/aws-systems-manager-user-guide/blob/main/doc_source/getting-started-sessiondocumentaccesscheck.md)
+uses `BoolIfExists`, and requires it on every StartSession allow. A plain `Bool`
+also requires the context key to exist, so it can reject an otherwise authorized
+explicit-document request. `BoolIfExists` permits an absent key but still rejects
+a present `false`. It does not grant a different document or bypass either
+ownership tag. The [current guide](https://docs.aws.amazon.com/systems-manager/latest/userguide/getting-started-sessiondocumentaccesscheck.html)
+also requires explicit permission for the default shell document, which this
+builder policy does not grant.
+
+Session resume, termination and OpenDataChannel retain
+`ssm:resourceTag/aws:ssmmessages:session-id == ${aws:userid}`. Both the SSM and
+[message gateway](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonmessagegatewayservice.html)
+references support this AWS-supplied caller identity tag. Changing it to a global
+tag key or guessing a session ARN prefix would not preserve the same contract.
+
+Offline authorization cases render the actual Terraform policy and cover absent,
+true and false document-check contexts, missing/wrong caller or project tags,
+other documents, another account/region and another caller's sessions. These
+cases validate the policy's conditions; they do not discover which context keys
+SSM supplied for a particular denied live request. The canonical image build is
+the live acceptance check.
 
 ## Typed image attributes
 
