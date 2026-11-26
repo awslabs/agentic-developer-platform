@@ -39,7 +39,10 @@ replicas and restarts. Paused or archived flows do not start checks, and complet
 flows stop scheduling them.
 
 Each check permits at most one model turn, 4,096 output tokens, five minutes and
-USD 1, further reduced by the owner's enrolled limits. One-turn checks report
+USD 10, further reduced by the owner's enrolled limits. This ceiling covers the
+gateway's conservative Opus 5.5 reservation, approximately USD 9.70 at the current
+rates, even for a short prompt. It is not the expected charge for a check.
+One-turn checks report
 evidence gaps without waiting for a human clarification. The flow reserves the
 upper bound before admission. Verified Task pricing receipts replace that hold
 with actual cost against the same delivery allowance. Unconfirmed costs do not

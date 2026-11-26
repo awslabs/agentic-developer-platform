@@ -206,7 +206,7 @@ def event_key(snapshot):
     return hashlib.sha256(json.dumps(sorted(stalled), sort_keys=True).encode()).hexdigest() if stalled else None
 
 
-async def reserve_check(db, flow, admission, check_id):
+async def reserve_check(db, flow, admission, check):
     from .flow_budget import flow_reservation_target, get_flow_reservations
     from .policy_admission import _observed_spend
 
@@ -223,7 +223,7 @@ async def reserve_check(db, flow, admission, check_id):
         raise ValueError("Flow spend is not reconciled; supervisor check deferred")
     store = get_flow_reservations()
     target = flow_reservation_target(org_id=flow.org_id, flow_id=flow.id, policy=admission.policy, settled_usd=spend.total_usd)
-    receipt = await store.reserve("supervisor:" + check_id, Decimal(MAX_CHECK_USD), [target])
+    receipt = await store.reserve("supervisor:" + check.id, Decimal(check.charged_usd), [target])
     if not receipt or not receipt.admitted:
         raise ValueError("No flow budget headroom for a supervisor check")
     # Retain this bounded charge in the shared ledger for the flow lifetime.
@@ -294,6 +294,9 @@ async def prepare(db, flow, supervisor, *, now):
         setting_revision=supervisor.revision,
         plan_version=admission.plan_version,
         trigger="stall" if early else "scheduled",
+        # Freeze the allowance before reserving or submitting. Existing checks
+        # keep their original ceiling across a release or enrollment change.
+        charged_usd=min(Decimal(MAX_CHECK_USD), Decimal(str(enrollment.get("limits", {}).get("max_usd_per_task", MAX_CHECK_USD)))),
         submit=dict(
             schema_version="1.0",
             persona=PERSONA,
@@ -348,7 +351,7 @@ async def reconcile(db, flow, supervisor, check, *, now):
         if check.status == "prepared":
             # The frozen check already exists before this external reservation.
             # A crash reuses its ID instead of leaking an untracked budget hold.
-            await reserve_check(db, flow, admission, check.id)
+            await reserve_check(db, flow, admission, check)
             check.status = "admission_pending"
             await db.commit()
             await db.refresh(supervisor, with_for_update=True)
@@ -359,7 +362,11 @@ async def reconcile(db, flow, supervisor, check, *, now):
         if not check.task_id:
             try:
                 receipt = await get_admission().admit(
-                    caller=caller, submit=check.submit, idempotency_key="supervisor-" + check.id, db=db, limit_overrides=LIMITS
+                    caller=caller,
+                    submit=check.submit,
+                    idempotency_key="supervisor-" + check.id,
+                    db=db,
+                    limit_overrides={**LIMITS, "max_usd_per_task": float(check.charged_usd)},
                 )
             except TaskAdmissionError as exc:
                 if exc.status >= 500 or exc.status == 429:

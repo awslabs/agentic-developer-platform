@@ -77,3 +77,20 @@ async def test_switch_off_revokes_pending_guidance_without_pausing_delivery(sess
     await session.refresh(command)
     assert command.status == "superseded"
     assert not flow.execution_paused
+
+
+async def test_card_reports_each_retained_reservation_then_actual_settlement(session, client):
+    from decimal import Decimal
+
+    from tests.orchestration.test_supervisor_safety import seeded
+
+    flow, _, _, check, _ = await seeded(session)
+    path = f"/orchestration/flows/{flow.id}/supervisor"
+    check.charged_usd = Decimal("2")
+    await session.commit()
+    value = (await client[0].get(path)).json()["checks"][0]
+    assert value["reserved_usd"] == 2 and value["cost_usd"] is None
+    check.charged_usd, check.cost_settled = Decimal("0.125"), True
+    await session.commit()
+    value = (await client[0].get(path)).json()["checks"][0]
+    assert value["reserved_usd"] == 0 and value["cost_usd"] == 0.125
