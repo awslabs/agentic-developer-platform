@@ -120,6 +120,9 @@ export function buildSandboxPod(input: SandboxPodInput, binding: SandboxGatewayB
   validateKubernetesLabels(labels);
   const annotations: Record<string, string> = {
     'adp.io/run-hash': runHash,
+    // One-shot turns cannot resume after consolidation. Their 900-second deadline
+    // bounds this protection; do not pin idle, long-lived Crew pods indefinitely.
+    ...(!persistent ? { 'karpenter.sh/do-not-disrupt': 'true' } : {}),
     ...(persistent ? { 'adp.io/session-hash': createHash('sha256').update(input.sessionId!).digest('hex') } : {}),
   };
   return {
