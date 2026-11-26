@@ -44,6 +44,7 @@ import {
   SteerQueue,
   buildSteeringText,
   HUMAN_STEERING_RULES,
+  SUPERVISOR_STEERING_RULES,
   steerMarker,
   STEER_MARKER_PREFIX,
   MAX_STEER_INSTRUCTION_CHARS,
@@ -988,4 +989,32 @@ test('delegated steering does not assert human origin', () => {
   expect(text).toContain('Verified principal: "agent-123"');
   expect(text).toContain('human origin: not established by this delegated grant');
   expect(text).not.toContain('human origin: yes');
+});
+
+
+describe('flow supervisor handoff', () => {
+  it.each([true, false])('revalidates supervisor guidance at the boundary (allowed=%s)', async (allowed) => {
+    const revalidate = jest.fn(async () => allowed);
+    const { store, queue, transport } = makeHarness({ revalidate });
+    const commandId = uuid(900);
+    const instruction = 'Keep the change to the README and record this guidance on the issue branch.';
+    const proof = { ...PROOF, command_id: commandId, principal: 'system:flow-supervisor',
+      authorityKind: 'flow_supervisor' as const, queuedGrantRef: 'a'.repeat(64) };
+    expect(store.submit('steer', commandId, fingerprintPayload({ command_id: commandId, instruction }), proof).kind).toBe('accepted');
+    await queue.enqueue(commandId, instruction);
+    await settle();
+    expect(revalidate).not.toHaveBeenCalled();
+    expect(transport.delivered).toHaveLength(0);
+    transport.open();
+    await settle();
+    expect(revalidate).toHaveBeenCalledTimes(1);
+    expect(store.lookup(commandId).status).toBe(allowed ? 'applied' : 'rejected');
+    expect(transport.delivered).toHaveLength(allowed ? 1 : 0);
+    if (allowed) {
+      expect(transport.delivered[0].text).toContain('authority: flow_supervisor');
+      expect(transport.delivered[0].text).not.toContain(HUMAN_STEERING_RULES);
+      expect(transport.delivered[0].text).toContain(SUPERVISOR_STEERING_RULES);
+    }
+    queue.dispose();
+  });
 });

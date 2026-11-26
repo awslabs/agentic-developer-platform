@@ -169,7 +169,7 @@ async def evidence(db, flow):
     )
     for item in guidance:
         current = by_node.get(item.node_id)
-        if not current or item.status not in {"delivered", "handoff_authorized"}:
+        if not current or item.status != "delivered":
             continue
         if current["state"] in {"passed", "waived"}:
             item.status = "progress_observed"
@@ -495,7 +495,7 @@ async def reconcile(db, flow, supervisor, check, *, now):
 
 async def run_supervisor_pass(factory):
     """Bounded independent pass. Supervision failure cannot roll back delivery."""
-    from .supervisor_controls import deliver_pending
+    from .supervisor_controls import RECONCILABLE_STATUSES, deliver_pending
 
     if os.environ.get("FEATURE_ORCHESTRATION_ENGINE_ENABLED", "false").lower() != "true":
         return
@@ -514,7 +514,7 @@ async def run_supervisor_pass(factory):
                             .where(
                                 SupervisorCheck.flow_id == FlowSupervisor.flow_id,
                                 SupervisorGuidance.org_id == FlowSupervisor.org_id,
-                                SupervisorGuidance.status.in_(["pending", "uncertain"]),
+                                SupervisorGuidance.status.in_(RECONCILABLE_STATUSES),
                             )
                         ),
                         exists(
