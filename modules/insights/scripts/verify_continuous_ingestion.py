@@ -19,7 +19,25 @@ FEEDS = frozenset(("github.story_history", "gitlab.story_history", "jira.issue_s
                    "github.pipeline_runs", "gitlab.pipeline_runs", "github.ci_reports",
                    "gitlab.ci_reports", "github.deployment_observation",
                    "gitlab.deployment_observation", "adp.delivery", "adp.usage"))
+DEFAULT_PROVIDERS = "github,gitlab,jira"
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gateway"))
+
+
+def provider_scope(env):
+    # The accepted delivery contract pins this workflow input. Never infer a
+    # smaller scope from missing connections or observations.
+    value = env.get("ADP_CONTINUOUS_PROVIDERS", DEFAULT_PROVIDERS)
+    if value not in (DEFAULT_PROVIDERS, "github,gitlab"):
+        raise ValueError("Unsupported continuous provider scope")
+    providers = value.split(",")
+    feeds = frozenset(feed for feed in FEEDS if feed.split(".", 1)[0] in [*providers, "adp"])
+    return providers, feeds
+
+
+def matches_provider_scope(document, providers):
+    # Old full-coverage inputs remain valid; reduced coverage must be explicit
+    # in both the source setup and the independently produced observations.
+    return document.get("providers", DEFAULT_PROVIDERS.split(",")) == providers
 
 
 def required(env, name, pattern=None):
@@ -71,6 +89,7 @@ def observed_workload(read, kubeconfig, namespace, deployment, expected_image, *
 
 
 def source_config(env, read):
+    providers, feeds = provider_scope(env)
     location = required(env, "ADP_CONTINUOUS_SOURCE_CONFIG", re.compile(
         r"s3://adp-dev-insights-evidence/continuous/v1/[A-Za-z0-9/_=.\-]+\Z"))
     raw = read(("aws", "s3", "cp", location, "-", "--region", env["AWS_REGION"], "--no-progress"))
@@ -84,8 +103,10 @@ def source_config(env, read):
             or config.get("checks_source") != required(env, "ADP_CONTINUOUS_CHECKS_SOURCE",
                 re.compile(r"s3://adp-dev-insights-evidence/continuous/v1/[A-Za-z0-9/_=.\-]+\Z"))
             or config.get("native_service_admission") is not True
-            or not isinstance(bindings, list) or len(bindings) != len(FEEDS)
-            or {item.get("feed") for item in bindings} != FEEDS
+            or not matches_provider_scope(config, providers)
+            or not isinstance(bindings, list) or len(bindings) != len(feeds)
+            or any(not isinstance(item, dict) for item in bindings)
+            or {item.get("feed") for item in bindings} != feeds
             or any(not isinstance(item.get("connection_id"), str) or not item["connection_id"]
                    or not isinstance(item.get("definition_revision"), str)
                    or not SHA.fullmatch(item["definition_revision"]) for item in bindings)):
@@ -168,6 +189,7 @@ def preflight(env, read=read_command, *, after_apply=False):
     observed_workload(read, kubeconfig, namespace, deployment, gateway)
     frontend = frontend_release(env, read)
     return {"cell_id": cell, "images": {"emitter": emitter, "worker": worker, "collector": collector},
+            "providers": provider_scope(env)[0],
             "source_revision": env["ADP_SOURCE_REVISION"], "definition_revision": env["ADP_WORKFLOW_REVISION"],
             "deployed_components": {"gateway": {"source_revision": gateway_revision, "image": gateway},
                                     "frontend": frontend}}
@@ -175,6 +197,7 @@ def preflight(env, read=read_command, *, after_apply=False):
 
 def verify(env, read=read_command):
     binding = preflight(env, read, after_apply=True)
+    providers, feeds = provider_scope(env)
     observed = json_command(read, "kubectl", "--kubeconfig", required(env, "KUBECONFIG"), "-n", "adp-insights",
                             "get", "cronjob", "insights-continuous", "-o", "json")
     template = observed["spec"]["jobTemplate"]["spec"]["template"]["spec"]
@@ -201,6 +224,7 @@ def verify(env, read=read_command):
     if (checks.get("cell_id") != binding["cell_id"] or checks.get("source_revision") != binding["source_revision"]
             or checks.get("definition_revision") != binding["definition_revision"]
             or checks.get("contract_digest") != env["ADP_CONTRACT_DIGEST"]
+            or not matches_provider_scope(checks, providers)
             or checks.get("cleanup") != "passed"
             or not isinstance(checks.get("observations"), dict)
             or set(checks["observations"]) != set(CHECKS)
@@ -211,8 +235,8 @@ def verify(env, read=read_command):
                    or not checks["observations"][name]["evidence"]
                    for name in CHECKS)
             or not isinstance(checks.get("feeds"), list)
-            or len(checks["feeds"]) != len(FEEDS)
-            or {item.get("id") for item in checks["feeds"] if isinstance(item, dict)} != FEEDS
+            or len(checks["feeds"]) != len(feeds)
+            or {item.get("id") for item in checks["feeds"] if isinstance(item, dict)} != feeds
             or any(not isinstance(item, dict) or item.get("outcome") != "passed"
                    or item.get("evidence_verified") is not True
                    or not isinstance(item.get("evidence_ref"), str) or not item["evidence_ref"]
@@ -225,6 +249,9 @@ def evidence_documents(env, result):
     from src.orchestration.delivery_contract import WorkflowDeliveryEvidence
     from src.orchestration.repository_evaluation_contract import Predicate, predicate_passes
 
+    providers, feeds = provider_scope(env)
+    if result.get("providers") != providers:
+        raise ValueError("Continuous result differs from the accepted provider scope")
     source = result["source_revision"]
     run_id = int(required(env, "GITHUB_RUN_ID", re.compile(r"[1-9][0-9]*\Z")))
     attempt = int(required(env, "GITHUB_RUN_ATTEMPT", re.compile(r"[1-9][0-9]*\Z")))
@@ -243,13 +270,14 @@ def evidence_documents(env, result):
                 "produced_at": datetime.now(UTC).isoformat()}
     WorkflowDeliveryEvidence.model_validate(delivery)
     summary = {"outcome": "passed", "evidence_verified": True, "source_revision": source,
+               "providers": providers,
                "definition_revision": result["definition_revision"], "gateway_revision": source,
                "run_id": str(run_id), "run_attempt": str(attempt),
                "checks": [{"id": item["id"], "outcome": item["outcome"], "evidence_verified": True}
                           for item in checks],
                "feeds": [{key: row[key] for key in ("id", "outcome", "evidence_verified")}
                          for row in result["feeds"]], "deployed_components": result["deployed_components"]}
-    for pointer, expected in (("/checks", list(CHECKS)), ("/feeds", sorted(FEEDS))):
+    for pointer, expected in (("/checks", list(CHECKS)), ("/feeds", sorted(feeds))):
         predicate = Predicate(criterion_id="continuous-release", pointer=pointer, operation="records",
                               expected=expected, id_field="id",
                               required_fields={"outcome": ["passed"], "evidence_verified": [True]})
