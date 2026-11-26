@@ -19,6 +19,13 @@ worker activity, current bound GitHub/GitLab PR status, and branch checkpoints.
 Reads are bounded and always resolve through the Task's engine-created check;
 the model cannot select a tenant, another flow, an arbitrary repository or URL.
 
+Activity inspection also reads the current worker's retained assignment plan
+and five recent authored explanations through its existing authenticated live
+feed, even before a PR exists. It excludes raw tool activity and rechecks the
+registered worker after reading. A four-second deadline and frame, byte and
+event limits bound this optional evidence. Missing feeds and truncated history
+are explicit limitations, not evidence that the worker is on track.
+
 Steering is an advisory command addressed to a verified active worker and its
 current attempt. The existing signed control channel checks authority again at
 physical handoff. Commands may be queued while the SDK continues investigating.

@@ -167,10 +167,14 @@ async def inspect(db, flow, check, payload):
             next_check_at=execution.next_check_at if execution else None,
         )
     if kind == "activity":
+        from .supervisor_activity import read_worker_explanations
+
         snapshot = await bounded_evidence(db, flow)
+        row = next(row for row in snapshot["nodes"] if row["node_id"] == node.id)
         return dict(
             status="observed",
-            node=next(row for row in snapshot["nodes"] if row["node_id"] == node.id),
+            node=row,
+            worker_explanations=await read_worker_explanations(flow, row.get("run_id")),
             guidance=[r for r in snapshot.get("previous_guidance", []) if r["node_id"] == node.id],
         )
     binding = await binding_for(db, node)
