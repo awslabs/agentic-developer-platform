@@ -108,7 +108,7 @@ def project(env, docs, pod):
         (
             "management-workspace",
             "/var/run/superplane/management-workspace",
-            {"configMap": {"name": name}},
+            {"configMap": {"name": name, "defaultMode": 420}},
         ),
         (
             "management-members",

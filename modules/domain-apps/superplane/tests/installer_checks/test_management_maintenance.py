@@ -335,3 +335,35 @@ def test_only_network_policy_empty_rule_omission_is_equivalent(direction):
     assert not setup.matches(changed, expected)
     expected["kind"] = actual["kind"] = "OtherResource"
     assert not setup.matches(actual, expected)
+
+
+def test_management_configmap_modes_survive_server_defaulting(selected, monkeypatch):
+    installer, server, before, _, _ = selected
+    value = runtime.plan(installer, before, retain_worker=True, management_setup=True)
+    original = server.call
+    normalized = []
+
+    def api_server(args, **kwargs):
+        result = original(args, **kwargs)
+        if args[0] == "kubectl" and args[4:7] == [
+            "patch",
+            "Deployment",
+            "superplane-api",
+        ]:
+            normalized.append(True)
+            pod = server.values[runtime.TARGETS[0]]["spec"]["template"]["spec"]
+            for volume in pod["volumes"]:
+                if "configMap" in volume:
+                    volume["configMap"].setdefault("defaultMode", 420)
+        return result
+
+    monkeypatch.setattr(server, "call", api_server)
+    runtime.apply(installer, value, digest(value))
+    assert normalized == [True]
+    observed = runtime.payload(server.values[runtime.TARGETS[0]])
+    assert observed == value["after"][0]
+    volumes = {v["name"]: v for v in observed["spec"]["template"]["spec"]["volumes"]}
+    for name in ("management-workspace", "controller-profiles"):
+        assert volumes[name]["configMap"]["defaultMode"] == 420
+    assert volumes["management-members"]["secret"]["defaultMode"] == 288
+    assert not server.lock

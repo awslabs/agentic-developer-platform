@@ -369,6 +369,7 @@ def render(env: dict, lock: dict, *, control_plane_only: bool = False) -> list[d
                 "name": "controller-profiles",
                 "configMap": {
                     "name": profiles["name"],
+                    "defaultMode": 420,
                     "optional": False,
                     "items": [{"key": FILENAME, "path": FILENAME}],
                 },
