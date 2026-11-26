@@ -73,19 +73,23 @@ async def test_real_signature_and_immutable_project_identity(key):
         {"iss": "https://foreign.test"},
         {"aud": "human-login"},
         {"exp": 1},
-        {"iat": int(time.time()) + 1000},
+        {"iat": lambda now: now + 1000},
         {"sha": "a" * 41},
         {"job_project_id": True},
         {"job_project_path": "group/../repository"},
         {"job_namespace_id": ""},
         {"ref_protected": "yes"},
         {"environment": "Dev\n"},
-        {"exp": int(time.time()) + 172800},
+        {"exp": lambda now: now + 172800},
     ],
 )
 async def test_invalid_signed_claims_refused(key, change):
+    payload = claims()
+    # Collection can precede execution by many minutes in the coverage shards.
+    # Keep invalid relative timestamps tied to this token's actual issue time.
+    change = {name: value(payload["iat"]) if callable(value) else value for name, value in change.items()}
     with pytest.raises(HTTPException) as error:
-        await validate(key, {**claims(), **change})
+        await validate(key, {**payload, **change})
     assert error.value.status_code == 403
 
 
