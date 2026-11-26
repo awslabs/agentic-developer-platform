@@ -766,16 +766,43 @@ ADP_GATEWAY_DUMMY="$(jq -r .capability ~/.bedrock-gateway/proxy.json)" codex`}
 
       <section className="space-y-4">
         <SectionHeading title="Verify">
-          One check, whichever tool you set up.
+          Check model access and any ADP tools you plan to use.
         </SectionHeading>
         <Card>
-          <CardTitle>Verify it works</CardTitle>
+          <CardTitle>Verify model access</CardTitle>
           <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
             Send a message from the app or CLI you configured, then open the <strong>Log Viewer</strong>{' '}
             in this dashboard. Your request should appear there within a few seconds — that confirms traffic
             is flowing through the gateway and being metered against your account. If it does not,
             see Troubleshooting below.
           </p>
+        </Card>
+        <Card>
+          <CardTitle>Verify ADP tools in Claude Code or Codex</CardTitle>
+          <div className="mt-2 text-sm space-y-2 text-gray-700 dark:text-gray-300">
+            <p>
+              Client setup registers the <code className={CODE}>adp-tools</code> MCP server.
+              Browser, Web Search and Web Answers also need the tools service installed on this
+              deployment and access enabled for your organization. A successful model reply
+              does not verify these tools.
+            </p>
+            <p>Check live access for your selected deployment and organization:</p>
+            <CodeSnippet>{'adp tools status --access --json'}</CodeSnippet>
+            <p>
+              Review any reported reasons. If tools are unavailable or disabled, ask your
+              administrator to check service installation and organization permissions. Review
+              your consent in <strong>Settings → Tools</strong>.
+            </p>
+            <p>
+              Check registration with <code className={CODE}>claude mcp list</code> or{' '}
+              <code className={CODE}>codex mcp list</code>, then ask your configured client:
+            </p>
+            <CodeSnippet>{'List the tools available from adp-tools. Do not call any of them.'}</CodeSnippet>
+            <p>
+              Confirm the expected tool names appear. An empty listing or connection error means
+              live tools have not been verified, even when the server is registered.
+            </p>
+          </div>
         </Card>
       </section>
     </div>

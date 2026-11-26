@@ -85,6 +85,20 @@ For **tools only**, without changing existing model settings, run
 Both clients launch the bundled `adp mcp` shim. Neither setup requires a second
 login, a second MCP package or pasted tokens in client configuration.
 
+### Verify live access
+
+Check the selected deployment and organization before using tools:
+
+```sh
+adp tools status --access --json
+```
+
+Review any reported reasons. Unavailable or disabled tools need an administrator
+to check service installation and organization permissions; review your consent
+in Settings → Tools. Then use the client discovery check above and confirm the
+expected tool names appear. A registered MCP server or successful model reply
+does not establish live tool access.
+
 ## Crew session availability
 
 The sandbox image bundles `adp mcp`, and both Crew launch paths register it with a
