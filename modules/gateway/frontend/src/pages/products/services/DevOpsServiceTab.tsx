@@ -259,7 +259,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
         <DevOpsCapabilityCard capability="investigation" status={loading ? 'Loading setup…' : revoked ? 'Access unavailable' : stale ? 'Refresh needed' : !configuration?.value.settings.enabled ? 'Needs setup' : configuration.value.settings.devops.paused ? 'Paused' : 'Setup saved'} attention={stale || revoked}>
           {configuration ? <DevOpsSavedSetup configuration={configuration.value} projectId={projectId} fields="workload" /> : <p>Save shared AWS setup to select a workload and its logs.</p>}
           {activationNotice && <p className="devops-next-step">{activationNotice}</p>}
-          <div className="devops-actions"><button type="button" onClick={() => setPanel('investigation')} disabled={!configuration || loading || saving || revoked}>Configure investigation</button>
+          <div className="devops-actions"><button type="button" onClick={() => setPanel('investigation')} disabled={!configuration || loading || saving || revoked || operations?.workspace?.busy}>Configure investigation</button>
             {configuration?.value.settings.enabled && <a className="devops-run-link" href="#l5-devops-runs">Go to investigations</a>}</div>
           <p className="product-muted">Current access and readiness are checked before each run.</p>
         </DevOpsCapabilityCard>
