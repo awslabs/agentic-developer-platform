@@ -255,3 +255,83 @@ def test_actual_api_role_must_match_before_registration(selected):
     with pytest.raises(Refusal, match="API role differs"):
         runtime.plan(installer, before, retain_worker=True, management_setup=True)
     assert not writes and not server.lock
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_network_policy_server_omits_empty_rules_without_changing_deny(
+    selected, existing
+):
+    installer, server, before, store, writes = selected
+    original = installer.apply
+
+    def create(docs):
+        original(docs)
+        for doc in docs:
+            if doc["kind"] == "NetworkPolicy":
+                spec = store[setup.key(doc)]["spec"]
+                for direction in ("ingress", "egress"):
+                    if spec.get(direction) == []:
+                        del spec[direction]
+
+    installer.apply = create
+    if existing:
+        pod = deepcopy(before[0]["spec"]["template"]["spec"])
+        policy = next(
+            d for d in setup.documents(installer, pod) if d["kind"] == "NetworkPolicy"
+        )
+        policy["metadata"].update(uid="original-policy", resourceVersion="1")
+        policy["spec"].pop("ingress")
+        store[setup.key(policy)] = policy
+    value = runtime.plan(installer, before, retain_worker=True, management_setup=True)
+    runtime.apply(installer, value, digest(value))
+    policy = next(
+        d
+        for d in value["management_setup"]["documents"]
+        if d["kind"] == "NetworkPolicy"
+    )
+    actual = store[setup.key(policy)]
+    assert "ingress" not in actual["spec"]
+    assert "Ingress" in actual["spec"]["policyTypes"]
+    assert actual["spec"]["policyTypes"] == policy["spec"]["policyTypes"]
+    assert actual["spec"]["egress"] == policy["spec"]["egress"]
+    if existing:
+        assert setup.key(policy) not in writes
+    else:
+        token = "|".join(setup.key(policy))
+        assert (
+            installer.receipt["management_setup_objects"][token]
+            == actual["metadata"]["uid"]
+        )
+    assert not server.lock
+    original_writes = list(writes)
+    runtime.apply(installer, value, digest(value))
+    assert [item for item in writes[len(original_writes) :] if item[0] != "wait"] == []
+
+
+@pytest.mark.parametrize("direction", ["ingress", "egress"])
+def test_only_network_policy_empty_rule_omission_is_equivalent(direction):
+    expected = {
+        "kind": "NetworkPolicy",
+        "spec": {
+            "podSelector": {},
+            "policyTypes": ["Ingress", "Egress"],
+            direction: [],
+        },
+    }
+    actual = deepcopy(expected)
+    del actual["spec"][direction]
+    original = deepcopy(actual)
+    assert setup.matches(actual, expected)
+    assert setup.matches(expected, actual)
+    assert actual == original
+    assert expected["spec"][direction] == []
+    for invalid in (None, [{}], [{"ports": [{"port": 443}]}]):
+        changed = deepcopy(actual)
+        changed["spec"][direction] = invalid
+        assert not setup.matches(changed, expected)
+        assert not setup.matches(changed, actual)
+    changed = deepcopy(actual)
+    changed["spec"]["policyTypes"] = ["Ingress"]
+    assert not setup.matches(changed, expected)
+    expected["kind"] = actual["kind"] = "OtherResource"
+    assert not setup.matches(actual, expected)

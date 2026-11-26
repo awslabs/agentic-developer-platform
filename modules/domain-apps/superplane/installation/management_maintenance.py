@@ -9,6 +9,15 @@ from .credential_controller import NAME, registration_job
 
 def matches(actual, expected):
     if isinstance(expected, dict):
+        if expected.get("kind") == "NetworkPolicy" and isinstance(actual, dict):
+            # Kubernetes omits empty rule lists in readback. Keep policyTypes
+            # exact: the omitted list still denies traffic in that direction.
+            actual, expected = (
+                {**doc, "spec": {"ingress": [], "egress": [], **doc["spec"]}}
+                if isinstance(doc.get("spec"), dict)
+                else doc
+                for doc in (actual, expected)
+            )
         return isinstance(actual, dict) and all(
             key in actual and matches(actual[key], value)
             for key, value in expected.items()
