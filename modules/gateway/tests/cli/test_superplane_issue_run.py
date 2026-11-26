@@ -16,7 +16,7 @@ def test_namespace_kubeconfig_uses_only_original_issue_transport(monkeypatch):
     monkeypatch.setattr(cli.Api, "request", request)
     path = "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/kubeconfig"
     assert api.request("POST", path, {"product_run_id": "original-run"}) == {"kubeconfig": "private"}
-    request.assert_called_once_with("POST", path, {"product_run_id": "original-run"}, authenticated=False)
+    request.assert_called_once_with("POST", path, {"product_run_id": "original-run"}, authenticated=False, timeout=120)
     with pytest.raises(cli.CliError):
         api.request("POST", path, {"product_run_id": "another-run"})
     with pytest.raises(cli.CliError):
@@ -204,3 +204,37 @@ def test_cuda_batch_uses_existing_batch_route_without_serving_fields(monkeypatch
     assert body["execution_mode"] == "issue-agent"
     assert body["product_run_id"] == "original-run"
     assert not ({"model_name", "precision", "replicas", "serving_framework"} & body.keys())
+
+
+def test_namespace_export_deadline_reaches_issue_proxy_without_auth_override(monkeypatch):
+    api = object.__new__(cli.IssueRunApi)
+    api.run_id = "original-run"
+    api.base = "http://127.0.0.1:12345"
+    api.binding = None
+    calls = []
+
+    class Opener:
+        def open(self, request, *, timeout):
+            calls.append((request, timeout))
+            response = io.BytesIO(b'{"kubeconfig":"private"}')
+            response.headers = {}
+            response.status = 200
+            return response
+
+    api.opener = Opener()
+    monkeypatch.setattr(cli.common, "access_token", Mock(side_effect=AssertionError("No owner token")))
+    path = "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/kubeconfig"
+    assert api.request(
+        "POST",
+        path,
+        {"product_run_id": "original-run"},
+        timeout=3.25,
+        authenticated=True,
+        token="foreign",
+        extra_headers={"Authorization": "foreign"},
+    ) == {"kubeconfig": "private"}
+    request, timeout = calls[0]
+    assert timeout == 3.25
+    assert request.full_url == api.base + path
+    assert not request.has_header("Authorization")
+    assert json.loads(request.data) == {"product_run_id": "original-run"}

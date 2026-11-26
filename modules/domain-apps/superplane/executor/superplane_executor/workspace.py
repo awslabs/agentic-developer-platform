@@ -14,6 +14,42 @@ from harness_jobs.identity import OperationRefused
 from superplane_contracts.registered_request import is_registered_aws_request
 
 
+class MemberProjectionPending(OperationRefused):
+    """A different revision of the same member is still mounted locally."""
+
+
+def member_revision_pending(expected, projected):
+    if not isinstance(expected, dict) or not isinstance(projected, dict):
+        return False
+    stable = {
+        "org_id",
+        "workspace_id",
+        "cluster_id",
+        "cluster_arn",
+        "namespace",
+        "namespace_uid",
+        "generation",
+        "scope",
+    }
+    changing = {"revision", "service_account_uid", "expires_at"}
+    if set(expected) != stable | changing or set(projected) != set(expected):
+        return False
+    try:
+        return (
+            all(expected[k] == projected[k] for k in stable)
+            and all(
+                type(v["revision"]) is int and v["revision"] > 0
+                for v in (expected, projected)
+            )
+            and expected["revision"] != projected["revision"]
+            and isinstance(projected["service_account_uid"], str)
+            and bool(projected["service_account_uid"])
+            and datetime.fromisoformat(projected["expires_at"]).tzinfo is not None
+        )
+    except (TypeError, ValueError):
+        return False
+
+
 class Workspace:
     def __init__(self, directory, management_endpoint, *, authority=None):
         self.authority = authority
@@ -43,6 +79,7 @@ class Workspace:
                 data[name][0] for name in ("clusters", "contexts", "users")
             )
             membership = target.get("membership_credential")
+            pending = False
             if membership is not None:
                 if (
                     membership["workspace_id"] != operation.grant.lease.workspace_id
@@ -53,12 +90,27 @@ class Workspace:
                     or membership["scope"] != "mutator"
                     or datetime.fromisoformat(membership["expires_at"])
                     <= datetime.now(UTC)
-                    or data.get("extensions")
-                    != [
-                        {"name": "superplane.aws-e/membership", "extension": membership}
-                    ]
                 ):
                     raise ValueError("shared workspace credential identity mismatch")
+                expected = [
+                    {"name": "superplane.aws-e/membership", "extension": membership}
+                ]
+                if data.get("extensions") != expected:
+                    extensions = data.get("extensions")
+                    pending = (
+                        isinstance(extensions, list)
+                        and len(extensions) == 1
+                        and isinstance(extensions[0], dict)
+                        and set(extensions[0]) == {"name", "extension"}
+                        and extensions[0]["name"] == "superplane.aws-e/membership"
+                        and member_revision_pending(
+                            membership, extensions[0]["extension"]
+                        )
+                    )
+                    if not pending:
+                        raise ValueError(
+                            "shared workspace credential identity mismatch"
+                        )
             elif data.get("extensions"):
                 raise ValueError("shared credential lacks current membership authority")
             if (
@@ -87,7 +139,13 @@ class Workspace:
                 cluster["cluster"]["certificate-authority-data"], validate=True
             ).decode()
             tls = ssl.create_default_context(cadata=ca)
+            if pending:
+                raise MemberProjectionPending(
+                    "namespace credential projection is rotating"
+                )
             return user["user"]["token"], tls
+        except MemberProjectionPending:
+            raise
         except (KeyError, TypeError, ValueError, OSError, yaml.YAMLError):
             raise OperationRefused(
                 "workspace credential unavailable or refused"

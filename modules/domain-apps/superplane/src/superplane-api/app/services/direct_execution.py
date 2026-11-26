@@ -6,7 +6,7 @@ There is no background task, RPC worker, or replacement operation queue here.
 
 import asyncio
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -23,7 +23,11 @@ from superplane_executor.inventory import Finalizer
 from superplane_executor.plan import Plan
 from superplane_executor.provider import Provider, launch_overrides
 from superplane_executor.skypilot import SkyPilot
-from superplane_executor.workspace import Workspace
+from superplane_executor.workspace import (
+    Workspace,
+    MemberProjectionPending,
+    member_revision_pending,
+)
 
 from app.adapters.operation_authority_source import GrantBackedAuthority
 from app.config import settings
@@ -63,6 +67,29 @@ class IssueWorkspace(Workspace):
         )
         self.context = context
 
+    async def verify(self, operation, target):
+        if target.get("membership_credential") is None:
+            return await super().verify(operation, target)
+        deadline = min(
+            datetime.now(UTC) + timedelta(seconds=60),
+            operation.grant.lease.expires_at,
+            Plan.operation_deadline(operation),
+        )
+        while True:
+            try:
+                return await super().verify(operation, target)
+            except MemberProjectionPending:
+                remaining = (deadline - datetime.now(UTC)).total_seconds()
+                if remaining <= 0:
+                    raise
+                await asyncio.sleep(min(2, remaining))
+                # Recheck the original issue, membership and lease; never turn a
+                # revoked identity or an SSR refusal into a projection retry.
+                await self.context.verify()
+                if datetime.now(UTC) >= deadline:
+                    raise
+                operation, target = self.context.operation, self.context.target
+
     def objects(self, operation, target, plan):
         # Capacity accounting never adopts or reports agent-created workload UIDs.
         return ()
@@ -80,16 +107,44 @@ class IssueWorkspace(Workspace):
     async def request(
         self, operation, target, method, path, *, body=None, headers=None
     ):
-        # This adapter only observes. The original issue worker performs its
-        # approved workload and UID-bound deletion using its ordinary broker.
-        if method != "GET" or body is not None or headers:
+        # SelfSubjectReview is the existing namespace-member identity check,
+        # expressed as POST by Kubernetes; it persists no workload or fleet object.
+        identity_review = (
+            target.get("membership_credential") is not None
+            and method == "POST"
+            and path == "/apis/authentication.k8s.io/v1/selfsubjectreviews"
+            and body
+            == {"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview"}
+        )
+        # The original issue worker owns workload changes. No other POST or
+        # caller-supplied headers can use this observation adapter.
+        if ((method != "GET" or body is not None) and not identity_review) or headers:
             raise OperationRefused("direct API Kubernetes access is observation-only")
         await self.context.verify()
         if target.get("membership_credential") is not None:
             from app.services.management_nodes import eligible, owned_read, require
             from urllib.parse import parse_qs, urlsplit
 
-            require(eligible(self.context.target) and target == self.context.target)
+            require(eligible(self.context.target))
+            if target != self.context.target:
+                if {
+                    k: v for k, v in target.items() if k != "membership_credential"
+                } == {
+                    k: v
+                    for k, v in self.context.target.items()
+                    if k != "membership_credential"
+                } and member_revision_pending(
+                    self.context.target.get("membership_credential"),
+                    target.get("membership_credential"),
+                ):
+                    raise MemberProjectionPending(
+                        "namespace credential projection is rotating"
+                    )
+                require(False)
+            if identity_review:
+                return await Workspace.request(
+                    self, operation, target, method, path, body=body
+                )
             provider = getattr(self, "provider", None)
             if path.startswith("/api/v1/nodes/"):
                 require(provider is not None)

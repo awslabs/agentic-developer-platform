@@ -23,6 +23,109 @@ from tests.test_nebius_execution_postgres import (
 pytest_plugins = ("tests.test_controller_deployment_postgres",)
 
 
+@pytest.mark.parametrize("effect", [None, "capacity", "provider-request"])
+async def test_expired_owner_cancellation_before_first_call(
+    nebius_run, monkeypatch, effect
+):
+    from harness_jobs.leases import acquire
+    from app.models.controller_workload_submission import ControllerWorkloadSubmission
+
+    c = nebius_run
+    async with c.sessions.kw["bind"].begin() as connection:
+        await connection.run_sync(ControllerWorkloadSubmission.__table__.create)
+    monkeypatch.setattr(cleanup, "async_session_factory", c.sessions)
+    monkeypatch.setattr(workload_cancellation, "async_session_factory", c.sessions)
+    monkeypatch.setattr(cleanup.OwnerContext, "consent", AsyncMock())
+    sky = AsyncMock(side_effect=AssertionError("No provider client expected"))
+    monkeypatch.setattr(cleanup, "SkyPilot", sky)
+    async with c.connections.connect() as connection:
+        await acquire(
+            connection,
+            operation_id=c.operation_id,
+            holder="original-no-call-holder",
+            attempt_id="original-no-call-attempt",
+        )
+    with c.actor(workspace_id=c.workload_id):
+        async with c.sessions() as db:
+
+            async def cancel():
+                return await workload_cancellation.cancel(
+                    c.api_request,
+                    db,
+                    c.org_id,
+                    c.workload_id,
+                    c.deployment_id,
+                    c.operation_id,
+                    kind="batch",
+                )
+
+            active = await cancel()
+            assert active["budget_released"] is False
+            async with c.connections.connect() as connection:
+                await connection.execute(
+                    "UPDATE harness_operation_leases SET expires_at=clock_timestamp()-interval '1 second' WHERE operation_id=$1",
+                    c.operation_id,
+                )
+                intent = await db.get(Deployment, c.deployment_id)
+                original = deployment_operations.stored_preview(intent)
+                # The original admitted plan carries the exact cluster name.
+                import hashlib
+
+                cluster = (
+                    "sp-"
+                    + hashlib.sha256(
+                        json.dumps(
+                            [
+                                str(c.org_id),
+                                str(c.workload_id),
+                                original.request.parameters["allocation_id"],
+                            ]
+                        ).encode()
+                    ).hexdigest()[:32]
+                )
+                if effect == "capacity":
+                    await connection.execute(
+                        "INSERT INTO controller_capacity VALUES($1,$2,$3,'ready')",
+                        str(c.org_id),
+                        str(c.workload_id),
+                        cluster,
+                    )
+                elif effect == "provider-request":
+                    await connection.execute(
+                        "INSERT INTO controller_provider_requests(idempotency_key,operation_id,org_id,workspace_id,cluster_name,operation_kind) VALUES('unexpected',$1,$2,$3,$4,'launch')",
+                        c.operation_id,
+                        str(c.org_id),
+                        str(c.workload_id),
+                        cluster,
+                    )
+            await cancel()
+            async with c.connections.connect() as connection:
+                ready = await connection.fetchval(
+                    "SELECT count(*) FROM harness_execution_audit WHERE operation_id=$1 AND event='recovery.cancellation_ready'",
+                    c.operation_id,
+                )
+                assert ready == (0 if effect else 1)
+                assert (
+                    await connection.fetchval(
+                        "SELECT count(*) FROM harness_provider_call_intent WHERE operation_id=$1",
+                        c.operation_id,
+                    )
+                    == 0
+                )
+                assert (
+                    await connection.fetchval(
+                        "SELECT count(*) FROM harness_recovery_settlements WHERE operation_id=$1",
+                        c.operation_id,
+                    )
+                    == 0
+                )
+            if not effect:
+                closed = await cancel()
+                assert closed["operation_state"] == "cancelled"
+    sky.assert_not_called()
+    assert c.provider_calls == []
+
+
 @pytest.mark.parametrize(
     "change",
     [

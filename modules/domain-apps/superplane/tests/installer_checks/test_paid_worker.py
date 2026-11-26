@@ -225,14 +225,11 @@ def test_registered_profiles_reach_only_the_native_worker_read_only(native):
     assert {item["name"]: item.get("value") for item in pod["containers"][0]["env"]}[
         "SUPERPLANE_CONTROLLER_PROFILES_FILE"
     ] == PATH
-    assert (
-        next(
-            item
-            for item in api["spec"]["template"]["spec"]["volumes"]
-            if item["name"] == "controller-profiles"
-        )["configMap"]
-        == {"defaultMode": 420, **volume["configMap"]}
-    )
+    assert next(
+        item
+        for item in api["spec"]["template"]["spec"]["volumes"]
+        if item["name"] == "controller-profiles"
+    )["configMap"] == {"defaultMode": 420, **volume["configMap"]}
     assert all(
         item["name"] != "controller-profiles"
         for item in pod["initContainers"][0]["volumeMounts"]

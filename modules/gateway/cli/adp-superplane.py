@@ -288,7 +288,7 @@ class IssueRunApi(Api):
         )
         if not admission and not execution and not catalog and not capacity and not member_kubeconfig:
             raise CliError("Protected issue transport only submits registered deployment plans.", "usage_error", 1)
-        return super().request(method, path, body, authenticated=False)
+        return super().request(method, path, body, authenticated=False, timeout=kwargs.get("timeout", 120))
 
 
 def segment(value):

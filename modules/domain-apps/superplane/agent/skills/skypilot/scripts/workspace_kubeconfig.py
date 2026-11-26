@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import sys
+import time
 import uuid
 
 
@@ -16,11 +17,39 @@ def export(api, workspace, path):
     path = Path(path)
     if not path.is_absolute():
         raise ValueError("Use an absolute private output path")
-    result = api.request(
-        "POST",
-        "/superplane/v1/workspaces/" + workspace + "/kubeconfig",
-        {"product_run_id": api.run_id},
-    )
+    # Export reads the controller's existing token; it does not issue one or
+    # submit capacity. Rotation can briefly publish a replacement before its
+    # verification/active receipt and the API volume have caught up.
+    deadline = time.monotonic() + 60
+    waiting = False
+    while True:
+        try:
+            result = api.request(
+                "POST",
+                "/superplane/v1/workspaces/" + workspace + "/kubeconfig",
+                {"product_run_id": api.run_id},
+                timeout=min(15, max(0.1, deadline - time.monotonic())),
+            )
+            break
+        except Exception as error:
+            # IssueRunApi preserves these structured CliError fields. Never
+            # retry authorization failures, unknown POST outcomes or other 503s.
+            remaining = deadline - time.monotonic()
+            if (
+                getattr(error, "status_code", None) != 503
+                or getattr(error, "code", None) != "namespace_credential_unavailable"
+                or remaining <= 0
+            ):
+                raise
+            if not waiting:
+                print(
+                    "Namespace credential is rotating; waiting for its current projection.",
+                    file=sys.stderr,
+                )
+                waiting = True
+            time.sleep(min(2, remaining))
+            if time.monotonic() >= deadline:
+                raise
     result = result.get("detail", result)
     value = result["kubeconfig"]
     if (
