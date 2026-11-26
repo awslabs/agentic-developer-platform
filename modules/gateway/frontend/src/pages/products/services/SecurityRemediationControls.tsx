@@ -73,11 +73,14 @@ export default function SecurityRemediationControls({ productId, projectId, resu
   }
 
   return <section aria-label="Remediation controls" className="security-remediation-controls">
+    <details>
+    <summary>Automatic remediation for new scans: {current.value.settings.continuum_auto_remediate === true ? 'On' : 'Off'}</summary>
     <label><input type="checkbox" checked={current.value.settings.continuum_auto_remediate === true}
       disabled={saving} onChange={event => void change(event.target.checked)} /> Automatically apply remediation after new Continuum scans</label>
     <p>Saved for this product. ADP starts one Task for each new scan’s fixes, even with this page closed.
       {' '}{current.value.settings.continuum_delivery_mode === 'auto_merge' ? 'The Task reviews and merges after required CI checks pass.' : 'The Task creates a PR or MR for review.'}
       {' '}For existing findings, select the fixes below and choose Apply remediation with ADP.</p>
+    </details>
     {saving && <p role="status">Saving preference…</p>}
     {error && <p role="alert">{error}</p>}
     {readError && <p role="status">Automatic remediation status is temporarily unavailable. Reconnecting…</p>}

@@ -56,6 +56,24 @@ describe('Security setup limits and reviewed Product refresh', () => {
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('limits');
     expect(refreshSecurityProfile).not.toHaveBeenCalled();
   });
+  it.each([
+    [[], 'Access check needed'],
+    [['execution_delegation'], 'Access approval needed'],
+    [['limits'], 'Needs attention'],
+  ])('distinguishes saved setup from remaining requirements %j', async (gaps, status) => {
+    const connection = { ...ref, record_type: 'aws_account', record_id: 'account' };
+    const document = { ...ref, record_type: 'document', record_id: 'architecture' };
+    vi.mocked(getSecurityOptions).mockResolvedValue({ connections: [connection], sources: [document], regions: ['us-east-1'], capabilities: ['threat_model'], unavailable_reasons: [] });
+    vi.mocked(getSecurityConfiguration).mockResolvedValue({ ...configuration, value: { ...configuration.value, gaps,
+      settings: { ...configuration.value.settings, enabled: true, connection_ref: connection, region: 'us-east-1', source_refs: [document] } } } as never);
+    vi.mocked(listSecurityBindings).mockResolvedValue({ items: [{ scope, configuration_id: 'config-one', binding_id: 'binding', state: 'ready', gaps: [], readiness: [] }] } as never);
+    mount();
+    const card = await screen.findByRole('region', { name: 'Threat modeling setup' });
+    expect(within(card).getByText(status)).toBeVisible();
+    expect(within(card).queryByText('Ready', { exact: true })).not.toBeInTheDocument();
+    if (gaps.includes('execution_delegation')) expect(within(card).getByText(/Product owner must approve assessment access/)).toBeVisible();
+    expect(saveSecurityConfiguration).not.toHaveBeenCalled();
+  });
   it.each(['HEAD', 'latest', 'null'])('rejects a mutable budget reference %s before saving', value => {
     expect(() => parseLimits({ ...limitsDraft(limits), policy_revision: value }, scope.tenant_id, scope.project_id)).toThrow(/immutable budget/);
   });

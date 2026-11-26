@@ -369,7 +369,7 @@ describe('Security configuration', () => {
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Run', exact: true }), 'run-one');
     await screen.findByText(/Reported finding count: 93/);
     expect(screen.getByRole('region', { name: 'Security configuration' })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh Security results' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh findings' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Previously shown details have been removed');
     expect(screen.queryByRole('region', { name: 'Security configuration' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Security results' })).not.toBeInTheDocument();

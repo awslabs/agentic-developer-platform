@@ -41,6 +41,47 @@ function noWorkStarted() {
   for (const operation of [api.prepareContinuumRemediation, api.startContinuumRemediationTask, api.mergeContinuumRemediation, api.startContinuumRemediationRescan]) expect(operation).not.toHaveBeenCalled();
 }
 
+it('explains pending and unavailable repair history before allowing a new repair', async () => {
+  let rejectHistory!: (reason: unknown) => void;
+  const pending = new Promise<never>((_resolve, reject) => { rejectHistory = reject; });
+  vi.mocked(api.getContinuumRemediationStatus).mockImplementation(async (_p, _j, _r, artifact) => {
+    if (artifact === 'patch-second') return pending;
+    throw { status: 404 };
+  });
+  mount();
+  await screen.findByRole('option', { name: /run-one/ });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Run', exact: true }), { target: { value: run.run_id } });
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(findings[0].claim) }));
+  const detail = within(screen.getByLabelText('Finding detail')).getByRole('article');
+  expect(await within(detail).findByText('Checking whether these fixes already belong to a saved repair…')).toBeVisible();
+  expect(within(detail).getByText('Review and start this repair').closest('details')).not.toHaveAttribute('open');
+  expect(within(detail).getByRole('button', { name: 'Apply remediation with ADP', hidden: true })).toBeDisabled();
+  await act(async () => rejectHistory({ status: 503 }));
+  expect(await within(detail).findByText('Other repair history could not be confirmed. Refresh findings before starting a new repair.')).toBeVisible();
+  expect(within(detail).getByRole('button', { name: 'Apply remediation with ADP', hidden: true })).toBeDisabled();
+  noWorkStarted();
+});
+
+it('labels additional fixes with the corresponding finding and retains their artifact selection', async () => {
+  vi.mocked(api.getContinuumRemediationStatus).mockRejectedValue({ status: 404 });
+  mount();
+  await screen.findByRole('option', { name: /run-one/ });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Run', exact: true }), { target: { value: run.run_id } });
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(findings[0].claim) }));
+  const detail = within(screen.getByLabelText('Finding detail')).getByRole('article');
+  await waitFor(() => expect(within(detail).getByRole('button', { name: 'Apply remediation with ADP' })).toBeEnabled());
+  const options = within(detail).getByText('Other fixes from this scan (0 selected)');
+  expect(options.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(options);
+  const second = within(detail).getByRole('checkbox', { name: /Fix 2: Imported preferences need validation.*app\/progress.js:43/ });
+  fireEvent.click(second);
+  expect(second).toBeChecked();
+  expect(within(detail).getByText('Other fixes from this scan (1 selected)')).toBeVisible();
+  fireEvent.click(within(detail).getByText('Patch references'));
+  expect(within(detail).getByText('Fix 2: patch patch-second; issue issue-second')).toBeVisible();
+  noWorkStarted();
+});
+
 it('selects a run and finding, then shows the matching shared MR and blocked merge separately from the completed Task', async () => {
   mount();
   await screen.findByRole('option', { name: /run-one/ });
