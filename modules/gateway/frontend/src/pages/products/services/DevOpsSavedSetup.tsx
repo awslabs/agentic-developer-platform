@@ -2,8 +2,8 @@ import type { RecordReference } from '@/services/products';
 import type { DevOpsConfiguration } from '@/services/l5Services';
 import { workloadName } from './DevOpsPresentation';
 
-export default function DevOpsSavedSetup({ configuration, projectId }: {
-  configuration: DevOpsConfiguration; projectId: string;
+export default function DevOpsSavedSetup({ configuration, projectId, fields = 'all' }: {
+  configuration: DevOpsConfiguration; projectId: string; fields?: 'all' | 'shared' | 'workload';
 }) {
   const { settings, inherited_fields: inherited } = configuration;
   const origin = (field: string) => settings.overrides.some(item => item.field === field) ? 'Service override'
@@ -24,8 +24,9 @@ export default function DevOpsSavedSetup({ configuration, projectId }: {
     { label: 'Workload', value: resources.map(ref => workloadName(ref.record_id)).join(', ') || 'Select a workload and its logs', source: resources.length ? 'Added for DevOps' : 'Needs your input' },
     { label: 'CloudWatch logs', value: telemetry.map(ref => ref.record_id.split(':log-group:').pop()?.replace(/:\*$/, '')).join(', ') || 'No logs selected', source: telemetry.length ? 'Added for DevOps' : 'Needs your input' },
   ];
-  return <section className="devops-saved-overview" aria-label="DevOps setup overview">
-    <dl className="devops-saved-settings">{rows.map(row => <div key={row.label}>
+  const visibleRows = fields === 'shared' ? rows.slice(0, 2) : fields === 'workload' ? rows.slice(2) : rows;
+  return <section className="devops-saved-overview" aria-label={fields === 'workload' ? 'Investigation workload' : 'DevOps setup overview'}>
+    <dl className="devops-saved-settings">{visibleRows.map(row => <div key={row.label}>
       <dt>{row.label}</dt><dd>{row.value}<small>{row.source}</small></dd>
     </div>)}</dl>
   </section>;

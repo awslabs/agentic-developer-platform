@@ -4,6 +4,8 @@ import DevOpsSetupPanel from './DevOpsSetupPanel';
 import DevOpsReleaseSetup from './DevOpsReleaseSetup';
 import DevOpsIncidentSetup from './DevOpsIncidentSetup';
 import DevOpsAccessSummary from './DevOpsAccessSummary';
+import DevOpsCapabilityCard from './DevOpsCapabilityCard';
+import './devopsSetup.css';
 import { DevOpsBadge } from './DevOpsPresentation';
 import L5OwnerConsent from './L5OwnerConsent';
 import DevOpsActivationSetup from './DevOpsActivationSetup';
@@ -23,7 +25,7 @@ export default function DevOpsServiceTab(props: Props) {
 }
 
 function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
-  const [panel, setPanel] = useState<'edit' | 'access' | 'workspace' | 'technical' | null>(null);
+  const [panel, setPanel] = useState<'edit' | 'investigation' | 'access' | 'workspace' | 'technical' | null>(null);
   const [accessRefresh, setAccessRefresh] = useState(0);
   const [activationNotice, setActivationNotice] = useState('');
   const [accessNotice, setAccessNotice] = useState('');
@@ -215,33 +217,35 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
     {error && panel !== 'edit' && <p role="alert">{error}</p>}
     {message && <p role="status">{message}</p>}
     {operations?.status}
-    <ServiceSection service="devops" step="setup" description="Your workload, connection and workspace at a glance.">
+    <ServiceSection service="devops" step="setup" description="Shared AWS settings first, then configure each capability below.">
       {stale && <p className="devops-next-step">Refresh the saved setup before continuing. Your local edits are kept until you choose to refresh.</p>}
-      <div className="devops-setup-overview">
-        <section className="devops-panel" aria-label="Workload">
-          <div className="devops-panel-heading"><h3>Workload</h3><button type="button" onClick={() => setPanel('edit')} disabled={loading || saving || revoked || operations?.workspace?.busy}>Change setup</button></div>
-          {configuration ? <DevOpsSavedSetup configuration={configuration.value} projectId={projectId} />
+      <section className="blueprint-card devops-shared-setup" aria-label="Shared AWS setup">
+        <header className="devops-shared-heading"><div><h3>Shared AWS setup</h3><p>Product environment, AWS connection and DevOps workspace used by investigations.</p></div>
+          <button type="button" onClick={() => setPanel('edit')} disabled={loading || saving || revoked || operations?.workspace?.busy}>Change setup</button></header>
+        <div className="devops-shared-columns">
+        <section aria-label="Workload">
+          <h4>Product environment</h4>
+          {configuration ? <DevOpsSavedSetup configuration={configuration.value} projectId={projectId} fields="shared" />
             : <p>{profileTarget ? `Filled from Product profile: ${profileTarget.account_id} · ${profileTarget.region}. Review and save to connect DevOps.`
               : 'Choose a Product AWS environment to prepare DevOps setup.'}</p>}
-          {(activationNotice || configuration && !configuration.value.settings.enabled) && <div className="devops-next-step">
-            <p>{activationNotice || 'Workload setup is not complete.'}</p><button type="button" onClick={() => setPanel('edit')}>Complete workload setup</button>
-          </div>}
         </section>
-        <section className="devops-panel" aria-label="AWS connection">
-          <div className="devops-panel-heading"><h3>AWS connection</h3><button type="button" onClick={() => setPanel('access')} disabled={!configuration || revoked}>Manage access</button></div>
+        <section aria-label="AWS connection">
+          <h4>AWS connection</h4>
           <dl className="devops-saved-settings"><div><dt>AWS account</dt><dd>{configuration?.value.settings.devops.accounts.map(account => (account as { account_id?: string }).account_id).filter(Boolean).join(', ') || operations?.workspace?.saved?.provider_identity?.account_id || 'Not configured'}</dd></div>
           <div><dt>Connection</dt><dd>{configuration && options?.connections.some(ref => sameConsentScope(ref, configuration.value.settings.devops.hosting_connection_ref)) ? 'Selected from Product connections' : 'Choose a current AWS connection'}</dd></div></dl>
           {configuration && <DevOpsAccessSummary configuration={configuration.value} binding={operations?.workspace?.saved} refreshKey={accessRefresh} />}
           {accessNotice && <p className="devops-next-step">{accessNotice}</p>}
+          <button type="button" onClick={() => setPanel('access')} disabled={!configuration || revoked}>Manage access</button>
         </section>
-        <section className="devops-panel" aria-label="DevOps workspace">
-          <div className="devops-panel-heading"><h3>DevOps workspace</h3><button type="button" className={operations?.workspace?.nativeReady ? 'product-primary' : ''} disabled={!configuration || operations?.workspace?.busy}
-            onClick={() => operations?.workspace?.nativeReady ? operations.workspace.open() : setPanel('workspace')}>
-            {operations?.workspace?.nativeReady ? 'Open workspace' : !operations?.workspace?.saved ? 'Connect workspace' : configuration?.value.settings.devops.browser_launch_policy === 'disabled' ? 'Set up sign-in' : 'Open workspace'}</button></div>
+        <section aria-label="DevOps workspace">
+          <h4>DevOps workspace</h4>
           <dl className="devops-saved-settings"><div><dt>Workspace</dt><dd>{operations?.workspace?.saved ? <><DevOpsBadge value="linked" /><small>{operations.workspace.saved.provider_identity?.region ?? configuration?.value.settings.devops.region} · {operations.workspace.saved.ownership === 'adp_created' ? 'Created by ADP' : 'Linked to ADP'}</small></> : 'Not linked'}</dd></div>
           <div><dt>ADP sign-in</dt><dd>{operations?.workspace?.nativeReady ? 'Access checked' : configuration?.value.settings.devops.browser_launch_policy === 'disabled' ? 'Not configured' : 'Check access before opening'}</dd></div></dl>
           <p className="product-muted">Workspace sign-in is separate from permission to run investigations.</p>
           {(operations?.workspace?.notice) && <p className="devops-next-step">{operations?.workspace?.notice}</p>}
+          <button type="button" className={operations?.workspace?.nativeReady ? 'product-primary' : ''} disabled={!configuration || operations?.workspace?.busy}
+            onClick={() => operations?.workspace?.nativeReady ? operations.workspace.open() : setPanel('workspace')}>
+            {operations?.workspace?.nativeReady ? 'Open workspace' : !operations?.workspace?.saved ? 'Connect workspace' : configuration?.value.settings.devops.browser_launch_policy === 'disabled' ? 'Set up sign-in' : 'Open workspace'}</button>
         </section>
       </div>
       <div className="devops-setup-footer">
@@ -250,9 +254,20 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
           if ((!hasEdits && !stale) || window.confirm('Refresh saved setup? Any unsaved setup edits will be discarded.')) { closePanel(); void load(); }
         }}>Refresh setup</button>
       </div>
+      </section>
+      <div className="devops-capability-cards">
+        <DevOpsCapabilityCard capability="investigation" status={loading ? 'Loading setup…' : revoked ? 'Access unavailable' : stale ? 'Refresh needed' : !configuration?.value.settings.enabled ? 'Needs setup' : configuration.value.settings.devops.paused ? 'Paused' : 'Setup saved'} attention={stale || revoked}>
+          {configuration ? <DevOpsSavedSetup configuration={configuration.value} projectId={projectId} fields="workload" /> : <p>Save shared AWS setup to select a workload and its logs.</p>}
+          {activationNotice && <p className="devops-next-step">{activationNotice}</p>}
+          <div className="devops-actions"><button type="button" onClick={() => setPanel('investigation')} disabled={!configuration || loading || saving || revoked || operations?.workspace?.busy}>Configure investigation</button>
+            {configuration?.value.settings.enabled && <a className="devops-run-link" href="#l5-devops-runs">Go to investigations</a>}</div>
+          <p className="product-muted">Current access and readiness are checked before each run.</p>
+        </DevOpsCapabilityCard>
     {!loading && !revoked && configuration && <DevOpsIncidentSetup key={`${tenantId}:${productId}:${projectId}:${configuration.value.configuration_id}`} productId={productId} projectId={projectId}
       tenantId={tenantId} configuration={configuration} onSaved={() => void load()} onSetupComplete={() => load(true, Boolean(hasEdits))} onManageAccess={() => setPanel('access')} />}
+    {!loading && !revoked && !configuration && <DevOpsCapabilityCard capability="automatic_incident" status="Needs setup"><p>Save shared AWS setup and configure an investigation workload to connect alarms.</p></DevOpsCapabilityCard>}
     {!loading && !revoked && <DevOpsReleaseSetup productId={productId} projectId={projectId} tenantId={tenantId} />}
+      </div>
     </ServiceSection>
     <DevOpsSetupPanel title="Edit DevOps setup" open={panel === 'edit'} onClose={closePanel} busy={saving}>
       <p className="product-muted">Change the saved environment and AWS connection. These changes apply after saving.</p>
@@ -284,6 +299,8 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
         </details>
         <div className="devops-actions"><button className="product-primary" type="submit" disabled={loading || saving || stale || !capabilities.length}>Save changes</button><span className="product-muted">Closing keeps your draft until you refresh.</span></div>
       </form>}
+    </DevOpsSetupPanel>
+    <DevOpsSetupPanel title="Configure investigation" open={panel === 'investigation'} onClose={closePanel}>
       {configuration && <DevOpsActivationSetup productId={productId} projectId={projectId} configuration={configuration}
         disabled={loading || saving || stale || revoked} onAttention={setActivationNotice} onActivated={(current, confirmedRevision) => {
           setConfiguration(current); setStale(true);
@@ -305,7 +322,7 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
       {options && <p>Setup diagnostics: {options.unavailable_reasons.join(', ') || 'none reported'}</p>}
       {operations?.capabilities}
       <button type="button" onClick={() => setPanel('workspace')}>Review workspace setup receipts</button>
-      <button type="button" onClick={() => setPanel('edit')}>Review workload setup receipts</button>
+      <button type="button" onClick={() => setPanel('investigation')}>Review workload setup receipts</button>
     </DevOpsSetupPanel>
     <ServiceSection service="devops" step="runs" description="Ask a question about the saved workload and follow the investigation.">
       {operations?.runs ?? <p>Complete Setup before starting an investigation.</p>}

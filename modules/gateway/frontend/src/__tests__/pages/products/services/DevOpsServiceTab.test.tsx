@@ -155,9 +155,11 @@ describe('DevOps simple setup', () => {
     expect(within(panel).queryByLabelText('Filled from Product profile')).not.toBeInTheDocument();
     expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
   });
-  it('shows three compact summaries, one refresh action and no editing or recovery controls by default', async () => {
+  it('groups shared AWS settings above the investigation card and keeps editing controls collapsed', async () => {
     view(); await waitFor(() => expect(within(screen.getByRole('region', { name: 'Workload', exact: true })).getByText('environment-one', { exact: true })).toBeVisible());
     const setup = within(screen.getByRole('region', { name: 'Setup', exact: true }));
+    expect(setup.getByRole('region', { name: 'Shared AWS setup', exact: true })).toBeVisible();
+    expect(setup.getByRole('region', { name: 'Investigation', exact: true })).toBeVisible();
     for (const name of ['Workload', 'AWS connection', 'DevOps workspace']) expect(setup.getByRole('region', { name, exact: true })).toBeVisible();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();

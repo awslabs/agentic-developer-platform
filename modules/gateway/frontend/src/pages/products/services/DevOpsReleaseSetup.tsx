@@ -1,4 +1,5 @@
 import './releaseSetup.css';
+import DevOpsCapabilityCard from './DevOpsCapabilityCard';
 import { useEffect, useRef, useState } from 'react';
 import { productServicePath } from './productServiceNavigation';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
@@ -21,13 +22,13 @@ const explain = (error: unknown) => {
 interface Props { productId: string; projectId: string; tenantId: string }
 
 export default function DevOpsReleaseSetup(props: Props) {
-  return <section aria-label="Release setup">{(['release_readiness', 'release_verification'] as ReleaseCapability[]).map(capability =>
-    <details key={capability} className="devops-panel devops-release-setup"><summary><strong>{capability === 'release_readiness' ? 'Release readiness' : 'Release verification'}</strong></summary>
-      <ReleaseForm key={`${props.tenantId}:${props.productId}:${props.projectId}:${capability}`} {...props} capability={capability} />
-    </details>)}</section>;
+  return <>{(['release_readiness', 'release_verification'] as ReleaseCapability[]).map(capability =>
+    <DevOpsCapabilityCard key={capability} capability={capability} status="Setup only">
+      <ReleaseForm key={`${props.tenantId}:${props.productId}:${props.projectId}:${capability}`} {...props} capability={capability} compact />
+    </DevOpsCapabilityCard>)}</>;
 }
 
-export function ReleaseForm({ productId, projectId, capability, incident, security }: Props & { capability: SetupCapability;
+export function ReleaseForm({ productId, projectId, capability, incident, security, compact = false }: Props & { capability: SetupCapability; compact?: boolean;
   security?: { values: SetupValues; selection: (options: SetupOption[]) => SetupSelection | undefined; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> };
   incident?: { values: SetupValues; canExecute?: boolean; onSetupComplete?: () => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
   const isIncident = capability === 'investigation';
@@ -54,7 +55,7 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
   const [snapshot, setSnapshot] = useState<SetupTaskSnapshot | null>(null);
   const [events, setEvents] = useState<TaskEvent[]>([]);
   const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(!isSecurity);
+  const [open, setOpen] = useState(!isSecurity && !compact);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [notes, setNotes] = useState<string[]>([]);
@@ -241,7 +242,7 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
   }
 
   const stage = [...events].reverse().find(event => typeof event.data.message === 'string')?.data.message;
-  const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? appliedTaskId === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Ready' : 'Needs attention' : 'Completed' : resultErrorTaskId === taskId ? 'Result needs attention' : 'Reading result…'
+  const header = status === 'unavailable' ? 'Task status unavailable' : running ? String(stage || `Task ${status}`) : status === 'completed' ? appliedTaskId === taskId ? task?.execution ? task.execution.phase === 'ready' ? 'Setup completed' : 'Needs attention' : 'Completed' : resultErrorTaskId === taskId ? 'Result needs attention' : 'Reading result…'
     : reportOnly ? 'Setup complete · summary needs attention' : status === 'failed' ? 'Needs attention' : status === 'cancelled' ? 'Cancelled' : busy ? 'Reading setup evidence…' : 'Fill missing setup values';
   const selectionFields = draft && <>
       <p className="product-muted">{isSecurity ? 'ADP Agent checks this capability’s repository and Product setup, then fills missing fields below. Existing choices remain editable.' : isIncident ? 'ADP Agent inspects the selected repository and AWS workload to prepare your setup. You can edit the resulting fields.' : 'Select a repository and AWS environment, then populate the fields or enter them yourself.'}</p>
@@ -257,14 +258,28 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
         </select><small>From Product profile</small></label>
       </div>
   </>;
+  const releaseFields = draft && !isIncident && !isSecurity && <>
+    {selectionFields}
+      <div className="l5-setup-fields">{draft.fields.map(field => <label key={field}>{labels[field] || field}
+        {field === 'scenario_paths' ? <textarea value={Array.isArray(values[field]) ? (values[field] as string[]).join('\n') : ''}
+          onChange={e => { edited.current.add(field); setValues(v => ({ ...v, [field]: e.target.value.split('\n').filter(Boolean) })); }} />
+          : <input value={String(values[field] || '')} onChange={e => { edited.current.add(field); setValues(v => {
+            const result = { ...v }; if (e.target.value) result[field] = e.target.value; else delete result[field]; return result;
+          }); }} />}
+        <small>{edited.current.has(field) ? 'Your value' : sources[field] && values[field]?.length ? `Filled by ADP Agent · ${sources[field].replace(/^file:/, '')}` : values[field]?.length ? 'Saved value' : 'Leave blank until known'}</small>
+      </label>)}</div>
+      <button type="button" onClick={() => void save()} disabled={busy || (!optionalRepository && !selection.repository_binding_id) || !selection.environment_binding_id}>Save release setup</button>
+  </>;
   return <>
     {error && <p role="alert">{error}</p>}
     {!draft ? <button type="button" onClick={() => setReload(n => n + 1)}>{isSecurity ? 'Load Security setup' : isIncident ? 'Load incident setup' : 'Load release setup'}</button> : <>
-      {!isSecurity && selectionFields}
+      {!isIncident && !isSecurity && (compact
+        ? <details className="devops-capability-fields"><summary>Configure {capability === 'release_readiness' ? 'release readiness' : 'release verification'}</summary>{releaseFields}</details>
+        : releaseFields)}
       <details className="l5-disclosure l5-setup-agent" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
         <summary><strong>Set up with ADP Agent</strong><span role="status">{header}</span></summary>
         <div className="l5-disclosure-content">
-          {isSecurity && selectionFields}
+          {(isSecurity || isIncident) && selectionFields}
           <label>Instructions for ADP Agent (optional)<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={4000}
             placeholder={isSecurity ? "For example: use the architecture document for the API service and check the scan prerequisites." : isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy || continuing} /></label>
           {isIncident && incident?.canExecute && !reportOnly && <>
@@ -316,20 +331,13 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
           </div>}
           {taskId && <small>Task {taskId}</small>}
           {status === 'unavailable' && <p>Task progress is temporarily unavailable. Your saved fields are still editable.</p>}
-          {notes.length > 0 && <ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>}
+          {notes.length > 0 && (compact
+            ? <details className="devops-setup-notes"><summary>Discovery notes</summary><ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul></details>
+            : <ul>{notes.map((note, i) => <li key={i}>{note}</li>)}</ul>)}
         </div>
       </details>
-      {!isIncident && !isSecurity && <div className="l5-setup-fields">{draft.fields.map(field => <label key={field}>{labels[field] || field}
-        {field === 'scenario_paths' ? <textarea value={Array.isArray(values[field]) ? (values[field] as string[]).join('\n') : ''}
-          onChange={e => { edited.current.add(field); setValues(v => ({ ...v, [field]: e.target.value.split('\n').filter(Boolean) })); }} />
-          : <input value={String(values[field] || '')} onChange={e => { edited.current.add(field); setValues(v => {
-            const result = { ...v }; if (e.target.value) result[field] = e.target.value; else delete result[field]; return result;
-          }); }} />}
-        <small>{edited.current.has(field) ? 'Your value' : sources[field] && values[field]?.length ? `Filled by ADP Agent · ${sources[field].replace(/^file:/, '')}` : values[field]?.length ? 'Saved value' : 'Leave blank until known'}</small>
-      </label>)}</div>}
-      {!isIncident && !isSecurity && <button type="button" onClick={() => void save()} disabled={busy || (!optionalRepository && !selection.repository_binding_id) || !selection.environment_binding_id}>Save release setup</button>}
       {message && <p role="status">{message}</p>}
-      {!isIncident && !isSecurity && <p className="product-muted">{capability === 'release_readiness'
+      {!compact && !isIncident && !isSecurity && <p className="product-muted">{capability === 'release_readiness'
         ? 'Release readiness execution is not available yet: the native release comparison contract still needs qualification.'
         : 'Release verification execution is not available yet: the native executor, test profile and deployment evidence need qualification.'}</p>}
     </>}

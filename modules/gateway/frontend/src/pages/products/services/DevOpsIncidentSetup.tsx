@@ -5,6 +5,7 @@ import type { SetupValues } from '@/services/l5SetupAgent';
 import type { RecordReference } from '@/services/products';
 import { ReleaseForm } from './DevOpsReleaseSetup';
 import { listOwnerGrants, type OwnerGrant } from '@/services/l5OwnerConsent';
+import DevOpsCapabilityCard from './DevOpsCapabilityCard';
 
 interface Alarm { alarm_arn: string; name: string; state: string; alarm_revision: string; metric: string }
 interface Discovery { configuration_revision: number; binding_id: string; alarms: Alarm[]; receiver: { state: string; code?: string } }
@@ -143,12 +144,14 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
     finally { setBusy(false); }
   }
   const values: SetupValues = { ...(selected.length ? { alarm_arns: selected } : {}), ...(guidance ? { investigation_guidance: guidance } : {}) };
-  return <details className="devops-panel" open>
-    <summary><strong>Automatic incident response</strong> · {sources.length ? (settings.devops.trigger_policies as Trigger[]).some(t => t.kind === 'native_event' && !t.paused) ? permission ? 'Routing saved' : 'Permission required' : 'Paused' : 'Not configured'}</summary>
-    <p>Investigate when a selected workload alarm enters ALARM. Progress and findings appear in Runs &amp; results.</p>
+  const paused = settings.devops.paused || manual?.paused;
+  const routingEnabled = (settings.devops.trigger_policies as Trigger[]).some(t => t.kind === 'native_event' && !t.paused);
+  const status = !manual || !settings.enabled ? 'Needs workload setup' : paused ? 'Paused' : sources.length
+    ? routingEnabled ? permission ? 'Routing saved' : 'Access approval needed' : 'Paused' : 'Not configured';
+  return <DevOpsCapabilityCard capability="automatic_incident" status={status} attention={status === 'Access approval needed'}>
+    {sources.length > 0 && <p className="devops-capability-summary">{sources.length} saved {sources.length === 1 ? 'alarm' : 'alarms'} · {routingEnabled ? 'Automatic routing selected' : 'Automatic routing paused'}. Current permission and allowance are checked before each investigation.</p>}
     {!manual || !settings.enabled ? <p>Complete workload setup above to connect alarms.</p> : <>
-      <p className="product-muted">Workload and AWS account filled from your saved Product setup.</p>
-      <ReleaseForm productId={productId} projectId={projectId} tenantId={tenantId} capability="investigation" incident={{ values,
+      <ReleaseForm productId={productId} projectId={projectId} tenantId={tenantId} capability="investigation" compact incident={{ values,
         canExecute: !settings.devops.paused && !manual.paused, onSetupComplete: onSetupComplete || (async () => { await onSaved(); }), onAutofill: document => {
         if (document.values.resource_arn !== manual.resource_refs[0]?.record_id || document.values.binding_id !== manual.binding_id) {
           setMessage('ADP Agent found a different workload. Review and change the common workload setup before connecting its alarms.'); return false;
@@ -157,6 +160,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
         if (!edited.current.has('guidance') && typeof document.values.investigation_guidance === 'string') setGuidance(document.values.investigation_guidance);
         return true;
       } }} />
+      <details className="devops-capability-fields"><summary>Configure alarms</summary>
       <fieldset><legend>Workload alarms</legend>{discovery?.alarms.map(alarm => <label key={alarm.alarm_arn}>
         <input type="checkbox" checked={selected.includes(alarm.alarm_arn)} disabled={busy} onChange={e => {
           edited.current.add('alarms'); setSelected(previous => e.target.checked ? [...previous, alarm.alarm_arn] : previous.filter(a => a !== alarm.alarm_arn));
@@ -182,7 +186,8 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
         <p>Temporarily set the ADP-created alarm to ALARM without changing the workload. This starts a real AWS investigation under current run permission and allowance.</p>
         <button type="button" disabled={busy || !permission} onClick={() => void alarmOperation(true)}>Send controlled test alarm</button>
       </details>}
+      </details>
     </>}
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-  </details>;
+  </DevOpsCapabilityCard>;
 }
