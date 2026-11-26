@@ -224,8 +224,15 @@ def test_namespace_export_deadline_reaches_issue_proxy_without_auth_override(mon
     api.opener = Opener()
     monkeypatch.setattr(cli.common, "access_token", Mock(side_effect=AssertionError("No owner token")))
     path = "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/kubeconfig"
-    assert api.request("POST", path, {"product_run_id": "original-run"}, timeout=3.25,
-                       authenticated=True, token="foreign", extra_headers={"Authorization": "foreign"}) == {"kubeconfig": "private"}
+    assert api.request(
+        "POST",
+        path,
+        {"product_run_id": "original-run"},
+        timeout=3.25,
+        authenticated=True,
+        token="foreign",
+        extra_headers={"Authorization": "foreign"},
+    ) == {"kubeconfig": "private"}
     request, timeout = calls[0]
     assert timeout == 3.25
     assert request.full_url == api.base + path
