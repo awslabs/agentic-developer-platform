@@ -234,12 +234,12 @@ spec:
           # then made health checks time out and repeatedly restarted the server.
           resources:
             requests:
-              cpu: "1"
-              memory: 2Gi
+              cpu: "2"
+              memory: 8Gi
             limits:
-              cpu: "1"
-              # AWS discovery plus concurrent SDK work exceeded the old 2Gi cap.
-              memory: 4Gi
+              cpu: "4"
+              # Concurrent provider discovery and launch workers exceeded 4Gi.
+              memory: 16Gi
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: false
