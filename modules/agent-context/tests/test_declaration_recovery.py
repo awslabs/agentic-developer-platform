@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,68 @@ ROOT = Path(__file__).resolve().parents[3]
 r = runpy.run_path(
     str(ROOT / "modules/agent-context/scripts/product-context-declaration-recovery.py")
 )
+
+
+def test_change_manifest_binds_content_modes_deletions_and_raw_paths(tmp_path, monkeypatch):
+    fn = r["gateway_change_manifest"]
+    monkeypatch.setitem(fn.__globals__, "ROOT", tmp_path)
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=tmp_path).decode().strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.invalid")
+    (tmp_path / "text").write_text("before\n")
+    (tmp_path / "removed").write_text("remove me\n")
+    (tmp_path / "binary").write_bytes(bytes(range(256)))
+    git("add", ".")
+    git("commit", "-qm", "before")
+    old = git("rev-parse", "HEAD")
+    (tmp_path / "text").write_text("after\n")
+    (tmp_path / "text").chmod(0o755)
+    (tmp_path / "removed").unlink()
+    (tmp_path / "binary").rename(tmp_path / "renamed\t\nfile")
+    (tmp_path / "link").symlink_to("text")
+    git("add", ".")
+    git("update-index", "--add", "--cacheinfo", "160000," + old + ",submodule")
+    git("commit", "-qm", "after")
+    new = git("rev-parse", "HEAD")
+    manifest = fn(old, new)
+    rows = {bytes.fromhex(row["path_hex"]): row for row in json.loads(manifest)["changes"]}
+    assert set(rows) == {b"text", b"removed", b"binary", b"renamed\t\nfile", b"link", b"submodule"}
+    assert rows[b"text"]["before"][0] == "100644"
+    assert rows[b"text"]["after"][0] == "100755"
+    assert rows[b"text"]["before"][2] != rows[b"text"]["after"][2]
+    assert rows[b"removed"]["after"] is None
+    assert rows[b"renamed\t\nfile"]["after"] == rows[b"binary"]["before"]
+    assert rows[b"link"]["after"][0] == "120000"
+    assert rows[b"submodule"]["after"] == ["160000", "commit", old]
+    patch_before = git("diff", "--binary", "--no-ext-diff", old, new)
+    # Rendering configuration and an uncommitted attribute file must not alter
+    # the reviewed source identity; neither is part of either immutable tree.
+    git("config", "diff.noprefix", "true")
+    git("config", "diff.renames", "copies")
+    git("config", "diff.algorithm", "histogram")
+    git("config", "core.quotePath", "false")
+    (tmp_path / ".gitattributes").write_text("* -diff\n")
+    assert git("diff", "--binary", "--no-ext-diff", old, new) != patch_before
+    assert fn(old, new) == manifest
+    (tmp_path / "text").write_text("different\n")
+    git("add", "text")
+    git("commit", "-qm", "different")
+    assert fn(old, git("rev-parse", "HEAD")) != manifest
+
+
+@pytest.mark.parametrize("format", ["git-patch/v1", "git-tree-changes/v1", "unknown"])
+def test_compatibility_format_is_explicit_and_validated(format):
+    original, continuation = fixtures()
+    continuation["compatibility"]["gateway_diff_format"] = format
+    if format == "unknown":
+        with pytest.raises(ValueError, match="compatibility review"):
+            r["validate_contract"](continuation, original)
+    else:
+        r["validate_contract"](continuation, original)
 
 
 def fixtures():
@@ -368,9 +431,12 @@ def test_recovery_workflow_uses_existing_identity_and_never_deploys_services():
 
 
 @pytest.mark.parametrize("fault", [None, "diff", "edited_migration", "schema", "checkout"])
-def test_compatibility_checks_exact_diff_and_additive_released_schema(monkeypatch, fault):
+@pytest.mark.parametrize("format", [None, "git-tree-changes/v1"])
+def test_compatibility_checks_exact_diff_and_additive_released_schema(monkeypatch, fault, format):
     original, c = fixtures()
     c["compatibility"]["gateway_diff_sha256"] = hashlib.sha256(b"reviewed diff").hexdigest()
+    if format:
+        c["compatibility"]["gateway_diff_format"] = format
     function = r["source_compatibility"]
     namespace = function.__globals__
 
@@ -388,6 +454,11 @@ def test_compatibility_checks_exact_diff_and_additive_released_schema(monkeypatc
         raise AssertionError(args)
 
     monkeypatch.setitem(namespace, "read", read)
+    monkeypatch.setitem(
+        namespace,
+        "gateway_change_manifest",
+        lambda *args: b"changed" if fault == "diff" else b"reviewed diff",
+    )
     monkeypatch.setattr(namespace["subprocess"], "run", lambda *a, **kw: None)
     monkeypatch.setattr(
         namespace["subprocess"],

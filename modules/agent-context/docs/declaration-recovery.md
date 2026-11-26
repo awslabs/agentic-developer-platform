@@ -11,6 +11,15 @@ its reviewed helper source, the original release digest/run/attempt, the current
 Gateway signed release and schema, the original qualified parser, and an active
 Gateway release reservation. Review the complete original-to-current Gateway
 source diff and record its SHA-256, review reference and compatibility rationale.
+For new receipts, set `compatibility.gateway_diff_format` to
+`git-tree-changes/v1` and hash the bytes returned by
+`gateway_change_manifest(old_gateway_revision, current_gateway_revision)` in
+`product-context-declaration-recovery.py`. Review the source changes normally,
+and retain this manifest with that review. It binds every changed path, file
+mode and Git object ID, including additions, deletions, symlinks and submodules.
+Unlike rendered patches, its bytes do not depend on diff settings, attributes,
+rename heuristics or binary compression. Receipts without the format field
+retain their original patch-hash verification; they are never reinterpreted.
 Existing Gateway migrations cannot change; the current migration heads must
 match the released source. Other component identities and the Context schema
 are inherited unchanged from the original receipt.
