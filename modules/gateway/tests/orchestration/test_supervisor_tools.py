@@ -303,17 +303,23 @@ async def test_task_cancellation_revokes_in_progress_guidance(monkeypatch):
 async def test_completed_task_can_deliver_before_check_projection_without_weakening_fences(session, scope, monkeypatch):
     from src.orchestration.supervisor_controls import current_authority
 
-    raw = {"scope": {"tenant": scope.flow.org_id, "canonical_principal": "human:owner"}, "state": "completed",
-           "deadline_at": "2099-01-01T00:00:00Z", "result": {"process_exit_validated": True,
-           "report": {"summary": "Guidance queued; delivery unverified", "recommendations": [], "uncertainties": []}}}
+    raw = {
+        "scope": {"tenant": scope.flow.org_id, "canonical_principal": "human:owner"},
+        "state": "completed",
+        "deadline_at": "2099-01-01T00:00:00Z",
+        "result": {
+            "process_exit_validated": True,
+            "report": {"summary": "Guidance queued; delivery unverified", "recommendations": [], "uncertainties": []},
+        },
+    }
     monkeypatch.setattr("src.tasks.routes.get_store", lambda: SimpleNamespace(repository=SimpleNamespace(read_task=Mock(return_value=raw))))
-    command = SimpleNamespace(check_id=scope.check.id, org_id=scope.flow.org_id, node_id=scope.node.id,
-                              expires_at=datetime(2099, 1, 1, tzinfo=UTC))
+    command = SimpleNamespace(check_id=scope.check.id, org_id=scope.flow.org_id, node_id=scope.node.id, expires_at=datetime(2099, 1, 1, tzinfo=UTC))
     assert scope.check.status == "checking"
     assert await current_authority(session, command, now=datetime.now(UTC)) == scope.check
     scope.setting.revision += 1
     await session.flush()
     from src.agentauth.bootstrap import BootstrapRefusedError
+
     with pytest.raises(BootstrapRefusedError):
         await current_authority(session, command, now=datetime.now(UTC))
 
@@ -323,9 +329,12 @@ async def test_completed_task_guidance_requires_verified_success(monkeypatch, ch
     from src.orchestration.supervisor_controls import checking_task_authorizes_guidance
 
     check = SimpleNamespace(task_id="task", org_id="tenant", owner_id="owner")
-    raw = {"scope": {"tenant": "tenant", "canonical_principal": "human:owner"}, "state": "completed",
-           "deadline_at": "2099-01-01T00:00:00Z", "result": {"process_exit_validated": True,
-           "report": {"summary": "Guidance queued", "recommendations": [], "uncertainties": []}}}
+    raw = {
+        "scope": {"tenant": "tenant", "canonical_principal": "human:owner"},
+        "state": "completed",
+        "deadline_at": "2099-01-01T00:00:00Z",
+        "result": {"process_exit_validated": True, "report": {"summary": "Guidance queued", "recommendations": [], "uncertainties": []}},
+    }
     monkeypatch.setattr("src.tasks.routes.get_store", lambda: SimpleNamespace(repository=SimpleNamespace(read_task=Mock(return_value=raw))))
     if change in {"failed", "cancelled", "cancelling"}:
         raw["state"] = change
