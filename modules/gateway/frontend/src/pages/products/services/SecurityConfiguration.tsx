@@ -506,15 +506,19 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
               const savedBranch = capability === 'code_review' ? previous?.code_review_branch_selector
                 : capability === 'vulnerability_remediation' ? previous?.continuum_branch_selector : undefined;
               const summaryBranch = branchEdits.has(capability) ? branch : savedBranch;
-              const needsAccessCheck = complete && enabled && saved && workspace && !configuration?.value.gaps.length && !ready;
+              const needsAccessApproval = configuration?.value.gaps.includes('execution_delegation');
+              const needsAccessCheck = complete && enabled && saved && workspace
+                && !configuration?.value.gaps.some(gap => gap !== 'execution_delegation') && !ready;
               const status = !available ? 'Unavailable' : !selected ? 'Not enabled' : editedCapabilities.has(capability) ? 'Unsaved changes'
-                : !enabled ? 'Security disabled' : ready ? 'Ready' : needsAccessCheck ? 'Access check needed' : saved ? 'Needs attention' : 'Not configured';
+                : !enabled ? 'Security disabled' : ready ? 'Ready' : needsAccessCheck ? needsAccessApproval ? 'Access approval needed' : 'Access check needed' : saved ? 'Needs attention' : 'Not configured';
               const attention = !selectedConnection || !region ? 'Select the shared AWS account and region.'
                 : !inputs.sources.length ? capability === 'threat_model' ? 'Choose an architecture document.' : 'Choose a repository.'
                   : capability === 'vulnerability_remediation' && !continuum ? 'Select a Continuum source connection in this card.'
                     : !workspace ? 'Connect or select a Security workspace.'
                       : !enabled ? 'Enable Security for this Product to run assessments.'
-                        : 'Setup is saved. Use Refresh run access in Shared AWS setup before running.';
+                        : needsAccessApproval ? 'Setup is saved. The Product owner must approve assessment access using Refresh run access above.'
+                          : configuration?.value.gaps.length ? 'Review the missing requirements in Advanced settings before running.'
+                            : 'Setup is saved. Use Refresh run access in Shared AWS setup before running.';
               const title = capability === 'vulnerability_remediation' ? 'Code vulnerabilities' : securityCapabilityName(capability);
               return <section key={capability} className="blueprint-card security-capability-card" aria-label={`${title} setup`}>
                 <header className="security-capability-header">
