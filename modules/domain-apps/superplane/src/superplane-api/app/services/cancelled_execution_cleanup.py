@@ -247,6 +247,10 @@ class OwnerContext:
                     and all(
                         c["operation_kind"] in {"launch", "delete_cluster"}
                         or c["operation_kind"].startswith("wireguard-node-")
+                        or (
+                            observed_hybrid
+                            and c["operation_kind"].startswith("join-node-")
+                        )
                         or self.call_outcomes[c["idempotency_key"]]
                         in {"succeeded", "failed", "absent"}
                         for c in calls
@@ -330,6 +334,63 @@ class OwnerContext:
     async def journal(self):
         return await self.history()
 
+    async def unobserved_join_nodes_absent(self):
+        rows = await self.history()
+        if not any(
+            row["operation_kind"].startswith("join-node-")
+            and not self.provider.meta.get("nodes", {})
+            .get(row["operation_kind"].rsplit("-", 1)[1], {})
+            .get("uid")
+            for row in rows
+        ):
+            return
+        # hybrid_node.managed_id and IssueNebiusProvider.observe_node bind the
+        # nodeadm node name to its mi-* SSM identity. Once an activation has
+        # disappeared, only a complete unfiltered Node list with no possible
+        # managed node can prove an unrecorded name absent. Never infer this
+        # from missing SSM records or an operator's local deletion receipt.
+        response = await self.provider.workspace.request(
+            self.operation, self.target, "GET", "/api/v1/nodes?limit=500"
+        )
+        require(
+            response.status_code == 200, "Complete target Node inventory unavailable"
+        )
+        body = response.json()
+        metadata = body.get("metadata")
+        nodes = body.get("items")
+        require(
+            body.get("kind") == "NodeList"
+            and body.get("apiVersion") == "v1"
+            and isinstance(metadata, dict)
+            and isinstance(metadata.get("resourceVersion"), str)
+            and bool(metadata["resourceVersion"])
+            and not metadata.get("continue")
+            and metadata.get("remainingItemCount") in {None, 0}
+            and isinstance(nodes, list),
+            "Complete target Node inventory unavailable",
+        )
+        names = set()
+        for node in nodes:
+            meta = node.get("metadata") if isinstance(node, dict) else None
+            require(isinstance(meta, dict), "Target Node metadata unavailable")
+            name, uid, labels = (
+                meta.get("name"),
+                meta.get("uid"),
+                meta.get("labels", {}),
+            )
+            require(
+                isinstance(name, str)
+                and bool(name)
+                and isinstance(uid, str)
+                and bool(uid)
+                and name not in names
+                and isinstance(labels, dict)
+                and not name.startswith("mi-")
+                and labels.get("eks.amazonaws.com/compute-type") != "hybrid",
+                "Unobserved managed Node absence unresolved",
+            )
+            names.add(name)
+
     async def inventory(self, lease, allocation_id):
         await self.resolve_recovery(lease)
 
@@ -364,6 +425,7 @@ class OwnerContext:
             lease, allocation_id, "owner-cancellation"
         )
         require(result["complete"] is True)
+        await self.unobserved_join_nodes_absent()
         await self.current()
         if self._session is not None:
             from app.adapters.owner_cleanup_aws import metadata
@@ -478,6 +540,20 @@ class OwnerContext:
             not any(observed[k] for k in self.provider.kinds),
             "Owned provider resources remain",
         )
+        if kind.startswith("join-node-"):
+            require(
+                self.call_outcomes.get(key) in {"succeeded", "failed", "absent"}
+                or statuses[kind] == "FAILED",
+                "Original join is not terminal failed",
+            )
+            resources = await self.inventory(
+                lease, self.original.request.parameters["allocation_id"]
+            )
+            require(
+                bool(resources)
+                and all(item["presence"] == "absent" for item in resources),
+                "Original join dependencies remain unresolved",
+            )
         await self.current()
         await self.resolve_recovery(lease)
         absent = statuses[kind] in {"FAILED", "CANCELLED", "ABSENT", "REQUEST_ABSENT"}

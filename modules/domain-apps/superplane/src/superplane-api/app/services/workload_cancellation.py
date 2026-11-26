@@ -283,6 +283,17 @@ async def cancel(
                 str(org_id),
                 str(workspace_id),
             )
+    if intent.status == "Deleted" and state["state"] in {
+        "succeeded",
+        "failed",
+        "cancelled",
+    }:
+        from app.services.capacity_requests import refresh_owner_cancelled_child
+
+        await refresh_owner_cancelled_child(
+            request, db, principal, intent, original, registration
+        )
+        await db.commit()
     return {
         **({"cleanup_detail": cleanup_error} if cleanup_error else {}),
         "deployment_id": str(intent.id),

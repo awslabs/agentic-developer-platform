@@ -670,6 +670,53 @@ async def refresh_cleanup(request, db, parent):
     return children
 
 
+async def refresh_owner_cancelled_child(
+    request, db, principal, intent, original, registration
+):
+    """Project native cleanup during authenticated owner cancellation.
+
+    This is bookkeeping for the exact original child, not capacity admission.
+    The existing native terminal/finalizer proof remains the slot-release gate;
+    expired parent approvals and cumulative spend are never rewritten.
+    """
+    child = await db.scalar(
+        select(CapacityAllocation).where(
+            CapacityAllocation.id == intent.controller_approval_id,
+            CapacityAllocation.org_id == principal.org_id,
+            CapacityAllocation.workspace_id == principal.workspace_id,
+            CapacityAllocation.requester == principal.subject,
+        )
+    )
+    if child is None:
+        return
+    parent = await db.scalar(
+        select(CapacityRequest)
+        .where(
+            CapacityRequest.id == child.capacity_request_id,
+            CapacityRequest.org_id == principal.org_id,
+            CapacityRequest.workspace_id == principal.workspace_id,
+            CapacityRequest.requester == principal.subject,
+        )
+        .with_for_update()
+    )
+    await db.refresh(child)
+    if (
+        parent is None
+        or child.capacity_request_id != parent.id
+        or (child.org_id, child.workspace_id, child.requester)
+        != (principal.org_id, principal.workspace_id, principal.subject)
+        or parent.product_run_id != original.request.parameters.get("product_run_id")
+        or child.deployment_id != str(intent.id)
+        or child.operation_id != registration.operation_id
+        or child.allocation_id != registration.allocation_id
+        or child.request_id != registration.request_id
+        or child.request_digest != registration.plan_digest
+        or child.request_payload != encode_payload(original.request)
+    ):
+        raise ProvisioningRefused("Original capacity cancellation binding changed")
+    await refresh_cleanup(request, db, parent)
+
+
 async def status(request, db, org_id, workspace_id, capacity_request_id):
     parent = await parent_for(
         request, db, org_id, workspace_id, capacity_request_id, lock=True, current=False
