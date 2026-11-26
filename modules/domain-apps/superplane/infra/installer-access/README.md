@@ -100,6 +100,13 @@ It also grants `get` on the exact Auto Mode `NodeClass/default` object so the
 installer can verify its NetworkPolicy configuration. EKS ViewPolicy does not
 cover this custom resource. Other NodeClasses and all NodeClass mutations remain
 outside the grant; configured enforcement still requires the live packet probe.
+The installer can also `get` only the `superplane-management-allocation-nodes`
+ClusterRole and ClusterRoleBinding. For management namespace setup, the authorized
+cluster owner first installs those two exact documents from the maintained
+renderer using the selected environment and qualified release lock. The installer
+verifies and skips matching existing objects. This root does not own those
+renderer-managed objects and grants no RBAC creation, mutation, bind or escalation.
+
 Use **actual run IDs from fresh offline installer receipts** for
 `preflight_namespaces`. It grants deletion only for those exact temporary names;
 it does not grant deletion of the two persistent installation namespaces. It
