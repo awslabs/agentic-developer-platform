@@ -29,6 +29,23 @@ sts = sts_fixture
 TEXT = {"type": "text_delta", "index": 0, "text": "Résumé 😀"}
 
 
+def test_release_batching_preserves_unicode_and_content_block_order():
+    events = [
+        {**TEXT, "text": "é" * 1023},
+        {**TEXT, "text": "😀ab"},
+        {**TEXT, "index": 1, "text": "second"},
+        {**TEXT, "text": "third"},
+    ]
+    original = json.loads(json.dumps(events))
+    assert list(chat_model_stream.released_text_batches(events)) == [
+        {**TEXT, "text": "é" * 1023 + "😀"},
+        {**TEXT, "text": "ab"},
+        {**TEXT, "index": 1, "text": "second"},
+        {**TEXT, "text": "third"},
+    ]
+    assert events == original
+
+
 def response(execute, authorize=None):
     return chat_model_stream.model_stream_response(
         SimpleNamespace(execute=execute),
