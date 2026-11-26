@@ -93,6 +93,19 @@ class DeploymentConfigTests(unittest.TestCase):
         del self.document["settings"]["ADP_INSIGHTS_EXPORT_GATEWAY_URL"]
         self.assert_blocked()
 
+    def test_existing_snapshot_does_not_register_a_controller(self):
+        del self.document["settings"]["ADP_INSIGHTS_CONTROLLER_TENANT_ID"]
+        config.configure(self.env, read=self.response)
+        exported = dict(line.split("=", 1) for line in Path(self.env["GITHUB_ENV"]).read_text().splitlines())
+        self.assertEqual(exported["TF_VAR_insights_controller_tenant_id"], "")
+
+    def test_controller_tenant_comes_only_from_aws_snapshot(self):
+        self.env["TF_VAR_insights_controller_tenant_id"] = "unselected-tenant"
+        self.document["settings"]["ADP_INSIGHTS_CONTROLLER_TENANT_ID"] = "selected-tenant"
+        config.configure(self.env, read=self.response)
+        exported = dict(line.split("=", 1) for line in Path(self.env["GITHUB_ENV"]).read_text().splitlines())
+        self.assertEqual(exported["TF_VAR_insights_controller_tenant_id"], "selected-tenant")
+
     def test_rejects_wrong_parameter_target_type_or_version(self):
         baseline = copy.deepcopy(self.parameter)
         for key, value in [("Name", "/adp/prod/insights/deployment-config"),
