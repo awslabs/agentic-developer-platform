@@ -1,0 +1,82 @@
+# Delivery Flow Supervisor runtime
+
+The optional flow supervisor uses Claude Agent SDK through ADP's authenticated
+Task host. One engine-created Task performs each check, with at most one active
+check per flow. The owner selects a compatible Claude model in the existing
+persona/model mapping screen; the default remains Opus 5.5.
+
+The SDK has five custom tools: `inspect`, `steer`, `preview`, `recover`, and
+`submit_report`. There are no shell, filesystem, git, deployment, merge, approval
+or implementation tools. It does not launch subordinate agents. Model calls use
+the existing Task gateway, frozen model binding, pricing, turn limits and budget
+reservations. Neither provider credentials nor worker control credentials enter
+the SDK process.
+
+## Investigation and guidance
+
+The supervisor can request fresh flow and node evidence, accepted prerequisites,
+worker activity, current bound GitHub/GitLab PR status, and branch checkpoints.
+Reads are bounded and always resolve through the Task's engine-created check;
+the model cannot select a tenant, another flow, an arbitrary repository or URL.
+
+Steering is an advisory command addressed to a verified active worker and its
+current attempt. The existing signed control channel checks authority again at
+physical handoff. Commands may be queued while the SDK continues investigating.
+Cancellation, disabling supervision, an owner/plan change or a different worker
+attempt revoke outstanding authority. A queued command is not evidence of
+delivery; delivery is not evidence that work succeeded.
+
+Workers retain context on their existing issue branches at
+`.adp/supervisor/<flow-id>/<node-id>.md`. The supervisor reads those checkpoints
+but cannot write or commit them.
+
+## Recovery
+
+The supervisor first obtains a two-minute preview bound to the current node
+attempt, execution revision, claim generation, accepted plan and supervisor
+setting revision. A recovery request must match that preview. The engine then
+does one of the following:
+
+- For a failed developer, run the existing automatic recovery eligibility
+  checks. These verify the settled failure, failure category, backoff, budget,
+  attempt limits, accepted repair permission and owner recovery preference.
+  Eligible work becomes available for ordinary engine dispatch.
+- For an existing nonterminal execution, request another normal reconciliation
+  through the canonical execution store. The existing block, deadline, phase,
+  status, claim and pending-action protections remain intact.
+
+This does not implement a generic privileged resume. Human halts, approval gates,
+disabled automatic recovery, exhausted allowances and unverifiable ownership
+remain refusals. Platform defects and missing credentials must be reported.
+Normal dependency, queue, CI and review waits are not failures.
+
+Operation receipts are durable, attributed service decisions. Repeating the same
+operation identifier returns its receipt; changing its payload is rejected.
+Stale previews cannot move an execution. The SDK also retains failed/unknown
+mutation requests so it does not blindly send them again. Each check allows at
+most 24 tool operations and eight model turns, within the owner's tighter limits
+and the existing USD10 per-check reservation ceiling. Actual model usage settles
+through the existing Task ledger. The accepted flow budget is not enlarged.
+
+## Scheduling and visibility
+
+Enabling supervision makes a check eligible immediately. The scheduler examines
+eligibility approximately every 30 seconds, normally schedules another paid
+check ten minutes after completion, and wakes sooner for a new engine stall.
+Normal waits with no active worker avoid paid advice. Disabled, paused, archived
+and completed flows do not admit new checks.
+
+The Supervisor card retains check summaries, guidance delivery/progress,
+investigation and recovery receipts, and last/upcoming check-ins. Tool evidence
+is also retained as Task output artifacts. Human evaluation gates remain owned
+by the operator; the supervisor cannot accept them.
+
+## Deployment compatibility
+
+The supervisor persona now uses harness contract
+`task-supervisor-sdk-messages-v1`. Its readiness probe includes a tool call;
+the prior text-only probe is not sufficient. Deploy gateway and worker images
+through the environment's existing native release path, then verify fresh
+readiness for the selected persona/model. The SDK driver ships in the standard
+worker image independently of optional Cyber tools. No new IAM permissions or
+database migration are required.

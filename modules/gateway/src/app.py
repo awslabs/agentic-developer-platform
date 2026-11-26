@@ -115,6 +115,7 @@ UNIT_MODULES = [
     "src.agentauth.task_dispatch_routes",
     "src.agentauth.task_runtime_routes",
     "src.agentauth.task_tool_routes",  # Generic Task tool authorization, no domain execution.
+    "src.orchestration.supervisor_tools",
     "src.l5_setup_task_reads",  # Prepared Product setup Task inspection.
     "src.l5_setup_task_execution",  # Explicitly authorized Product setup and verification.
     # #5799: Task API v1 read, streaming, artifact and host-reporting surface.

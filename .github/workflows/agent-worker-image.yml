@@ -34,6 +34,7 @@ on:
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
       - 'modules/agent-factory/task-agents/investigator/**'
+      - 'modules/agent-factory/task-agents/cyber/**'
       - 'modules/tools/task-sdk/**'
       - 'tests/task-api/test_model_message_seam.py'
       - 'modules/agent-factory/rules/**'
@@ -74,6 +75,7 @@ on:
       - 'modules/agent-factory/codex-reviewer/**'
       - 'modules/agent-factory/codex-harness/**'
       - 'modules/agent-factory/task-agents/investigator/**'
+      - 'modules/agent-factory/task-agents/cyber/**'
       - 'modules/tools/task-sdk/**'
       - 'tests/task-api/test_model_message_seam.py'
       - 'modules/agent-factory/rules/**'
@@ -287,6 +289,14 @@ jobs:
       - name: Build and test the investigator task agent
         working-directory: modules/agent-factory/task-agents/investigator
         run: npm ci --include=dev && npm test
+      - name: Build and test the standard supervisor SDK runtime
+        working-directory: modules/agent-factory/task-agents/cyber
+        run: |
+          npm ci --include=dev
+          npm run build
+          npm test
+          ADP_TASK_INCLUDE_CYBER=false npm run build
+          node --test test/supervisor.test.mjs
       - name: Verify pinned Codex binary against the Task start protocol
         run: |
           set -euo pipefail

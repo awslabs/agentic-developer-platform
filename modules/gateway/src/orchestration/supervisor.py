@@ -24,7 +24,7 @@ from .supervisor_contract import INSTRUCTIONS, INTERVAL_SECONDS, MAX_CHECK_USD, 
 from .supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
 
 logger = logging.getLogger(__name__)
-LIMITS = {"max_duration_minutes": 5, "max_turns": 1, "max_output_tokens_per_turn": 4096, "max_usd_per_task": MAX_CHECK_USD}
+LIMITS = {"max_duration_minutes": 5, "max_turns": 8, "max_output_tokens_per_turn": 4096, "max_usd_per_task": MAX_CHECK_USD}
 
 
 async def live_scope(db, flow, supervisor):
@@ -301,7 +301,7 @@ async def prepare(db, flow, supervisor, *, now):
             schema_version="1.0",
             persona=PERSONA,
             instructions=INSTRUCTIONS,
-            inputs={"flow": snapshot},
+            inputs={"flow": snapshot, "supervisor_check_id": check_id},
             external_reference="flow-supervisor:" + flow.id,
             **({"product_id": flow.product_id} if flow.product_id else {}),
             **({"project_id": flow.project_id} if flow.project_id else {}),
@@ -430,6 +430,8 @@ async def reconcile(db, flow, supervisor, check, *, now):
     # refresh or guidance transport fails. Do not hold its lock during Git I/O.
     await db.commit()
     await db.refresh(supervisor)
+    if check.submit.get("inputs", {}).get("supervisor_check_id"):
+        return
     admission = await live_scope(db, flow, supervisor)
     if admission is None or supervisor.revision != check.setting_revision or admission.plan_version != check.plan_version:
         return

@@ -518,6 +518,13 @@ class TaskRunClient:
         self._publication_tool = publication_tool
 
     def tool(self, name: str, body: dict) -> dict:
+        if name in {"flow_supervisor.inspect", "flow_supervisor.steer", "flow_supervisor.preview", "flow_supervisor.recover"}:
+            from lib.task_tool_artifacts import publish_tool_result
+
+            result = self._post("supervisor-operation", body, run_bound=True)
+            return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                    "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
+                    "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
         if name in {"l5_setup.inspect", "l5_setup.execute"}:
             from lib.task_tool_artifacts import publish_tool_result
 

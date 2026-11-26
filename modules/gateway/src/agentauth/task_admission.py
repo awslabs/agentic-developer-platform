@@ -140,6 +140,18 @@ class TaskAdmission:
 
             setup_tools = prepared_tools(setup_context)
             tool_grants = tuple(sorted(set(tool_grants) | setup_tools))
+        if submit["persona"] == "agent-task-flow-supervisor":
+            from fastapi import HTTPException
+
+            from src.orchestration.supervisor_tool_scope import prepared_tools as supervisor_tools
+
+            try:
+                admitted = await supervisor_tools(
+                    db, tenant=caller.tenant_id, principal=caller.principal_id, submit=submit, idempotency_key=idempotency_key
+                )
+            except HTTPException as error:
+                raise TaskAdmissionError("supervisor_scope_unavailable", error.status_code) from None
+            tool_grants = tuple(sorted(set(tool_grants) | admitted))
         if submit["persona"] in CODING_PERSONAS:
             await require_coding_snapshot(caller=caller, submit=submit, policy=policy, db=db)
         now = self.clock()

@@ -16,12 +16,26 @@ from .supervisor_contract import aware
 from .supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
 
 
+async def checking_task_is_live(check, now):
+    from src.tasks.routes import get_store
+
+    task = await run_in_threadpool(get_store().repository.read_task, check.task_id)
+    return bool(
+        task
+        and task.get("scope") == {"tenant": check.org_id, "canonical_principal": "human:" + check.owner_id}
+        and task.get("state") in {"accepted", "queued", "running", "waiting_for_input"}
+        and datetime.fromisoformat(task["deadline_at"].replace("Z", "+00:00")) > now
+    )
+
+
 async def current_authority(db, command, *, now):
     from .supervisor import live_scope
 
     check = await db.get(SupervisorCheck, command.check_id)
-    if check is None or check.org_id != command.org_id or check.status != "completed":
+    if check is None or check.org_id != command.org_id or check.status not in {"checking", "completed"}:
         raise BootstrapRefusedError("supervisor check unavailable")
+    if check.status == "checking" and not await checking_task_is_live(check, now):
+        raise BootstrapRefusedError("Supervisor Task no longer authorizes guidance")
     supervisor = await db.scalar(
         select(FlowSupervisor)
         .where(
@@ -48,6 +62,7 @@ async def current_authority(db, command, *, now):
         or not flow
         or not node
         or node.state not in {"running", "awaiting_merge"}
+        or (check.status == "checking" and supervisor.active_check_id != check.id)
         or supervisor.revision != check.setting_revision
         or aware(command.expires_at) <= now
     ):

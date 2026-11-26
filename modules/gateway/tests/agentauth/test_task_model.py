@@ -576,8 +576,9 @@ def _make_model_fixture(model, persona="agent-task-cyber", model_binding=None, h
 
 
 @pytest.mark.asyncio
-async def test_sdk_tool_receipt_is_durable_and_never_replayed(model, monkeypatch):
-    _make_model_fixture(model)
+@pytest.mark.parametrize("persona", ["agent-task-cyber", "agent-task-flow-supervisor"])
+async def test_sdk_tool_receipt_is_durable_and_never_replayed(model, monkeypatch, persona):
+    _make_model_fixture(model, persona=persona)
     model.request["tools"] = [{"name": "cyber_inspect", "input_schema": {"type": "object"}}]
     tool = {"type": "tool_use", "id": "toolu_1", "name": "cyber_inspect", "input": {}}
     model.provider.return_value.update(content=[tool], stop_reason="tool_use")
@@ -586,7 +587,7 @@ async def test_sdk_tool_receipt_is_durable_and_never_replayed(model, monkeypatch
     assert result["reservation_status"] == "settled"
     assert await execute(model, sdk_request=True) == result
     model.provider.assert_awaited_once()
-    assert model.service.readiness.call_args.kwargs["persona"] == "agent-task-cyber"
+    assert model.service.readiness.call_args.kwargs["persona"] == persona
 
 
 @pytest.mark.asyncio

@@ -90,7 +90,7 @@ class TaskTurnStore:
         if (
             allow_autonomous
             and not setup_research
-            and task["persona"] not in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}
+            and task["persona"] not in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer", "agent-task-flow-supervisor"}
         ):
             from src.admin.persona_models.catalogue import persona_compatibility_class
 

@@ -171,6 +171,7 @@ class TaskHost:
         self._report_renderer = None
         self._report_context = {"steps": []}
         self._setup_tools = False
+        self._supervisor_tools = False
 
     def _binding(self, assignment, runtime_attempt_id: str) -> dict:
         return {
@@ -824,8 +825,9 @@ class TaskHost:
             artifacts = self._input_artifacts(assignment, bootstrap)
             command = self.command_resolver(bootstrap["persona"])
             remote_tools = bootstrap["persona"] == "agent-task-cyber"
+            self._supervisor_tools = bootstrap["persona"] == "agent-task-flow-supervisor"
             self._setup_tools = bootstrap["persona"] == "agent-task-l5-setup" and "l5_setup.inspect" in bootstrap.get("tool_grants", [])
-            sdk = bootstrap["persona"] in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}
+            sdk = bootstrap["persona"] in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer", "agent-task-flow-supervisor"}
             responses = bootstrap["model_binding"]["transport"] == "openai_responses"
             checkpoint = bootstrap["input"].get("inputs", {}).get("repository_checkpoint")
             if checkpoint is not None and (not responses or not {"repository.write", "repository.commit"}.issubset(
@@ -913,7 +915,7 @@ class TaskHost:
                         "deadline_at": bootstrap["deadline_at"],
                         **({"harness": bootstrap["harness"]} if "harness" in bootstrap else {})} if responses else {}),
                     **({"repository": repository_context} if repository_context is not None else {}),
-                    **({"tool_grants": bootstrap.get("tool_grants", [])} if remote_tools or self._setup_tools else {}),
+                    **({"tool_grants": bootstrap.get("tool_grants", [])} if remote_tools or self._setup_tools or self._supervisor_tools else {}),
                     "instructions": task_input["instructions"],
                     "inputs": task_input.get("inputs", {}),
                     "acceptance_criteria": task_input.get("acceptance_criteria", []),
@@ -1290,7 +1292,8 @@ class TaskHost:
                             if responses and (frame["type"] != "tool.request" or "model_call" not in frame):
                                 raise TaskProtocolError("Responses tools require a confirmed model-call binding")
                             setup_read = self._setup_tools and frame["type"] == "tool.request" and frame.get("tool") in {"l5_setup.inspect", "l5_setup.execute"}
-                            if (not remote_tools and not responses and not setup_read) or cyber_job is not None or model_job is not None or deferred_model is not None or deferred_tool is not None:
+                            supervisor_tool = self._supervisor_tools and frame["type"] == "tool.request" and frame.get("tool") in {"flow_supervisor.inspect", "flow_supervisor.steer", "flow_supervisor.preview", "flow_supervisor.recover"}
+                            if (not remote_tools and not responses and not setup_read and not supervisor_tool) or cyber_job is not None or model_job is not None or deferred_model is not None or deferred_tool is not None:
                                 raise TaskProtocolError("cyber operation is not admitted")
                             if report_outage_started is not None:
                                 # Progress is asynchronous in the child protocol. Hold one

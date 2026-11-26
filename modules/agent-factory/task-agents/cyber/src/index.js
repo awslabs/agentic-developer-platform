@@ -44,6 +44,7 @@ if (!process.argv.includes('--embedded') || process.env.ADP_TASK_NETWORK !== 'ho
           bridge.send('ready', { capabilities: ['input', 'cancel'] });
           Promise.resolve().then(async () => {
             const runner = process.argv.includes('--codex') ? runCodexCoding
+              : process.argv.includes('--supervisor') ? (await import('./supervisor-driver.mjs')).runSupervisor
               : process.argv.includes('--developer') ? runCoding
               : (await import('./driver.mjs')).runCyber;
             return runner(start, bridge);

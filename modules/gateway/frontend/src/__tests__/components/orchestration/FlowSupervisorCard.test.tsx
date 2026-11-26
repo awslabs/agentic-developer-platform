@@ -22,6 +22,18 @@ function show(state: Partial<SupervisorState> = {}) {
 beforeEach(() => { vi.clearAllMocks(); hasPermission.mockReturnValue(true); });
 
 describe('Flow supervisor', () => {
+  it('distinguishes recovery requests and refusals from delivery completion', async () => {
+    show({ enabled: true, status: 'checking', tool_activities: [
+      { id: 'inspect', node_id: 'n', operation: 'inspect', status: 'observed', detail: null, created_at: new Date().toISOString() },
+      { id: 'recover', node_id: 'n', operation: 'recover', status: 'refused', detail: 'Repair requires owner approval', created_at: new Date().toISOString() },
+    ] });
+    await screen.findByText('Checking progress');
+    await userEvent.click(screen.getByText(/Supervisor activity/));
+    expect(screen.getByRole('list', { name: 'Supervisor investigations and recovery' })).toBeVisible();
+    expect(screen.getByText('Repair requires owner approval')).toBeVisible();
+    expect(screen.queryByText('Flow complete')).not.toBeInTheDocument();
+  });
+
   it('shows supervision off independently of ordinary delivery', async () => {
     show();
     expect(await screen.findByText('Supervisor off')).toBeVisible();

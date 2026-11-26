@@ -1,5 +1,6 @@
 """Human opt-in and tenant-scoped supervisor activity for any delivery flow."""
 
+import json
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -93,7 +94,35 @@ async def view(db, flow):
             .limit(20)
         )
     )
+    operation_rows = list(
+        await db.scalars(
+            select(OrchestrationDecision)
+            .where(
+                OrchestrationDecision.org_id == flow.org_id,
+                OrchestrationDecision.flow_id == flow.id,
+                OrchestrationDecision.kind == "supervisor_tool",
+                OrchestrationDecision.actor_kind == "service",
+            )
+            .order_by(OrchestrationDecision.created_at.desc(), OrchestrationDecision.id.desc())
+            .limit(24)
+        )
+    )
+    tool_activities = []
+    for operation in operation_rows:
+        value = json.loads(operation.reason)
+        result = value.get("result", {})
+        tool_activities.append(
+            dict(
+                id=operation.id,
+                node_id=operation.node_id,
+                operation=value["operation"],
+                status=result.get("status"),
+                detail=result.get("message") or result.get("detail"),
+                created_at=operation.created_at,
+            )
+        )
     return dict(
+        tool_activities=tool_activities,
         flow_id=flow.id,
         persona=PERSONA,
         enabled=enabled,

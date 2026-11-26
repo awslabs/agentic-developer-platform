@@ -379,7 +379,12 @@ class TaskModel:
         if payload_digest(request) != request_digest:
             raise TaskStoreError("model request digest mismatch")
         task = await run_in_threadpool(self._current, identity)
-        if sdk_request and task["persona"] not in {"agent-task-cyber", "agent-task-claude-developer", "agent-task-codex-developer"}:
+        if sdk_request and task["persona"] not in {
+            "agent-task-cyber",
+            "agent-task-claude-developer",
+            "agent-task-codex-developer",
+            "agent-task-flow-supervisor",
+        }:
             raise TaskStoreError("SDK model request requires an SDK Task persona")
         import rfc8785
 

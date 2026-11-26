@@ -11,6 +11,7 @@ export type SupervisorState = {
   last_check_at: string | null; next_check_at: string | null; summary: string | null; error: string | null;
   checks: { id: string; trigger: string; status: string; created_at: string; completed_at: string | null }[];
   activities: Activity[];
+  tool_activities?: { id: string; node_id: string | null; operation: string; status: string; detail: string | null; created_at: string }[];
   contexts?: { node_id: string; url: string; status: string; branch: string }[];
 };
 
@@ -81,6 +82,10 @@ export function FlowSupervisorCard({ flowId, archived = false }: { flowId: strin
           <p>{activity.reason}</p><p>{activity.instruction}</p>
           {activity.outcome && <p className="text-gray-600 dark:text-gray-300">{activity.outcome}</p>}
         </li>)}</ol>
+        {!!state.tool_activities?.length && <ol className="mt-3 space-y-2" aria-label="Supervisor investigations and recovery">{state.tool_activities.map(activity => <li key={activity.id}>
+          <p className="font-medium">{({ inspect: 'Evidence inspected', steer: 'Steering request', preview: 'Recovery preview', recover: 'Recovery request' } as Record<string, string>)[activity.operation] ?? activity.operation} · {activity.status} · {timestamp(activity.created_at)}</p>
+          {activity.detail && <p>{activity.detail}</p>}
+        </li>)}</ol>}
         <ul className="mt-3 space-y-1">{state.checks.map(check => <li key={check.id}>
           {timestamp(check.created_at)} · {check.trigger === 'stall' ? 'Engine stall triggered check' : 'Scheduled check'} · {check.status}
         </li>)}</ul>
