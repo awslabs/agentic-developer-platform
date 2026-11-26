@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from app.adapters.harness_connection import HarnessConnections
 from app.adapters.operation_budget_ledger import OperationBudgetLedger
 from app.adapters.operation_dispatch import OperationDispatcher
+from app.models.capacity_request import CapacityRequest, CapacityAllocation, CapacitySlot
 from app.models.operation_approval import OperationSettlementReceipt
 from app.operation_activation import expected_lifecycle_binding
 from app.services import provisioning
@@ -39,6 +40,8 @@ async def split_registered(registered, installation_postgres_url):  # noqa: F811
     original_engine = context.sessions.kw["bind"]
     async with original_engine.begin() as connection:
         await connection.run_sync(OperationSettlementReceipt.__table__.create)
+        for model in (CapacityRequest, CapacityAllocation, CapacitySlot):
+            await connection.run_sync(model.__table__.create)
     suffix = uuid.uuid4().hex
     operation_schema = "controller_operations_" + suffix
     domain_role, operation_role = "controller_d_" + suffix, "controller_o_" + suffix
