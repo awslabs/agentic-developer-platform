@@ -68,6 +68,18 @@ reconcile the retained operation before preparing any new approved continuation.
 IAM and Terraform state are not changed by this workflow. Reconcile any external
 IAM fix into its original Terraform state before a later infrastructure apply.
 
+The Gateway deployment identity also needs the dedicated
+`adp:<environment>:context-release-observer` Kubernetes group. The automation
+Terraform root assigns it when Context deployment is enabled; the Context root's
+`release-observer.tf` prepares its RBAC with the isolated parser. It grants only
+the verifier's named Context workload/configuration reads, Context pod inventory,
+parser NetworkPolicy inventory, the Kubernetes API Service and the named parser
+NodePool/NodeClass. It grants no secrets, exec, log or mutation access.
+Do not substitute the shared `adp:trusted-deployment` group or cluster-wide View.
+Apply this prerequisite through the normal reviewed infrastructure gate and
+reconcile both original states before a later apply. The recovery itself never
+grants access, changes parser isolation, or enables a Product to bypass admission.
+
 If the current Gateway deployed successfully but its only failed job is
 `Verify and activate daily pricing`, use `gateway-pricing-recovery.yml` for that
 original run and deployed source. It runs the release's canonical finalizer

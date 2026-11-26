@@ -29,6 +29,10 @@ variables {
 
 run "gateway_backend_profile_is_bounded" {
   command = plan
+  assert {
+    condition     = length(aws_eks_access_entry.gateway_backend[0].kubernetes_groups) == 0
+    error_message = "Context observation must remain off without Context deployment opt-in."
+  }
   override_data {
     target = data.aws_ssm_parameter.frontend_bucket
     values = { value = "adp-test-frontend" }
@@ -213,5 +217,41 @@ run "gateway_backend_profile_is_bounded" {
       contains([for s in jsondecode(aws_iam_role_policy.gateway_backend[0].policy).Statement : try(s.Resource, "") if s.Action == "kms:Decrypt"], "arn:aws:kms:us-east-1:123456789012:key/0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a")
     )
     error_message = "The deploy role decrypts the agent-authority SecureString parameters only through SSM in this region, on webhook-ingress's DynamoDB key (#8223)."
+  }
+}
+
+run "context_observer_group_is_dedicated" {
+  command = plan
+  override_data {
+    target = data.aws_ssm_parameter.frontend_bucket
+    values = { value = "adp-test-frontend" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.frontend_cloudfront_id
+    values = { value = "E1234567890" }
+  }
+  override_data {
+    target = data.aws_ssm_parameter.gateway_backend_api_url[0]
+    values = { value = "https://abc123def4.execute-api.us-east-1.amazonaws.com/test" }
+  }
+  override_data {
+    target = data.aws_kms_key.gateway_backend_lambda[0]
+    values = { arn = "arn:aws:kms:us-east-1:123456789012:key/87654321-4321-4321-4321-210987654321" }
+  }
+  override_data {
+    target = data.aws_kms_key.gateway_backend_parameters[0]
+    values = { arn = "arn:aws:kms:us-east-1:123456789012:key/0a0a0a0a-0a0a-0a0a-0a0a-0a0a0a0a0a0a" }
+  }
+
+  variables {
+    enable_context_deployment = true
+  }
+  assert {
+    condition     = toset(aws_eks_access_entry.gateway_backend[0].kubernetes_groups) == toset(["adp:test:context-release-observer"])
+    error_message = "Context verification must use only its dedicated observer group."
+  }
+  assert {
+    condition     = toset(aws_eks_access_policy_association.gateway_backend[0].access_scope[0].namespaces) == toset(["adp-gateway"])
+    error_message = "Context verification must preserve the existing Gateway-only Admin association."
   }
 }
