@@ -346,6 +346,7 @@ class DeployScriptTest(unittest.TestCase):
         statements = json.loads(result.stdout)["Statement"]
         alias = "arn:aws:kms:us-east-1:000000000000:alias/adp-dev-insights-evidence"
         expected_resources = {
+            "kms:Decrypt": {KMS_KEY_ARN},
             "kms:DescribeKey": {KMS_KEY_ARN},
             "kms:GetKeyPolicy": {KMS_KEY_ARN},
             "kms:GetKeyRotationStatus": {KMS_KEY_ARN},

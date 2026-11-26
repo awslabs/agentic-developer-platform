@@ -58,6 +58,18 @@
       "Resource": "arn:aws:s3:::adp-${environment}-insights-evidence/continuous/v1/*"
     },
     {
+      "Sid": "ContinuousSourceDecrypt",
+      "Effect": "Allow",
+      "Action": "kms:Decrypt",
+      "Resource": "${evidence_kms_key_arn}",
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.${region}.amazonaws.com",
+          "kms:EncryptionContext:aws:s3:arn": "arn:aws:s3:::adp-${environment}-insights-evidence"
+        }
+      }
+    },
+    {
       "Sid": "FrontendReleaseRead",
       "Effect": "Allow",
       "Action": "s3:GetObject",
