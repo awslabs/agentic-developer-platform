@@ -1,5 +1,7 @@
 locals {
-  insights_controller_api_id = try(regex("^https://([a-z0-9]{10})\\.execute-api\\.${var.aws_region}\\.amazonaws\\.com/${var.environment}$", var.insights_service_gateway_url)[0], "")
+  insights_iam_source_refresh_enabled = var.insights_continuous_iam_admitted || var.insights_source_refresh_enabled
+  insights_iam_native_refresh_enabled = var.insights_continuous_iam_admitted || var.insights_native_refresh_enabled
+  insights_controller_api_id          = try(regex("^https://([a-z0-9]{10})\\.execute-api\\.${var.aws_region}\\.amazonaws\\.com/${var.environment}$", var.insights_service_gateway_url)[0], "")
   insights_controller_routes = [
     "GET/internal/v1/collection-jobs/insights-selections",
     "POST/internal/v1/collection-jobs/insights-admission",
@@ -44,9 +46,9 @@ resource "aws_iam_role_policy" "service" {
   role     = each.value.id
   lifecycle {
     precondition {
-      condition = !var.insights_source_refresh_enabled || (
+      condition = !local.insights_iam_source_refresh_enabled || (
         local.insights_controller_api_id != "" &&
-        (!var.insights_native_refresh_enabled || var.insights_export_gateway_url == "${var.insights_service_gateway_url}/agent")
+        (!local.insights_iam_native_refresh_enabled || var.insights_export_gateway_url == "${var.insights_service_gateway_url}/agent")
       )
       error_message = "Continuous ingestion requires the exact regional Gateway API and its delegated /agent authority."
     }
@@ -58,7 +60,7 @@ resource "aws_iam_role_policy" "service" {
         Effect    = "Allow"
         Action    = ["s3:ListBucket"]
         Resource  = aws_s3_bucket.evidence.arn
-        Condition = { StringLike = { "s3:prefix" = each.key == "worker-reader" ? concat(["registry/v1/tenant=*/project=*/*", "pipelines/v1/*", "datasets/v2/*", "sources/v2/slots/*"], var.insights_native_refresh_enabled ? ["lineage/v1/tenant=*/project=*/*"] : []) : each.key == "emitter" ? ["assurance/v1/l5/insights/contributions/*", "registry/v1/tenant=*/project=*/*"] : ["assurance/v1/*"] } }
+        Condition = { StringLike = { "s3:prefix" = each.key == "worker-reader" ? concat(["registry/v1/tenant=*/project=*/*", "pipelines/v1/*", "datasets/v2/*", "sources/v2/slots/*"], local.insights_iam_native_refresh_enabled ? ["lineage/v1/tenant=*/project=*/*"] : []) : each.key == "emitter" ? ["assurance/v1/l5/insights/contributions/*", "registry/v1/tenant=*/project=*/*"] : ["assurance/v1/*"] } }
       },
       {
         Effect   = "Allow"
@@ -72,7 +74,7 @@ resource "aws_iam_role_policy" "service" {
       {
         Effect = "Allow"
         Action = ["s3:GetObject"]
-        Resource = each.key == "worker-reader" ? concat(["${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*", "${aws_s3_bucket.evidence.arn}/pipelines/v1/*", "${aws_s3_bucket.evidence.arn}/datasets/v2/*", "${aws_s3_bucket.evidence.arn}/sources/v2/slots/*"], var.insights_native_refresh_enabled ? ["${aws_s3_bucket.evidence.arn}/lineage/v1/tenant=*/project=*/*"] : []) : each.key == "emitter" ? [
+        Resource = each.key == "worker-reader" ? concat(["${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*", "${aws_s3_bucket.evidence.arn}/pipelines/v1/*", "${aws_s3_bucket.evidence.arn}/datasets/v2/*", "${aws_s3_bucket.evidence.arn}/sources/v2/slots/*"], local.insights_iam_native_refresh_enabled ? ["${aws_s3_bucket.evidence.arn}/lineage/v1/tenant=*/project=*/*"] : []) : each.key == "emitter" ? [
           "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*",
           "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*"
         ] : ["${aws_s3_bucket.evidence.arn}/assurance/v1/*"]
@@ -82,10 +84,10 @@ resource "aws_iam_role_policy" "service" {
         Action = ["s3:PutObject"]
         Resource = each.key == "worker-reader" ? concat(
           ["${aws_s3_bucket.evidence.arn}/pipelines/v1/*", "${aws_s3_bucket.evidence.arn}/datasets/v2/*", "${aws_s3_bucket.evidence.arn}/sources/v2/slots/*"],
-          var.insights_admission_enabled || var.insights_native_refresh_enabled ? [
+          var.insights_admission_enabled || local.insights_iam_native_refresh_enabled ? [
             "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/uploads/*",
             "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/quarantine/*"
-          ] : [], var.insights_native_refresh_enabled ? ["${aws_s3_bucket.evidence.arn}/lineage/v1/tenant=*/project=*/*"] : []
+          ] : [], local.insights_iam_native_refresh_enabled ? ["${aws_s3_bucket.evidence.arn}/lineage/v1/tenant=*/project=*/*"] : []
           ) : each.key == "emitter" ? [
           "${aws_s3_bucket.evidence.arn}/assurance/v1/l5/insights/contributions/*",
           "${aws_s3_bucket.evidence.arn}/registry/v1/tenant=*/project=*/*"
@@ -98,7 +100,7 @@ resource "aws_iam_role_policy" "service" {
           "kms:ViaService"                   = "s3.${var.aws_region}.amazonaws.com"
           "kms:EncryptionContext:aws:s3:arn" = aws_s3_bucket.evidence.arn
         } }
-        }] : statement], each.key == "worker-reader" && var.insights_source_refresh_enabled ? [{
+        }] : statement], each.key == "worker-reader" && local.insights_iam_source_refresh_enabled ? [{
         Effect = "Allow"
         Action = ["execute-api:Invoke"]
         Resource = [for route in local.insights_controller_routes :
