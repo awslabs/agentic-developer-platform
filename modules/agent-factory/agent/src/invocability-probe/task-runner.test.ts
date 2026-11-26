@@ -30,6 +30,7 @@ it.each(Object.keys(profiles) as (keyof typeof profiles)[])('qualifies exact bou
   expect(gateway.claim).toHaveBeenCalledWith('scheduled', persona);
   expect(call).toHaveBeenCalledTimes(1);
   const emitted = JSON.parse(call.mock.calls[0][1]);
+  if (persona === 'agent-task-flow-supervisor') expect(emitted.tool_choice).toEqual({ type: 'auto' });
   expect(emitted.max_tokens ?? emitted.max_output_tokens).toBe(text ? 16 : nativeTools ? 128 : 64);
   expect(gateway.complete.mock.calls[0][2]).toMatchObject({ outcome: 'proven', provider_request_id: 'provider-receipt' });
 });

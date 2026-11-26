@@ -74,7 +74,9 @@ by the operator; the supervisor cannot accept them.
 ## Deployment compatibility
 
 The supervisor persona now uses harness contract
-`task-supervisor-sdk-messages-v1`. Its readiness probe includes a tool call;
+`task-supervisor-sdk-messages-v2`. Its readiness probe requires a tool call using
+automatic tool selection, because Opus 5.5 rejects forced tool choices. Final
+report turns also use automatic selection and still require `submit_report`;
 the prior text-only probe is not sufficient. Deploy gateway and worker images
 through the environment's existing native release path, then verify fresh
 readiness for the selected persona/model. The SDK driver ships in the standard

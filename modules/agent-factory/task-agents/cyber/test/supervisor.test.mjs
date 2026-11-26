@@ -48,6 +48,7 @@ test('parallel SDK inspections are serialized through the single-operation host'
 
 test('real Claude SDK investigates, previews, requests recovery and reports the observed result', { timeout: 45000 }, async () => {
   const initial = start();
+  initial.limits.max_turns = 4;
   const bridge = new HostBridge(initial, () => {});
   const preview = randomUUID();
   const operations = [];
@@ -65,6 +66,7 @@ test('real Claude SDK investigates, previews, requests recovery and reports the 
   ];
   bridge.model = async request => {
     assert.ok(request.tools.every(tool => tool.name.startsWith('mcp__supervisor__')));
+    assert.ok(!['tool', 'any'].includes(request.tool_choice?.type), 'Opus 5.5 rejects forced tools, including final report turns');
     const [name, input] = steps[calls++];
     return { turn_id: randomUUID(), operation_status: 'confirmed', content: [{ type: 'tool_use', id: 'toolu_supervisor' + calls,
       name: 'mcp__supervisor__' + name, input }], stop_reason: 'tool_use', usage: { input_tokens: 100, output_tokens: 50 } };

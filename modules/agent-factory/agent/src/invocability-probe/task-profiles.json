@@ -61,8 +61,8 @@
     "transport": "openai_responses"
   },
   "agent-task-flow-supervisor": {
-    "revision": "task-supervisor-sdk-messages-v1",
-    "body": "{\"anthropic_version\":\"bedrock-2023-05-31\",\"max_tokens\":64,\"messages\":[{\"content\":[{\"text\":\"Call task_probe with value OK.\",\"type\":\"text\"}],\"role\":\"user\"}],\"tool_choice\":{\"name\":\"task_probe\",\"type\":\"tool\"},\"tools\":[{\"description\":\"Return probe evidence.\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"value\":{\"type\":\"string\"}},\"required\":[\"value\"],\"type\":\"object\"},\"name\":\"task_probe\"}]}",
-    "digest": "381205c19ec2aa7e8d3485f4d3f3ae8493ba6524baf57dde7ed11cfa89a49860"
+    "revision": "task-supervisor-sdk-messages-v2",
+    "body": "{\"anthropic_version\":\"bedrock-2023-05-31\",\"max_tokens\":64,\"messages\":[{\"content\":[{\"text\":\"Call task_probe with value OK.\",\"type\":\"text\"}],\"role\":\"user\"}],\"tool_choice\":{\"type\":\"auto\"},\"tools\":[{\"description\":\"Return probe evidence.\",\"input_schema\":{\"additionalProperties\":false,\"properties\":{\"value\":{\"type\":\"string\"}},\"required\":[\"value\"],\"type\":\"object\"},\"name\":\"task_probe\"}]}",
+    "digest": "7deccbd17f8269326a09508b93591aba69bc1ae2ce08665cf4f87365945ca101"
   }
 }

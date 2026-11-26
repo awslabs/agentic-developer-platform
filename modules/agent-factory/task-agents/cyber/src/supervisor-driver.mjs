@@ -59,7 +59,9 @@ export async function runSupervisor(start, bridge, { sdkQuery = query, proxyFact
   const flow = start.inputs?.flow ?? {};
   const initial = { ...start, inputs: { supervisor_check_id: start.inputs?.supervisor_check_id,
     flow: { flow_id: flow.flow_id, goal: flow.goal, nodes: (flow.nodes ?? []).map(({ node_id, title, state, attempt, run_id, block_code }) => ({ node_id, title, state, attempt, run_id, block_code })) } } };
-  return runTaskSdk(initial, bridge, { sdkQuery, proxyFactory,
+  // Opus 5.5 accepts automatic tool selection and rejects forced tool choices.
+  // Keep the turn-budget reminder and require a real submit_report outcome.
+  return runTaskSdk(initial, bridge, { sdkQuery, proxyFactory: (host, options) => proxyFactory(host, { ...options, forceReportTool: false }),
     toolNames: definitions.map(definition => 'mcp__supervisor__' + definition.name),
     mcpServers: { supervisor: createSdkMcpServer({ name: 'supervisor', version: '1.0.0', tools: definitions.map(d => tool(d.name, d.description, d.schema.shape, d.execute)) }) },
     finalReportTool: 'mcp__supervisor__submit_report',
