@@ -57,6 +57,7 @@ export function supervisorTools(bridge) {
     execute: async input => {
       await pending;
       const report = schema.strict().parse(input);
+      bridge.progress('Preparing the supervisor report with observed outcomes and unresolved work.', 'synthesis');
       bridge.report = { ...report, findings: [], recommendations: [], evidence_refs: [...bridge.evidence.values()] };
       return { content: [{ type: 'text', text: JSON.stringify({ accepted: true }) }] };
     } });

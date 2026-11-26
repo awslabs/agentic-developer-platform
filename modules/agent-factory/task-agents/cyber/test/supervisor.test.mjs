@@ -121,7 +121,8 @@ test('real Claude SDK continues from conflicts to inspection, guidance and repor
 test('real Claude SDK investigates, previews, requests recovery and reports the observed result', { timeout: 45000 }, async () => {
   const initial = start();
   initial.limits.max_turns = 4;
-  const bridge = new HostBridge(initial, () => {});
+  const frames = [];
+  const bridge = new HostBridge(initial, frame => frames.push(frame));
   const preview = randomUUID();
   const operations = [];
   bridge.tool = async (name, payload) => {
@@ -148,6 +149,9 @@ test('real Claude SDK investigates, previews, requests recovery and reports the 
   assert.deepEqual(operations.map(([name]) => name), ['flow_supervisor.inspect', 'flow_supervisor.preview', 'flow_supervisor.recover']);
   assert.match(result.summary, /unverified/);
   assert.deepEqual(result.recommendations, []);
+  const progress = frames.filter(frame => frame.type === 'progress');
+  assert.deepEqual(progress.map(frame => frame.stage), ['evidence_inventory', 'synthesis']);
+  assert.equal(new Set(progress.map(frame => frame.message)).size, 2);
 });
 
 test('SDK tool list denies implementation and approval requests', async () => {

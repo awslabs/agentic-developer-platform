@@ -37,6 +37,7 @@ on:
       - 'modules/agent-factory/task-agents/cyber/**'
       - 'modules/tools/task-sdk/**'
       - 'tests/task-api/test_model_message_seam.py'
+      - 'tests/task-api/test_supervisor_sdk_host.py'
       - 'modules/agent-factory/rules/**'
       - 'modules/agent-factory/skills/**'
       - 'codebuild/bs-agent-runtime.yml'
@@ -78,6 +79,7 @@ on:
       - 'modules/agent-factory/task-agents/cyber/**'
       - 'modules/tools/task-sdk/**'
       - 'tests/task-api/test_model_message_seam.py'
+      - 'tests/task-api/test_supervisor_sdk_host.py'
       - 'modules/agent-factory/rules/**'
       - 'modules/agent-factory/skills/**'
       - 'codebuild/bs-agent-runtime.yml'
@@ -319,6 +321,8 @@ jobs:
         run: pip install -e './modules/gateway[dev]' requests
       - name: Verify actual child to gateway model HTTP contract
         run: pytest -q tests/task-api/test_model_message_seam.py
+      - name: Verify packaged supervisor through Task host finalization
+        run: pytest -q tests/task-api/test_supervisor_sdk_host.py
 
   model-readiness:
     name: Verify Runtime Model Readiness
