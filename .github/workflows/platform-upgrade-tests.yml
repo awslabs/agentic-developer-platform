@@ -30,6 +30,7 @@ on:
       - 'platform/infra/variables.tf'
       - 'modules/gateway/infra/main.tf'
       - 'modules/gateway/infra/modules/api-gateway/**'
+      - 'modules/gateway/infra/modules/orchestration-tick/**'
       - 'platform/scripts/alb-rule-order.py'
       - 'platform/scripts/wire-gateway-alb.sh'
       - 'modules/gateway/infra/modules/rds-bootstrap/**'
@@ -157,6 +158,7 @@ on:
       - 'platform/infra/variables.tf'
       - 'modules/gateway/infra/main.tf'
       - 'modules/gateway/infra/modules/api-gateway/**'
+      - 'modules/gateway/infra/modules/orchestration-tick/**'
       - 'platform/scripts/alb-rule-order.py'
       - 'platform/scripts/wire-gateway-alb.sh'
       - 'modules/gateway/infra/modules/rds-bootstrap/**'
@@ -418,6 +420,11 @@ jobs:
         working-directory: modules/gateway/infra
       - run: terraform test -no-color -filter=tests/product_onboarding.tftest.hcl
         working-directory: modules/gateway/infra
+      - run: terraform init -backend=false -input=false
+        working-directory: modules/gateway/infra/modules/orchestration-tick
+      - name: Verify scheduled engine runtime permissions with mocked providers
+        run: terraform test -no-color -filter=tests/vpc_permissions.tftest.hcl
+        working-directory: modules/gateway/infra/modules/orchestration-tick
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_product_profile_install.py -v
