@@ -148,6 +148,15 @@ jobs:
           terraform validate
           terraform test
           python3 tests/check-replica-plan.py
+      - name: Validate Insights bootstrap permissions without cloud access
+        run: |
+          set -euo pipefail
+          for module in modules/insights/bootstrap modules/insights/bootstrap/release-read; do
+            terraform -chdir="$module" fmt -check -recursive
+            terraform -chdir="$module" init -backend=false -input=false
+            terraform -chdir="$module" validate
+            terraform -chdir="$module" test -no-color
+          done
   validate-lineage:
     runs-on: arc-runner-org
     timeout-minutes: 10

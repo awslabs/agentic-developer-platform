@@ -88,6 +88,8 @@ class ImageRuntimeTest(unittest.TestCase):
             "INSIGHTS_GATEWAY_URL": "https://gateway.example",
             "INSIGHTS_PROFILE_URL": "https://gateway.example/v1/products",
             "INSIGHTS_CATALOG_URL": "https://gateway.example/v1/catalog",
+            "INSIGHTS_SOURCE_REFRESH_ENABLED": "true",
+            "INSIGHTS_SERVICE_GATEWAY_URL": "https://service.example/dev",
         }
         spec = importlib.util.spec_from_file_location("worker_server", ROOT / "worker" / "server.py")
         module = importlib.util.module_from_spec(spec)

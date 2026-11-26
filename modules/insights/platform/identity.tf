@@ -1,3 +1,15 @@
+locals {
+  insights_controller_api_id = try(regex("^https://([a-z0-9]{10})\\.execute-api\\.${var.aws_region}\\.amazonaws\\.com/${var.environment}$", var.insights_service_gateway_url)[0], "")
+  insights_controller_routes = [
+    "GET/internal/v1/collection-jobs/insights-selections",
+    "POST/internal/v1/collection-jobs/insights-admission",
+    "POST/internal/v1/collection-jobs/insights-source-renewal",
+    "GET/internal/v1/collection-jobs/*/*/insights-readback",
+    "GET/internal/v1/insights/usage-export",
+    "GET/agent/service/v1/insights/export",
+  ]
+}
+
 resource "aws_iam_role" "service" {
   for_each             = toset(concat(["emitter", "distiller"], var.worker_image != "" ? ["worker-reader"] : []))
   name                 = "${local.prefix}-${each.key}"
@@ -30,6 +42,15 @@ resource "aws_iam_role_policy" "service" {
   for_each = aws_iam_role.service
   name     = "evidence-access"
   role     = each.value.id
+  lifecycle {
+    precondition {
+      condition = !var.insights_source_refresh_enabled || (
+        local.insights_controller_api_id != "" &&
+        (!var.insights_native_refresh_enabled || var.insights_export_gateway_url == "${var.insights_service_gateway_url}/agent")
+      )
+      error_message = "Continuous ingestion requires the exact regional Gateway API and its delegated /agent authority."
+    }
+  }
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat([
@@ -77,6 +98,12 @@ resource "aws_iam_role_policy" "service" {
           "kms:ViaService"                   = "s3.${var.aws_region}.amazonaws.com"
           "kms:EncryptionContext:aws:s3:arn" = aws_s3_bucket.evidence.arn
         } }
-    }] : statement])
+        }] : statement], each.key == "worker-reader" && var.insights_source_refresh_enabled ? [{
+        Effect = "Allow"
+        Action = ["execute-api:Invoke"]
+        Resource = [for route in local.insights_controller_routes :
+          "arn:aws:execute-api:${var.aws_region}:${var.aws_account_id}:${local.insights_controller_api_id}/${var.environment}/${route}"
+        ]
+    }] : [])
   })
 }

@@ -252,6 +252,8 @@ class ConnectorCell(Base):
     role_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     object_prefix: Mapped[str] = mapped_column(String(512), nullable=False)
     workload_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Null retains legacy single-workload cells; an operator may bind a distinct controller.
+    insights_controller_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     audience: Mapped[str] = mapped_column(String(255), nullable=False)
     routing_revision: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default="1")
     state: Mapped[str] = mapped_column(String(16), nullable=False, default="active", server_default="active")

@@ -7,8 +7,11 @@ deployment configuration.
 
 ## Deployment identity and existing state
 
-The operator-owned `platform/automation-infra` state has an optional
-`enable_insights_deployment` switch, off by default. It creates the dedicated
+Insights owns the deployment definitions in
+[`modules/insights/bootstrap`](../../modules/insights/bootstrap/README.md). The
+operator-owned `platform/automation-infra` root composes this module in its
+original state, with an optional `enable_insights_deployment` switch, off by
+default. It creates the dedicated
 GitHub OIDC role, its module policy, and access to only the `adp-insights`
 namespace in the selected cluster. Its `insights_deployment_role_arn` output
 belongs in the protected environment's `ADP_INSIGHTS_DEPLOY_ROLE_ARN` variable.
@@ -32,6 +35,13 @@ preserve every existing key-policy principal. Reconcile an existing key and
 alias into their owning state before a fresh deployment plan. A fresh environment
 needs operator key provisioning first; widening the deployment role is not a
 bootstrap fallback.
+
+The module also owns workload ceilings and the optional `release-read` Terraform
+submodule for prerequisite Kubernetes roles and bindings. Enable the latter with
+`enable_insights_release_read`, `insights_collector_cell_id`, and the exact
+`insights_gateway_workload`. Existing namespace and collector/Gateway deployments
+are prerequisites; these roles grant only named-resource reads. See the bootstrap
+README for preserved addresses and exact import formats.
 
 Use the original automation backend and existing operator configuration. Review
 a fresh plan before applying. If an access coordinator creates a prerequisite
@@ -69,10 +79,13 @@ SSM Parameter Store entry `/adp/ENV/insights/deployment-config`.
 Create that parameter as a nonsecret `String` JSON document with these fields:
 `schema_version` (integer `1`), `account_id`, `region`, `environment`, and
 `settings`. The target fields must match the authenticated account and selected
-environment. The `settings` object must contain exactly the 27 names listed in
+environment. New snapshots contain exactly the 29 names listed in
 `modules/insights/scripts/read_deployment_config.py`, including the continuous
 image/revision, frontend receipt, workload, source configuration and checks
-references. Values are strings; booleans use `"true"`/`"false"`, and the two maps
+references. Existing 27-setting snapshots can still run ordinary release stages;
+continuous release also requires the service and export authority URLs. Partial
+service-authority snapshots are rejected. Values are strings; booleans use
+`"true"`/`"false"`, and the two maps
 use JSON-encoded object strings. Explicit empty continuous references may be
 stored during preparation, but block the continuous stage. The existing
 preflight still verifies the actual images, source bindings and native evidence.
@@ -85,6 +98,7 @@ Use verified resources for these settings:
 | `ADP_INSIGHTS_ENABLE_WORKER_REPOSITORY` | Explicit approval for the optional worker repository |
 | `ADP_INSIGHTS_ENABLE_COLLECTOR_REPOSITORY` | Preserve the separately enabled persistent Go collector image repository |
 | `ADP_INSIGHTS_GATEWAY_URL`, `ADP_INSIGHTS_PROFILE_URL`, `ADP_INSIGHTS_CATALOG_URL` | Real HTTPS authority and source endpoints |
+| `ADP_INSIGHTS_SERVICE_GATEWAY_URL`, `ADP_INSIGHTS_EXPORT_GATEWAY_URL` | IAM service API authority and delegated-export authority, including their respective deployed prefixes |
 | `ADP_INSIGHTS_REGISTRY_HTTPS_ADDRESSES` | Verified exact destination addresses for those origins |
 | `ADP_INSIGHTS_ADMISSION_ENABLED` | Explicitly enable sealed uploads after reviewing the emitter/worker policies |
 | `ADP_INSIGHTS_DATASET_PUBLICATION_ENABLED` | Enable immutable dataset publication; does not start collection |
@@ -230,6 +244,12 @@ the endpoint can rotate between pod starts. Verify resolution and connectivity
 from the workload's network. A temporary, TLS-verified host pin can isolate that
 problem during testing, but needs replacement with maintained egress routing
 before claiming unattended operation.
+The continuous release uses the existing EKS Auto Mode
+`ApplicationNetworkPolicy` API to follow the admitted HTTPS hostnames through
+DNS rotation. It removes the static registry-address allow path while active
+and schedules the affected workloads on Auto Mode nodes. Verify the network
+policy controller and generated PolicyEndpoints before accepting connectivity;
+see [continuous runtime prerequisites](../../modules/insights/continuous-runtime.md).
 
 Set `ADP_INSIGHTS_STORY_TRACE_ENABLED=true` in the protected frontend deployment
 environment only after enabling the backend reader. Both maintained GitHub

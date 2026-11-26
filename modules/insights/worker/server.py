@@ -14,7 +14,7 @@ from registry_runtime import GatewayAuthority, registry_router
 from dataset_runtime import dataset_router
 from schedule_runtime import schedule_router
 from source_refresh import source_router
-from continuous_runtime import ServiceGateway
+from continuous_runtime import configured_service_gateway
 from pipeline_runtime import pipeline_router
 from story_runtime import story_router
 from deployment_runtime import deployment_router
@@ -70,7 +70,7 @@ continuous_router = source_router(authority(), store(),
     interval_seconds=lambda: os.environ.get("INSIGHTS_SOURCE_REFRESH_INTERVAL_SECONDS", "600"),
     selection=lambda: json.loads(os.environ["INSIGHTS_SOURCE_REFRESH_SELECTION"]),
     clock=lambda: datetime.now(UTC), opener=urlopen,
-    service_gateway=ServiceGateway(os.environ["INSIGHTS_GATEWAY_URL"], os.environ["AWS_REGION"]),
+    service_gateway=configured_service_gateway(os.environ),
     native_admission_url=(os.environ.get("INSIGHTS_NATIVE_ADMISSION_URL")
                           if os.environ.get("INSIGHTS_NATIVE_REFRESH_ENABLED") == "true" else None))
 app.include_router(continuous_router)

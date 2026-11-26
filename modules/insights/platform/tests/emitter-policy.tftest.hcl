@@ -20,9 +20,10 @@ variables {
   insights_profile_url = "https://profile.example"
   insights_catalog_url = "https://catalog.example/v1/catalog"
   registry_https_addresses = {
-    "https://gateway.example" = ["192.0.2.10/32"]
-    "https://profile.example" = ["192.0.2.11/32"]
-    "https://catalog.example" = ["2001:db8::12/128"]
+    "https://gateway.example"                                = ["192.0.2.10/32"]
+    "https://profile.example"                                = ["192.0.2.11/32"]
+    "https://catalog.example"                                = ["2001:db8::12/128"]
+    "https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com" = ["192.0.2.14/32"]
   }
 }
 
@@ -164,6 +165,7 @@ run "continuous_controller_uses_admitted_worker" {
   command = plan
   variables {
     insights_source_refresh_enabled = true
+    insights_service_gateway_url    = "https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com/dev"
     insights_cell_id                = "cell-a"
     enable_worker_repository        = true
     worker_image                    = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
@@ -416,6 +418,10 @@ run "registry_https_egress_is_origin_and_port_scoped" {
     condition     = length(kubernetes_network_policy_v1.registry_https.spec[0].egress) == 3 && length(kubernetes_network_policy_v1.deny.spec[0].egress) == 0
     error_message = "The namespace must remain default-deny with no unrestricted rule."
   }
+  assert {
+    condition     = length(kubernetes_manifest.continuous_https) == 0
+    error_message = "Ordinary releases must not require the optional DNS policy API."
+  }
 }
 
 run "reject_missing_https_admission" {
@@ -529,6 +535,8 @@ run "native_service_release_limits_its_additional_writes" {
     enable_worker_repository        = true
     insights_source_refresh_enabled = true
     insights_native_refresh_enabled = true
+    insights_service_gateway_url    = "https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com/dev"
+    insights_export_gateway_url     = "https://a1b2c3d4e5.execute-api.us-east-1.amazonaws.com/dev/agent"
     insights_cell_id                = "cell-a"
     worker_image                    = "000000000000.dkr.ecr.us-east-1.amazonaws.com/adp-dev-insights-worker@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
     deployment_role_boundaries = {
@@ -536,6 +544,28 @@ run "native_service_release_limits_its_additional_writes" {
       "arn:aws:iam::000000000000:role/adp-dev-insights-distiller"     = "arn:aws:iam::000000000000:policy/insights-distiller-ceiling"
       "arn:aws:iam::000000000000:role/adp-dev-insights-worker-reader" = "arn:aws:iam::000000000000:policy/insights-reader-ceiling"
     }
+  }
+  assert {
+    condition = toset([for rule in kubernetes_manifest.continuous_https[0].manifest.spec.egress :
+      "${rule.ports[0].protocol}:${rule.ports[0].port}:${rule.to[0].domainNames[0]}"
+      ]) == toset([
+      "TCP:443:gateway.example", "TCP:443:profile.example", "TCP:443:catalog.example",
+      "TCP:443:a1b2c3d4e5.execute-api.us-east-1.amazonaws.com"
+    ])
+    error_message = "DNS rotation must allow only the configured exact HTTPS hosts and ports."
+  }
+  assert {
+    condition = (toset(kubernetes_manifest.continuous_https[0].manifest.spec.podSelector.matchExpressions[0].values) ==
+      toset(["insights-emitter", "insights-worker"]) &&
+      alltrue([for rule in kubernetes_manifest.continuous_https[0].manifest.spec.egress : !can(rule.to[0].ipBlock)]) &&
+      length(kubernetes_network_policy_v1.registry_https.spec[0].egress) == 0 &&
+    length(kubernetes_network_policy_v1.deny.spec[0].egress) == 0)
+    error_message = "Domain admission must preserve workload selection and default-deny without IP-range fallback."
+  }
+  assert {
+    condition = (kubernetes_deployment_v1.service["worker"].spec[0].template[0].spec[0].node_selector["eks.amazonaws.com/compute-type"] == "auto" &&
+    kubernetes_cron_job_v1.continuous[0].spec[0].job_template[0].spec[0].template[0].spec[0].node_selector["eks.amazonaws.com/compute-type"] == "auto")
+    error_message = "DNS-filtered workloads must run on nodes that enforce EKS Auto Mode domain policies."
   }
   assert {
     condition = (alltrue([for key, value in kubernetes_service_v1.worker[0].spec[0].selector :

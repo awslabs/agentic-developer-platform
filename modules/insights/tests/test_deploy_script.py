@@ -76,6 +76,8 @@ if command == "terraform":
                 ("INSIGHTS_SOURCE_REFRESH_ENABLED", "insights_source_refresh_enabled", "false"),
                 ("INSIGHTS_NATIVE_REFRESH_ENABLED", "insights_native_refresh_enabled", "false"),
                 ("INSIGHTS_CELL_ID", "insights_cell_id", ""),
+                ("INSIGHTS_SERVICE_GATEWAY_URL", "insights_service_gateway_url", ""),
+                ("INSIGHTS_EXPORT_GATEWAY_URL", "insights_export_gateway_url", ""),
             )]
             resources.append({"address": "kubernetes_cron_job_v1.continuous[0]", "values": {
                 "spec": [{"job_template": [{"spec": [{"template": [{"spec": [{"container": [
@@ -180,6 +182,8 @@ class DeployScriptTest(unittest.TestCase):
             "TEST_EXISTING_IMAGE": IMAGE, "TEST_EXISTING_WORKER_IMAGE": WORKER_IMAGE,
             "ADP_CONTINUOUS_EMITTER_IMAGE": IMAGE, "ADP_CONTINUOUS_WORKER_IMAGE": WORKER_IMAGE,
             "TF_VAR_insights_cell_id": "cell-a", "TF_VAR_enable_worker_repository": "true",
+            "TF_VAR_insights_service_gateway_url": "https://service.example/dev",
+            "TF_VAR_insights_export_gateway_url": "https://service.example/dev/agent",
         }
         args = ("--continuous", "--env", "dev", "--region", "us-east-1")
         for missing in ("ADP_CONTINUOUS_EMITTER_IMAGE", "ADP_CONTINUOUS_WORKER_IMAGE",
@@ -203,11 +207,14 @@ class DeployScriptTest(unittest.TestCase):
             "TEST_EXISTING_DISTILLER_IMAGE": DISTILLER_IMAGE,
             "ADP_CONTINUOUS_EMITTER_IMAGE": IMAGE, "ADP_CONTINUOUS_WORKER_IMAGE": WORKER_IMAGE,
             "TF_VAR_insights_cell_id": "cell-a", "TF_VAR_enable_worker_repository": "true",
+            "TF_VAR_insights_service_gateway_url": "https://service.example/dev",
+            "TF_VAR_insights_export_gateway_url": "https://service.example/dev/agent",
         }
         result = self.invoke("--continuous", "--env", "dev", "--region", "us-east-1", env=settings)
         self.assertEqual(result.returncode, 0, result.stderr)
         ordinary = settings | {"TF_VAR_insights_cell_id": "", "TF_VAR_insights_source_refresh_enabled": "false",
-                               "TF_VAR_insights_native_refresh_enabled": "false"}
+                               "TF_VAR_insights_native_refresh_enabled": "false",
+                               "TF_VAR_insights_service_gateway_url": "", "TF_VAR_insights_export_gateway_url": ""}
         recovery_image = WORKER_IMAGE.rsplit(":", 1)[0] + ":" + "e" * 64
         for stage in (("--worker", "--image", recovery_image), ("--infra",),
                       ("--emitter", "--image", IMAGE), ("--distiller", "--image", DISTILLER_IMAGE)):
@@ -219,6 +226,8 @@ class DeployScriptTest(unittest.TestCase):
                 self.assertIn("-var=insights_source_refresh_enabled=true", plan)
                 self.assertIn("-var=insights_native_refresh_enabled=true", plan)
                 self.assertIn("-var=insights_cell_id=cell-a", plan)
+                self.assertIn("-var=insights_service_gateway_url=https://service.example/dev", plan)
+                self.assertIn("-var=insights_export_gateway_url=https://service.example/dev/agent", plan)
                 self.assertIn("-var=emitter_image=" + IMAGE, plan)
                 self.assertIn("-var=distiller_image=" + DISTILLER_IMAGE, plan)
                 if stage[0] == "--worker":
@@ -248,6 +257,7 @@ class DeployScriptTest(unittest.TestCase):
         pathlib.Path(self.env["TEST_STATE"]).write_text(json.dumps({
             "insights_source_refresh_enabled": "true", "insights_native_refresh_enabled": "false",
             "insights_cell_id": "cell-a",
+            "insights_service_gateway_url": "https://service.example/dev",
         }))
         result = self.invoke("--infra", "--env", "dev", "--region", "us-east-1")
         self.assertEqual(result.returncode, 0, result.stderr)

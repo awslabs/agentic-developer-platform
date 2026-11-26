@@ -249,13 +249,30 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
                 if not isinstance(scopes, list) or len(scopes) > 10:
                     raise ValueError("invalid selection page")
                 results = []
+                if service:
+                    renewals = [entry for scope in scopes for entry in scope.get("renewals", [])]
+                    if len(renewals) > 200:
+                        raise ValueError("source renewal page exceeds bound")
+                    for entry in renewals:
+                        if entry.get("cell_id") != body.cell_id:
+                            raise PermissionError("source renewal selection denied")
+                        try:
+                            service_gateway.renew_source(entry)
+                        except (ValueError, KeyError, TypeError, HTTPError, URLError, TimeoutError):
+                            results.append({"source_id": entry.get("binding_id"), "state": "deferred", "reason": "verification_unavailable"})
+                    if renewals:
+                        page = service_gateway.selections(body.cell_id, body.cursor)
+                        scopes = page["items"]
+                        if not isinstance(scopes, list) or len(scopes) > 10:
+                            raise ValueError("invalid renewed selection page")
                 for scope in scopes:
                     if scope["cell_id"] != body.cell_id or (not service and scope["tenant_id"] != actor["org_id"]):
                         raise PermissionError("source selection denied")
                     if service and scope.get("native_delegations") and native_admission_url is None:
                         raise ValueError("native service publication requires a service admission binding")
                     try:
-                        results.extend(run_tick(authorization, scope, service=service)["feeds"])
+                        if not service or scope["feeds"]:
+                            results.extend(run_tick(authorization, scope, service=service)["feeds"])
                         if native_admission_url is not None:
                             if service:
                                 actor = {"org_id": scope["tenant_id"], "user_id": "continuous:" + body.cell_id}

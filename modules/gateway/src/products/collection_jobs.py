@@ -80,6 +80,16 @@ class PolicyAdmissionInput(BaseModel):
     continuation_cursor: str | None = Field(default=None, min_length=1, max_length=512)
 
 
+class SourceRenewalInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    product_id: str = Field(min_length=1, max_length=36)
+    project_id: str = Field(min_length=1, max_length=255)
+    binding_id: str = Field(min_length=1, max_length=36)
+    binding_generation: int = Field(ge=1)
+    policy_revision: int = Field(ge=1)
+    cell_id: str = Field(min_length=1, max_length=36)
+
+
 class ClaimInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     claim_key: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
@@ -129,6 +139,17 @@ async def enabled(db, tenant):
         raise HTTPException(503, detail={"code": "feature_disabled"})
 
 
+def insights_controller(cell):
+    return cell.insights_controller_id or cell.workload_id
+
+
+def controller_cells(service):
+    return or_(
+        ConnectorCell.insights_controller_id == service.agent_registry_id,
+        and_(ConnectorCell.insights_controller_id.is_(None), ConnectorCell.workload_id == service.agent_registry_id),
+    )
+
+
 async def current_insights_policy(db, job):
     revision = job.request.get("insights_policy_revision")
     if revision is None:
@@ -152,9 +173,7 @@ async def insights_selections(
     service = service_actor(request)
     cells = (
         await db.scalars(
-            select(ConnectorCell)
-            .where(ConnectorCell.id == cell_id, ConnectorCell.workload_id == service.agent_registry_id, ConnectorCell.state == "active")
-            .limit(2)
+            select(ConnectorCell).where(ConnectorCell.id == cell_id, controller_cells(service), ConnectorCell.state == "active").limit(2)
         )
     ).all()
     if len(cells) != 1:
@@ -185,6 +204,7 @@ async def insights_selections(
         except HTTPException:
             continue
         feeds = []
+        renewals = {}
         for selection in policy.feeds[:20]:
             mode = selection.get("mode", LEGACY_MODES.get(selection.get("feed")))
             if mode not in SOURCE_MODES.get(selection.get("feed"), ()):
@@ -197,11 +217,26 @@ async def insights_selections(
                 or binding.provider != selection["feed"]
                 or binding.kind != COLLECTION_KINDS.get(binding.provider)
                 or binding.generation != selection.get("binding_generation")
-                or binding_view(binding, True)["status"] != "healthy"
+                or binding.status != "healthy"
                 or await collection_connection_access(db, owner, binding, product.id) is None
             ):
                 continue
-            feeds.append({"source_id": binding.id, "feed": mode, "grant_id": binding.id, "binding_generation": binding.generation})
+            try:
+                valid_until = datetime.fromisoformat(binding.observed["stale_after"].replace("Z", "+00:00"))
+                renewal_due = valid_until <= utcnow() + timedelta(minutes=5)
+            except (KeyError, TypeError, ValueError):
+                renewal_due = True
+            if renewal_due:
+                renewals[binding.id] = {
+                    "product_id": product.id,
+                    "project_id": cell.project_id,
+                    "cell_id": cell.id,
+                    "binding_id": binding.id,
+                    "binding_generation": binding.generation,
+                    "policy_revision": policy.revision,
+                }
+            if binding_view(binding, True)["status"] == "healthy":
+                feeds.append({"source_id": binding.id, "feed": mode, "grant_id": binding.id, "binding_generation": binding.generation})
         native_delegations = {}
         grants = (
             await db.scalars(
@@ -227,7 +262,7 @@ async def insights_selections(
                         and await service_product_scope(db, service, grant.id, product.id, cell.project_id, "product:read") is not None
                     ):
                         native_delegations[source] = grant.id
-        if feeds or native_delegations:
+        if feeds or native_delegations or renewals:
             items.append(
                 {
                     "tenant_id": cell.tenant_id,
@@ -238,10 +273,20 @@ async def insights_selections(
                     "cell_id": cell.id,
                     "feeds": feeds,
                     "native_delegations": native_delegations,
+                    **({"renewals": list(renewals.values())} if renewals else {}),
                 }
             )
     response.headers["Cache-Control"] = "no-store"
     return {"items": items, "next_cursor": policies[9].product_id if len(policies) > 10 else None}
+
+
+@router.post("/internal/v1/collection-jobs/insights-source-renewal", dependencies=[Depends(verify_internal_or_irsa)])
+async def renew_insights_source(body: SourceRenewalInput, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    from src.products.insights_source_renewal import renew_selected_binding
+
+    result = await renew_selected_binding(db, service_actor(request), body)
+    response.headers["Cache-Control"] = "no-store"
+    return result
 
 
 @router.post("/internal/v1/collection-jobs/insights-admission", status_code=201, dependencies=[Depends(verify_internal_or_irsa)])
@@ -260,9 +305,11 @@ async def admit_insights_job(
             .where(
                 ConnectorCell.id == body.cell_id,
                 ConnectorCell.project_id == body.project_id,
-                ConnectorCell.workload_id == service.agent_registry_id,
+                controller_cells(service),
                 ConnectorCell.state == "active",
             )
+            .with_for_update()
+            .execution_options(populate_existing=True)
             .limit(2)
         )
     ).all()
@@ -348,7 +395,9 @@ async def admit_insights_job(
         if (
             previous.request.get("insights_admission") != expected
             or previous.request.get("cell_id") != cell.id
-            or previous.request.get("consumer") != service.agent_registry_id
+            or previous.request.get("insights_controller", previous.request.get("consumer")) != service.agent_registry_id
+            or previous.request.get("consumer") != cell.workload_id
+            or previous.request.get("insights_controller_revision", cell.routing_revision) != cell.routing_revision
             or datetime.fromisoformat(previous.request["cutoff"].replace("Z", "+00:00")) != body.cutoff
             or previous.request.get("page_size") != body.page_size
             or previous.request.get("page_limit") != body.page_limit
@@ -380,7 +429,7 @@ async def admit_insights_job(
         binding_id=binding.id,
         binding_generation=binding.generation,
         cell_id=cell.id,
-        consumer=service.agent_registry_id,
+        consumer=cell.workload_id,
         purpose="collection",
         source_selections=[source_ref],
         granting_actor_id=member.id,
@@ -425,6 +474,7 @@ async def admit_insights_job(
             product.revision,
             db,
             owner,
+            insights_controller_id=service.agent_registry_id,
             insights_admission={
                 "binding_id": binding.id,
                 "binding_generation": binding.generation,
@@ -553,7 +603,9 @@ async def create_job(
     return await _create_job(product_id, project_id, body, response, idempotency_key, expected_revision, db, actor)
 
 
-async def _create_job(product_id, project_id, body, response, idempotency_key, expected_revision, db, actor, *, insights_admission=None):
+async def _create_job(
+    product_id, project_id, body, response, idempotency_key, expected_revision, db, actor, *, insights_admission=None, insights_controller_id=None
+):
     if actor.account_type != "human":
         raise HTTPException(404, detail={"code": "not_found"})
     await enabled(db, actor.org_id)
@@ -652,6 +704,8 @@ async def _create_job(product_id, project_id, body, response, idempotency_key, e
         raise HTTPException(404, detail={"code": "not_found"})
     if cell is None or cell.state != "active" or cell.project_id != project_id:
         raise HTTPException(409, detail={"code": "stale_connector_grant"})
+    if insights_controller_id is not None and insights_controller(cell) != insights_controller_id:
+        raise HTTPException(409, detail={"code": "stale_insights_controller"})
     realm = await db.get(ConnectorPolicyRealm, (actor.org_id, project_id, cell.realm_id, cell.realm_revision))
     if realm is None or realm.state != "active" or any(grant.policy_revision != realm.revision for grant, _, _, _ in selected):
         raise HTTPException(409, detail={"code": "stale_connector_grant"})
@@ -804,6 +858,11 @@ async def _create_job(product_id, project_id, body, response, idempotency_key, e
         children.append(child_id)
     job.request = {
         **body.model_dump(mode="json"),
+        **(
+            {"insights_controller": insights_controller_id, "insights_controller_revision": cell.routing_revision}
+            if insights_controller_id is not None
+            else {}
+        ),
         "grant_ids": sorted(body.grant_ids),
         "cell_id": cell.id,
         "consumer": first.consumer,
@@ -977,11 +1036,17 @@ async def observe_job(
 
 @router.get("/internal/v1/collection-jobs/{tenant}/{job_id}/insights-readback", dependencies=[Depends(verify_internal_or_irsa)])
 async def insights_readback(tenant: str, job_id: str, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
-    service, job = await owned_operation(db, request, tenant, job_id)
+    service, job = await owned_operation(db, request, tenant, job_id, controller=True)
     if not job.request.get("insights_admission"):
         raise HTTPException(404, detail={"code": "not_found"})
     cell = await db.get(ConnectorCell, (tenant, job.request.get("cell_id")))
-    if cell is None or cell.workload_id != service.agent_registry_id or cell.state != "active":
+    if (
+        cell is None
+        or cell.project_id != job.project_id
+        or insights_controller(cell) != service.agent_registry_id
+        or cell.state != "active"
+        or job.request.get("insights_controller_revision", cell.routing_revision) != cell.routing_revision
+    ):
         raise HTTPException(404, detail={"code": "not_found"})
     await current_insights_policy(db, job)
     product = await db.get(Product, (tenant, job.product_id))
@@ -1005,7 +1070,7 @@ async def insights_readback(tenant: str, job_id: str, request: Request, response
     return await observe_job(product.id, job.project_id, job.id, response, db, owner)
 
 
-async def owned_operation(db, request, tenant, job_id):
+async def owned_operation(db, request, tenant, job_id, *, controller=False):
     actor = service_actor(request)
     await _lock_module(db, tenant)
     job = await db.scalar(
@@ -1014,7 +1079,8 @@ async def owned_operation(db, request, tenant, job_id):
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if job is None or job.request.get("consumer") != actor.agent_registry_id:
+    principal = (job.request.get("insights_controller", job.request.get("consumer")) if controller else job.request.get("consumer")) if job else None
+    if job is None or principal != actor.agent_registry_id:
         raise HTTPException(404, detail={"code": "not_found"})
     return actor, job
 

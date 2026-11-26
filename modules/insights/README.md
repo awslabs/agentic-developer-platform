@@ -7,7 +7,11 @@ in the gateway. The gateway may expose only the bounded data owned by the gatewa
 The service implementations belong to the separate emitter and distiller stories;
 this module initially establishes their deployment boundary. No Insights resources
 are provisioned by an agent or by pull-request CI. Platform administrators apply
-the one-time runner permissions before the first deployment.
+the one-time runner permissions before the first deployment. Insights owns its
+deployment role, EKS access, workload ceilings and prerequisite Kubernetes RBAC
+in [`bootstrap`](bootstrap/README.md); the original automation backend composes
+those definitions. Workload roles remain in `platform/identity.tf` and the existing
+Insights workload state.
 
 ## Optional continuous release
 
@@ -155,7 +159,9 @@ this contract change. Existing v1 delivery records remain supported.
 
 The bootstrap policy grants no IAM writes or `PassRole`. Before enabling the
 pipeline, the operator must bootstrap and admit the exact emitter and distiller
-roles with reviewed permission boundaries through `platform/automation-infra`.
+roles with reviewed permission boundaries. The Insights `bootstrap` module owns
+the ceiling definitions, composed by `platform/automation-infra`; workload roles
+and attachments remain in the Insights workload state.
 Supply those role-to-boundary inventory entries as a JSON object in the
 protected environment variable `ADP_INSIGHTS_ROLE_BOUNDARIES`; local operator
 runs use `TF_VAR_deployment_role_boundaries`. Before the first worker image build,

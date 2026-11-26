@@ -110,6 +110,7 @@ if [[ "$stage" == continuous ]]; then
   [[ -z "$image" && -n "$emitter_image" && "$emitter_image" == "${ADP_CONTINUOUS_EMITTER_IMAGE:-}" ]] || usage
   [[ -n "${ADP_CONTINUOUS_WORKER_IMAGE:-}" && "${ADP_CONTINUOUS_WORKER_IMAGE}" =~ ^${account}\.dkr\.ecr\.${region}\.amazonaws\.com/adp-${environment}-insights-worker@sha256:[a-f0-9]{64}$ ]] || usage
   [[ -n "${TF_VAR_insights_cell_id:-}" && "${TF_VAR_enable_worker_repository:-}" == true ]] || usage
+  [[ -n "${TF_VAR_insights_service_gateway_url:-}" && -n "${TF_VAR_insights_export_gateway_url:-}" ]] || usage
   worker_image="$ADP_CONTINUOUS_WORKER_IMAGE"
 fi
 if [[ "$stage" == emitter ]]; then emitter_image="$image"; fi
@@ -118,7 +119,9 @@ if [[ "$stage" == worker ]]; then worker_image="$image"; fi
 vars=("-var=environment=${environment}" "-var=aws_region=${region}" "-var=aws_account_id=${account}"
       "-var=emitter_image=${emitter_image}" "-var=distiller_image=${distiller_image}" "-var=worker_image=${worker_image}")
 if [[ "$stage" == continuous ]]; then
-  vars+=("-var=insights_source_refresh_enabled=true" "-var=insights_native_refresh_enabled=true" "-var=insights_cell_id=${TF_VAR_insights_cell_id}")
+  vars+=("-var=insights_source_refresh_enabled=true" "-var=insights_native_refresh_enabled=true" "-var=insights_cell_id=${TF_VAR_insights_cell_id}"
+         "-var=insights_service_gateway_url=${TF_VAR_insights_service_gateway_url}"
+         "-var=insights_export_gateway_url=${TF_VAR_insights_export_gateway_url}")
 elif [[ "$stage" == disable-continuous ]]; then
   vars+=("-var=insights_source_refresh_enabled=false" "-var=insights_native_refresh_enabled=false")
 else
@@ -131,7 +134,7 @@ state = json.load(sys.stdin)
 resources = state.get("values", {}).get("root_module", {}).get("resources", [])
 controllers = [resource for resource in resources if resource["address"] == "kubernetes_cron_job_v1.continuous[0]"]
 if not controllers:
-    print("false|false|")
+    print("false|false|||")
 else:
     containers = controllers[0]["values"]["spec"][0]["job_template"][0]["spec"][0]["template"][0]["spec"][0]["container"]
     controller = next(container for container in containers if container["name"] == "controller")
@@ -141,11 +144,19 @@ else:
     cell = settings["INSIGHTS_CELL_ID"]
     if source != "true" or native not in ("true", "false") or not re.fullmatch(r"[a-zA-Z0-9_-]{1,36}", cell):
         raise ValueError("Invalid saved continuous configuration")
-    print("|".join((source, native, cell)))
+    service = settings.get("INSIGHTS_SERVICE_GATEWAY_URL", "")
+    export = settings.get("INSIGHTS_EXPORT_GATEWAY_URL", "")
+    origin = r"https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*"
+    if not re.fullmatch(origin, service) or (native == "true" and not re.fullmatch(origin, export)) or (export and not re.fullmatch(origin, export)):
+        raise ValueError("Invalid saved continuous authority URLs")
+    print("|".join((source, native, cell, service, export)))
 ')
-  IFS='|' read -r source_refresh native_refresh cell_id <<< "$saved_refresh"
+  IFS='|' read -r source_refresh native_refresh cell_id service_gateway_url export_gateway_url <<< "$saved_refresh"
   vars+=("-var=insights_source_refresh_enabled=${source_refresh}" "-var=insights_native_refresh_enabled=${native_refresh}")
-  if [[ "$source_refresh" == true ]]; then vars+=("-var=insights_cell_id=${cell_id}"); fi
+  if [[ "$source_refresh" == true ]]; then
+    vars+=("-var=insights_cell_id=${cell_id}" "-var=insights_service_gateway_url=${service_gateway_url}"
+           "-var=insights_export_gateway_url=${export_gateway_url}")
+  fi
 fi
 plan_directory=$(mktemp -d)
 trap 'rm -rf "$plan_directory"' EXIT

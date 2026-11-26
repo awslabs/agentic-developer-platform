@@ -17,18 +17,29 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 class ServiceGateway:
-    def __init__(self, base_url, region, *, opener=None, credentials=None):
+    def __init__(self, base_url, region, *, opener=None, credentials=None, export_base_url=None):
         parsed = urlsplit(base_url)
         if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("Gateway service authority requires HTTPS")
         self.base_url = base_url.rstrip("/")
+        if export_base_url is not None:
+            parsed_export = urlsplit(export_base_url)
+            if (parsed_export.scheme != "https" or not parsed_export.netloc or parsed_export.username
+                    or parsed_export.password or parsed_export.query or parsed_export.fragment):
+                raise ValueError("Gateway export authority requires HTTPS")
+        self.export_base_url = export_base_url.rstrip("/") if export_base_url is not None else None
         self.region = region
         self.opener = opener or build_opener(NoRedirect()).open
         self.credentials = credentials
 
     def call(self, method, path, body=None, headers=None):
         payload = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
-        url = self.base_url + path
+        base_url = self.base_url
+        if path.startswith("/service/"):
+            if self.export_base_url is None:
+                raise ValueError("Gateway export authority is not configured")
+            base_url = self.export_base_url
+        url = base_url + path
         signed = AWSRequest(method=method, url=url, data=payload, headers={"Content-Type": "application/json", **(headers or {})})
         credentials = self.credentials or boto3.Session(region_name=self.region).get_credentials()
         if credentials is None:
@@ -53,6 +64,9 @@ class ServiceGateway:
                 raise ValueError("invalid selection cursor")
             params["cursor"] = cursor
         return self.call("GET", "/internal/v1/collection-jobs/insights-selections?" + urlencode(params))
+
+    def renew_source(self, selection):
+        return self.call("POST", "/internal/v1/collection-jobs/insights-source-renewal", selection)
 
     def allowed(self, scope, feed):
         cursor = None
@@ -111,6 +125,19 @@ class ServiceGateway:
 
     def native(self, scope, feed):
         return PolicyCollectionJobs(self, scope, feed)
+
+
+def configured_service_gateway(environment):
+    """Keep signed internal/export traffic separate from user API authority."""
+    if environment.get("INSIGHTS_SOURCE_REFRESH_ENABLED") != "true":
+        return None
+    service_url = environment.get("INSIGHTS_SERVICE_GATEWAY_URL")
+    if not service_url:
+        raise ValueError("INSIGHTS_SERVICE_GATEWAY_URL is required for continuous ingestion")
+    export_url = environment.get("INSIGHTS_EXPORT_GATEWAY_URL") or None
+    if environment.get("INSIGHTS_NATIVE_REFRESH_ENABLED") == "true" and not export_url:
+        raise ValueError("INSIGHTS_EXPORT_GATEWAY_URL is required for native ingestion")
+    return ServiceGateway(service_url, environment["AWS_REGION"], export_base_url=export_url)
 
 
 class PolicyCollectionJobs:

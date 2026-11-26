@@ -1,0 +1,65 @@
+# Continuous runtime prerequisites
+
+The continuous worker uses its own registered IAM service identity. A collector
+cell may explicitly bind that identity in `insights_controller_id`; legacy cells
+with no separate binding retain their existing single-workload behavior. The
+controller may discover current selected feeds, request source verification,
+admit bounded collection work, and read its own job observations. Collection
+credentials, pickup, leases and result publication remain with `workload_id`, the
+cell's collector. Rebinding the controller fences old admissions and readback.
+
+Install the additive Gateway migration through the owning Gateway release before
+binding an existing controller with `scripts/bind_continuous_controller.py`. That
+operator command requires the existing private cell configuration, exact registered
+controller ID and role ARN, and current routing revision. It verifies both actual
+IAM role identities, active registry records, Product/realm/cell scope and database
+roles before a routing compare-and-set. Its receipt must remain private. It cannot
+create roles, grant source access, or adopt an unregistered identity.
+
+Use the existing reviewed API Gateway service authority for
+`ADP_INSIGHTS_SERVICE_GATEWAY_URL` and its `/agent` authority for
+`ADP_INSIGHTS_EXPORT_GATEWAY_URL` in the AWS deployment-config snapshot. User API
+URLs remain separate. Resolve and admit the service host in the existing bounded
+HTTPS destination inventory. The module grants only the six required method/path
+resources when continuous collection is enabled. The operator-owned workload
+ceiling must independently admit that exact same-account REST API through
+`insights_continuous_gateway_api_id`; its default empty value leaves access off.
+Changes to the ceiling require the original owner's fresh plan and state.
+
+Continuous release additionally requires EKS Auto Mode's installed
+`ApplicationNetworkPolicy` API. The module admits DNS answers for only its
+configured HTTPS hostnames and ports, restricted to the emitter and worker pods.
+This follows API Gateway and CloudFront address rotation; captured `/32` values
+alone cannot provide durable connectivity. Origin admission and all existing
+default-deny, DNS, STS and S3 rules remain in force. Missing support blocks the
+optional release rather than opening unrestricted egress. Ordinary releases
+with continuous ingestion disabled do not create this policy.
+The controller and continuous emitter/worker Deployments select Auto Mode nodes,
+where this API enforces DNS rules. Verify the existing network-policy controller
+is enabled and inspect its generated PolicyEndpoints during rollout.
+
+The protected deployment role also requires its operator-owned EKS access entry
+and namespace-scoped association from [`bootstrap`](bootstrap/README.md). The
+original automation backend composes that module and its `release-read` submodule,
+using the exact collector cell ID and Gateway namespace/deployment. The operator
+reviews and applies that Terraform plan before the protected deployment plan. It permits only
+`get` of the existing Insights namespace and the named collector and Gateway
+deployments; it grants no cross-namespace writes or namespace creation. The
+namespace must already exist. The role also needs the bucket metadata reads in
+`deployment-policy.json.tftpl` on its exact evidence bucket for Terraform's normal
+refresh (including ACL, CORS, website, acceleration, request payment, logging,
+lifecycle, replication and Object Lock configuration). These reads do not grant
+permission to change those settings. Reconcile existing resources in
+their original Terraform backend before applying these scoped changes.
+
+The controller renews eligible source-verification receipts before they expire,
+using the current selected policy and owner access. Provider failure defers that
+source; it does not manufacture a healthy receipt. Renewal rechecks the controller,
+policy, owner and connection after the provider read. Revoked/unlinked sources
+cannot be revived by this path. Existing bounded verification operations preserve
+attempts and idempotency; collector job history is unchanged.
+
+Before rollout, retain required CI, install reviewed Gateway and workload images,
+verify explicit cell authorization and IAM/egress, then run the existing continuous
+release with genuine source and CONT-01..06 evidence. A local API test, policy
+simulation, configuration receipt or merged PR does not establish live qualification.

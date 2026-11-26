@@ -1,25 +1,15 @@
-mock_provider "external" {}
 mock_provider "aws" {
   mock_data "aws_caller_identity" { defaults = { account_id = "123456789012" } }
   mock_data "aws_iam_openid_connect_provider" {
     defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
   }
 }
-override_data {
-  target = data.aws_ssm_parameter.frontend_bucket
-  values = { value = "adp-test-frontend" }
-}
-override_data {
-  target = data.aws_ssm_parameter.frontend_cloudfront_id
-  values = { value = "E1234567890" }
-}
 variables {
-  name_prefix         = "adp-test"
-  environment         = "test"
-  aws_region          = "us-east-1"
-  cluster_name        = "adp-test-eks-cluster"
-  repository          = "example/platform"
-  build_project_names = ["adp-test-superplane-executor"]
+  name_prefix  = "adp-test"
+  environment  = "test"
+  aws_region   = "us-east-1"
+  cluster_name = "adp-test-eks-cluster"
+  repository   = "example/platform"
 }
 
 run "insights_is_optional" {

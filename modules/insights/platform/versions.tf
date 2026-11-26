@@ -125,6 +125,26 @@ variable "insights_gateway_url" {
   }
 }
 
+variable "insights_service_gateway_url" {
+  type        = string
+  default     = ""
+  description = "Explicit IAM-authenticated Gateway base URL for internal continuous collection routes."
+  validation {
+    condition     = var.insights_service_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*$", var.insights_service_gateway_url))
+    error_message = "Provide an explicit HTTPS authority without credentials, query, fragment or traversal."
+  }
+}
+
+variable "insights_export_gateway_url" {
+  type        = string
+  default     = ""
+  description = "Explicit IAM-authenticated Gateway base URL for delegated export routes, including the agent prefix where required."
+  validation {
+    condition     = var.insights_export_gateway_url == "" || can(regex("^https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*$", var.insights_export_gateway_url))
+    error_message = "Provide an explicit HTTPS authority without credentials, query, fragment or traversal."
+  }
+}
+
 variable "insights_admission_enabled" {
   type        = bool
   default     = false
@@ -254,6 +274,8 @@ locals {
   images      = { for name, image in { emitter = var.emitter_image, distiller = var.distiller_image, worker = var.worker_image } : name => image if image != "" }
   registry_https_origins = toset([for url in compact([
     var.insights_gateway_url, var.insights_profile_url, var.insights_catalog_url,
+    var.insights_source_refresh_enabled ? var.insights_service_gateway_url : "",
+    var.insights_source_refresh_enabled && var.insights_native_refresh_enabled ? var.insights_export_gateway_url : "",
     var.emitter_image != "" && startswith(var.l5_authority_gateway_url, "https://") ? var.l5_authority_gateway_url : ""
   ]) : regex("^https://[^/]+", url)])
 }

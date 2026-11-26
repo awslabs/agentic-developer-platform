@@ -54,6 +54,7 @@ resource "kubernetes_deployment_v1" "service" {
       }
       spec {
         service_account_name = kubernetes_service_account_v1.service[each.key == "worker" ? "worker-reader" : each.key].metadata[0].name
+        node_selector        = var.insights_source_refresh_enabled && each.key != "distiller" ? { "eks.amazonaws.com/compute-type" = "auto" } : {}
         security_context {
           run_as_non_root = true
           seccomp_profile { type = "RuntimeDefault" }
@@ -152,7 +153,7 @@ resource "kubernetes_deployment_v1" "service" {
       error_message = "Story trace requires an existing worker cursor-signing Secret before activation."
     }
   }
-  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https]
+  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https, kubernetes_manifest.continuous_https]
 }
 
 resource "kubernetes_cron_job_v1" "continuous" {
@@ -175,6 +176,7 @@ resource "kubernetes_cron_job_v1" "continuous" {
           metadata { labels = { app = "insights-worker" } }
           spec {
             service_account_name = kubernetes_service_account_v1.service["worker-reader"].metadata[0].name
+            node_selector        = { "eks.amazonaws.com/compute-type" = "auto" }
             restart_policy       = "Never"
             security_context {
               run_as_non_root = true
@@ -191,6 +193,8 @@ resource "kubernetes_cron_job_v1" "continuous" {
                   L5_INSIGHTS_EVIDENCE_BUCKET     = aws_s3_bucket.evidence.id
                   L5_INSIGHTS_EVIDENCE_KMS_KEY    = aws_kms_key.evidence.arn
                   INSIGHTS_GATEWAY_URL            = var.insights_gateway_url
+                  INSIGHTS_SERVICE_GATEWAY_URL    = var.insights_service_gateway_url
+                  INSIGHTS_EXPORT_GATEWAY_URL     = var.insights_export_gateway_url
                   INSIGHTS_PROFILE_URL            = var.insights_profile_url
                   INSIGHTS_CATALOG_URL            = var.insights_catalog_url
                   INSIGHTS_CELL_ID                = var.insights_cell_id
@@ -228,11 +232,15 @@ resource "kubernetes_cron_job_v1" "continuous" {
       error_message = "Enable the controller only with an immutable worker image, admitted collector cell and HTTPS source origins."
     }
     precondition {
+      condition     = var.insights_service_gateway_url != "" && (!var.insights_native_refresh_enabled || var.insights_export_gateway_url != "")
+      error_message = "Continuous ingestion requires explicit IAM service and enabled native-export authority URLs."
+    }
+    precondition {
       condition     = alltrue([for origin in local.registry_https_origins : contains(keys(var.registry_https_addresses), origin)])
       error_message = "Admit exact HTTPS destinations for the controller before installation."
     }
   }
-  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https]
+  depends_on = [kubernetes_network_policy_v1.deny, kubernetes_network_policy_v1.allowed, kubernetes_network_policy_v1.registry_https, kubernetes_manifest.continuous_https]
 }
 
 resource "kubernetes_network_policy_v1" "registry_https" {
@@ -250,7 +258,9 @@ resource "kubernetes_network_policy_v1" "registry_https" {
     }
     policy_types = ["Egress"]
     dynamic "egress" {
-      for_each = { for origin in local.registry_https_origins : origin => var.registry_https_addresses[origin] if contains(keys(var.registry_https_addresses), origin) }
+      # During continuous operation only the DNS-aware policy admits these
+      # origins; stale bootstrap IPs must not remain an independent allow path.
+      for_each = { for origin in local.registry_https_origins : origin => var.registry_https_addresses[origin] if !var.insights_source_refresh_enabled && contains(keys(var.registry_https_addresses), origin) }
       content {
         ports {
           port     = try(regex(":([0-9]+)$", egress.key)[0], "443")

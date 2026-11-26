@@ -136,6 +136,9 @@ def preflight(env, read=read_command, *, after_apply=False):
     required(env, "ADP_WORKFLOW_REVISION", SHA)
     required(env, "ADP_CONTRACT_DIGEST", DIGEST)
     cell = required(env, "TF_VAR_insights_cell_id", CELL)
+    authority = re.compile(r"https://[a-z0-9.-]+(:[0-9]+)?(/[a-zA-Z0-9_-]+)*\Z")
+    required(env, "TF_VAR_insights_service_gateway_url", authority)
+    required(env, "TF_VAR_insights_export_gateway_url", authority)
     if env.get("TF_VAR_enable_worker_repository") != "true":
         raise ValueError("Worker repository has not been admitted")
     if json_command(read, "aws", "sts", "get-caller-identity", "--output", "json")["Account"] != account:
@@ -185,6 +188,8 @@ def verify(env, read=read_command):
             or environment.get("INSIGHTS_CELL_ID") != binding["cell_id"]
             or environment.get("INSIGHTS_SOURCE_REFRESH_ENABLED") != "true"
             or environment.get("INSIGHTS_NATIVE_REFRESH_ENABLED") != "true"
+            or environment.get("INSIGHTS_SERVICE_GATEWAY_URL") != env["TF_VAR_insights_service_gateway_url"]
+            or environment.get("INSIGHTS_EXPORT_GATEWAY_URL") != env["TF_VAR_insights_export_gateway_url"]
             or environment.get("INSIGHTS_NATIVE_ADMISSION_URL") != "https://insights.invalid"):
         raise ValueError("Continuous controller differs from the admitted workload")
     location = required(env, "ADP_CONTINUOUS_CHECKS_SOURCE", re.compile(

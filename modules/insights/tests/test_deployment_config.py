@@ -73,6 +73,26 @@ class DeploymentConfigTests(unittest.TestCase):
 
         self.assert_blocked(denied)
 
+    def test_existing_snapshot_supports_ordinary_rollout_without_service_authority(self):
+        for name in config.SERVICE_SETTINGS:
+            del self.document["settings"][name]
+        config.configure(self.env, read=self.response)
+        exported = dict(line.split("=", 1) for line in Path(self.env["GITHUB_ENV"]).read_text().splitlines())
+        self.assertEqual(exported["TF_VAR_insights_service_gateway_url"], "")
+        self.assertEqual(exported["TF_VAR_insights_export_gateway_url"], "")
+
+    def test_continuous_release_requires_both_service_authorities(self):
+        self.env["ADP_STAGE"] = "continuous"
+        for target, name in config.SETTINGS.items():
+            if target.startswith("ADP_CONTINUOUS_"):
+                self.document["settings"][name] = "configured"
+        self.document["settings"]["ADP_INSIGHTS_SERVICE_GATEWAY_URL"] = "https://service.example/dev"
+        self.assert_blocked()
+
+    def test_partial_service_authority_schema_is_rejected(self):
+        del self.document["settings"]["ADP_INSIGHTS_EXPORT_GATEWAY_URL"]
+        self.assert_blocked()
+
     def test_rejects_wrong_parameter_target_type_or_version(self):
         baseline = copy.deepcopy(self.parameter)
         for key, value in [("Name", "/adp/prod/insights/deployment-config"),

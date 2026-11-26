@@ -111,6 +111,8 @@ class ContinuousReleaseTest(unittest.TestCase):
                     "ADP_CONTINUOUS_FRONTEND_REVISION": "a" * 40,
                     "ADP_CONTINUOUS_FRONTEND_DEFINITION_REVISION": "b" * 40,
                     "TF_VAR_insights_cell_id": "cell-a", "TF_VAR_enable_worker_repository": "true",
+                    "TF_VAR_insights_service_gateway_url": "https://service.example/dev",
+                    "TF_VAR_insights_export_gateway_url": "https://service.example/dev/agent",
                     "KUBECONFIG": "/tmp/fixture-kubeconfig",
                     "ADP_CONTINUOUS_SOURCE_CONFIG": "s3://adp-dev-insights-evidence/continuous/v1/source.json",
                     "ADP_CONTINUOUS_CHECKS_SOURCE": "s3://adp-dev-insights-evidence/continuous/v1/checks.json"}
@@ -141,6 +143,8 @@ class ContinuousReleaseTest(unittest.TestCase):
                                    "env": [{"name": name, "value": value} for name, value in {
                                        "INSIGHTS_CELL_ID": "cell-a", "INSIGHTS_SOURCE_REFRESH_ENABLED": "true",
                                        "INSIGHTS_NATIVE_REFRESH_ENABLED": "true",
+                                       "INSIGHTS_SERVICE_GATEWAY_URL": "https://service.example/dev",
+                                       "INSIGHTS_EXPORT_GATEWAY_URL": "https://service.example/dev/agent",
                                        "INSIGHTS_NATIVE_ADMISSION_URL": "https://insights.invalid"}.items()]}]}}}}}}
 
     def read(self, arguments):
@@ -209,7 +213,8 @@ class ContinuousReleaseTest(unittest.TestCase):
         frontend.start()
         self.addCleanup(frontend.stop)
         for key in ("ADP_CONTRACT_DIGEST", "ADP_CONTINUOUS_SOURCE_CONFIG", "ADP_CONTINUOUS_CHECKS_SOURCE",
-                    "ADP_CONTINUOUS_WORKER_REVISION", "ADP_CONTINUOUS_COLLECTOR_IMAGE", "TF_VAR_insights_cell_id"):
+                    "ADP_CONTINUOUS_WORKER_REVISION", "ADP_CONTINUOUS_COLLECTOR_IMAGE", "TF_VAR_insights_cell_id",
+                    "TF_VAR_insights_service_gateway_url", "TF_VAR_insights_export_gateway_url"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 release.preflight(self.env | {key: ""}, self.read)
         with self.assertRaisesRegex(ValueError, "SOURCE_CONFIG"):

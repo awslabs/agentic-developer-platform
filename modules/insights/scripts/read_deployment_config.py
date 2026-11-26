@@ -32,6 +32,8 @@ SETTINGS = {
     "TF_VAR_insights_cell_id": "ADP_INSIGHTS_CELL_ID",
     "TF_VAR_deployment_role_boundaries": "ADP_INSIGHTS_ROLE_BOUNDARIES",
     "TF_VAR_insights_gateway_url": "ADP_INSIGHTS_GATEWAY_URL",
+    "TF_VAR_insights_service_gateway_url": "ADP_INSIGHTS_SERVICE_GATEWAY_URL",
+    "TF_VAR_insights_export_gateway_url": "ADP_INSIGHTS_EXPORT_GATEWAY_URL",
     "TF_VAR_insights_profile_url": "ADP_INSIGHTS_PROFILE_URL",
     "TF_VAR_insights_catalog_url": "ADP_INSIGHTS_CATALOG_URL",
     "TF_VAR_registry_https_addresses": "ADP_INSIGHTS_REGISTRY_HTTPS_ADDRESSES",
@@ -48,6 +50,7 @@ BOOLEAN_SETTINGS = {
     "ADP_INSIGHTS_STORY_TRACE_ENABLED",
 }
 JSON_SETTINGS = {"ADP_INSIGHTS_ROLE_BOUNDARIES", "ADP_INSIGHTS_REGISTRY_HTTPS_ADDRESSES"}
+SERVICE_SETTINGS = {"ADP_INSIGHTS_SERVICE_GATEWAY_URL", "ADP_INSIGHTS_EXPORT_GATEWAY_URL"}
 STAGES = {"infra", "emitter", "worker", "distiller", "continuous", "disable-continuous", "verify"}
 
 
@@ -82,8 +85,12 @@ def validate(parameter, *, account, region, environment, stage):
             or document["environment"] != environment):
         raise ValueError("Deployment configuration schema or target differs")
     settings = document["settings"]
-    if not isinstance(settings, dict) or set(settings) != set(SETTINGS.values()):
+    supported = set(SETTINGS.values())
+    if not isinstance(settings, dict) or set(settings) not in (supported, supported - SERVICE_SETTINGS):
         raise ValueError("Deployment configuration must contain exactly the supported settings")
+    # Existing snapshots can still run ordinary release stages while the new
+    # service authorities are staged. Continuous release requires both URLs.
+    settings = {**dict.fromkeys(SERVICE_SETTINGS, ""), **settings}
     for key, value in settings.items():
         # GITHUB_ENV line framing must never be controlled by parameter values.
         if not isinstance(value, str) or not re.fullmatch(r"[ -~]{0,4096}", value):
@@ -94,7 +101,7 @@ def validate(parameter, *, account, region, environment, stage):
             raise ValueError("Invalid JSON object setting: " + key)
     if stage == "continuous":
         missing = [source for target, source in SETTINGS.items()
-                   if target.startswith("ADP_CONTINUOUS_") and not settings[source]]
+                   if (target.startswith("ADP_CONTINUOUS_") or source in SERVICE_SETTINGS) and not settings[source]]
         if missing:
             raise ValueError("Continuous configuration is incomplete: " + ", ".join(missing))
     # Semantic image, cell, network, source/evidence and admission checks remain

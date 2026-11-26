@@ -269,6 +269,55 @@ class SourceRefreshTest(unittest.TestCase):
         self.assertEqual(len(admissions), 2)
         self.assertIn((self.sink.bucket, slot_key), self.storage.objects)
 
+    def test_service_tick_renews_expired_verification_before_admission(self):
+        self.enabled = True
+        scope = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a",
+                 "cell_id": "cell-a", "generation": "1", "interval_seconds": 600, "feeds": [],
+                 "renewals": [{"product_id": "product-a", "project_id": "project-a", "cell_id": "cell-a",
+                               "binding_id": "source-a", "binding_generation": 2, "policy_revision": 1}]}
+        requests = []
+        outage = [True]
+
+        def opener(request, timeout):
+            path = urlsplit(request.full_url).path
+            requests.append(path)
+            if path.endswith("/insights-source-renewal"):
+                self.assertEqual(json.loads(request.data), scope["renewals"][0])
+                if outage[0]:
+                    raise URLError("provider temporarily unavailable")
+                scope["feeds"] = [{"source_id": "source-a", "grant_id": "source-a", "binding_generation": 2,
+                                    "feed": "pipeline.runs.v1"}]
+                scope.pop("renewals")
+                result = {"status": "succeeded"}
+            elif path.endswith("/insights-selections"):
+                result = {"items": [scope], "next_cursor": None}
+            elif path.endswith("/insights-admission"):
+                result = {"job_id": "renewed-job"}
+            else:
+                result = {"product_id": "product-a", "project_id": "project-a", "state": "running",
+                          "backfill": {"complete": True}, "publication_required": False,
+                          "created_at": self.now.isoformat()}
+            return io.BytesIO(json.dumps(result).encode())
+
+        def controller():
+            gateway = ServiceGateway("https://gateway.example", "us-east-1", opener=opener,
+                                     credentials=Credentials("fixture-key", "fixture-secret"))
+            return source_router(self.authority, self.sink, enabled=lambda: self.enabled,
+                                 interval_seconds=lambda: 600, selection=lambda: scope,
+                                 clock=lambda: self.now, opener=self.admit, service_gateway=gateway)
+
+        deferred = controller().run_service_tick("cell-a")
+        self.assertEqual(deferred["feeds"], [{"source_id": "source-a", "state": "deferred", "reason": "verification_unavailable"}])
+        self.assertFalse(any(path.endswith("/insights-admission") for path in requests))
+        outage[0] = False
+        self.now += timedelta(minutes=1)
+        resumed = controller().run_service_tick("cell-a")
+        self.assertEqual(resumed["feeds"][0]["state"], "started")
+        self.assertEqual(sum(path.endswith("/insights-admission") for path in requests), 1)
+        controller().run_service_tick("cell-a")
+        self.assertEqual(sum(path.endswith("/insights-source-renewal") for path in requests), 2)
+        self.assertEqual(sum(path.endswith("/insights-admission") for path in requests), 1)
+
     def test_deployment_mode_cannot_enter_legacy_unpinned_slots(self):
         self.enabled = True
         self.selection["feeds"][0]["feed"] = "repository.deployments.v1"

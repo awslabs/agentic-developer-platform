@@ -153,6 +153,7 @@ class NativeRefreshTest(unittest.TestCase):
             return io.BytesIO(json.dumps(page).encode())
 
         self.gateway = ServiceGateway("https://gateway.example", "us-east-1", opener=opener,
+                                      export_base_url="https://gateway.example",
                                       credentials=Credentials("fixture-key", "fixture-secret"))
 
         def native_publisher(page, **kwargs):
