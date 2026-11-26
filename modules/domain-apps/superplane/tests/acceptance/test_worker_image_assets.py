@@ -688,6 +688,7 @@ def test_installed_asset_manifest_and_helper_run_from_selected_package(
         "skills/skypilot/SKILL.md",
         "skills/skypilot/scripts/capacity_task.py",
         "skills/skypilot/scripts/grouped_serving.py",
+        "skills/skypilot/scripts/workspace_kubeconfig.py",
         "skills/skypilot/scripts/hybrid_node.py",
         "skills/skypilot/scripts/approve_serving_csr.py",
         "skills/skypilot/scripts/prepare_nodes.py",
