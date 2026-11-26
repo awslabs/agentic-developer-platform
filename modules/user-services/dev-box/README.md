@@ -1065,6 +1065,14 @@ Connections (or equivalent) serves every `adp gitlab setup`, box or laptop alike
 
 ### The box CLI acts with the owner's full authority (#9640)
 
+The first owner login loads the private `/run/adp-dev-box-shell/model.env` binding
+for `adp` and its MCP child processes. `adp status --json` and
+`adp tools status --access --json` work before starting Claude or Codex; no separate
+`adp login` is needed. The bundle carries the CLI's complete installer/update file
+inventory, and installation rejects a missing helper. The binding stays in the
+owner's process environment and runtime file; model credentials are never copied
+into the home.
+
 Until #9640 the `adp` CLI on a box (owner shell and Kiro Crew sessions alike) was
 limited to Product/flow reads and inert flow drafts, and saw Products at
 membership scope. The owner decided their own Dev Box must have the same access as

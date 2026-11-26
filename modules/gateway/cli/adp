@@ -2487,7 +2487,13 @@ main() {
             fi
             ;;
         help|--help|-h|version|--version|-v|"") ;;
-        *) resolve_deployment "${requested_deployment}" "${command}" ;;
+        *)
+            # require_identity above has already validated the host binding and
+            # rejected laptop selectors. The owner's box needs no local registry.
+            if [ -z "${ADP_CREW_TOOLS_URL+x}" ]; then
+                resolve_deployment "${requested_deployment}" "${command}"
+            fi
+            ;;
     esac
 
     # Tenant selection is separate from deployment and never changes Cognito's
