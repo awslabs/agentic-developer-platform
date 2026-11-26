@@ -114,6 +114,7 @@ def test_bindings_use_only_the_dedicated_group_and_parser_opt_in():
         assert RESOURCES[kind]["subject"] == [
             {
                 "kind": "Group",
+                "namespace": "",
                 "name": "${local.context_release_observer_group}",
                 "api_group": "rbac.authorization.k8s.io",
             }

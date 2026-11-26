@@ -63,7 +63,9 @@ resource "kubernetes_role_binding_v1" "context_release_observer" {
     name      = kubernetes_role_v1.context_release_observer[each.key].metadata[0].name
   }
   subject {
-    kind      = "Group"
+    kind = "Group"
+    # Groups are cluster identities; avoid the provider's ServiceAccount default.
+    namespace = ""
     name      = local.context_release_observer_group
     api_group = "rbac.authorization.k8s.io"
   }
@@ -99,7 +101,9 @@ resource "kubernetes_cluster_role_binding_v1" "context_release_observer" {
     name      = kubernetes_cluster_role_v1.context_release_observer[0].metadata[0].name
   }
   subject {
-    kind      = "Group"
+    kind = "Group"
+    # Groups are cluster identities; avoid the provider's ServiceAccount default.
+    namespace = ""
     name      = local.context_release_observer_group
     api_group = "rbac.authorization.k8s.io"
   }
