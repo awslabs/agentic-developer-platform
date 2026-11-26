@@ -151,6 +151,7 @@ describe('Shared Product Profile', () => {
   });
 
   it.each(['backlog', 'plan'] as const)('adds labelled Jira, GitHub and GitLab %s links without requiring a connection', async kind => {
+    const user = userEvent.setup();
     const field = kind === 'backlog' ? 'backlog_links' : 'plan_links';
     const title = kind === 'backlog' ? 'Backlog link' : 'Plan link';
     const state: SharedProductProfile = structuredClone({ ...fixture, [field]: [] });
@@ -166,13 +167,14 @@ describe('Shared Product Profile', () => {
       ['github', 'Engineering', 'https://github.example.test/orgs/example/projects/1'],
       ['gitlab', 'Platform', 'https://gitlab.example.test/example/platform/-/boards'],
     ]) {
-      await userEvent.click(screen.getByRole('button', { name: `Add ${kind} link` }));
+      await user.click(screen.getByRole('button', { name: `Add ${kind} link` }));
       const dialog = within(screen.getByRole('dialog', { name: title }));
       expect(within(dialog.getByRole('combobox', { name: 'Source' })).getAllByRole('option').map(option => option.textContent)).toEqual(['Jira', kind === 'backlog' ? 'GitHub Projects' : 'GitHub', 'GitLab']);
-      await userEvent.type(dialog.getByRole('textbox', { name: 'Name' }), label);
-      await userEvent.selectOptions(dialog.getByRole('combobox', { name: 'Source' }), provider);
-      await userEvent.type(dialog.getByRole('textbox', { name: 'Link' }), url);
-      await userEvent.click(dialog.getByRole('button', { name: `Save ${kind} link` }));
+      await user.type(dialog.getByRole('textbox', { name: 'Name' }), label);
+      await user.selectOptions(dialog.getByRole('combobox', { name: 'Source' }), provider);
+      await user.click(dialog.getByRole('textbox', { name: 'Link' }));
+      await user.paste(url);
+      await user.click(dialog.getByRole('button', { name: `Save ${kind} link` }));
       const link = await screen.findByRole('link', { name: label });
       expect(link).toHaveAttribute('href', url);
       expect(link).toHaveAttribute('rel', 'noopener noreferrer');
