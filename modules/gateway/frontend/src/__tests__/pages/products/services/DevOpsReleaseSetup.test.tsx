@@ -255,7 +255,6 @@ it('shows separate capability cards without a capability dropdown', async () => 
   const card = screen.getByRole('region', { name: 'Release readiness', exact: true });
   await waitFor(() => expect(within(card).getByText('Set up with ADP Agent')).toBeVisible());
   expect(within(card).getByText('Set up with ADP Agent').closest('details')).not.toHaveAttribute('open');
-  await userEvent.click(within(card).getByText('Configure release readiness', { exact: true }));
   expect(within(card).getByLabelText(/Repository/)).toBeVisible();
   expect(within(card).getByLabelText(/Branch/)).toBeVisible();
   expect(api.submitSetupTask).not.toHaveBeenCalled();
@@ -273,4 +272,56 @@ it('prepares explicit scoped configuration and testing from the existing inciden
   expect(body.execution.mode).toBe('configure_and_test');
   expect(Date.parse(body.execution.expires_at)).toBeGreaterThan(Date.now() + 7 * 3600000);
   expect(api.saveSetupDraft).not.toHaveBeenCalled();
+});
+
+it('uses visible incident values and the shared AWS target without duplicate agent fields', async () => {
+  const environment = { connectionId: 'saved-connection', accountId: '123456789012', region: 'us-east-1' };
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation',
+    selection: { ...selection, environment_binding_id: 'old-environment' }, options: [draft.options[0],
+      { ...draft.options[1], connection_id: 'saved-connection' },
+      { ...draft.options[1], binding_id: 'old-environment', connection_id: 'other-connection' }] });
+  const values = { alarm_arns: ['selected-alarm'], investigation_guidance: 'Check the API logs' };
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" compact
+    incident={{ values, environment, onAutofill: vi.fn() }}>
+    <label>Investigation guidance<textarea value={values.investigation_guidance} readOnly /></label>
+  </ReleaseForm>);
+  expect(await screen.findByLabelText(/Repository/)).toBeVisible();
+  expect(screen.getByLabelText(/^Branch/)).toBeVisible();
+  expect(screen.getByLabelText('Investigation guidance')).toBeVisible();
+  expect(screen.queryByLabelText(/AWS environment/)).not.toBeInTheDocument();
+  await userEvent.type(screen.getByLabelText(/^Branch/), 'release');
+  await userEvent.click(screen.getByText('Set up with ADP Agent'));
+  const panel = screen.getByText('Set up with ADP Agent').closest('details')!;
+  expect(within(panel).queryByLabelText(/Repository|^Branch|AWS environment|Investigation guidance/)).not.toBeInTheDocument();
+  expect(screen.getAllByLabelText(/Repository/)).toHaveLength(1);
+  await userEvent.click(screen.getByRole('button', { name: 'Populate setup' }));
+  expect(api.prepareSetupTask).toHaveBeenCalledWith('product', 'project', 'investigation', expect.objectContaining({
+    selection: { ...selection, repository_branch: 'release' }, values,
+  }), expect.any(String));
+});
+
+it.each(['missing', 'account', 'connection', 'region', 'ambiguous'])('does not guess an incident environment when its saved target is %s', async mismatch => {
+  const environment = { connectionId: 'saved-connection', accountId: '123456789012', region: 'us-east-1' };
+  const option = { ...draft.options[1], connection_id: mismatch === 'connection' ? 'other' : environment.connectionId,
+    namespace: mismatch === 'account' ? '222222222222' : environment.accountId,
+    native_id: mismatch === 'region' ? 'us-west-2' : environment.region };
+  vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, capability: 'investigation',
+    options: mismatch === 'missing' ? [] : mismatch === 'ambiguous' ? [option, { ...option, binding_id: 'duplicate' }] : [option] });
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation"
+    incident={{ values: {}, environment, onAutofill: vi.fn() }} />);
+  expect(await screen.findByText(/saved investigation environment is unavailable or ambiguous/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Populate setup' })).toBeDisabled();
+  expect(api.prepareSetupTask).not.toHaveBeenCalled();
+  expect(api.submitSetupTask).not.toHaveBeenCalled();
+});
+
+it('keeps manual capability fields visible when agent setup cannot be loaded', async () => {
+  vi.mocked(api.readSetupDraft).mockRejectedValue(new Error('Agent setup unavailable'));
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="investigation" compact
+    incident={{ values: {}, onAutofill: vi.fn() }}>
+    <label>Investigation guidance<textarea defaultValue="Keep these manual settings" /></label>
+  </ReleaseForm>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Agent setup unavailable');
+  expect(screen.getByLabelText('Investigation guidance')).toBeVisible();
+  expect(api.submitSetupTask).not.toHaveBeenCalled();
 });

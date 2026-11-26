@@ -155,13 +155,14 @@ describe('DevOps simple setup', () => {
     expect(within(panel).queryByLabelText('Filled from Product profile')).not.toBeInTheDocument();
     expect(within(panel).getByLabelText('Product AWS environment')).toHaveValue('');
   });
-  it('groups shared AWS settings above the investigation card and keeps editing controls collapsed', async () => {
+  it('groups shared AWS settings above the investigation card and keeps workload fields visible', async () => {
     view(); await waitFor(() => expect(within(screen.getByRole('region', { name: 'Workload', exact: true })).getByText('environment-one', { exact: true })).toBeVisible());
     const setup = within(screen.getByRole('region', { name: 'Setup', exact: true }));
     expect(setup.getByRole('region', { name: 'Shared AWS setup', exact: true })).toBeVisible();
     expect(setup.getByRole('region', { name: 'Investigation', exact: true })).toBeVisible();
     for (const name of ['Workload', 'AWS connection', 'DevOps workspace']) expect(setup.getByRole('region', { name, exact: true })).toBeVisible();
-    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('ECS service ARN')).toBeVisible();
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Save changes' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Read retained setup receipt|Read owner consent/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /Refresh/ })).toHaveLength(1);

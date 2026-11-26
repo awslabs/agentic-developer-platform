@@ -1,6 +1,6 @@
 import './releaseSetup.css';
 import DevOpsCapabilityCard from './DevOpsCapabilityCard';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { productServicePath } from './productServiceNavigation';
 import { readTaskEvents, type TaskEvent } from '@/services/taskActivity';
 import {
@@ -28,16 +28,22 @@ export default function DevOpsReleaseSetup(props: Props) {
     </DevOpsCapabilityCard>)}</>;
 }
 
-export function ReleaseForm({ productId, projectId, capability, incident, security, compact = false }: Props & { capability: SetupCapability; compact?: boolean;
+export function ReleaseForm({ productId, projectId, capability, incident, security, children, compact = false }: Props & { capability: SetupCapability; compact?: boolean; children?: ReactNode;
   security?: { values: SetupValues; selection: (options: SetupOption[]) => SetupSelection | undefined; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> };
-  incident?: { values: SetupValues; canExecute?: boolean; onSetupComplete?: () => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
+  incident?: { values: SetupValues; environment?: { connectionId: string; accountId: string; region: string }; canExecute?: boolean; onSetupComplete?: () => Promise<void>; onAutofill: (document: SetupDocument, task: SetupTask) => boolean | void | Promise<boolean | void> } }) {
   const isIncident = capability === 'investigation';
   const isSecurity = isSecuritySetup(capability);
   const optionalRepository = isIncident || capability === 'threat_model';
   const securityRef = useRef(security); securityRef.current = security;
   const incidentRef = useRef(incident); incidentRef.current = incident;
   const [draft, setDraft] = useState<SetupDraft | null>(null);
-  const [selection, setSelection] = useState<SetupSelection>({ repository_binding_id: optionalRepository ? null : '', environment_binding_id: '' });
+  const [draftSelection, setSelection] = useState<SetupSelection>({ repository_binding_id: optionalRepository ? null : '', environment_binding_id: '' });
+  // An incident must use the saved workload's environment. Never silently fall
+  // back to another Product environment, including a stale setup Task's choice.
+  const boundEnvironments = incident?.environment ? draft?.options.filter(option => option.kind === 'environment'
+    && option.connection_id === incident.environment!.connectionId && option.namespace === incident.environment!.accountId
+    && option.native_id === incident.environment!.region) ?? [] : [];
+  const selection = incident?.environment ? { ...draftSelection, environment_binding_id: boundEnvironments.length === 1 ? boundEnvironments[0].binding_id : '' } : draftSelection;
   const selectionRef = useRef(selection); selectionRef.current = selection;
   const [values, setValues] = useState<SetupValues>({});
   const valuesRef = useRef(values); valuesRef.current = values;
@@ -253,10 +259,13 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
         {(isIncident || isSecurity) && selection.repository_binding_id && <label>Branch <input value={selection.repository_branch || ''}
           placeholder="Repository default branch" onChange={e => setSelection(s => ({ ...s, repository_branch: e.target.value || null }))} />
           <small>Leave blank to inspect the repository's default branch.</small></label>}
-        <label>AWS environment <select value={selection.environment_binding_id} onChange={e => setSelection(s => ({ ...s, environment_binding_id: e.target.value }))}>
+        {!incident?.environment && <label>AWS environment <select value={selection.environment_binding_id} onChange={e => setSelection(s => ({ ...s, environment_binding_id: e.target.value }))}>
           <option value="">Select a Product environment</option>{draft.options.filter(o => o.kind === 'environment').map(o => <option key={o.binding_id} value={o.binding_id}>{o.label} · {o.account_id} · {o.region}</option>)}
-        </select><small>From Product profile</small></label>
+        </select><small>From Product profile</small></label>}
       </div>
+      {incident?.environment && <p className="product-muted">{selection.environment_binding_id
+        ? 'Uses the shared AWS setup and investigation workload above.'
+        : 'The saved investigation environment is unavailable or ambiguous in the Product profile. Refresh shared AWS setup before using ADP Agent.'}</p>}
   </>;
   const releaseFields = draft && !isIncident && !isSecurity && <>
     {selectionFields}
@@ -273,13 +282,15 @@ export function ReleaseForm({ productId, projectId, capability, incident, securi
   return <>
     {error && <p role="alert">{error}</p>}
     {!draft ? <button type="button" onClick={() => setReload(n => n + 1)}>{isSecurity ? 'Load Security setup' : isIncident ? 'Load incident setup' : 'Load release setup'}</button> : <>
-      {!isIncident && !isSecurity && (compact
-        ? <details className="devops-capability-fields"><summary>Configure {capability === 'release_readiness' ? 'release readiness' : 'release verification'}</summary>{releaseFields}</details>
-        : releaseFields)}
+      {!isIncident && !isSecurity && <div className="devops-capability-fields">{releaseFields}</div>}
+      {isIncident && selectionFields}
+    </>}
+    {children}
+    {draft && <>
       <details className="l5-disclosure l5-setup-agent" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
         <summary><strong>Set up with ADP Agent</strong><span role="status">{header}</span></summary>
         <div className="l5-disclosure-content">
-          {(isSecurity || isIncident) && selectionFields}
+          {isSecurity && selectionFields}
           <label>Instructions for ADP Agent (optional)<textarea value={instructions} onChange={e => setInstructions(e.target.value)} maxLength={4000}
             placeholder={isSecurity ? "For example: use the architecture document for the API service and check the scan prerequisites." : isIncident ? "For example: investigate the API service in the staging environment." : "For example: use the staging deployment and its release pipeline."} disabled={running || busy || continuing} /></label>
           {isIncident && incident?.canExecute && !reportOnly && <>

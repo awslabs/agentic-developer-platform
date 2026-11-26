@@ -152,6 +152,7 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
     {sources.length > 0 && <p className="devops-capability-summary">{sources.length} saved {sources.length === 1 ? 'alarm' : 'alarms'} · {routingEnabled ? 'Automatic routing selected' : 'Automatic routing paused'}. Current permission and allowance are checked before each investigation.</p>}
     {!manual || !settings.enabled ? <p>Complete workload setup above to connect alarms.</p> : <>
       <ReleaseForm productId={productId} projectId={projectId} tenantId={tenantId} capability="investigation" compact incident={{ values,
+        environment: { connectionId: settings.devops.hosting_connection_ref.record_id, accountId: workload.split(':')[4], region: settings.devops.region },
         canExecute: !settings.devops.paused && !manual.paused, onSetupComplete: onSetupComplete || (async () => { await onSaved(); }), onAutofill: document => {
         if (document.values.resource_arn !== manual.resource_refs[0]?.record_id || document.values.binding_id !== manual.binding_id) {
           setMessage('ADP Agent found a different workload. Review and change the common workload setup before connecting its alarms.'); return false;
@@ -159,8 +160,8 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
         if (!edited.current.has('alarms') && Array.isArray(document.values.alarm_arns)) setSelected(document.values.alarm_arns);
         if (!edited.current.has('guidance') && typeof document.values.investigation_guidance === 'string') setGuidance(document.values.investigation_guidance);
         return true;
-      } }} />
-      <details className="devops-capability-fields"><summary>Configure alarms</summary>
+      } }}>
+      <div className="devops-capability-fields">
       <fieldset><legend>Workload alarms</legend>{discovery?.alarms.map(alarm => <label key={alarm.alarm_arn}>
         <input type="checkbox" checked={selected.includes(alarm.alarm_arn)} disabled={busy} onChange={e => {
           edited.current.add('alarms'); setSelected(previous => e.target.checked ? [...previous, alarm.alarm_arn] : previous.filter(a => a !== alarm.alarm_arn));
@@ -172,10 +173,10 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
       </details>}
       <label>Investigation guidance <textarea aria-label="Investigation guidance" value={guidance} maxLength={2000} onChange={e => { edited.current.add('guidance'); setGuidance(e.target.value); }} /></label>
       <label><input type="checkbox" checked={enabled} disabled={busy} onChange={e => { edited.current.add('enabled'); setEnabled(e.target.checked); }} /> Automatically investigate selected alarms</label>
-      <details><summary>Advanced: investigation allowance</summary>
+      <div>
         <label>Daily allowance (USD) <input type="number" min="0.01" step="0.01" value={allowance} onChange={e => setAllowance(e.target.value)} /></label>
         <p>This allowance covers automatic DevOps investigations for this Product and project. Existing exposure: ${budget?.value.exposure_usd ?? 'Checking…'}.</p>
-      </details>
+      </div>
       {discovery?.receiver.state !== 'ready' && <p role="status">Alarm receiver: {discovery?.receiver.code?.replace(/_/g, ' ') || 'Checking installation…'}</p>}
       <button type="button" disabled={busy || !discovery} onClick={() => void save()}>{busy ? 'Saving…' : pending.current ? 'Retry save' : 'Save alarm routing'}</button>
       {sources.length > 0 && <div role="status">
@@ -186,7 +187,8 @@ export default function DevOpsIncidentSetup({ productId, projectId, tenantId, co
         <p>Temporarily set the ADP-created alarm to ALARM without changing the workload. This starts a real AWS investigation under current run permission and allowance.</p>
         <button type="button" disabled={busy || !permission} onClick={() => void alarmOperation(true)}>Send controlled test alarm</button>
       </details>}
-      </details>
+      </div>
+      </ReleaseForm>
     </>}
     {error && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
   </DevOpsCapabilityCard>;

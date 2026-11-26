@@ -29,7 +29,7 @@ const renderSetup = () => {
   return { ...render(<DevOpsActivationSetup productId="product" projectId="project" configuration={current} onActivated={onActivated} />), onActivated };
 };
 const click = (name: string) => userEvent.click(screen.getByRole('button', { name }));
-const read = () => click('Read resource setup and recover receipts');
+const read = () => click('Load workload setup');
 async function prepareConsent() {
   await read();
   await userEvent.selectOptions(screen.getByLabelText('Resource verification binding'), 'binding');
@@ -60,7 +60,7 @@ beforeEach(() => {
   vi.mocked(api.readResourceAccessPolicy).mockResolvedValue(policy);
   vi.mocked(setupApi.readSetupDraft).mockResolvedValue({ schema_version: 'l5.setup-autofill.v1', capability: 'investigation', revision: 0,
     values: {}, selection: null, task: null, fields: ['binding_id', 'workload_kind', 'resource_arn', 'telemetry_arn', 'reader_mode', 'role_arn'],
-    options: [{ binding_id: 'env', kind: 'environment', provider: 'aws', label: 'Application', native_id: 'us-east-1', namespace: '123456789012', revision: 1, status: 'healthy' }],
+    options: [{ binding_id: 'env', kind: 'environment', provider: 'aws', label: 'Application', native_id: 'us-east-1', namespace: '123456789012', connection_id: configuration.settings.devops.hosting_connection_ref.record_id, revision: 1, status: 'healthy' }],
     profile_revision: 1, runtime_ready: false, runtime_gaps: [] });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -121,6 +121,8 @@ describe('explicit DevOps resource and activation setup', () => {
     renderSetup(); await read();
     expect(screen.getByLabelText('Resource verification binding')).toHaveValue('binding');
     expect(screen.getByLabelText('Lambda function ARN')).toHaveValue(selection.resource_arn);
+    expect(screen.getByLabelText('Lambda function ARN')).toBeVisible();
+    expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toBeVisible();
     expect(screen.getByLabelText('CloudWatch log-group ARN ending in :*')).toHaveValue(selection.telemetry_arn);
     expect(screen.getByText(/Workload and logs filled from the Product AWS environment/)).toBeVisible();
     expect(api.grantResourceConsent).not.toHaveBeenCalled();
@@ -353,6 +355,6 @@ describe('explicit DevOps resource and activation setup', () => {
     await read();
     expect(screen.queryByText(/outcome is uncertain/)).not.toBeInTheDocument();
     expect(api.grantResourceConsent).not.toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Read resource setup and recover receipts' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Load workload setup' })).toBeEnabled());
   });
 });
