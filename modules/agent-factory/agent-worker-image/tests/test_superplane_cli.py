@@ -67,6 +67,16 @@ class InstalledSuperplaneCli(unittest.TestCase):
             credential.write_text("header." + claims + ".fixture")
             document = home / "request.json"
             document.write_text(json.dumps({"request_id": parent}))
+            child = home / "child.json"
+            child_request = {
+                "operation_id": "00000000-0000-4000-8000-000000000004",
+                "name": "fixture-child",
+                "model_name": "fixture/model",
+                "profile_id": "installed-profile",
+                "execution_mode": "issue-agent",
+                "planning": {"status": "planned-not-submitted", "task": {}, "operation": {}, "model_requirements": {}, "sizing": {}},
+            }
+            child.write_text(json.dumps(child_request))
             with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
                 thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
                 thread.start()
@@ -94,8 +104,13 @@ class InstalledSuperplaneCli(unittest.TestCase):
                     for action, method, path, extra in cases:
                         with self.subTest(action=action):
                             args = ["superplane", "capacity", action, "--workspace", workspace, "--json", *extra]
+                            if action == "allocate":
+                                invalid = invoke(*args, "--request-file", str(document), "--yes")
+                                self.assertEqual(invalid.returncode, 1)
+                                self.assertEqual(json.loads(invalid.stdout)["error"]["code"], "invalid_capacity_request")
+                                self.assertEqual(len(observed), 2, "parent requirements must not reach allocation transport")
                             if method == "POST":
-                                args.extend(["--request-file", str(document), "--yes"])
+                                args.extend(["--request-file", str(child if action == "allocate" else document), "--yes"])
                             response = invoke(*args)
                             self.assertEqual(response.returncode, 0, response.stderr + response.stdout)
                             self.assertEqual(response.stderr, "")
@@ -105,6 +120,8 @@ class InstalledSuperplaneCli(unittest.TestCase):
                             self.assertIsNone(authorization)
                             if body is not None:
                                 self.assertEqual(body["product_run_id"], "fixture-run")
+                            if action == "allocate":
+                                self.assertEqual(body, {**child_request, "product_run_id": "fixture-run"})
                     self.assertEqual(len(observed), 6)
                     for args in [
                         ("superplane", "capacity", "delete"),
