@@ -98,6 +98,55 @@ def transport(monkeypatch):
     return calls, proof
 
 
+@pytest.mark.parametrize("operation", ["inspect", "steer", "preview", "recover"])
+def test_supervisor_tools_reach_authenticated_transport(transport, monkeypatch, operation):
+    """Exercise tool -> _post -> signed HTTP; mocking _post hid the live failure."""
+    import hashlib
+    import uuid
+
+    calls, proof = transport
+    run = client.TaskRunClient()
+    run.bootstrap({"schema_version": "1.0", "task_id": "task-test", "invocation_id": "invocation-test"})
+    artifacts = []
+
+    def artifact(body):
+        artifacts.append(body)
+        content = base64.b64decode(body["content_base64"])
+        digest = hashlib.sha256(content).hexdigest()
+        artifact_id = "art_" + str(uuid.UUID(
+            bytes=hashlib.sha256(f"task-test:application/json:{digest}".encode()).digest()[:16], version=4,
+        ))
+        return {"schema_version": "1.0", "artifact_id": artifact_id, "version": 1,
+                "content_sha256": digest, "content_type": "application/json", "expires_at": None}
+
+    monkeypatch.setattr(run, "artifact", artifact)
+    attempt = {"run": {"task_id": "task-test", "invocation_id": "invocation-test", "generation": 1},
+               "runtime_attempt_id": str(uuid.uuid4())}
+    body = {"schema_version": "1.0", "attempt": attempt, "operation_id": str(uuid.uuid4()),
+            "operation": operation, "payload": {"node_id": str(uuid.uuid4())}}
+    receipt = run.tool("flow_supervisor." + operation, body)
+    assert len(calls) == 2
+    url, request, trust_env = calls[1]
+    assert url == "https://gateway.execute-api.us-east-1.amazonaws.com/dev/internal/v1/agent/task/supervisor-operation"
+    assert json.loads(request["data"]) == body
+    assert request["headers"]["X-Adp-Run-Credential"] == "run-secret"
+    assert request["headers"][client.WORKLOAD_HEADER] == proof
+    assert request["headers"]["Authorization"].startswith("AWS4-HMAC-SHA256 ")
+    assert trust_env is False and request["allow_redirects"] is False
+    assert receipt["operation_status"] == "confirmed"
+    assert receipt["operation_id"] == body["operation_id"]
+    assert len(artifacts) == 1 and artifacts[0]["run"] == attempt["run"]
+    assert receipt["artifact"]["artifact_id"].startswith("art_")
+
+
+def test_supervisor_transport_does_not_admit_arbitrary_actions(transport):
+    calls, _ = transport
+    run = client.TaskRunClient()
+    with pytest.raises(client.TaskRunClientError, match="unsupported task operation"):
+        run._post("supervisor-operation/../../admin", {}, run_bound=False)
+    assert calls == []
+
+
 def test_bootstrap_has_only_workload_proof_run_calls_add_opaque_credential(transport):
     calls, proof = transport
     run = client.TaskRunClient()
