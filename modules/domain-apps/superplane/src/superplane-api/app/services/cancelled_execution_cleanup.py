@@ -609,6 +609,19 @@ async def observe_cancelled(request, owner, intent, original, operation_id):
             principal.subject,
         )
     require(eligible, "Original owner cancellation required")
+    async with owner.operation_connect() as connection:
+        has_calls = await connection.fetchval(
+            "SELECT EXISTS(SELECT 1 FROM harness_provider_call_intent WHERE operation_id=$1)",
+            operation_id,
+        )
+    if not has_calls:
+        # The native engine reclaims only an expired original lease and checks
+        # both stores for effects under its new fence. This releases the claim,
+        # not inventory or money; a subsequent cancellation settles the hold.
+        # Keep provider observers unset so a racing call cannot enter this path.
+        await context.current()
+        await recovery.run(limit=1)
+        return
     context.operation = original_operation
     await context.history()
     async with owner.domain_connect() as connection:
