@@ -444,7 +444,10 @@ COPY modules/gateway/cli/adp modules/gateway/cli/adp-superplane.py modules/gatew
 RUN chmod +x /opt/adp/adp && ln -s /opt/adp/adp /usr/local/bin/adp \
     && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy execution --help >/dev/null \
     && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy preview --help >/dev/null \
-    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy profiles --help >/dev/null
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane deploy profiles --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity preview --help >/dev/null \
+    && ADP_AGENT_AUTHORITY_ENABLED=true adp superplane capacity receipt --help >/dev/null
 
 # Install adp-cred CLI (vault credential access for skills, #137).
 # /usr/local/bin/adp-cred is a small shell wrapper that execs the Python

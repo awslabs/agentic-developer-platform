@@ -2459,12 +2459,20 @@ main() {
             return 2
         fi
         case "${1:-}:${2:-}" in
-            --help:*|-h:*|:|deploy:--help|deploy:-h|deploy:)
+            --help:*|-h:*|:)
                 printf '%s\n' 'Usage: adp superplane deploy {profiles|preview|create|execution} [options]' \
+                    '       adp superplane capacity {preview|create|allocate|status|workload|receipt} [options]' \
                     'Original issue agents use their registered workspace and protected run; no laptop login or workspace discovery is needed.'
                 return 0 ;;
+            deploy:--help|deploy:-h|deploy:)
+                printf '%s\n' 'Usage: adp superplane deploy {profiles|preview|create|execution} [options]'
+                return 0 ;;
+            capacity:--help|capacity:-h|capacity:)
+                printf '%s\n' 'Usage: adp superplane capacity {preview|create|allocate|status|workload|receipt} [options]'
+                return 0 ;;
             deploy:profiles|deploy:preview|deploy:create|deploy:execution) exec_python_helper "adp-superplane.py" "$@"; return $? ;;
-            *) print_error "Issue-agent Superplane commands only support deploy profiles, preview, create and execution."; return 2 ;;
+            capacity:preview|capacity:create|capacity:allocate|capacity:status|capacity:workload|capacity:receipt) exec_python_helper "adp-superplane.py" "$@"; return $? ;;
+            *) print_error "Issue-agent Superplane commands only support deploy profiles, preview, create and execution, plus capacity preview, create, allocate, status, workload and receipt."; return 2 ;;
         esac
     fi
 

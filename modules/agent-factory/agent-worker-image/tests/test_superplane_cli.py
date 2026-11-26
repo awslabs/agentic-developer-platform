@@ -35,6 +35,88 @@ def installed_cli(home):
 
 
 class InstalledSuperplaneCli(unittest.TestCase):
+    def test_capacity_leaves_use_installed_shell_and_original_run_transport(self):
+        workspace = "00000000-0000-4000-8000-000000000001"
+        parent = "00000000-0000-4000-8000-000000000002"
+        approval = "00000000-0000-4000-8000-000000000003"
+        observed = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def respond(self):
+                size = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(size)) if size else None
+                observed.append((self.command, self.path, body, self.headers.get("Authorization")))
+                payload = json.dumps({"capacity_request_id": parent}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            do_POST = respond
+            do_GET = respond
+
+        with tempfile.TemporaryDirectory(prefix="capacity-cli-check-") as directory:
+            home = Path(directory)
+            cli = installed_cli(home)
+            credential = home / "fixture-credential"
+            claims = base64.urlsafe_b64encode(b'{"invocation_id":"fixture-run"}').decode().rstrip("=")
+            credential.write_text("header." + claims + ".fixture")
+            document = home / "request.json"
+            document.write_text(json.dumps({"request_id": parent}))
+            with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+                thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+                thread.start()
+                env = {
+                    "PATH": os.environ["PATH"], "HOME": directory,
+                    "ADP_AGENT_AUTHORITY_ENABLED": "true",
+                    "ADP_RUN_CREDENTIAL_FILE": str(credential),
+                    "SIGV4_PROXY_TARGET": "https://fixture.invalid/api/agent",
+                    "SIGV4_PROXY_PORT": str(server.server_port),
+                }
+
+                def invoke(*args):
+                    return subprocess.run([str(cli), *args], env=env, text=True, capture_output=True, timeout=20)
+
+                base = f"/superplane/v1/workspaces/{workspace}/capacity-requests"
+                cases = [
+                    ("preview", "POST", base + "/preview", []),
+                    ("create", "POST", base, ["--approval-id", approval, "--plan-revision", "a" * 64]),
+                    ("allocate", "POST", base + f"/{parent}/allocations", ["--id", parent]),
+                    ("status", "GET", base + f"/{parent}", ["--id", parent]),
+                    ("workload", "GET", base + f"/{parent}/workload", ["--id", parent]),
+                    ("receipt", "POST", base + f"/{parent}/workload-receipt", ["--id", parent]),
+                ]
+                try:
+                    for action, method, path, extra in cases:
+                        with self.subTest(action=action):
+                            args = ["superplane", "capacity", action, "--workspace", workspace, "--json", *extra]
+                            if method == "POST":
+                                args.extend(["--request-file", str(document), "--yes"])
+                            response = invoke(*args)
+                            self.assertEqual(response.returncode, 0, response.stderr + response.stdout)
+                            self.assertEqual(response.stderr, "")
+                            self.assertEqual(json.loads(response.stdout)["status"], "ok")
+                            actual_method, actual_path, body, authorization = observed[-1]
+                            self.assertEqual((actual_method, actual_path), (method, path))
+                            self.assertIsNone(authorization)
+                            if body is not None:
+                                self.assertEqual(body["product_run_id"], "fixture-run")
+                    self.assertEqual(len(observed), 6)
+                    for args in [
+                        ("superplane", "capacity", "delete"),
+                        ("--tenant", "foreign", "superplane", "capacity", "status"),
+                        ("--deployment", "foreign", "superplane", "capacity", "status"),
+                    ]:
+                        self.assertEqual(invoke(*args).returncode, 2)
+                    self.assertEqual(len(observed), 6)
+                finally:
+                    server.shutdown()
+                    thread.join(timeout=2)
+
     def test_preview_reaches_only_its_bound_transport_and_help_is_clean(self):
         workspace = "00000000-0000-4000-8000-000000000001"
         operation = "00000000-0000-4000-8000-000000000002"
@@ -248,6 +330,9 @@ class InstalledSuperplaneCli(unittest.TestCase):
                         ("status", "--help"),
                         ("superplane", "--help"),
                         ("superplane", "deploy", "--help"),
+                        ("superplane", "capacity", "--help"),
+                        ("superplane", "capacity", "-h"),
+                        ("superplane", "capacity"),
                     ]:
                         result = invoke(*args)
                         self.assertEqual(result.returncode, 0, result.stderr)
