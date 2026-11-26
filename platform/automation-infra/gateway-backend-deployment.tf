@@ -264,6 +264,9 @@ resource "aws_eks_access_entry" "gateway_backend" {
   cluster_name  = var.cluster_name
   principal_arn = aws_iam_role.gateway_backend[0].arn
   type          = "STANDARD"
+  # Dedicated read-only Context verification RBAC, owned by the Context root.
+  # Never use adp:trusted-deployment: it grants unrelated deployment authority.
+  kubernetes_groups = var.enable_context_deployment ? ["adp:${var.environment}:context-release-observer"] : []
 }
 
 resource "aws_eks_access_policy_association" "gateway_backend" {
@@ -282,7 +285,7 @@ resource "aws_eks_access_policy_association" "gateway_backend" {
 # identity and spawn throwaway clean-room pods in `adp-gateway-evals` (namespace
 # manifest: modules/gateway/k8s/eval-namespace.yaml; intended pod-only Role:
 # modules/agent-factory/infra/runner-rbac.tf, bound to Group
-# `adp:trusted-deployment`). This entry carries no Kubernetes groups, so that
+# `adp:trusted-deployment`). This entry does not carry that group, so that
 # Role grants it nothing, and the Admin policy above is scoped to `adp-gateway`
 # only. Grant namespace-scoped Edit in the evals namespace instead of adding the
 # group: the group is also bound in adp-gateway, adp-agents and agent-context,
