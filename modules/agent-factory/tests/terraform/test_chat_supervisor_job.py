@@ -18,6 +18,7 @@ def test_supervisor_job_stays_suspended_until_delegated_transport_is_ready():
     assert JOB["spec"]["suspend"] is True
     assert JOB["spec"]["backoffLimit"] == 0
     assert JOB["spec"]["activeDeadlineSeconds"] == 900
+    assert JOB["spec"]["template"]["metadata"]["annotations"]["karpenter.sh/do-not-disrupt"] == "true"
 
 
 def test_supervisor_job_projects_only_its_own_aws_identity():
@@ -89,6 +90,7 @@ def test_renderer_binds_supervisor_identity_and_keeps_job_suspended():
     assert result.stderr == ""
     manifest = yaml.safe_load(result.stdout)
     assert manifest["spec"]["suspend"] is True
+    assert manifest["spec"]["template"]["metadata"]["annotations"]["karpenter.sh/do-not-disrupt"] == "true"
     pod = manifest["spec"]["template"]["spec"]
     env = {item["name"]: item["value"] for item in pod["containers"][0]["env"]}
     assert env["AWS_ROLE_ARN"] == "arn:aws:iam::000000000000:role/adp-test-chat-supervisor-role"
