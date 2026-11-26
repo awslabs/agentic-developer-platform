@@ -197,6 +197,22 @@ async def test_definite_admission_refusal_does_not_strand_active_check(session, 
     assert setting.active_check_id is None
     assert "disallowed_persona" in setting.error
     assert setting.next_check_at > datetime.now(UTC)
+    # This retained check predates the higher default. Replaying it must not
+    # increase the frozen allowance at admission.
+    assert admission.admit.call_args.kwargs["limit_overrides"]["max_usd_per_task"] == 1
+
+
+async def test_flow_reserves_the_frozen_allowance_and_refuses_missing_headroom(session, monkeypatch):
+    flow, _, _, check, _ = await seeded(session)
+    check.charged_usd = Decimal("2")
+    monkeypatch.setattr("src.orchestration.policy_admission._observed_spend", AsyncMock(return_value=SimpleNamespace(total_usd=Decimal("24"))))
+    target = object()
+    monkeypatch.setattr("src.orchestration.flow_budget.flow_reservation_target", lambda **kwargs: target)
+    reserve = AsyncMock(return_value=SimpleNamespace(admitted=False))
+    monkeypatch.setattr("src.orchestration.flow_budget.get_flow_reservations", lambda: SimpleNamespace(reserve=reserve))
+    with pytest.raises(ValueError, match="No flow budget headroom"):
+        await supervisor.reserve_check(session, flow, SimpleNamespace(policy=object()), check)
+    reserve.assert_awaited_once_with("supervisor:" + check.id, Decimal("2"), [target])
 
 
 async def test_budget_outbox_requires_ack_but_response_callers_keep_best_effort():

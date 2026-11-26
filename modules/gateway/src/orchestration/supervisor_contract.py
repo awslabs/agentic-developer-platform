@@ -8,7 +8,10 @@ PERSONA = "agent-task-flow-supervisor"
 DEFAULT_MODEL = "global.anthropic.claude-opus-5-5"
 CONTEXT_ROOT = ".adp/supervisor"
 INTERVAL_SECONDS = 600
-MAX_CHECK_USD = 1
+# The Anthropic quote reserves a full-context ceiling, including cache writes.
+# Opus 5.5 needs about USD 9.70 at 4,096 output tokens even for a small prompt.
+# This is a reservation ceiling; verified usage replaces it after settlement.
+MAX_CHECK_USD = 10
 
 INSTRUCTIONS = """You are the single supervisor for this entire delivery flow, across all
 nodes and repositories. Guide the assigned agents; do not implement, deploy,

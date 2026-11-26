@@ -1,9 +1,12 @@
 """Flow-wide supervision remains optional and cannot alter accepted delivery."""
 
+import json
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from sqlalchemy import select
 
 from src.orchestration import supervisor as engine
@@ -59,12 +62,17 @@ async def test_disabled_supervisor_never_reads_evidence_or_reserves_spend(sessio
     assert flow.execution_paused is True
 
 
-async def test_one_active_check_across_multiple_nodes_and_repeated_ticks(session, monkeypatch):
+@pytest.mark.parametrize("owner_cap,expected", [(100, 10), (2, 2)])
+async def test_one_active_check_across_multiple_nodes_and_repeated_ticks(session, monkeypatch, owner_cap, expected):
     flow = await seed_flow(session)
     flow.execution_paused = False
     monkeypatch.setattr(
         "src.agentauth.task_admission_routes.get_admission",
-        lambda: SimpleNamespace(policies=SimpleNamespace(get=lambda **kwargs: {"status": "active", "allowed_personas": [engine.PERSONA]})),
+        lambda: SimpleNamespace(
+            policies=SimpleNamespace(
+                get=lambda **kwargs: {"status": "active", "allowed_personas": [engine.PERSONA], "limits": {"max_usd_per_task": owner_cap}}
+            )
+        ),
     )
     supervisor = FlowSupervisor(flow_id=flow.id, org_id=ORG_A, enabled=True, owner_id="human-1", revision=1)
     session.add(supervisor)
@@ -96,6 +104,31 @@ async def test_one_active_check_across_multiple_nodes_and_repeated_ticks(session
     assert len(list(await session.scalars(select(SupervisorCheck)))) == 1
     reserve.assert_not_awaited()  # Admission reserves only after the check is durable.
     assert len(first.submit["inputs"]["flow"]["nodes"]) == 2
+    assert first.charged_usd == Decimal(expected)
+
+
+async def test_default_opus_check_can_reserve_the_actual_provider_quote(monkeypatch):
+    from src.orchestration.provider_quotes import quote_request
+    from src.orchestration.supervisor_contract import DEFAULT_MODEL, MAX_CHECK_USD
+
+    # Exercise the real published model/context and quote adapter. A tiny
+    # prompt still reserves full context; a USD 1 cap failed live admission.
+    monkeypatch.setattr(
+        "src.budget.pricing_v2_reader.cached_rate_state",
+        lambda: SimpleNamespace(rows=(), source="bundled-test", generation_id=0, pointer_revision=0),
+    )
+    quote = await quote_request(
+        json.dumps(
+            {
+                "model": DEFAULT_MODEL,
+                "max_tokens": engine.LIMITS["max_output_tokens_per_turn"],
+                "messages": [{"role": "user", "content": "Assess the supplied flow."}],
+            }
+        ).encode(),
+        "/v1/messages",
+    )
+    assert quote.max_input_tokens == 1_000_000
+    assert Decimal(1) < quote.total_usd <= Decimal(MAX_CHECK_USD)
 
 
 async def test_prepared_check_cancelled_when_supervision_disabled(session):

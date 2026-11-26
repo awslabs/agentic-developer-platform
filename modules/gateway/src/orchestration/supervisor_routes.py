@@ -124,7 +124,7 @@ async def view(db, flow):
                 created_at=c.created_at,
                 completed_at=c.completed_at,
                 cost_usd=c.charged_usd if c.cost_settled else None,
-                reserved_usd=0 if c.cost_settled else 1,
+                reserved_usd=0 if c.cost_settled else c.charged_usd,
             )
             for c in checks
         ],
