@@ -60,7 +60,7 @@ def read(path):
 def configuration(value):
     require(isinstance(value, dict) and set(value) == {
         "version", "aws_profile", "account", "region", "environment", "source_revision",
-        "backends", "core", "repositories", "runtime",
+        "backends", "core", "repositories", "runtime", "deployment_verifier_role_arn",
     }, "unexpected customer tools configuration fields")
     require(type(value["version"]) is int and value["version"] == 1, "unsupported installer configuration")
     account, region, environment = (value[key] for key in ("account", "region", "environment"))
@@ -70,6 +70,9 @@ def configuration(value):
     require(isinstance(value["aws_profile"], str) and re.fullmatch(r"[A-Za-z0-9_.-]+", value["aws_profile"])
             and isinstance(value["source_revision"], str) and re.fullmatch(r"[a-f0-9]{40}", value["source_revision"]),
             "explicit profile and reviewed source revision required")
+    require(isinstance(value["deployment_verifier_role_arn"], str) and re.fullmatch(
+        rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]{{1,512}}", value["deployment_verifier_role_arn"]),
+        "explicit same-account deployment verifier role required")
     backends = value["backends"]
     require(isinstance(backends, dict) and set(backends) == {"bootstrap", "shared", "platform"},
             "all three original tools backends are required")
@@ -92,7 +95,7 @@ def configuration(value):
             "explicit existing core bindings required")
     for field, pattern in {
         "cluster": r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", "rest_api_id": r"[a-z0-9]{1,20}",
-        "api_stage": r"[A-Za-z0-9_-]+", "browser_namespace": r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]",
+        "api_stage": r"[A-Za-z0-9_-]{1,128}", "browser_namespace": r"[a-z0-9][a-z0-9-]{0,61}[a-z0-9]",
         "oidc_provider_arn": rf"arn:aws:iam::{account}:oidc-provider/oidc\.eks\.{region}\.amazonaws\.com/id/[A-Za-z0-9]+",
     }.items():
         require(isinstance(core[field], str) and re.fullmatch(pattern, core[field]), "invalid core reference")
@@ -111,6 +114,22 @@ def configuration(value):
             and all(type(runtime[key]) is bool for key in ("browser_admission", "search_admission")),
             "explicit bounded runtime selections required")
     return deepcopy(value)
+
+
+def deployment_verifier(config, identity, role):
+    """Bind the configured IAM role to this exact STS session, including RoleId."""
+    arn, account = config["deployment_verifier_role_arn"], config["account"]
+    name = arn.rsplit("/", 1)[1]
+    prefix = f"arn:aws:sts::{account}:assumed-role/{name}/"
+    session_arn = identity.get("Arn", "")
+    require(identity.get("Account") == account and session_arn.startswith(prefix),
+            "deployment verifier differs from current STS account or role")
+    session = session_arn.removeprefix(prefix)
+    require(re.fullmatch(r"[A-Za-z0-9_+=,.@-]{2,64}", session) and role.get("Arn") == arn
+            and role.get("RoleName") == name and isinstance(role.get("RoleId"), str) and bool(role["RoleId"])
+            and identity.get("UserId") == f"{role['RoleId']}:{session}",
+            "deployment verifier RoleId/session differs from IAM readback")
+    return {"role_arn": arn, "role_id": role["RoleId"], "session_arn": session_arn, "user_id": identity["UserId"]}
 
 
 def state_resource(state, address):
@@ -190,6 +209,8 @@ class Installer:
         require(actual.get("Account") == c["account"] and actual.get("Arn", "").startswith(f"arn:aws:sts::{c['account']}:assumed-role/"),
                 "selected profile must assume a role in the confirmed account")
         write(self.attempt / "identity.json", actual)
+        selected_role = self.aws("iam", "get-role", "--role-name", c["deployment_verifier_role_arn"].rsplit("/", 1)[1])["Role"]
+        write(self.attempt / "deployment-verifier.private.json", deployment_verifier(c, actual, selected_role))
         for bucket in {backend["bucket"] for backend in c["backends"].values()}:
             self.aws("s3api", "head-bucket", "--bucket", bucket, "--expected-bucket-owner", c["account"])
             require(self.aws("s3api", "get-bucket-versioning", "--bucket", bucket).get("Status") == "Enabled", "versioned original backend required")
@@ -201,8 +222,7 @@ class Installer:
         self.aws("apigateway", "get-rest-api", "--rest-api-id", c["core"]["rest_api_id"])
         self.aws("apigateway", "get-stage", "--rest-api-id", c["core"]["rest_api_id"], "--stage-name", c["core"]["api_stage"])
         # These are retained core roles, never installer-owned imports.
-        for role in (f"adp-{c['environment']}-role-tools-facade", f"adp-{c['environment']}-role-tools-reconciler",
-                     f"ADP-Agent-{c['environment']}-platform"):
+        for role in (f"adp-{c['environment']}-role-tools-facade", f"adp-{c['environment']}-role-tools-reconciler"):
             require(self.aws("iam", "get-role", "--role-name", role)["Role"]["Arn"] == f"arn:aws:iam::{c['account']}:role/{role}",
                     "required core role missing or foreign")
         kubeconfig = self.attempt / "kubeconfig"
@@ -335,6 +355,7 @@ class Installer:
                 "assertion_signing_key_arn": self.output("assertion_signing_key_arn"),
                 "interceptor_execution_role_arn": self.output("interceptor_execution_role_arn"),
                 "interceptor_lambda_arn": self.output("interceptor_function_arn") + ":live",
+                "gateway_primary_verifier_role_arn": c["deployment_verifier_role_arn"],
                 "shared_tools_function_name": f"adp-{env}-shared-tools-shared"}
 
     def stage(self, name, variables, *, apply):

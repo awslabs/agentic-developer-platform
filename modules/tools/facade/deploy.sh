@@ -15,7 +15,7 @@ namespace=${ADP_TOOLS_NAMESPACE:-adp-gateway}
 bucket=${ADP_TOOLS_STATE_BUCKET:?Set the source staging bucket}
 source_sha=${ADP_SOURCE_REVISION:?Set the reviewed source revision}
 [[ "$environment" =~ ^(dev|prod)$ && "$region" =~ ^[a-z]{2}-[a-z]+-[0-9]+$ && "$account" =~ ^[0-9]{12}$ ]] || exit 2
-[[ "$cluster" =~ ^[a-zA-Z][a-zA-Z0-9_-]{0,99}$ && "$namespace" == adp-gateway && "$bucket" =~ ^[a-z0-9.-]{3,63}$ ]] || exit 2
+[[ "$cluster" =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$ && "$namespace" == adp-gateway && "$bucket" =~ ^[a-z0-9.-]{3,63}$ ]] || exit 2
 [[ "$source_sha" =~ ^[0-9a-f]{40}$ && "$(git -C "$root" rev-parse HEAD)" == "$source_sha" ]] || exit 2
 
 repository=adp-tools-facade
@@ -86,7 +86,7 @@ verify_cleanup_provider() {
   ' <<< "$provider_configuration" >/dev/null || { echo 'Cleanup provider release is not ready' >&2; exit 1; }
 }
 verify_cleanup_provider
-[[ "$auth_base" =~ ^https://[a-z0-9]+\.execute-api\.${region}\.amazonaws\.com/[a-z0-9]+$ ]] || { echo 'Unexpected gateway invoke URL' >&2; exit 1; }
+[[ "$auth_base" =~ ^https://[a-z0-9]+\.execute-api\.${region}\.amazonaws\.com/[A-Za-z0-9_-]{1,128}$ ]] || { echo 'Unexpected gateway invoke URL' >&2; exit 1; }
 auth_url="${auth_base}/internal/v1/tools/authorize"
 
 image_digest() {

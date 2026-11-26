@@ -37,6 +37,7 @@ VARIABLES = {"aws_account_id": ACCOUNT, "aws_region": REGION, "environment": "de
 def config():
     return {"version": 1, "aws_profile": "example", "account": ACCOUNT, "region": REGION,
             "environment": "dev", "source_revision": SOURCE,
+            "deployment_verifier_role_arn": ROLE + "example-operator",
             "backends": {name: {"bucket": "example-tools-state", "key": f"tools/{'agentcore/shared' if name == 'shared' else name}/dev.tfstate",
                                 "region": REGION, "encrypt": True, "use_lockfile": True}
                          for name in ("bootstrap", "shared", "platform")},
@@ -402,3 +403,91 @@ def test_partial_shared_image_build_reuses_tag_and_never_builds_after_denied_rea
     assert result.returncode == (0 if outcome == "exists" else 1)
     if outcome == "exists":
         assert result.stdout.decode().strip().endswith("@sha256:" + "c" * 64)
+
+
+def operator_identity():
+    return {"Account": ACCOUNT, "Arn": f"arn:aws:sts::{ACCOUNT}:assumed-role/example-operator/original-session",
+            "UserId": "AROAEXAMPLE:original-session"}
+
+
+def operator_role():
+    return {"Arn": ROLE + "example-operator", "RoleName": "example-operator", "RoleId": "AROAEXAMPLE"}
+
+
+def test_current_sts_session_must_be_the_explicit_iam_verifier():
+    assert installer.deployment_verifier(config(), operator_identity(), operator_role())["role_id"] == "AROAEXAMPLE"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("Account", "123456789012"), ("Arn", f"arn:aws:sts::{ACCOUNT}:assumed-role/other-operator/original-session"),
+    ("Arn", f"arn:aws:sts::{ACCOUNT}:assumed-role/example-operator/other-session"),
+    ("Arn", f"arn:aws:sts::{ACCOUNT}:assumed-role/example-operator/original-session/extra"),
+    ("UserId", "AROAOTHER:original-session"), ("UserId", "AROAEXAMPLE:other-session"),
+])
+def test_operator_account_role_and_session_mismatch_refused(field, value):
+    identity = operator_identity()
+    identity[field] = value
+    with pytest.raises(Refused):
+        installer.deployment_verifier(config(), identity, operator_role())
+
+
+@pytest.mark.parametrize("field,value", [("Arn", ROLE + "other-operator"), ("RoleId", "AROACHANGED"), ("RoleName", "other-operator")])
+def test_iam_readback_must_match_current_session(field, value):
+    role = operator_role()
+    role[field] = value
+    with pytest.raises(Refused):
+        installer.deployment_verifier(config(), operator_identity(), role)
+
+
+def test_explicit_verifier_preserves_default_maintenance_policy_without_native_authority():
+    original = invocation_policy(VARIABLES, IDENTITY["gateway_arn"])
+    assert invocation_policy({**VARIABLES, "gateway_primary_verifier_role_arn": ""}, IDENTITY["gateway_arn"]) == original
+    selected = invocation_policy({**VARIABLES, "gateway_primary_verifier_role_arn": ROLE + "example-operator"}, IDENTITY["gateway_arn"])
+    assert selected["Statement"][0] == original["Statement"][0]
+    assert selected["Statement"][1]["Principal"] == {"AWS": [ROLE + "example-operator"]}
+    assert selected["Statement"][2]["Condition"]["ArnNotEquals"]["aws:PrincipalArn"] == [VARIABLES["tools_facade_role_arn"], ROLE + "example-operator"]
+    assert "ADP-Agent-dev-platform" not in json.dumps(selected) and "kms:" not in json.dumps(selected)
+    with pytest.raises(Refused):
+        invocation_policy({**VARIABLES, "gateway_primary_verifier_role_arn": "arn:aws:iam::123456789012:role/foreign"}, IDENTITY["gateway_arn"])
+
+
+def test_accepted_customer_cluster_and_stage_reach_facade_image_validation(tmp_path):
+    selected = config()
+    selected["core"].update(cluster="1customer-cluster", api_stage="Customer_Stage-1")
+    installer.configuration(selected)
+    runtime = binding()
+    runtime["cluster"] = selected["core"]["cluster"]
+    runtime["auth_base"] = runtime["auth_base"].removesuffix("dev") + selected["core"]["api_stage"]
+    runtime_validate(runtime)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls.jsonl"
+    aws = bin_dir / "aws"
+    parameters = {"gateway-url": IDENTITY["gateway_url"], "assertion-signing-key-arn": runtime["assertion_key_arn"],
+                  "execution-table-name": runtime["execution_table"], "caller-role-arn": runtime["facade_role_arn"],
+                  "reconciler-signing-key-arn": runtime["reconciler_key_arn"], "apigw-invoke-url": runtime["auth_base"]}
+    provider = {"FunctionArn": f"arn:aws:lambda:{REGION}:{ACCOUNT}:function:adp-dev-shared-tools-shared",
+                "Role": ROLE + "adp-dev-shared-tools-shared-lambda", "State": "Active", "LastUpdateStatus": "Successful",
+                "Environment": {"Variables": {"ADP_TOOLS_RECONCILER_KEY_ARN": runtime["reconciler_key_arn"],
+                                              "ADP_TOOLS_RECONCILER_ROLE_ARN": ROLE + "adp-dev-role-tools-reconciler"}}}
+    aws.write_text("#!/usr/bin/env python3\nimport sys,json,pathlib\na=sys.argv[1:]\n"
+                   f"with pathlib.Path({str(calls)!r}).open('a') as f: f.write(json.dumps(a)+'\\n')\n"
+                   f"params={parameters!r}\nprovider={provider!r}\n"
+                   "if a[:2]==['ssm','get-parameter']: print(params[a[a.index('--name')+1].rsplit('/',1)[1]])\n"
+                   "elif a[:2]==['lambda','get-function-configuration']: print(json.dumps(provider))\n"
+                   "elif a[:2]==['eks','update-kubeconfig']: pass\n"
+                   "else: sys.exit(97)\n")
+    aws.chmod(0o700)
+    kubectl = bin_dir / "kubectl"
+    kubectl.write_text("#!/bin/sh\nexit 0\n")
+    kubectl.chmod(0o700)
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    env = {key: value for key, value in os.environ.items() if not key.startswith("ADP_")}
+    env.update(PATH=str(bin_dir) + ":" + os.environ["PATH"], ADP_TOOLS_ENVIRONMENT="dev", ADP_TOOLS_AWS_REGION=REGION,
+               ADP_TOOLS_ACCOUNT_ID=ACCOUNT, ADP_TOOLS_EKS_CLUSTER_NAME=selected["core"]["cluster"],
+               ADP_TOOLS_STATE_BUCKET="example-tools-state", ADP_SOURCE_REVISION=revision,
+               ADP_TOOLS_FACADE_ROLLBACK_IMAGE="stop-after-input-validation")
+    result = subprocess.run(["bash", str(ROOT / "modules/tools/facade/deploy.sh")], env=env, capture_output=True)
+    assert result.returncode == 2
+    assert any(json.loads(line)[:2] == ["ecr", "describe-images"] for line in calls.read_text().splitlines())
+    assert b"Unexpected gateway invoke URL" not in result.stderr

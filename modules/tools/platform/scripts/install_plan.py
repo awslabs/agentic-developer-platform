@@ -62,7 +62,9 @@ def known_except(change, allowed):
 def invocation_policy(variables, gateway_arn):
     account, env = variables["aws_account_id"], variables["environment"]
     facade = variables["tools_facade_role_arn"]
-    verifier = [f"arn:aws:iam::{account}:role/ADP-Agent-{env}-platform"]
+    verifier = [variables.get("gateway_primary_verifier_role_arn") or f"arn:aws:iam::{account}:role/ADP-Agent-{env}-platform"]
+    require(re.fullmatch(rf"arn:aws:iam::{account}:role/[A-Za-z0-9+=,.@_/-]{{1,512}}", verifier[0]),
+            "primary verifier must be an exact same-account role")
     return {"Version": "2012-10-17", "Statement": [
         {"Sid": "AllowToolsFacade", "Effect": "Allow", "Principal": {"AWS": facade},
          "Action": "bedrock-agentcore:InvokeGateway", "Resource": gateway_arn},

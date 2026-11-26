@@ -28,6 +28,7 @@ S3 key inventory, never by ignoring a failed state read.
   "region": "us-east-1",
   "environment": "dev",
   "source_revision": "0000000000000000000000000000000000000000",
+  "deployment_verifier_role_arn": "arn:aws:iam::000000000000:role/example-deployment-operator",
   "backends": {
     "bootstrap": {
       "bucket": "example-tools-state",
@@ -82,10 +83,20 @@ facade and gateway are connected. Code Interpreter remains disabled.
 Existing core prerequisites are an active EKS cluster and OIDC provider, the
 gateway namespace and selected Browser namespace, the real REST API/stage and
 Task authority routes, the gateway's API invoke URL parameter, the retained
-facade/reconciler roles, and the environment platform verifier role. The
+facade/reconciler roles, and the explicitly selected deployment operator role. The
 installer does not create or adopt those core resources. Each S3 backend must
 already be versioned and locked. Use `dynamodb_table` with its original name
 instead of `use_lockfile` when that is the existing backend configuration.
+
+`deployment_verifier_role_arn` must identify the active profile's assumed role.
+The installer verifies its exact STS session ARN/UserId against IAM GetRole's
+ARN/RoleId before proceeding. It passes this as the release root's primary
+verifier and does not create or use another connection role. Preserve
+`gateway_primary_verifier_role_arn` in subsequent customer release inputs. When
+that override is omitted, the existing maintenance default remains
+`ADP-Agent-<environment>-platform`. IAM gateway admission still requires the
+facade's signed assertion, including discovery; it does not authorize native
+tests, tenant access or KMS signing by the operator.
 
 Set `repositories.create` only when the original bootstrap state owns or will
 own the two new shared repositories. False reuses external repositories without

@@ -39,7 +39,7 @@ def validate(value):
         "assertion_key_arn": rf"arn:aws:kms:{region}:{account}:key/[a-f0-9-]+",
         "reconciler_key_arn": rf"arn:aws:kms:{region}:{account}:key/[a-f0-9-]+",
         "gateway_kms_key_arn": rf"arn:aws:kms:{region}:{account}:key/[a-f0-9-]+",
-        "auth_base": rf"https://[a-z0-9]+\.execute-api\.{region}\.amazonaws\.com/[A-Za-z0-9_-]+",
+        "auth_base": rf"https://[a-z0-9]+\.execute-api\.{region}\.amazonaws\.com/[A-Za-z0-9_-]{{1,128}}",
         "facade_image": rf"{account}\.dkr\.ecr\.{region}\.amazonaws\.com/adp-tools-facade@sha256:[a-f0-9]{{64}}",
     }
     require(all(isinstance(value[key], str) and re.fullmatch(pattern, value[key]) for key, pattern in patterns.items()),
