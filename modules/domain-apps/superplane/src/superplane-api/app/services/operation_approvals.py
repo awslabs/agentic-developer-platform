@@ -188,7 +188,7 @@ class ApprovalService:
                 max_cost_micros=envelope.max_cost_micros,
                 # STS requires a 900-second session inside the recorded authority.
                 # A 15-minute ticket is already too short when execution starts.
-                # Lifecycle and controller tickets cover the approved runtime
+                # Lifecycle, controller and capacity tickets cover the approved runtime
                 # plus dispatch headroom. Replays above never renew expiry.
                 expires_at=datetime.now(UTC)
                 + timedelta(
@@ -196,6 +196,7 @@ class ApprovalService:
                     if (
                         request.parameters.get("lifecycle_request")
                         or request.parameters.get("controller_plan")
+                        or request.parameters.get("capacity_strategy_sha256")
                     )
                     else 900
                 ),
