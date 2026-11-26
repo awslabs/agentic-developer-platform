@@ -244,7 +244,7 @@ jobs:
           cache: npm
           cache-dependency-path: modules/agent-factory/codex-reviewer/package-lock.json
       - name: Test packaged Superplane CLI
-        run: python3 -m unittest discover -s modules/agent-factory/agent-worker-image/tests -p test_superplane_cli_packaging.py
+        run: python3 -m unittest discover -s modules/agent-factory/agent-worker-image/tests -p 'test_superplane_cli*.py'
       - name: Test worker rollout ordering
         run: python3 -m unittest discover -s platform/scripts/tests -p test_worker_image_rollout.py
       - name: Build and test Codex adapter
