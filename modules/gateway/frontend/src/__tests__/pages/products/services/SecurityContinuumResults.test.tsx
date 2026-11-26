@@ -161,6 +161,7 @@ it.each(['resolved', 'rejected'])('requires confirmed defaults for a new repair 
   await waitFor(() => expect(api.getContinuumRemediationStatus).toHaveBeenCalledTimes(1));
   const start = screen.getByRole('button', { name: 'Apply remediation with ADP' });
   expect(start).toBeDisabled();
+  expect(screen.getByText('Review and start this repair').closest('details')).not.toHaveAttribute('open');
   expect(revealDetails(screen.getByText('Loading saved repair settings…'))).toBeVisible();
   fireEvent.click(start);
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
@@ -168,7 +169,10 @@ it.each(['resolved', 'rejected'])('requires confirmed defaults for a new repair 
     if (outcome === 'resolved') pending.resolve(defaults);
     else pending.reject({ status: 503 });
   });
-  if (outcome === 'resolved') expect(start).toBeEnabled();
+  if (outcome === 'resolved') {
+    expect(start).toBeEnabled();
+    expect(screen.getByText('Review and start this repair').closest('details')).toHaveAttribute('open');
+  }
   else {
     expect(start).toBeDisabled();
     expect(screen.getByRole('alert')).toHaveTextContent('Repair settings or saved progress could not be loaded');

@@ -18,11 +18,15 @@ it('defaults off and saves only the product preference, keeping delivery and sca
     ...configuration, settings: { ...configuration.settings, continuum_auto_remediate: true },
   } });
   render(<SecurityRemediationControls productId="product" projectId="project" resultId="result" configuration={saved} onProgress={onProgress} />);
+  const preferences = screen.getByText('Automatic remediation for new scans: Off');
+  expect(preferences.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(preferences);
   const checkbox = screen.getByRole('checkbox', { name: 'Automatically apply remediation after new Continuum scans' });
   expect(checkbox).not.toBeChecked();
   expect(api.saveSecurityConfiguration).not.toHaveBeenCalled();
   fireEvent.click(checkbox);
   await waitFor(() => expect(checkbox).toBeChecked());
+  expect(screen.getByText('Automatic remediation for new scans: On')).toBeVisible();
   expect(api.saveSecurityConfiguration).toHaveBeenCalledExactlyOnceWith('product', 'project', { continuum_auto_remediate: true }, '"configuration-one"');
   expect(screen.getByText(/For existing findings/)).toBeInTheDocument();
 });
