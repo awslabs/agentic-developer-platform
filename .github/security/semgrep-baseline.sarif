@@ -6598,9 +6598,9 @@
           },
           "properties": {
             "review": {
-              "justification": "The fetch destination is the current protected GitLab session origin plus an immutable project ID and an allowlisted project-relative operation. Caller strings and MR/issue text cannot replace the origin. HTTPS validation rejects URL userinfo/query/fragment, the project identity is a positive safe integer, and fetch refuses redirects while using only that project credential. The prior same-sink review is invalidated solely because its checkout dependency changed for AI-DLC branch handling; fresh inspection finds the origin/session/credential guards unchanged.",
+              "justification": "The destination remains the protected own-run GitLab session origin plus its immutable project ID and an allowlisted project-relative operation. HTTPS, URL userinfo/query/fragment rejection, positive integer project identity, scoped token lookup and redirect refusal are unchanged. The only changed dependency adds dispatch model hints and a bounded private native failure-report path/read; neither change writes the GitLab origin, project or token binding, nor supplies an API host/path. Static review of the current eight-source call chain finds no caller-selected URL reaching this sink under the existing protected-worker and deployment-owned registration boundary.",
               "sources": {
-                "modules/agent-factory/agent-worker-image/entrypoint.py": "3b78a0dcbbb04ca572fc2e19301c24ebbf99bb684631710b32713c223d433ca9",
+                "modules/agent-factory/agent-worker-image/entrypoint.py": "5afa6e8537078f6a2a9bdd672bc8f144ae04080b7ee9e31e5befafc1f997d487",
                 "modules/agent-factory/agent-worker-image/lib/gitlab_checkout.py": "431a984df3d96d9dfd09dc376520d1226dcd5797eeceaa61793a51c8744a811b",
                 "modules/agent-factory/agent-worker-image/lib/status_gateway_client.py": "bee797ddc7cdb1ee8a1389bad9a096c578696f76d81a57c57aa87685d549388e",
                 "modules/agent-factory/codex-reviewer/src/gitlab-cli.ts": "ab26c73c39766d97ee67b969df00c022a4bb21af29ecf9b39849a6da53a7b75c",
@@ -6610,9 +6610,10 @@
                 "modules/gateway/src/agentauth/run_services.py": "b825012a3b65dd300c0e5ada1a2e2f91712b258aa6fcf3cc8079497b0fe4da90"
               },
               "evidence": [
-                "docs/security/reviews/2026-11-26-semgrep-source-review.json"
+                "docs/security/reviews/2026-11-26-semgrep-source-review.json",
+                "docs/security/reviews/2026-11-26-semgrep-gitlab-worker-parity-review.json"
               ],
-              "reviewed_revision": "a1ff960157acd8053b035c397e9637e56e1787cb"
+              "reviewed_revision": "72838e271f6f673c41e54c623b534512e9fc2a2e"
             }
           },
           "ruleId": "tmp.gitlab.nodejs_scan.javascript-ssrf-rule-node_ssrf"
