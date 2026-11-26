@@ -147,6 +147,57 @@ def test_supervisor_transport_does_not_admit_arbitrary_actions(transport):
     assert calls == []
 
 
+@pytest.mark.parametrize("detail,busy", [
+    ("Engine is updating this flow; inspect again before requesting recovery", True),
+    ("Steering target attempt changed", False),
+    ("private-server-value", False),
+])
+def test_supervisor_conflict_returns_refusal_without_claiming_artifact(transport, monkeypatch, detail, busy):
+    calls, _ = transport
+    original = client.requests.Session.post
+
+    def post(session, url, **kwargs):
+        response = original(session, url, **kwargs)
+        if url.endswith("/supervisor-operation"):
+            response.status_code = 409
+            response.raw.read.return_value = json.dumps({"detail": detail}).encode()
+        return response
+
+    monkeypatch.setattr(client.requests.Session, "post", post)
+    run = client.TaskRunClient()
+    run.bootstrap({"schema_version": "1.0", "task_id": "task-test", "invocation_id": "invocation-test"})
+    monkeypatch.setattr(run, "artifact", lambda _: pytest.fail("A refusal is not confirmed tool evidence"))
+    body = {"attempt": {"run": {"task_id": "task-test"}}, "operation_id": "operation-test"}
+    result = run.tool("flow_supervisor.inspect", body)
+    assert len(calls) == 2  # No automatic HTTP retry.
+    assert result["operation_status"] == "rejected"
+    assert result["result"]["status"] == "refused"
+    assert result["result"]["retry_after_inspection"] is busy
+    assert result["error_code"] == ("supervisor_engine_busy" if busy else "supervisor_conflict")
+    assert "artifact" not in result and detail not in json.dumps(result)
+    assert result["operation_id"] == "operation-test" and result["task_id"] == "task-test"
+
+
+@pytest.mark.parametrize("status", [401, 403, 422, 500, 503])
+def test_supervisor_authority_and_unknown_failures_remain_fatal(transport, monkeypatch, status):
+    calls, _ = transport
+    original = client.requests.Session.post
+
+    def post(session, url, **kwargs):
+        response = original(session, url, **kwargs)
+        if url.endswith("/supervisor-operation"):
+            response.status_code = status
+        return response
+
+    monkeypatch.setattr(client.requests.Session, "post", post)
+    run = client.TaskRunClient()
+    run.bootstrap({"schema_version": "1.0", "task_id": "task-test", "invocation_id": "invocation-test"})
+    expected = client.TaskRunClientUnavailable if status >= 500 else client.TaskRunClientError
+    with pytest.raises(expected):
+        run.tool("flow_supervisor.steer", {"attempt": {"run": {"task_id": "task-test"}}, "operation_id": "test"})
+    assert len(calls) == 2
+
+
 def test_bootstrap_has_only_workload_proof_run_calls_add_opaque_credential(transport):
     calls, proof = transport
     run = client.TaskRunClient()

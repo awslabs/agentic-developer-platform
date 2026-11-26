@@ -58,6 +58,13 @@ most 24 tool operations and eight model turns, within the owner's tighter limits
 and the existing USD10 per-check reservation ceiling. Actual model usage settles
 through the existing Task ledger. The accepted flow budget is not enlarged.
 
+An HTTP 409 from a supervisor tool is returned to the SDK as a rejected tool
+result, so a conflict does not kill the check. Only the gateway's explicit
+engine-lock rollback permits another identical mutation after a successful
+fresh inspection. Other conflicts and unknown outcomes retain their original
+receipt; authorization failures and server/transport failures still stop the
+Task. Refusals are not presented as confirmed tool artifacts or successful work.
+
 ## Scheduling and visibility
 
 Enabling supervision makes a check eligible immediately. The scheduler examines

@@ -20,23 +20,35 @@ export const OPERATIONS = {
 export function supervisorTools(bridge) {
   const grants = new Set(bridge.start.tool_grants ?? []);
   const requests = new Map();
+  let inspectionEpoch = 0;
   let pending = Promise.resolve();
   const tools = Object.entries(OPERATIONS).filter(([name]) => grants.has('flow_supervisor.' + name)).map(([name, definition]) => ({
     name, description: definition.description, schema: definition.schema,
     execute: async input => {
       const payload = definition.schema.strict().parse(input);
       const key = JSON.stringify([name, payload]);
-      if (['steer', 'recover'].includes(name) && requests.has(key)) return requests.get(key);
+      if (['steer', 'recover'].includes(name) && requests.has(key)) {
+        const prior = requests.get(key);
+        // A known rollback may be tried again only after confirmed fresh reads.
+        // Unknown outcomes and all other refusals retain their original receipt.
+        if (prior.busyAt === undefined || inspectionEpoch <= prior.busyAt) return prior.promise;
+        requests.delete(key);
+      }
+      const entry = {};
       // SDKs may emit several tool calls in one model turn. The Task host
       // admits one outstanding tool operation, so serialize physical requests.
       const operation = pending.then(async () => {
         const receipt = await bridge.tool('flow_supervisor.' + name, payload);
+        if (name === 'inspect' && receipt.operation_status === 'confirmed' && receipt.result?.status === 'observed') inspectionEpoch++;
+        if (receipt.operation_status === 'rejected' && receipt.error_code === 'supervisor_engine_busy'
+            && receipt.result?.retry_after_inspection === true) entry.busyAt = inspectionEpoch;
         const reference = bridge.evidence.get(receipt.artifact?.artifact_id);
         return { content: [{ type: 'text', text: JSON.stringify({ ...receipt, evidence_refs: reference ? [reference] : [] }) }],
           isError: receipt.operation_status !== 'confirmed' || receipt.result?.status === 'refused' };
       });
       pending = operation.catch(() => {});
-      if (['steer', 'recover'].includes(name)) requests.set(key, operation);
+      entry.promise = operation;
+      if (['steer', 'recover'].includes(name)) requests.set(key, entry);
       return operation;
     },
   }));

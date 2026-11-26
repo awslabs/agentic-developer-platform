@@ -46,6 +46,78 @@ test('parallel SDK inspections are serialized through the single-operation host'
   assert.deepEqual(observed, ['flow', 'node']);
 });
 
+for (const name of ['steer', 'recover']) {
+  test(`${name} retries a known rollback only after fresh successful inspection`, async () => {
+    const bridge = new HostBridge(start(), () => {});
+    let mutations = 0, observed = false;
+    bridge.tool = async operation => {
+      if (operation.endsWith('.inspect')) return { operation_status: 'confirmed', result: { status: observed ? 'observed' : 'unavailable' } };
+      mutations++;
+      return mutations === 1 ? { operation_status: 'rejected', error_code: 'supervisor_engine_busy',
+        result: { status: 'refused', retry_after_inspection: true } }
+        : { operation_status: 'confirmed', result: { status: 'requested' } };
+    };
+    const definitions = supervisorTools(bridge);
+    const mutation = definitions.find(tool => tool.name === name);
+    const inspect = definitions.find(tool => tool.name === 'inspect');
+    const payload = name === 'steer' ? { node_id: node, run_id: 'run', expected_attempt: 1, reason: 'Keep scope small', instruction: 'Use the README', context: 'Record advice' }
+      : { node_id: node, preview_id: randomUUID(), reason: 'Request permitted recovery' };
+    assert.equal((await mutation.execute(payload)).isError, true);
+    await mutation.execute(payload);
+    assert.equal(mutations, 1);
+    await inspect.execute({ kind: 'flow' });
+    await mutation.execute(payload);
+    assert.equal(mutations, 1, 'Unavailable inspection does not permit retry');
+    observed = true;
+    await inspect.execute({ kind: 'flow' });
+    assert.equal((await mutation.execute(payload)).isError, false);
+    await mutation.execute(payload);
+    assert.equal(mutations, 2, 'Successful request remains idempotent');
+  });
+}
+
+test('fresh inspection never replays unknown mutations or other conflicts', async () => {
+  for (const refusal of [{ operation_status: 'unknown' }, { operation_status: 'rejected', error_code: 'supervisor_conflict' }]) {
+    const bridge = new HostBridge(start(), () => {});
+    let calls = 0;
+    bridge.tool = async name => name.endsWith('.inspect') ? { operation_status: 'confirmed', result: { status: 'observed' } }
+      : (calls++, refusal);
+    const definitions = supervisorTools(bridge);
+    const recover = definitions.find(tool => tool.name === 'recover');
+    const payload = { node_id: node, preview_id: randomUUID(), reason: 'Existing policy only' };
+    await recover.execute(payload);
+    await definitions.find(tool => tool.name === 'inspect').execute({ kind: 'flow' });
+    await recover.execute(payload);
+    assert.equal(calls, 1);
+  }
+});
+
+test('real Claude SDK continues from conflicts to inspection, guidance and report', { timeout: 45000 }, async () => {
+  const initial = start();
+  const bridge = new HostBridge(initial, () => {});
+  let inspections = 0, steering = 0;
+  bridge.tool = async name => {
+    const busy = { operation_status: 'rejected', error_code: 'supervisor_engine_busy', result: { status: 'refused', retry_after_inspection: true } };
+    if (name.endsWith('.inspect')) return ++inspections === 1 ? busy : { operation_status: 'confirmed', result: { status: 'observed' } };
+    return ++steering === 1 ? busy : { operation_status: 'confirmed', result: { status: 'queued' } };
+  };
+  const guidance = { node_id: node, run_id: 'run', expected_attempt: 1, reason: 'Avoid scope drift', instruction: 'Use the README', context: 'Record guidance' };
+  const steps = [['inspect', { kind: 'flow' }], ['inspect', { kind: 'flow' }], ['steer', guidance],
+    ['inspect', { kind: 'flow' }], ['steer', guidance], ['submit_report', { summary: 'Guidance queued after fresh inspection.', uncertainties: ['Delivery unverified'] }]];
+  let calls = 0;
+  bridge.model = async () => {
+    const [name, input] = steps[calls++];
+    return { turn_id: randomUUID(), content: [{ type: 'tool_use', id: 'toolu_conflict' + calls, name: 'mcp__supervisor__' + name, input }],
+      stop_reason: 'tool_use', usage: { input_tokens: 100, output_tokens: 50 } };
+  };
+  const report = await runSupervisor(initial, bridge);
+  assert.equal(calls, 6);
+  assert.equal(inspections, 3);
+  assert.equal(steering, 2);
+  assert.match(report.summary, /queued/);
+  assert.deepEqual(report.uncertainties, ['Delivery unverified']);
+});
+
 test('real Claude SDK investigates, previews, requests recovery and reports the observed result', { timeout: 45000 }, async () => {
   const initial = start();
   initial.limits.max_turns = 4;

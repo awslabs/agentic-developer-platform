@@ -61,6 +61,14 @@ class TaskRunClientUnavailable(TaskRunClientError):
     """Transport failure with an unknown durable operation outcome."""
 
 
+class TaskSupervisorConflict(TaskRunClientError):
+    """A known supervisor refusal, not a lost or successful operation response."""
+
+    def __init__(self, *, engine_busy: bool = False):
+        self.code = "supervisor_engine_busy" if engine_busy else "supervisor_conflict"
+        super().__init__(self.code)
+
+
 def _decode_segment(value: str) -> dict:
     try:
         raw = base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
@@ -251,6 +259,20 @@ class TaskRunClient:
                 ) as response:
                     if response.status_code >= 500:
                         raise TaskRunClientUnavailable(f"task {action} outcome unavailable (HTTP {response.status_code})")
+                    if action == "supervisor-operation" and response.status_code == 409:
+                        # This endpoint rolls back its transaction on lock contention.
+                        # Only that exact refusal permits retry after fresh inspection.
+                        # Other conflicts stay non-retryable; never echo arbitrary
+                        # server content into the child or confuse a 5xx with refusal.
+                        raw = response.raw.read(4097, decode_content=True)
+                        try:
+                            conflict = json.loads(raw) if len(raw) <= 4096 else None
+                        except (ValueError, UnicodeDecodeError):
+                            conflict = None
+                        engine_busy = isinstance(conflict, dict) and conflict.get("detail") == (
+                            "Engine is updating this flow; inspect again before requesting recovery"
+                        )
+                        raise TaskSupervisorConflict(engine_busy=engine_busy)
                     provider_pending = response.status_code == 202 and action in _PENDING_OPERATIONS
                     if response.status_code != expected_status and not (gateway_tool and response.status_code == 202) and not provider_pending:
                         raise TaskRunClientError("task service refused operation")
@@ -522,7 +544,14 @@ class TaskRunClient:
         if name in {"flow_supervisor.inspect", "flow_supervisor.steer", "flow_supervisor.preview", "flow_supervisor.recover"}:
             from lib.task_tool_artifacts import publish_tool_result
 
-            result = self._post("supervisor-operation", body, run_bound=True)
+            try:
+                result = self._post("supervisor-operation", body, run_bound=True)
+            except TaskSupervisorConflict as error:
+                return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
+                        "operation_id": body["operation_id"], "operation_status": "rejected", "error_code": error.code,
+                        "result": {"status": "refused", "code": error.code,
+                                   "message": "Supervisor operation conflicted with current engine state. Inspect again; no success is confirmed.",
+                                   "retry_after_inspection": error.code == "supervisor_engine_busy"}}
             return {"schema_version": "1.0", "task_id": body["attempt"]["run"]["task_id"],
                     "operation_id": body["operation_id"], "operation_status": "confirmed", "result": result,
                     "artifact": publish_tool_result(self, attempt=body["attempt"], result=result)}
