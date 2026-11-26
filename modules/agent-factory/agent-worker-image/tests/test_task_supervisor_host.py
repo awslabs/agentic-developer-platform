@@ -15,8 +15,9 @@ from lib.task_host import TaskHost
 assignment_and_bootstrap = test_task_host.assignment_and_bootstrap
 
 
-@pytest.mark.parametrize("tool,expected", [("flow_supervisor.inspect", "completed"), ("cyber.triage", "failed"), ("repository.write", "failed")])
-def test_supervisor_host_tool_boundary(tmp_path, monkeypatch, assignment_and_bootstrap, tool, expected):
+@pytest.mark.parametrize("tool,expected,reject_first", [("flow_supervisor.inspect", "completed", False),
+    ("flow_supervisor.inspect", "completed", True), ("cyber.triage", "failed", False), ("repository.write", "failed", False)])
+def test_supervisor_host_tool_boundary(tmp_path, monkeypatch, assignment_and_bootstrap, tool, expected, reject_first):
     assignment, envelope, bootstrap = assignment_and_bootstrap
     assignment = dataclasses.replace(assignment, persona="agent-task-flow-supervisor")
     bootstrap["persona"] = assignment.persona
@@ -27,6 +28,9 @@ def test_supervisor_host_tool_boundary(tmp_path, monkeypatch, assignment_and_boo
 
     def operation(name, body):
         calls.append((name, body))
+        if reject_first and len(calls) == 1:
+            return {"schema_version": "1.0", "task_id": assignment.task_id, "operation_id": body["operation_id"],
+                    "operation_status": "rejected", "error_code": "supervisor_engine_busy", "result": {"status": "refused"}}
         return {"schema_version": "1.0", "task_id": assignment.task_id, "operation_id": body["operation_id"],
                 "operation_status": "confirmed", "result": {"status": "observed"},
                 "artifact": {"artifact_id": "art_fixture", "version": 1, "content_sha256": hashlib.sha256(b"{}").hexdigest(),
@@ -43,6 +47,11 @@ def test_supervisor_host_tool_boundary(tmp_path, monkeypatch, assignment_and_boo
 request = base('tool.request'); request.update(tool={tool!r}, payload={{'kind':'flow'}}); send(request)
 reply = json.loads(sys.stdin.readline())
 assert reply['type'] == 'tool.result' and reply['request_id'] == request['request_id']
+if {reject_first!r}:
+    assert reply['operation_status'] == 'rejected' and reply['error_code'] == 'supervisor_engine_busy'
+    assert 'artifact' not in reply
+    request = base('tool.request'); request.update(tool={tool!r}, payload={{'kind':'flow'}}); send(request)
+    reply = json.loads(sys.stdin.readline())
 assert reply['operation_status'] == 'confirmed'
 """ + source[index:]
     script.write_text(source)
@@ -50,6 +59,6 @@ assert reply['operation_status'] == 'confirmed'
     host = TaskHost(client=client, work_root=tmp_path / "work", command_resolver=lambda _: [sys.executable, str(script)])
     host.run(assignment, envelope, heartbeat=FakeHeartbeat(events), acknowledge=lambda: events.append("ack"))
     assert client.finalize_body["outcome"] == expected
-    assert len(calls) == (1 if expected == "completed" else 0)
+    assert len(calls) == ((2 if reject_first else 1) if expected == "completed" else 0)
     if calls:
         assert calls[0][1]["attempt"]["run"]["task_id"] == assignment.task_id
