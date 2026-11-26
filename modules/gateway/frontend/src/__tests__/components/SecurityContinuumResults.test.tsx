@@ -32,7 +32,8 @@ it('delivers selected same-scan patches with saved repository policy in one reta
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   const patch = within(screen.getAllByRole('article')[0]);
   await waitFor(() => expect(patch.getByRole('button', {name:'Apply remediation with ADP'})).toBeEnabled());
-  fireEvent.click(patch.getByRole('checkbox', {name:'Include patch second for issue two'}));
+  fireEvent.click(patch.getByText('Other fixes from this scan (0 selected)'));
+  fireEvent.click(patch.getByRole('checkbox', {name:'Fix 2'}));
   fireEvent.click(patch.getByRole('button', {name:'Apply remediation with ADP'}));
   await waitFor(() => expect(api.startContinuumRemediationTask).toHaveBeenCalledWith(receipt));
   expect(api.prepareContinuumRemediation).toHaveBeenCalledWith('product','project','result','patch','repo',['regression passes'],undefined,['patch','second'],[],true,'pull_request',true,undefined,undefined);
@@ -47,7 +48,10 @@ it('restores and locks the persisted selection after reload using a status read'
   });
   render(<SecurityContinuumResults productId="product" projectId="project" result={result} />);
   const patch = within(screen.getAllByRole('article')[0]);
-  await waitFor(() => expect(patch.getByRole('checkbox', {name:'Include patch second for issue two'})).toBeChecked());
+  await patch.findByText('Repair settings and selected patches');
+  fireEvent.click(patch.getByText('Repair settings and selected patches'));
+  fireEvent.click(patch.getByText('Other fixes from this scan (1 selected)'));
+  await waitFor(() => expect(patch.getByRole('checkbox', {name:'Fix 2'})).toBeChecked());
   expect(patch.getByRole('checkbox')).toBeDisabled();
   expect(api.prepareContinuumRemediation).not.toHaveBeenCalled();
   expect(api.verifyContinuumRemediation).not.toHaveBeenCalled();
