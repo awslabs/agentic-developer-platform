@@ -117,6 +117,9 @@ def _transport(authority, source, verify, directory, workspace_id, *, management
         verify()
 
     config.refresh_api_key_hook = refresh
+    # auth_settings() invokes refresh only for an already registered key.
+    # Seed it before ApiClient construction, as the dedicated reader does.
+    refresh(config)
     api = client.ApiClient(config)
 
     class Deferred:
