@@ -1303,15 +1303,18 @@ async def provider_page(
                         raise HTTPException(409, detail={"code": "collection_incomplete"})
                     try:
                         deployment_commit, _ = await asyncio.wait_for(
-                            bounded_read(client, source_repository_url + "/commits/" + sha,
-                                         headers=headers_auth, timeout=remaining), timeout=remaining)
+                            bounded_read(client, source_repository_url + "/commits/" + sha, headers=headers_auth, timeout=remaining),
+                            timeout=remaining,
+                        )
                     except TimeoutError:
                         raise HTTPException(409, detail={"code": "collection_incomplete"}) from None
                     commit = json.loads(deployment_commit)
-                    if (len(detail) + len(payload) + len(deployment_commit) > MAX_RESPONSE
-                            or commit.get("sha") != sha
-                            or commit.get("url") != source_repository_url + "/commits/" + sha
-                            or not isinstance((commit.get("commit") or {}).get("committer", {}).get("date"), str)):
+                    if (
+                        len(detail) + len(payload) + len(deployment_commit) > MAX_RESPONSE
+                        or commit.get("sha") != sha
+                        or commit.get("url") != source_repository_url + "/commits/" + sha
+                        or not isinstance((commit.get("commit") or {}).get("committer", {}).get("date"), str)
+                    ):
                         raise ValueError()
             elif kind in ("story_event", "story_merge", "story_review"):
                 payload, complete = await story_linked_page(
