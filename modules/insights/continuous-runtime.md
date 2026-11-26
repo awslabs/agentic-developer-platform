@@ -83,3 +83,22 @@ Before rollout, retain required CI, install reviewed Gateway and workload images
 verify explicit cell authorization and IAM/egress, then run the existing continuous
 release with genuine source and CONT-01..06 evidence. A local API test, policy
 simulation, configuration receipt or merged PR does not establish live qualification.
+
+Continuous qualification supports two explicit provider scopes. The default
+`continuous_providers=github,gitlab,jira` requires all eleven feeds, including
+Jira. A GitHub/GitLab delivery pins `continuous_providers=github,gitlab` in the
+accepted native delivery contract's `workflow_inputs`. Both scopes require the
+GitHub and GitLab story history, pipeline, CI report and deployment feeds, plus
+native ADP delivery and usage. Selecting the smaller scope does not report Jira
+as passed, configure Jira, or remove an existing Jira integration.
+
+For the GitHub/GitLab scope, both private source configuration and independent
+qualification observations must contain `"providers": ["github", "gitlab"]`
+and exactly the ten selected feed records. They must still bind the accepted
+contract digest, current source revision and cell. All CONT-01..06 checks,
+immutable workload pins, frontend verification and cleanup remain required.
+The deployment context records the selected workflow input, and the qualification
+summary records `providers`. The native final evaluation must match that provider
+list and require each selected feed's passing, verified evidence. An old
+evaluation that requires Jira will continue to block a GitHub/GitLab-only result;
+changing source configuration alone cannot reduce its accepted coverage.

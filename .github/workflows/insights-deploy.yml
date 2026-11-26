@@ -48,6 +48,12 @@ on:
         required: false
         default: ''
         type: string
+      continuous_providers:
+        description: Provider scope pinned by the accepted continuous delivery contract
+        required: false
+        default: 'github,gitlab,jira'
+        type: choice
+        options: ['github,gitlab,jira', 'github,gitlab']
 permissions:
   contents: read
   id-token: write
@@ -66,6 +72,7 @@ jobs:
       ADP_STAGE: ${{ inputs.stage || 'infra' }}
       ADP_MODE: ${{ inputs.mode || 'apply' }}
       ADP_IMAGE: ${{ inputs.image || '' }}
+      ADP_CONTINUOUS_PROVIDERS: ${{ inputs.continuous_providers || 'github,gitlab,jira' }}
       ADP_SOURCE_REVISION: ${{ inputs.adp_source_revision || github.sha }}
       ADP_EXPECTED_SOURCE_REVISION: ${{ inputs.adp_source_revision || '' }}
       ADP_EXPECTED_DEFINITION_REVISION: ${{ inputs.adp_definition_revision || '' }}
@@ -95,6 +102,7 @@ jobs:
           [[ "$ADP_STAGE" != verify || "$ADP_MODE" == apply ]]
           [[ "$ADP_STAGE" == emitter || "$ADP_STAGE" == worker || "$ADP_STAGE" == distiller || -z "$ADP_IMAGE" ]]
           if [[ "$ADP_STAGE" == continuous ]]; then
+            [[ "$ADP_CONTINUOUS_PROVIDERS" == github,gitlab,jira || "$ADP_CONTINUOUS_PROVIDERS" == github,gitlab ]]
             [[ "$ADP_ENVIRONMENT" == dev && "$ADP_MODE" == apply ]]
             [[ "$ADP_EXPECTED_SOURCE_REVISION" =~ ^[a-f0-9]{40}$ && "$ADP_EXPECTED_DEFINITION_REVISION" =~ ^[a-f0-9]{40}$ && "$ADP_WORKFLOW_REVISION" == "$ADP_EXPECTED_DEFINITION_REVISION" ]]
             [[ "$ADP_CONTRACT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
@@ -178,6 +186,7 @@ jobs:
           ADP_INPUT_STAGE: ${{ inputs.stage || 'infra' }}
           ADP_INPUT_MODE: ${{ inputs.mode || 'apply' }}
           ADP_INPUT_IMAGE: ${{ inputs.image || '' }}
+          ADP_INPUT_CONTINUOUS_PROVIDERS: ${{ inputs.continuous_providers || 'github,gitlab,jira' }}
           ADP_CORRELATION: ${{ inputs.adp_correlation || '' }}
         run: python3 modules/insights/scripts/release_evidence.py
       - name: Publish engine context
