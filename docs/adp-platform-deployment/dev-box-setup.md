@@ -30,9 +30,9 @@ no inherited development budget or capacity values in this input path.
   "foundation": {
     "deployment_id": "customer-dev-box",
     "policy_org_id": "customer-org",
-    "vpc_id": "vpc-0123456789abcdef0",
-    "private_subnet_id": "subnet-0123456789abcdef0",
-    "gateway_security_group_id": "sg-0123456789abcdef0",
+    "vpc_id": "vpc-00000000000000000",
+    "private_subnet_id": "subnet-00000000000000000",
+    "gateway_security_group_id": "sg-00000000000000000",
     "gateway_execute_arn": "arn:aws:execute-api:us-east-1:111122223333:abc123/dev",
     "run_table_arn": "arn:aws:dynamodb:us-east-1:111122223333:table/adp-dev-webhook-events",
     "crew_model_id": "replace-with-qualified-gateway-model",
@@ -55,10 +55,10 @@ no inherited development budget or capacity values in this input path.
     "dashboard_enabled": true
   },
   "platform": {
-    "vpc_id": "vpc-0123456789abcdef0",
+    "vpc_id": "vpc-00000000000000000",
     "vpc_cidr_block": "10.23.0.0/16",
-    "endpoint_subnet_ids": ["subnet-0123456789abcdef0"],
-    "build_subnet_id": "subnet-0123456789abcdef0",
+    "endpoint_subnet_ids": ["subnet-00000000000000000"],
+    "build_subnet_id": "subnet-00000000000000000",
     "create_ssm_endpoints": true
   }
 }
@@ -124,8 +124,10 @@ release/delete a workspace and does not enroll the host. The deeper
 those tests only when that lifecycle is intended.
 
 1. Sign in to the installed gateway as the normal owner of `policy_org_id`.
-   Use the existing owner browser or isolated ADP CLI session. In Settings →
-   Runtime, select **Kiro Crew on my EC2 box** and create/open the box. The normal
+   Use the existing owner browser or isolated ADP CLI session. Open **Settings →
+   Dev Box** (`/settings/dev-box`) and choose **Provision and open my Dev Box**
+   (or **Open my Dev Box** for an existing box). The former Runtime page is now
+   part of this page. Browser access needs no local CLI installation. The normal
    APIs are `GET /cloud-desktops/policy` and idempotent
    `POST /cloud-desktops/ensure` with `{"template":"assistant","profile":"crew"}`.
 2. Wait for that box and machine generation to reach `running`; match its EC2
@@ -138,10 +140,15 @@ those tests only when that lifecycle is intended.
    owner, environment or generation.
 3. Require `/crew/target` to report ready with `target_kind=ec2-instance` and the
    exact box/generation. Open the Crew dashboard through the normal owner
-   handoff. For SSH, the owner's local machine needs ADP CLI, AWS CLI, OpenSSH and
-   the AWS Session Manager plugin; use `adp devbox ssh <box-name-or-id>` after
-   normal `adp login`. The guest's managed wrapper provides the current host
-   model binding.
+   handoff before the first model query over SSH. For SSH, install the ADP CLI on
+   the owner's laptop from this gateway's **Apps & CLI Setup** (`/setup`), open a
+   new terminal for its PATH change, and follow the Dev Box page's **Connect via
+   SSH** instructions. They include OpenSSH (with `ssh-keygen`), AWS CLI v2, the
+   Session Manager plugin, normal `adp login`/`adp status`, and
+   `adp devbox ssh-config <box-name-or-id>` / `adp devbox ssh <box-name-or-id>`.
+   The guest already has the tools, and its managed wrapper provides the
+   enrolled host's model binding; a guest `adp login` or tool reinstallation is
+   unnecessary.
 4. Run a bounded real query on that host, for example
    `claude --print --max-turns 1 --tools '' 'Reply with exactly: ADP-DEVBOX-OK'`.
    Require the actual reply plus matching owner/host-run usage in the gateway.
