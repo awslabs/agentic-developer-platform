@@ -62,6 +62,16 @@ lifecycle, replication and Object Lock configuration). These reads do not grant
 permission to change those settings. Reconcile existing resources in
 their original Terraform backend before applying these scoped changes.
 
+The protected source verifier reads its source configuration and qualification
+documents from `continuous/v1/*` in the Insights evidence bucket. With S3 Bucket
+Keys enabled, these reads also require `kms:Decrypt` on the selected evidence key.
+The deployment policy restricts decryption to S3 in the configured region and
+the Insights bucket ARN as encryption context. Bucket Keys use the bucket ARN,
+not individual object ARNs; the separate S3 object grant limits reads to the
+continuous input prefix. This adds no encryption permissions or key-policy
+changes. Include this read prerequisite in the operator's scoped access review
+and original-backend reconciliation before protected source verification.
+
 The controller renews eligible source-verification receipts before they expire,
 using the current selected policy and owner access. Provider failure defers that
 source; it does not manufacture a healthy receipt. Renewal rechecks the controller,
