@@ -524,12 +524,16 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
     revoked = False
     checked = []
     provider_result = model.provider.return_value
+    answer_text = "Revoked source claim https://example.test/source-a\n" + "Résumé 😀\n" * 700
 
     async def provider(**kwargs):
         await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": "Revoked source claim"})
         first_delta.set()
         await continue_generation.wait()
-        await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": " https://example.test/source-a"})
+        # Providers may split a long answer into hundreds of tiny fragments.
+        remaining = answer_text[len("Revoked source claim") :]
+        for offset in range(0, len(remaining), 13):
+            await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": remaining[offset : offset + 13]})
         return provider_result
 
     async def contexts():
@@ -593,10 +597,15 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
     else:
         assert response.status_code == 200, response.text
         if stream:
-            assert [json.loads(line)["type"] for line in response.text.splitlines()] == ["text_delta", "text_delta", "receipt"]
-        published = " ".join(call.kwargs["MessageBody"] for call in transport.client.send_message.call_args_list)
-        assert "Revoked source claim" in published
-        assert "https://example.test/source-a" in published
+            frames = [json.loads(line) for line in response.text.splitlines()]
+            assert frames[-1]["type"] == "receipt"
+            assert "".join(frame["text"] for frame in frames[:-1]) == answer_text
+        events = [json.loads(call.kwargs["MessageBody"])["event"] for call in transport.client.send_message.call_args_list]
+        deltas = [event["delta"] for event in events if event["event_type"] == "TEXT_MESSAGE_CONTENT"]
+        assert "".join(deltas) == answer_text
+        assert len(deltas) == (len(answer_text) + 1023) // 1024
+        assert all(len(delta) <= 1024 for delta in deltas)
+        assert [event["stream_sequence"] for event in events] == list(range(len(events)))
     assert checked == [True]
 
 

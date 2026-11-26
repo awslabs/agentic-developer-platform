@@ -36,7 +36,7 @@ from src.agentauth.chat_data_routes import runtime as sandbox_runtime
 from src.agentauth.chat_delivery import ChatDeliveryRelay
 from src.agentauth.chat_history_store import ChatHistoryStore
 from src.agentauth.chat_model_execution import ChatModelExecution, CrewModelIdentity
-from src.agentauth.chat_model_stream import MEDIA_TYPE, model_stream_response
+from src.agentauth.chat_model_stream import MEDIA_TYPE, model_stream_response, released_text_batches
 from src.agentauth.chat_persona_prompt import RenderedPrompt, render_system_prompt
 from src.agentauth.chat_product_release import product_answer_release, retain_product_answer, retained_product_answer
 from src.agentauth.chat_scope_guard import PREFIX as SCOPE_OPERATION_PREFIX
@@ -712,7 +712,7 @@ async def sandbox_model_invoke(
     if release is not None and receipt["status"] == "confirmed" and receipt["reservation_status"] == "settled":
         async with release():
             await authorize()
-            for event in held_events:
+            for event in released_text_batches(held_events):
                 if relay is not None:
                     await relay.model_event(event)
     await authorize()
