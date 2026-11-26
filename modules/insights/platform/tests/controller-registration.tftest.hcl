@@ -1,6 +1,13 @@
 mock_provider "aws" {}
 mock_provider "kubernetes" {}
 
+override_data {
+  target = data.aws_eks_cluster.insights
+  values = {
+    kubernetes_network_config = [{ ip_family = "ipv4", service_ipv4_cidr = "172.20.0.0/16" }]
+  }
+}
+
 variables {
   environment              = "dev"
   aws_region               = "us-east-1"

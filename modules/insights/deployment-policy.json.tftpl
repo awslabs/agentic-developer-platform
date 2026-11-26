@@ -177,9 +177,14 @@
         "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/deployment-config",
         "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-consumer-verification-keys",
         "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/insights/l5-authority-gateway-url",
-        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/gateway/cloudfront-domain",
-        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/gateway/agent-registry-table"
+        "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/gateway/cloudfront-domain"
       ]
+    },
+    {
+      "Sid": "InsightsRegistryParameter",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/gateway/agent-registry-table"
     },
     {
       "Sid": "InsightsRegistryMetadata",

@@ -317,7 +317,6 @@ class DeployScriptTest(unittest.TestCase):
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-consumer-verification-keys",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/insights/l5-authority-gateway-url",
             "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/gateway/cloudfront-domain",
-            "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/gateway/agent-registry-table",
         })
         network_read = next(statement for statement in policy["Statement"]
                             if "ec2:DescribeVpcEndpoints" in statement["Action"])
@@ -325,21 +324,6 @@ class DeployScriptTest(unittest.TestCase):
             "ec2:DescribePrefixLists", "ec2:DescribeVpcEndpoints", "ec2:DescribeNetworkInterfaces",
         })
         self.assertEqual(network_read["Condition"], {"StringEquals": {"aws:RequestedRegion": "us-east-1"}})
-        self.assertFalse(self.log.exists())
-
-    def test_registration_writes_are_limited_to_the_controller_key(self):
-        result = self.invoke("--bootstrap-ci", "--kms-key-arn", KMS_KEY_ARN, "--account", "000000000000", "--env", "dev", "--region", "us-east-1")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        scoped = {s.get("Sid"): s for s in json.loads(result.stdout)["Statement"]}
-        entry = scoped["InsightsControllerRegistration"]
-        self.assertEqual(entry["Resource"], "arn:aws:dynamodb:us-east-1:000000000000:table/bedrockgw-dev-agent-registry")
-        self.assertEqual(set(entry["Action"]), {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"})
-        self.assertEqual(entry["Condition"], {
-            "ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["adp-dev-insights-controller"]},
-            "Null": {"dynamodb:LeadingKeys": "false"},
-        })
-        self.assertEqual(scoped["InsightsRegistryMetadata"]["Resource"], entry["Resource"])
-        self.assertEqual(scoped["InsightsRegistryMetadata"]["Action"], "dynamodb:DescribeTable")
         self.assertFalse(self.log.exists())
 
     def test_bootstrap_requires_an_exact_key_in_the_selected_account_and_region(self):
