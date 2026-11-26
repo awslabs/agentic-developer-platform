@@ -17,11 +17,18 @@ def load():
 
 
 @pytest.mark.parametrize("as_json", [True, False])
-def test_deployment_conflict_keeps_native_reason_and_failure(monkeypatch, capsys, as_json):
+@pytest.mark.parametrize("status", [409, 422])
+def test_deployment_refusal_keeps_native_reason_and_failure(monkeypatch, capsys, as_json, status):
     cli = load()
 
     def refuse(*args):
-        raise cli.CliError("ADP returned HTTP 409.", "http_error", 4, status_code=409, server_message="original operation needs a current grant")
+        raise cli.CliError(
+            f"ADP returned HTTP {status}.",
+            "http_error",
+            4,
+            status_code=status,
+            server_message="original operation needs a current grant",
+        )
 
     monkeypatch.setattr(cli, "run", refuse)
     args = ["deploy", "list", "--workspace", "00000000-0000-4000-8000-000000000001"]

@@ -42,8 +42,8 @@ the concrete model, argv, selected nodes and cost before execution. Do not ask
 an operator to install another profile merely because the model or replica count
 changed. GPU fit and actual model/runtime compatibility still require validation.
 
-For a serving request such as "four nodes wherever available, AWS or Nebius,
-Spot or On-Demand", use the [shared capacity request](references/flexible-serving.md).
+For independent serving replicas across available providers or markets, use the
+[shared capacity request](references/flexible-serving.md).
 Choose suitable installed provider/market profiles and create independent child
 allocations under one approved total cost and deadline. Keep successful children
 while filling the remaining count. They serve one model through one private
@@ -128,7 +128,9 @@ For registered AWS hybrid execution, use the
 [AWS execution path](references/aws-hybrid-issue-execution.md). For unrestricted
 AWS requests, prefer the installed `native-aws-v1` profile and omit region,
 AMI and networking inputs; SkyPilot chooses placement. Use regional profiles
-only when the user explicitly imposes a hard regional restriction. The
+for a user-imposed hard regional restriction or as an explicitly approved
+shared-parent alternative when native placement is unavailable. A catalog entry
+does not override an actual admission refusal. The
 multi-region YAML below illustrates explicitly restricted capacity planning;
 it does not override installed profile constraints or transfer an earlier
 plan's approval. Any new attempt follows settlement of the original attempt.
@@ -277,9 +279,22 @@ assumptions or sizing for a CUDA program. After the owner approves the returned
 exact plan, run the same command with `create` instead of `preview`, adding
 `--approval-id "$APPROVAL_ID" --plan-revision "$PLAN_REVISION" --yes`.
 
-### Launch and verify
+### Before launch: verify the registered connection
 
-For an installed Nebius hybrid profile, follow [the original-issue Nebius sequence](references/nebius-issue-execution.md). It adds the approved WireGuard, join and cleanup actions below the same execution command.
+Discover the existing connection with `adp-cred list` and use `adp-cred assume
+--service aws --label "$CONNECTION_LABEL" --exec aws sts get-caller-identity`.
+Match the actual account and role to the registered target before paying for
+capacity. Use that brokered connection for target AWS and Kubernetes calls, with
+a private kubeconfig; never use the management node role as a substitute. A
+denial from that role does not establish that the brokered path is unavailable.
+
+For hybrid nodes, follow [registered access and node preparation](references/node-preparation.md)
+before launch and during finalization. Read the execution reference for **every
+selected provider**: [AWS](references/aws-hybrid-issue-execution.md) or
+[Nebius](references/nebius-issue-execution.md). A multi-provider serving request
+still needs each provider's join and cleanup sequence.
+
+### Launch and verify
 
 Use the existing execution command for the approved allocation:
 
@@ -294,24 +309,22 @@ SkyPilot service. The API retains the service credential and records the SkyPilo
 request ID. The second reads that original request's progress. Poll it while the
 run is authorized; after an uncertain reply, read the same deployment rather than
 creating another operation. A successful launch request means the SkyPilot job
-was submitted, not that the EKS workload finished.
+was submitted, not that the EKS workload finished. For each hybrid action,
+require `observed: true` before its dependent action; native `SUCCEEDED` alone
+is insufficient. Start finalization before waiting for a node receipt, then
+prepare the original returned nodes so the GPU plugin and serving TLS can work.
+Never resubmit an action merely to poll it.
 
-For AWS and Kubernetes checks, use the registered connection through the existing
-credential broker. The installed command scopes credentials to its child command:
+Advance independent admitted children in interleaved bounded polling batches.
+While one child waits on setup or image loading, progress another child's next
+ready action. Preserve each node's action order and recorded identities; do not
+leave acquired VMs idle behind one child's entire workflow. Start independent
+serving replicas as soon as their original nodes are usable, using the shared
+workload path for a capacity group. Coupled distributed jobs still require all
+their requested ranks to be ready.
 
-```sh
-adp-cred assume --service aws --label "$CONNECTION_LABEL" \
-  --exec aws sts get-caller-identity
-```
-
-Match that AWS account to the registered workspace before using the session.
-Use this same brokered connection for AWS discovery and target `kubectl` calls;
-do not use the management node's instance role or an operator/admin kubeconfig.
-Keep generated kubeconfig and credential profiles in the worker's private local
-storage, outside committed files and issue output. The existing `adp-cred`
-command also writes a local temporary-credential profile; never print it.
-
-The approved task already contains the native EKS join setup. Observe its result:
+For a native EKS profile, the approved task already contains its join setup.
+Observe its result (hybrid profiles use the provider sequence above):
 
 1. Find EC2 instances by the original `superplane-capacity` tag. Verify their
    actual region, approved purchase lifecycle, image, network and count against the plan.
@@ -322,7 +335,9 @@ The approved task already contains the native EKS join setup. Observe its result
    registered namespace and constrained to this allocation. Do not rebuild it
    from guessed model options or scheduling labels. Retain returned object UIDs and capture actual workload logs and
    result. For a CUDA check, require exit zero and `Test PASSED`; for serving,
-   make the requested inference call. CUDA success is not model-inference proof.
+   make the requested inference call using the
+   [installed serving authentication and measurement contract](references/serving-inference.md).
+   CUDA success is not model-inference proof.
 
 When the plan requires cleanup, remove only the workload objects this operation
 created, using their original UIDs, and request teardown even after a failed
@@ -350,13 +365,16 @@ Positively verify the original EC2 instances are terminated and owned
 volumes/interfaces are absent. Delete only the original Kubernetes node UIDs
 after termination; an already-absent original node needs no replacement or
 deletion. Preserve pre-existing DaemonSets, namespaces and shared networking.
-Then continue the same execution GET until its returned `operation_state` is
-`succeeded`. This final authenticated observation records provider absence and
+Then continue the same execution GET until it returns a settled operation state.
+Successful execution settles `succeeded`; a cleaned failed attempt can settle
+`failed`. Require `cleanup_confirmed: true`, and record `budget_released`
+separately; a failed state alone does not prove cleanup. This authenticated
+observation records provider absence and
 settles the operation; external resource checks alone do not perform that step.
 Save that terminal response with the workload and cleanup evidence before ending
-the agent or posting the final result. The current endpoint requires the live
-original issue identity; an owner login cannot perform that final step after the
-agent has ended.
+the agent or posting the final result. Keep the original issue identity alive for
+this path. If it has already ended, use the existing authenticated owner
+cancellation path for that original operation; it still requires verified cleanup.
 
 If authority expires, an explicit refusal requires intervention, or the approved
 deadline is reached, preserve the original IDs and latest status and report the

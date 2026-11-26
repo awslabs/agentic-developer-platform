@@ -30,8 +30,12 @@ Europe-first attempts. Do not silently turn a preference into a hard restriction
 satisfies it and retain that restriction in the approved handoff. If no such
 profile is available, report the prerequisite gap rather than use unrestricted
 native placement. Existing regional profiles remain valid alternatives when the
-user explicitly limits placement. With no region requirement, use native AWS
-placement; do not restrict it to the older installed regional profiles.
+user explicitly limits placement. With no region requirement, prefer native AWS
+placement when installed and admissible; never claim this capability merely
+because a profile appears in discovery. Report an actual admission refusal. A
+shared capacity parent may explicitly approve suitable installed regional
+profiles as alternatives; use those within its bounds without pretending they
+provide unrestricted SkyPilot placement. Do not change an existing child plan.
 
 ## Discover installed choices
 
@@ -53,6 +57,14 @@ means the catalog does not establish GPU availability. Preview, approval and
 normal execution checks still apply. A batch profile will not appear in the
 serving catalog.
 
+Use the selected profile's host settings when generating its handoff, including
+for native placement. `capacity_task.py --cpus`, `--memory-gb` and `--disk-gb`
+take the returned `cpus`, `memory_gb` and `disk_size`; CPU and memory render with
+a trailing `+`. Values from another profile can fail validation even when they
+request more RAM. Correct a construction mismatch before abandoning native
+placement; if the workload actually needs more host capacity, select a suitable
+profile rather than silently reducing that requirement.
+
 The catalog's `target` object identifies the registered EKS cluster. In CLI JSON
 it is under `detail.target`. Set `handoff.operation.target` to
 `target.cluster_name` and `handoff.operation.eks_region` to `target.region`.
@@ -71,6 +83,8 @@ rather than guessing cluster identity or its region.
 Post the placement policy, target cluster, GPU requirements, Spot choice,
 workload test, allowance and cleanup deadline before provisioning. Use the
 ordinary registered preview/approval/create flow with the selected profile.
+Verify [registered broker access](node-preparation.md) before a paid launch;
+use the same helper on original node receipts during finalization.
 Do not rewrite a previously approved same-region plan to make it hybrid.
 
 Use the same execution actions and node/workload checks as the

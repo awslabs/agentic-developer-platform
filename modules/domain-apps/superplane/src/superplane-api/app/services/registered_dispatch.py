@@ -435,6 +435,20 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
     )
     try:
         kind = plan["workload"]["kind"]
+        # These are the selected profile's host requirements, not model sizing.
+        # Identify a copied/guessed value before the generic plan error hides it.
+        resources = handoff["task"]["resources"]
+        for field, expected in (
+            ("disk_size", plan["disk_size"]),
+            ("cpus", f"{plan['cpus']}+"),
+            ("memory", f"{plan['memory_gb']}+"),
+        ):
+            if resources.get(field) not in (None, expected):
+                raise RegisteredDispatchRefused(
+                    f"planning.task.resources.{field} differs from the selected "
+                    f"deployment profile; expected {expected}. Read this profile's "
+                    "capacity settings from deploy profiles and rebuild the handoff"
+                )
         if (
             set(model_options) != (set() if kind == "batch" else MODEL_FIELDS)
             or model_options != plan["model_options"]
@@ -463,12 +477,6 @@ def approved_preview(handoff, *, target, name, model_options, now=None, **scope)
                 )
                 for gpu, count in choice["accelerators"].items()
             }
-            or handoff["task"]["resources"].get("disk_size")
-            not in (None, plan["disk_size"])
-            or handoff["task"]["resources"].get("cpus")
-            not in (None, f"{plan['cpus']}+")
-            or handoff["task"]["resources"].get("memory")
-            not in (None, f"{plan['memory_gb']}+")
         ):
             raise ValueError("registered model or capacity differs")
         controller_profile = execution_profile(

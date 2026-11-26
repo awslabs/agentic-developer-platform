@@ -6,6 +6,9 @@ choice, physical GPU count per node, node count, runtime and budget. AWS credent
 still come from the registered EKS connection. Never export Nebius keys to the
 worker or put SSM activation codes into commands, task files, issues or logs.
 
+Before launch, verify [registered access and node preparation](node-preparation.md)
+through the existing AWS broker connection.
+
 Use `adp superplane deploy execution --workspace "$WORKSPACE_ID" --id
 "$DEPLOYMENT_ID" --action ACTION --yes --json` for each action below. Omit
 `--action` to observe. Every mutation requires the original live issue run and its
@@ -24,26 +27,23 @@ operation or invent another request ID. Retain the original provider request IDs
    before submitting the next action; native `status: SUCCEEDED` alone is not
    sufficient. Submit `finalize-node-0` and continue GET polling. Activation
    credentials stay in memory and the backend's encrypted native request envelope.
-3. During finalization polling, read the returned `nodes` immediately. A receipt
-   can appear with zero allocatable GPUs while finalization is still
-   `observed: false`. Using the registered AWS credential broker, read that exact
-   node and apply a JSON Patch that tests `/metadata/uid` against its receipt,
-   then adds `/metadata/labels/superplane.ai~1capacity` with the returned
-   `cluster_name`. This enables the installed, allocation-scoped NVIDIA device
-   plugin to schedule. Do not wait for GPU readiness before adding this label:
-   readiness depends on the plugin. Preserve existing labels and taints, and
-   never label another node to make a pending workload run.
-4. Continue polling until that original finalization is `observed: true` and its
-   node is Ready with the approved allocatable GPU count. Repeat steps 2–4 for
-   every remaining zero-based index in the approved node count. Each receipt binds a provider instance to its
-   SSM managed-node name, Kubernetes UID and advertised gateway IP. A two-node
-   test requires two distinct instance IDs and Kubernetes UIDs; only after both
-   pass these checks may the workload run.
+3. During finalization polling, save the returned execution response as soon as
+   its original `nodes` receipts appear, even with zero GPUs and `observed: false`.
+   Run the [node preparation helper](node-preparation.md) through the registered
+   AWS broker. It verifies original node identity, applies the capacity label with
+   the returned **`cluster_name`** and approves only validated original serving
+   CSRs. Do not wait for GPU readiness before this label: the device plugin needs it.
+4. Continue GET until finalization is `observed: true` and the original node is
+   Ready with the approved allocatable GPU count. Preserve distinct instance and
+   Node UIDs for every requested node. Interleave independent children while
+   preserving each node's action order. Start independent serving replicas on the
+   first usable nodes; a coupled multi-node batch job waits for all its ranks.
 5. Apply the returned approved workload in the registered namespace. Record its
    original Job/Pod UIDs and verify its placement on those exact node UIDs. Use
    actual `kubectl logs` and `kubectl exec` through the registered connection;
    this exercises the EKS-to-WireGuard kubelet path. CUDA success does not prove
-   model inference or distributed training. Require the requested model's real
+   model inference or distributed training. For serving, use the installed
+   [authentication and inference contract](serving-inference.md). Require the requested model's real
    model-list, chat and tool-call responses, or both ranks' NCCL results.
 6. Remove the operation's own workload objects using UID preconditions. Submit
    `down` and observe the original request. The API checks provider instances,
@@ -55,52 +55,17 @@ operation or invent another request ID. Retain the original provider request IDs
 8. Poll with `adp superplane deploy execution --workspace "$WORKSPACE_ID"
    --id "$DEPLOYMENT_ID" --json`
    **without `--action`**: this final GET settles the operation after cleanup.
-   Continue until `operation_state` is `succeeded` and the original
-   actions are all observed. Keep at least fifteen minutes inside the existing
+   Continue until the operation settles (`succeeded` for success, or `failed`
+   for a cleaned failed attempt) with `cleanup_confirmed: true`. Record
+   `budget_released` separately; failed state alone is not absence proof. Keep at least fifteen minutes inside the existing
    authorization for cleanup. An asynchronous down handle or an ended worker
    is not proof of release. Report failed or uncertain actions and retained
    resource identities without claiming a completed successful test.
 
-The finalization action waits for the original GPU node to become Ready. If a
-serving CSR needs approval, use the installed `approve_serving_csr.py` helper
-with the existing registered-cluster authentication. The hybrid execution RBAC
-already grants only the serving signer, so no per-run operator grant is needed.
-Create a private evidence JSON from the original join/activation and observed
-Node binding, never from the candidate CSR:
-
-```json
-{
-  "node_name": "mi-0123456789abcdef0",
-  "managed_instance_id": "mi-0123456789abcdef0",
-  "node_uid": "original-node-uid",
-  "provider_id": "eks-hybrid:///us-east-1/example-cluster/mi-0123456789abcdef0",
-  "advertised_ip": "192.0.2.10"
-}
-```
-
-Before finalization has returned, obtain the Node UID by reading the exact
-original SSM node name and verifying its provider ID against the registered
-cluster and the operation's original activation. Use the advertised IP from the
-original WireGuard/join receipt. Discovery may list CSRs, but only consider the
-request authenticated as `system:node:<that original SSM ID>`.
-
-For an already returned API node receipt, map `name` to `node_name`, `uid` to
-`node_uid`, `gateway_vpc_ip` to `advertised_ip`, and retain `provider_id` and
-`managed_instance_id` unchanged. These are independently correlated execution
-identities; do not infer a different provider ID from a CSR.
-
-```bash
-python /app/skills/skypilot/scripts/approve_serving_csr.py \
-  --context "$REGISTERED_CLUSTER_CONTEXT" --node-evidence "$NODE_EVIDENCE" \
-  --csr "$ORIGINAL_CSR_NAME" --approve
-```
-
-Omit `--approve` for validation only. The helper validates signature, subject,
-SANs, usages and original live Node identity, and rejects a changed or decided
-CSR. Its approval update carries the original CSR UID/resourceVersion.
-Installed Cilium, CoreDNS and training-operator placement must be observed, not
-replaced with another deployment automatically.
-
+The [node preparation helper](node-preparation.md) consumes original API receipts
+and reuses `approve_serving_csr.py` for full cryptographic and live identity
+validation. Re-run it against fresh receipts if serving CSRs appear later. It does
+not replace installed Cilium, CoreDNS, training operators or final execution GETs.
 
 The pinned acceptance helpers ship alongside this skill; no separate checkout is
 required. With `PYTHONPATH=/app/skills/skypilot/scripts`, import

@@ -129,6 +129,91 @@ def test_broad_accelerator_catalogue_passes_registration_discovery(
     assert profile["plan"]["max_gpus_per_node"] == 8
 
 
+def native_serving_request(tmp_path, monkeypatch, spot):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[3]))
+    from installation.serving_profiles import extend
+    from app.services.registered_profiles import render_registered_profiles
+
+    environment, recipes = inputs(tmp_path)
+    recipes["serving"]["spot"] = spot
+    profile = extend(environment, recipes)["controller_profiles"]["tenants"]["org-a"][
+        "registered_profiles"
+    ]["serving"]
+    _, handoff, scope, target, _ = registered_scope(tmp_path)
+    scope.update(profile=profile, profile_id="serving", execution_mode="issue-agent")
+    scope["profile_path"].write_text(
+        render_registered_profiles("org-a", "adp-a", {"serving": profile})
+    )
+    plan = profile["plan"]
+    # Select one suitable accelerator and one node from the reusable catalogue.
+    handoff["task"]["num_nodes"] = 1
+    handoff["task"]["resources"] = {
+        "cloud": "aws",
+        "use_spot": spot,
+        "accelerators": {"A10G": 1},
+        "cpus": f"{plan['cpus']}+",
+        "memory": f"{plan['memory_gb']}+",
+        "disk_size": plan["disk_size"],
+    }
+    handoff["operation"].update(spot=spot, allowed_regions=[], join_path_by_region={})
+    options = {**plan["model_options"], "replicas": 1}
+    return handoff, {
+        **scope,
+        "target": target,
+        "name": "model-server",
+        "model_options": options,
+    }
+
+
+@pytest.mark.parametrize("spot", [True, False])
+def test_native_serving_preview_keeps_region_discovery_and_purchase_mode(
+    tmp_path, monkeypatch, spot
+):
+    from app.services.registered_dispatch import approved_preview
+    from superplane_executor.deployment_plan import validate_request
+
+    handoff, arguments = native_serving_request(tmp_path, monkeypatch, spot)
+    preview = approved_preview(handoff, **arguments)
+    plan = validate_request(
+        preview.request,
+        preview.deployment_target,
+        org_id=arguments["principal"].org_id,
+        workspace_id=arguments["principal"].workspace_id,
+    )
+    assert plan.native_aws["spot"] is spot
+    assert not plan.region_bindings
+    assert plan.data["memory_gb"] == arguments["profile"]["plan"]["memory_gb"]
+    assert plan.data["node_count"] == 1
+    assert plan.join_path("ap-southeast-2") == "hybrid"
+    assert plan.join_path(plan.cluster_region) == "hybrid"
+    assert json.loads(preview.request.parameters["registered_regions"]) == []
+    assert "region" not in preview.deployment_request["planning"]["task"]["resources"]
+
+
+@pytest.mark.parametrize("field", ["memory", "cpus", "disk_size"])
+def test_native_handoff_mismatch_names_setting_and_can_be_corrected(
+    tmp_path, monkeypatch, field
+):
+    from app.services.registered_dispatch import (
+        RegisteredDispatchRefused,
+        approved_preview,
+    )
+
+    handoff, arguments = native_serving_request(tmp_path, monkeypatch, True)
+    resources = handoff["task"]["resources"]
+    expected = resources[field]
+    resources[field] = (
+        expected + 1 if field == "disk_size" else f"{int(expected[:-1]) + 64}+"
+    )
+    with pytest.raises(RegisteredDispatchRefused) as failure:
+        approved_preview(handoff, **arguments)
+    assert f"planning.task.resources.{field}" in str(failure.value)
+    assert f"expected {expected}" in str(failure.value)
+    # Correct only the copied host setting; approval/regions/GPU choice stay intact.
+    resources[field] = expected
+    assert approved_preview(handoff, **arguments).request.action == "provision"
+
+
 @pytest.mark.parametrize("fault", ["replace", "target", "gateway", "unknown"])
 def test_profile_recipe_cannot_replace_existing_or_retarget(
     tmp_path, monkeypatch, fault

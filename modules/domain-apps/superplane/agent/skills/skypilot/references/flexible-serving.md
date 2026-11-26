@@ -1,7 +1,7 @@
 # One serving request across available capacity
 
-Use this path for independent serving replicas, including "four nodes wherever
-available" across AWS and Nebius, Spot and On-Demand. It does not split a batch
+Use this path for independent serving replicas across allowed providers and
+markets, including AWS and Nebius, Spot and On-Demand. It does not split a batch
 program into duplicate Jobs or claim distributed tensor parallelism across clouds.
 
 The user specifies the model, useful capacity or traffic, allowed providers and
@@ -19,7 +19,14 @@ the actual provider/region/market selected, without losing the overall goal.
    --workload-kind serving --json`. Choose installed runtime-compatible profiles
    for the requested providers and markets. Read actual provider quota evidence
    and current workspace commitments when selecting capacity; a catalog entry or
-   dry-run is not available GPU capacity. Preserve the existing credential flow.
+   dry-run is not available GPU capacity. Read each selected provider's execution
+   reference: [AWS](aws-hybrid-issue-execution.md) or [Nebius](nebius-issue-execution.md).
+   Follow [registered access and node preparation](node-preparation.md) before any
+   child launch; use the existing brokered credentials.
+   When AWS is allowed without a hard region restriction, try an eligible
+   `placement: native-aws-v1` profile before AWS regional alternatives, matching
+   the requested purchase preference. Let SkyPilot discover regions. This does
+   not require a particular provider split or prevent parallel Nebius children.
 2. Size one serving replica per requested node. Choose GPU memory for the model,
    precision, tensor parallelism and context, then allow suitable accelerator
    alternatives within the installed ceiling. A single SkyPilot cluster remains
@@ -54,44 +61,73 @@ unlisted market/provider, extra nodes, a new deadline or unlimited retries.
 
 Generate an ordinary child deployment request and SkyPilot handoff for a suitable
 installed profile. Give each child its own operation UUID and workload name.
+Build each handoff from that selected profile's returned `cpus`, `memory_gb`
+and `disk_size`: pass them as `capacity_task.py --cpus`, `--memory-gb` and
+`--disk-gb`. CPU and memory become `"<value>+"` in SkyPilot resources.
+Do not carry host settings over from a different profile or confuse host RAM
+with the model's GPU-memory estimate. If a profile does not meet the workload's
+actual host requirements, choose a suitable profile; do not lower the requirements.
 Start with small children when capacity is uncertain so one unavailable placement
 does not discard all acquired nodes. The API chooses and reserves disjoint
 installed hybrid join slots; do not copy another child's slot, allocation ID,
 operation, approval or native request. Do not hand-edit the installed roster.
 
+Use the maintained deployment flags so the CLI constructs the flat child request:
+
 ```sh
 adp superplane capacity allocate --workspace "$WORKSPACE" --id "$PARENT" \
-  --request-file child.json --yes --json
+  --operation-id "$OPERATION" --name "$CHILD_NAME" --model "$MODEL" \
+  --profile-id "$PROFILE" --handoff-file child-handoff.json \
+  --execution-mode issue-agent --precision "$PRECISION" \
+  --replicas "$REPLICAS" --gpu-per-replica "$GPUS" \
+  --tensor-parallel-size "$TP" --max-model-len "$CONTEXT" --yes --json
 adp superplane capacity status --workspace "$WORKSPACE" --id "$PARENT" --json
 ```
 
-The child file uses the existing deployment request fields, with its concrete
-profile, handoff, node count and share of the serving replicas. Omit child
-`approval_id` and `plan_revision`: the API derives the exact child authorization
-from the approved parent bounds. A rejected allocation is not permission to
-launch directly through a different CLI or credential.
+Use the approved model settings and each child's replica/GPU sizing. The handoff
+supplies its node count and planning; there is no child `--node-count` flag.
+Omit child approval/revision: the API derives that authorization from the parent.
+For an existing file, `--request-file child.json` is an exclusive alternative to
+these builder flags; it must be a flat deployment request with `planning`, not
+parent-shaped JSON. A CLI dry-run checks local shape only; it does not establish
+server admission. Inspect the actual server reason on a refusal. A rejected child
+is not permission to launch through another CLI or credential.
+For a host-setting mismatch, correct the unsubmitted handoff against discovery
+and retry normal validation before treating native placement as unavailable.
+This is request construction, not an AWS capacity failure or a missing approval.
 
-Execute each returned child through the normal `deploy execution` commands:
-launch, observe, WireGuard node/gateway, join, finalize. Keep its native request
-IDs, node name/UID/provider ID and cleanup actions separate. Preserve Ready
-children while a remaining child tries another admitted profile. A request with
-an unknown outcome occupies its capacity/budget/slot until reconciled; do not
-turn a timeout into a duplicate launch. Quota, available capacity and Spot
-interruptions are actual observations, not reasons to restart successful siblings.
+Keep each returned child's deployment, operation, provider request and original
+node identities together. Interleave their progress: poll all admitted children,
+then advance each available next action. Within a node the order remains launch
+observed, WireGuard node observed, gateway observed, join observed, finalize.
+After submitting finalize, GET until the original node receipt appears and run
+`prepare_nodes.py prepare --apply` through the registered broker. Its capacity
+label enables the GPU plugin; it also validates and approves original serving
+CSRs. Continue GET until finalization is observed. Native `SUCCEEDED` alone is
+not enough. Do not wait for one child to finish its whole workload before
+advancing already provisioned siblings.
+
+Preserve Ready children while a remaining child tries another admitted profile.
+An unknown outcome occupies its capacity/budget/slot until reconciled; never
+turn a timeout into another launch. Quota failures and Spot interruptions are
+actual observations, not reasons to restart successful siblings.
 
 ## Apply one shared workload and prove distinct nodes
 
-Read server-composed workloads after the admitted children have joined. This
+Read server-composed workloads as soon as the first original child node is usable.
+Start its independent replicas while other children finish joining; refresh and
+reapply the group as new children are admitted. This
 returns original child Deployments and one stable private Service. Their model,
 precision, context, runtime, authentication and destination must agree. The
 known vLLM tensor-parallel argument may follow each admitted child's GPU sizing;
 other runtime/security arguments remain exact. Pod anti-affinity
-ensures that four replicas need four distinct nodes even if a node has many GPUs.
+ensures that the requested replicas use distinct nodes even when a node has many GPUs.
 
 ```sh
 adp superplane capacity workload --workspace "$WORKSPACE" --id "$PARENT" \
   --json > group-workload.json
-python /app/skills/skypilot/scripts/grouped_serving.py apply \
+adp-cred assume --service aws --label "$CONNECTION_LABEL" --exec \
+  python /app/skills/skypilot/scripts/grouped_serving.py apply \
   --context "$REGISTERED_CLUSTER_CONTEXT" --manifest-file group-workload.json \
   --receipt-file group-uids.json
 ```
@@ -106,7 +142,8 @@ Never delete a successful child's Deployment merely to make a fallback fit.
 Combine the original child execution `nodes` receipts into `nodes.json`, then:
 
 ```sh
-python /app/skills/skypilot/scripts/grouped_serving.py status \
+adp-cred assume --service aws --label "$CONNECTION_LABEL" --exec \
+  python /app/skills/skypilot/scripts/grouped_serving.py status \
   --context "$REGISTERED_CLUSTER_CONTEXT" --receipt-file group-uids.json \
   --manifest-file group-workload.json --nodes-file nodes.json
 ```
@@ -116,8 +153,11 @@ Node UIDs/provider IDs. Report the actual distinct Ready node count, separately
 from requested nodes and provisioned VMs. Perform an authenticated inference
 through the returned shared endpoint using the ordinary serving probe; a Ready
 node or created Service is not proof of inference. Keep the credential value out
-of issue comments and logs. Apply only validated serving CSRs when normal logs
-require them; never bypass TLS.
+of issue comments and logs. Run node preparation again if a new serving CSR is
+pending; never bypass TLS.
+
+Follow [serving authentication and inference evidence](serving-inference.md) for
+the existing token header, per-replica checks and real shared-Service routing.
 
 ## Cleanup the whole request
 
@@ -125,7 +165,8 @@ For a finite run, reserve cleanup time inside the one parent deadline. Remove th
 shared endpoint and all recorded child Deployments before native child teardown:
 
 ```sh
-python /app/skills/skypilot/scripts/grouped_serving.py cleanup \
+adp-cred assume --service aws --label "$CONNECTION_LABEL" --exec \
+  python /app/skills/skypilot/scripts/grouped_serving.py cleanup \
   --context "$REGISTERED_CLUSTER_CONTEXT" --receipt-file group-uids.json
 ```
 

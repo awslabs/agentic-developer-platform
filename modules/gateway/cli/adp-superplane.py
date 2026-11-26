@@ -1058,13 +1058,7 @@ def deployment_handoff(path, *, workload_kind="serving"):
         if len(raw) > 65536:
             raise ValueError("handoff exceeds size limit")
         handoff = json.loads(raw)
-        if (
-            not isinstance(handoff, dict)
-            or set(handoff) != ({"status", "task", "operation"} if workload_kind == "batch" else {"status", "task", "model_requirements", "sizing", "operation"})
-            or handoff["status"] != "planned-not-submitted"
-            or not isinstance(handoff["task"], dict)
-            or not isinstance(handoff["operation"], dict)
-        ):
+        if not deployment_handoff_shape(handoff, workload_kind=workload_kind):
             raise ValueError("unreviewed handoff")
         return handoff
     except (OSError, ValueError, UnicodeError):
@@ -1073,6 +1067,18 @@ def deployment_handoff(path, *, workload_kind="serving"):
             "invalid_deployment_handoff",
             1,
         ) from None
+
+
+def deployment_handoff_shape(handoff, *, workload_kind="serving"):
+    fields = {"status", "task", "operation"}
+    if workload_kind != "batch":
+        fields |= {"model_requirements", "sizing"}
+    return (
+        isinstance(handoff, dict)
+        and set(handoff) == fields
+        and handoff["status"] == "planned-not-submitted"
+        and all(isinstance(handoff[key], dict) for key in fields - {"status"})
+    )
 
 
 def deployment_batch_options(path):
@@ -1145,6 +1151,49 @@ def deployment_preview(args, api, identifier, path, body):
     )
 
 
+def deployment_request_body(args, handoff):
+    """Build the existing native request for both standalone and capacity children."""
+    batch = getattr(args, "workload_kind", "serving") == "batch"
+    # `model_name`, not `model`: the server's field name (schemas/proxy.py).
+    # `name` is REQUIRED there with no default, so the old "generated when
+    # omitted" help was false — nothing generated it and the request was a 422.
+    body = {
+        "name": deployment_name(args.name),
+        "profile_id": args.profile_id,
+    }
+    if batch:
+        serving_fields = ("precision", "namespace", "serving_framework", "replicas", "gpu_per_replica", "tensor_parallel_size", "max_model_len")
+        if not args.batch_options_file or args.model or any(getattr(args, field, None) is not None for field in serving_fields):
+            raise CliError("Batch execution requires --batch-options-file and no serving options.", "usage_error", 1)
+        body["batch_options"] = deployment_batch_options(args.batch_options_file)
+    else:
+        if not args.model or getattr(args, "batch_options_file", None):
+            raise CliError("Serving requires --model and no batch options file.", "usage_error", 1)
+        body.update(model_name=args.model, precision=args.precision or "fp16")
+    if handoff is not None:
+        body.update(planning=handoff, product_run_id=args.product_run_id)
+    if getattr(args, "execution_mode", None) is not None:
+        if handoff is None:
+            raise CliError("--execution-mode requires the registered planning handoff.", "usage_error", 1)
+        body["execution_mode"] = args.execution_mode
+    if getattr(args, "namespace", None) is not None:
+        body["expected_namespace"] = args.namespace
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", args.profile_id):
+        raise CliError("Use a configured deployment --profile-id (lowercase letters, digits and hyphens).", "usage_error", 1)
+    # Sent only when the user asked for them, so the server's own defaults
+    # (vllm, 1 replica, 1 GPU) stay authoritative.
+    for key, value in (
+        ("serving_framework", args.serving_framework),
+        ("replicas", args.replicas),
+        ("gpu_per_replica", args.gpu_per_replica),
+        ("tensor_parallel_size", args.tensor_parallel_size),
+        ("max_model_len", args.max_model_len),
+    ):
+        if value is not None:
+            body[key] = value
+    return body
+
+
 def capacity_request_document(path):
     """Read agent-generated requirements, not credentials or an executable script."""
     try:
@@ -1161,6 +1210,61 @@ def capacity_request_document(path):
         raise CliError("--request-file must contain a JSON request object (at most 64 KiB).", "invalid_capacity_request", 1) from None
 
 
+def capacity_child_document(args):
+    """Reuse native deployment construction; never reinterpret parent JSON."""
+    construction = (
+        "name", "model", "profile_id", "operation_id", "handoff_file", "product_run_id",
+        "execution_mode", "namespace", "precision", "serving_framework", "replicas",
+        "gpu_per_replica", "tensor_parallel_size", "max_model_len",
+    )
+    if args.request_file:
+        if any(getattr(args, key, None) is not None for key in construction):
+            raise CliError("Use either --request-file or deployment construction flags; do not mix child inputs.", "usage_error", 1)
+        return capacity_request_document(args.request_file)
+    required = ("name", "model", "profile_id", "operation_id", "handoff_file", "execution_mode")
+    missing = ["--" + key.replace("_", "-") for key in required if getattr(args, key, None) is None]
+    if missing:
+        raise CliError("Capacity child construction requires " + ", ".join(missing) + ".", "invalid_capacity_request", 1)
+    handoff = deployment_handoff(args.handoff_file)
+    return {
+        **deployment_request_body(args, handoff),
+        "operation_id": deployment_uuid(args.operation_id, "--operation-id"),
+    }
+
+
+def validate_capacity_child(document):
+    """Catch malformed child envelopes locally; the server owns full validation.
+
+    This is deliberately not a copy of CreateDeploymentRequest or its policy.
+    Construction uses the same fields as deploy; contract tests validate the
+    resulting payload with the real API model. No dry-run claims admission.
+    """
+    parent_fields = {"request_id", "node_count", "desired_nodes", "model_options", "profile_ids", "deadline_utc", "max_cost_micros"}
+    if parent_fields.intersection(document):
+        raise CliError(
+            "Capacity allocate requires a flat native deployment child, not parent requirements. "
+            "Use --name, --model, --profile-id, --operation-id and --handoff-file with --execution-mode issue-agent. "
+            "The handoff carries node count and spend limits; do not rename or flatten parent fields automatically.",
+            "invalid_capacity_request", 1,
+        )
+    required = ("name", "model_name", "profile_id", "operation_id", "product_run_id")
+    missing = [key for key in required if not isinstance(document.get(key), str) or not document[key]]
+    if missing:
+        raise CliError(
+            "Capacity child requires nonempty " + ", ".join(missing) + ". Use the deployment construction flags or a flat native child request.",
+            "invalid_capacity_request", 1,
+        )
+    if not deployment_handoff_shape(document.get("planning")):
+        raise CliError(
+            "Capacity child requires planning from the installed SkyPilot handoff. Use --handoff-file, or include that unchanged object as planning.",
+            "invalid_deployment_handoff", 1,
+        )
+    if document.get("execution_mode") != "issue-agent":
+        raise CliError("Capacity child requires execution_mode=issue-agent (or --execution-mode issue-agent).", "invalid_capacity_request", 1)
+    deployment_uuid(document["operation_id"], "operation_id")
+    deployment_name(document["name"])
+
+
 def capacity(args, api):
     """One serving intent; native child operations retain execution ownership."""
     workspace_id = deployment_uuid(args.workspace, "--workspace")
@@ -1174,7 +1278,7 @@ def capacity(args, api):
             if not isinstance(result, dict) or result.get("capacity_request_id") != request_id:
                 raise CliError("Capacity response names a different request.", "invalid_capacity_response", 4)
             return common.envelope("ok", command, result)
-    document = capacity_request_document(args.request_file)
+    document = capacity_child_document(args) if args.subcommand == "allocate" else capacity_request_document(args.request_file)
     if isinstance(api, IssueRunApi):
         if document.get("product_run_id") not in (None, api.run_id):
             raise CliError("Capacity request belongs to another issue run.", "usage_error", 1)
@@ -1186,8 +1290,20 @@ def capacity(args, api):
         document["request_id"] = deployment_uuid(document.get("request_id", ""), "request_id")
     elif "approval_id" in document or "plan_revision" in document:
         raise CliError("Child approval is derived from the approved capacity request; omit approval_id and plan_revision.", "usage_error", 1)
+    if args.subcommand == "allocate":
+        validate_capacity_child(document)
     if args.dry_run:
-        return mutation_guard(args, command, {"workspace_id": workspace_id, "request": document}, "")
+        return common.envelope(
+            "ok", command,
+            {
+                "dry_run": True, "performed": "nothing", "server_validated": False,
+                "validation": "local-child-shape-only" if args.subcommand == "allocate" else "local-request-only",
+                "workspace_id": workspace_id,
+                "request": {**document, **({"planning": "<contents omitted>"} if "planning" in document else {})},
+            },
+            "Local inspection only: the server has not validated the schema, profiles, approval, credentials or capacity. "
+            "Rerun without --dry-run to request admission of this same operation.",
+        )
     if args.subcommand != "preview":
         guarded = mutation_guard(
             args,
@@ -1217,7 +1333,9 @@ def deploy(args, api):
         path = f"{API_BASE}/workspaces/{identifier}/deployments/{deployment_id}/execution"
         command = "superplane deploy execution"
         if args.action:
-            preview = mutation_guard(args, command, {"deployment_id": deployment_id, "action": args.action}, "Execute the original approved deployment action?")
+            preview = mutation_guard(
+                args, command, {"deployment_id": deployment_id, "action": args.action}, "Execute the original approved deployment action?"
+            )
             if preview is not None:
                 return preview
             result = api.request("POST", path, {"action": args.action})
@@ -1278,42 +1396,7 @@ def deploy(args, api):
         )
 
     if args.subcommand in {"create", "preview"}:
-        # `model_name`, not `model`: the server's field name (schemas/proxy.py).
-        # `name` is REQUIRED there with no default, so the old "generated when
-        # omitted" help was false — nothing generated it and the request was a 422.
-        body = {
-            "name": deployment_name(args.name),
-            "profile_id": args.profile_id,
-        }
-        if batch:
-            if not args.batch_options_file or args.model or any(getattr(args, field, None) is not None for field in ("precision", "namespace", "serving_framework", "replicas", "gpu_per_replica", "tensor_parallel_size", "max_model_len")):
-                raise CliError("Batch execution requires --batch-options-file and no serving options.", "usage_error", 1)
-            body["batch_options"] = deployment_batch_options(args.batch_options_file)
-        else:
-            if not args.model or getattr(args, "batch_options_file", None):
-                raise CliError("Serving requires --model and no batch options file.", "usage_error", 1)
-            body.update(model_name=args.model, precision=args.precision or "fp16")
-        if handoff is not None:
-            body.update(planning=handoff, product_run_id=args.product_run_id)
-        if getattr(args, "execution_mode", None) is not None:
-            if handoff is None:
-                raise CliError("--execution-mode requires the registered planning handoff.", "usage_error", 1)
-            body["execution_mode"] = args.execution_mode
-        if getattr(args, "namespace", None) is not None:
-            body["expected_namespace"] = args.namespace
-        if not re.fullmatch(r"[a-z][a-z0-9-]{0,62}", args.profile_id):
-            raise CliError("Use a configured deployment --profile-id (lowercase letters, digits and hyphens).", "usage_error", 1)
-        # Sent only when the user asked for them, so the server's own defaults
-        # (vllm, 1 replica, 1 GPU) stay authoritative.
-        for key, value in (
-            ("serving_framework", args.serving_framework),
-            ("replicas", args.replicas),
-            ("gpu_per_replica", args.gpu_per_replica),
-            ("tensor_parallel_size", args.tensor_parallel_size),
-            ("max_model_len", args.max_model_len),
-        ):
-            if value is not None:
-                body[key] = value
+        body = deployment_request_body(args, handoff)
         if args.subcommand == "preview":
             return deployment_preview(args, api, identifier, base + "/preview", {**body, "operation_id": operation_id})
         body.update(approval_id=approval_id, plan_revision=args.plan_revision)
@@ -2138,6 +2221,27 @@ def redirect(verb):
 # --- parsing -----------------------------------------------------------------
 
 
+def deployment_arguments(command, *, required=True, serving_only=False):
+    """Keep construction flags aligned for native deployments and capacity children."""
+    command.add_argument("--model", help="Required for serving; for example a HuggingFace model name")
+    if not serving_only:
+        command.add_argument("--workload-kind", choices=("serving", "batch"), default="serving")
+        command.add_argument("--batch-options-file", help="Exact installed batch profile options as bounded JSON; required for batch")
+    command.add_argument("--namespace", help="Assert the workspace-owned namespace; never override placement")
+    command.add_argument("--precision", choices=("fp8", "fp16", "bf16", "awq", "int8"), help="Serving precision; defaults to fp16")
+    command.add_argument("--name", required=required, help="Deployment name (lowercase letters, digits, hyphens)")
+    command.add_argument("--operation-id", required=required, help="Request UUID; reuse unchanged from preview through submission and recovery")
+    command.add_argument("--profile-id", required=required, help="Configured serving profile with reviewed image and authentication")
+    command.add_argument("--handoff-file", help="Bounded planning handoff from the SkyPilot skill; requires --product-run-id")
+    command.add_argument("--product-run-id", help="Original Product run identity; requires --handoff-file")
+    command.add_argument("--execution-mode", choices=("issue-agent",), help="Bind the approved plan to direct execution by its original issue agent")
+    command.add_argument("--serving-framework", choices=("vllm", "sglang"), help="Defaults to the server's choice")
+    command.add_argument("--replicas", type=int, help="Number of serving replicas; must fit the selected capacity")
+    command.add_argument("--gpu-per-replica", type=int, help="1-8")
+    command.add_argument("--tensor-parallel-size", type=int, help="1-8")
+    command.add_argument("--max-model-len", type=int, help="Maximum context length")
+
+
 def parser():
     root = common.Parser(
         prog="adp superplane",
@@ -2172,7 +2276,12 @@ def parser():
     for action in ("preview", "create", "allocate", "receipt"):
         capacity_action = mutation(leaf(capacity_subcommands, action))
         capacity_action.add_argument("--workspace", required=True)
-        capacity_action.add_argument("--request-file", required=True, help="JSON requirements or child allocation prepared by the agent")
+        capacity_action.add_argument(
+            "--request-file", required=action != "allocate",
+            help="JSON request; allocate takes a flat native deployment with planning, not parent requirements",
+        )
+        if action == "allocate":
+            deployment_arguments(capacity_action, required=False, serving_only=True)
         if action in {"allocate", "receipt"}:
             capacity_action.add_argument("--id", required=True, help="Original capacity request UUID")
         if action == "create":
@@ -2259,29 +2368,20 @@ def parser():
     execution_deploy = mutation(leaf(deploy_subcommands, "execution", help="Observe or execute an original approved issue deployment"))
     execution_deploy.add_argument("--workspace", required=True, help="Registered workspace UUID")
     execution_deploy.add_argument("--id", required=True, help="Original deployment UUID")
-    execution_deploy.add_argument("--action", choices=("launch", "down", *(f"{kind}-{i}" for kind in ("wireguard-node", "wireguard-gateway", "join-node", "finalize-node", "cleanup-node") for i in range(8))), help="Omit to observe; actions remain bound to the original approval")
+    execution_deploy.add_argument(
+        "--action",
+        choices=("launch", "down", *(f"{kind}-{i}" for kind in (
+            "wireguard-node", "wireguard-gateway", "join-node", "finalize-node", "cleanup-node"
+        ) for i in range(8))),
+        help="Omit to observe; actions remain bound to the original approval",
+    )
     for name, help_text in (
         ("preview", "Review a model deployment and optionally request approval"),
         ("create", "Submit the exact approved model deployment"),
     ):
         create_deploy = mutation(leaf(deploy_subcommands, name, help=help_text))
-        create_deploy.add_argument("--model", help="Required for serving; for example a HuggingFace model name")
-        create_deploy.add_argument("--workload-kind", choices=("serving", "batch"), default="serving")
-        create_deploy.add_argument("--batch-options-file", help="Exact installed batch profile options as bounded JSON; required for batch")
-        create_deploy.add_argument("--namespace", help="Assert the workspace-owned namespace; never override placement")
-        create_deploy.add_argument("--precision", choices=("fp8", "fp16", "bf16", "awq", "int8"), help="Serving precision; defaults to fp16")
-        create_deploy.add_argument("--name", required=True, help="Deployment name (lowercase letters, digits, hyphens)")
+        deployment_arguments(create_deploy)
         create_deploy.add_argument("--workspace")
-        create_deploy.add_argument("--operation-id", required=True, help="Request UUID; reuse unchanged from preview through submission and recovery")
-        create_deploy.add_argument("--profile-id", required=True, help="Configured serving profile with reviewed image and authentication")
-        create_deploy.add_argument("--handoff-file", help="Bounded planning handoff from the SkyPilot skill; requires --product-run-id")
-        create_deploy.add_argument("--product-run-id", help="Original Product run identity; requires --handoff-file")
-        create_deploy.add_argument("--execution-mode", choices=("issue-agent",), help="Bind the approved plan to direct execution by its original issue agent")
-        create_deploy.add_argument("--serving-framework", choices=("vllm", "sglang"), help="Defaults to the server's choice")
-        create_deploy.add_argument("--replicas", type=int, help="Number of serving replicas; must fit the selected capacity")
-        create_deploy.add_argument("--gpu-per-replica", type=int, help="1-8")
-        create_deploy.add_argument("--tensor-parallel-size", type=int, help="1-8")
-        create_deploy.add_argument("--max-model-len", type=int, help="Maximum context length")
         create_deploy.add_argument("--plan-revision", required=name == "create", help="Exact revision returned by preview")
         if name == "preview":
             create_deploy.add_argument(
@@ -2484,14 +2584,15 @@ def main(argv=None):
     except (CliError, OSError, ValueError, KeyError, TypeError) as exc:
         if (
             argv and argv[0] in {"deploy", "capacity"} and isinstance(exc, CliError)
-            and exc.status_code == 409 and exc.server_message
+            and exc.status_code in {403, 409, 422}
         ):
             # The authenticated API already returns this bounded refusal. Keep
             # it visible, as registration does, without changing retry/admission.
-            detail = " ".join(exc.server_message[:2000].split())
+            detail = " ".join((exc.server_message or "")[:2000].split())
             detail = "".join(ch for ch in detail if ch.isprintable())
+            message = "Superplane refused this request (HTTP 403)." if exc.status_code == 403 else str(exc)
             exc = CliError(
-                f"{exc} Server reason: {detail}", exc.code, exc.exit_code,
+                message + (f" Server reason: {detail}" if detail else ""), exc.code, exc.exit_code,
                 status_code=exc.status_code,
             )
         return common.report_error(exc, command, as_json)

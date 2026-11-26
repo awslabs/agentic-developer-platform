@@ -50,13 +50,19 @@ Superplane login and no credential of your own — see the port note.
   invocations that the operator can run — not "check the metrics".
 - **For an issue requesting GPU capacity or a workload, use the `skypilot`
   skill** (`skills/skypilot/`). Express resource constraints and let SkyPilot
-  choose the machines; same-region EC2 uses native EKS joining, while cross-region
-  EC2 needs the selected hybrid path relative to the workload EKS region. The
-  execution adapter, not the skill, must verify that path before submitting
-  Kubernetes workloads. Use the `superplane` skill for maintained ADP workspace,
+  choose the machines. Follow the selected installed native EKS or hybrid join
+  path and verify its execution receipts before submitting Kubernetes workloads.
+  Native AWS placement profiles can use hybrid joining even in the EKS region. Use the `superplane` skill for maintained ADP workspace,
   readiness and operation commands. Report results back to the originating issue.
   A separate UI flow is not a prerequisite. Honor authorization already recorded
   for the run; ask only when the requested action exceeds it.
+- **Use the maintained execution workflow.** Verify the registered brokered
+  cluster access before launch, read the selected provider references, and use
+  the skill's node preparation helper during hybrid finalization. For a shared
+  serving request, build children through the maintained capacity CLI and advance
+  independent children while siblings wait. Keep each node's action ordering and
+  start usable independent replicas promptly. Preserve the original operation
+  identities and existing approval, credential, cost and cleanup boundaries.
 - **Reach for read-only investigation first.** Capacity discovery, listing and
   describing cost nothing and change nothing. Scaling, draining, deleting and
   deploying do.

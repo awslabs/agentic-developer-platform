@@ -18,6 +18,9 @@
     "skills/superplane/PORT-NOTES.md",
     "skills/skypilot/scripts/workload_baselines/nebius.py",
     "skills/skypilot/scripts/workload_baselines/qwen_probe.py",
-    "skills/skypilot/scripts/approve_serving_csr.py"
+    "skills/skypilot/scripts/approve_serving_csr.py",
+    "skills/skypilot/scripts/prepare_nodes.py",
+    "skills/skypilot/references/node-preparation.md",
+    "skills/skypilot/references/serving-inference.md"
   ]
 }
