@@ -106,6 +106,23 @@ class DeploymentConfigTests(unittest.TestCase):
         exported = dict(line.split("=", 1) for line in Path(self.env["GITHUB_ENV"]).read_text().splitlines())
         self.assertEqual(exported["TF_VAR_insights_controller_tenant_id"], "selected-tenant")
 
+    def test_existing_snapshot_does_not_gain_continuous_iam_admission(self):
+        del self.document["settings"]["ADP_INSIGHTS_CONTINUOUS_IAM_ADMITTED"]
+        self.env["TF_VAR_insights_continuous_iam_admitted"] = "true"
+        config.configure(self.env, read=self.response)
+        exported = dict(line.split("=", 1) for line in Path(self.env["GITHUB_ENV"]).read_text().splitlines())
+        self.assertEqual(exported["TF_VAR_insights_continuous_iam_admitted"], "false")
+
+    def test_continuous_iam_admission_comes_only_from_aws_snapshot(self):
+        self.document["settings"]["ADP_INSIGHTS_CONTINUOUS_IAM_ADMITTED"] = "true"
+        config.configure(self.env, read=self.response)
+        exported = dict(line.split("=", 1) for line in Path(self.env["GITHUB_ENV"]).read_text().splitlines())
+        self.assertEqual(exported["TF_VAR_insights_continuous_iam_admitted"], "true")
+
+    def test_continuous_iam_admission_rejects_non_boolean_setting(self):
+        self.document["settings"]["ADP_INSIGHTS_CONTINUOUS_IAM_ADMITTED"] = "admitted"
+        self.assert_blocked()
+
     def test_rejects_wrong_parameter_target_type_or_version(self):
         baseline = copy.deepcopy(self.parameter)
         for key, value in [("Name", "/adp/prod/insights/deployment-config"),

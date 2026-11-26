@@ -157,6 +157,13 @@ variable "insights_source_refresh_enabled" {
   description = "Install the optional one-minute Insights controller for an admitted collector cell."
 }
 
+variable "insights_continuous_iam_admitted" {
+  type        = bool
+  default     = false
+  nullable    = false
+  description = "Preserve operator-admitted continuous worker permissions independently of controller installation. This changes IAM only; source authorization and runtime activation remain separate."
+}
+
 variable "insights_native_refresh_enabled" {
   type        = bool
   default     = false

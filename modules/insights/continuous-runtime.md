@@ -26,6 +26,16 @@ ceiling must independently admit that exact same-account REST API through
 `insights_continuous_gateway_api_id`; its default empty value leaves access off.
 Changes to the ceiling require the original owner's fresh plan and state.
 
+Keep IAM admission separate from controller installation. After the operator
+has applied and reconciled the continuous worker policy, set
+`ADP_INSIGHTS_CONTINUOUS_IAM_ADMITTED=true` in the AWS deployment-config snapshot.
+This preserves the admitted policy during ordinary infrastructure, emitter and
+worker releases even when no controller exists yet. It does not install or start
+the controller, grant a Product delegation, or authorize a source. Existing
+snapshots default this setting to false. Disabling the runtime retains this
+explicit admission; retiring its IAM permissions requires a separate operator
+plan with admission disabled.
+
 Continuous release additionally requires EKS Auto Mode's installed
 `ApplicationNetworkPolicy` API. The module admits DNS answers for only its
 configured HTTPS hostnames and ports, restricted to the emitter and worker pods.
