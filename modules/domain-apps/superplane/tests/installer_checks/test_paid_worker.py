@@ -231,7 +231,7 @@ def test_registered_profiles_reach_only_the_native_worker_read_only(native):
             for item in api["spec"]["template"]["spec"]["volumes"]
             if item["name"] == "controller-profiles"
         )["configMap"]
-        == volume["configMap"]
+        == {"defaultMode": 420, **volume["configMap"]}
     )
     assert all(
         item["name"] != "controller-profiles"
