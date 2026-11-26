@@ -14,9 +14,10 @@ Before initial application, use the same verified AWS account and read the
 Gateway registry table parameter. Query its `by-role-arn` index for the exact
 worker-reader ARN and consistently read the proposed key
 `adp-<environment>-insights-controller`. Stop on a different or duplicate
-registration. If an identical item already exists, reconcile its current state
-owner and import it into `aws_dynamodb_table_item.insights_controller[0]` in the
-original Insights backend before planning. Never manage it from two backends.
+registration. If an item already exists, stop and identify its current state
+owner. The pinned AWS provider does not support importing this item resource;
+reconcile through its original owner before planning. Do not overwrite an
+existing entry or manage it from two backends.
 
 Review a fresh plan under the backend's existing lock. Initial registration
 should add one item using the current IAM role ID, with no role/trust changes,
