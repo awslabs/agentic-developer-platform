@@ -112,6 +112,46 @@ def allocation(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "retained",
+    [{}, {"activations": {}}, {"activations": {"1": {"activation_id": "sibling"}}}],
+)
+async def test_prejoin_cleanup_needs_no_node_authority(allocation, retained):
+    provider, _, calls = allocation
+    provider.meta = deepcopy(retained)
+    await nodes.delete(provider, 0)
+    provider.aws.assert_not_awaited()
+    provider.save.assert_not_awaited()
+    assert calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("intent", [{}, {"state": "creating"}])
+async def test_uncertain_activation_refuses_node_cleanup(allocation, intent):
+    provider, _, calls = allocation
+    provider.meta["activations"]["0"] = intent
+    with pytest.raises(OperationRefused, match="Original activation is unavailable"):
+        await nodes.delete(provider, 0)
+    provider.aws.assert_not_awaited()
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_saved_node_without_activation_refuses_cleanup(allocation):
+    provider, _, calls = allocation
+    await provider.observe_node(0)
+    provider.meta.pop("activations")
+    calls.clear()
+    provider.aws.reset_mock()
+    with pytest.raises(
+        OperationRefused, match="Node is outside the original allocation"
+    ):
+        await nodes.delete(provider, 0)
+    provider.aws.assert_not_awaited()
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_original_join_prepare_ready_and_delete(allocation):
     provider, node, calls = allocation
     receipt = await provider.observe_node(0)

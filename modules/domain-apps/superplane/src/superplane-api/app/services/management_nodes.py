@@ -275,6 +275,10 @@ async def delete(provider, index):
     """Called only by cleanup-node after fresh provider absence was established."""
     receipt = provider.meta.get("nodes", {}).get(str(index))
     if receipt is None:
+        # Creation saves its intent before calling SSM. No intent means this
+        # node never joined; a retained unresolved intent must still refuse.
+        if str(index) not in provider.meta.get("activations", {}):
+            return
         receipt = await provider.observe_node(index)
     if receipt is None:
         return
