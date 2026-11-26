@@ -181,6 +181,37 @@
       ]
     },
     {
+      "Sid": "InsightsRegistryParameter",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "arn:aws:ssm:${region}:${aws_account_id}:parameter/adp/${environment}/gateway/agent-registry-table"
+    },
+    {
+      "Sid": "InsightsRegistryMetadata",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeTable",
+        "dynamodb:DescribeContinuousBackups",
+        "dynamodb:DescribeTimeToLive",
+        "dynamodb:ListTagsOfResource"
+      ],
+      "Resource": "arn:aws:dynamodb:${region}:${aws_account_id}:table/bedrockgw-${environment}-agent-registry"
+    },
+    {
+      "Sid": "InsightsControllerRegistration",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"],
+      "Resource": "arn:aws:dynamodb:${region}:${aws_account_id}:table/bedrockgw-${environment}-agent-registry",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "dynamodb:LeadingKeys": ["adp-${environment}-insights-controller"]
+        },
+        "Null": {
+          "dynamodb:LeadingKeys": "false"
+        }
+      }
+    },
+    {
       "Effect": "Allow",
       "Action": "eks:DescribeCluster",
       "Resource": "arn:aws:eks:${region}:${aws_account_id}:cluster/adp-${environment}-eks-cluster"

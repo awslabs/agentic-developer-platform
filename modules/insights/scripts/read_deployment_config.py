@@ -30,6 +30,7 @@ SETTINGS = {
     "ADP_CONTINUOUS_SOURCE_CONFIG": "ADP_INSIGHTS_CONTINUOUS_SOURCE_CONFIG",
     "ADP_CONTINUOUS_CHECKS_SOURCE": "ADP_INSIGHTS_CONTINUOUS_CHECKS_SOURCE",
     "TF_VAR_insights_cell_id": "ADP_INSIGHTS_CELL_ID",
+    "TF_VAR_insights_controller_tenant_id": "ADP_INSIGHTS_CONTROLLER_TENANT_ID",
     "TF_VAR_deployment_role_boundaries": "ADP_INSIGHTS_ROLE_BOUNDARIES",
     "TF_VAR_insights_gateway_url": "ADP_INSIGHTS_GATEWAY_URL",
     "TF_VAR_insights_service_gateway_url": "ADP_INSIGHTS_SERVICE_GATEWAY_URL",
@@ -51,6 +52,7 @@ BOOLEAN_SETTINGS = {
 }
 JSON_SETTINGS = {"ADP_INSIGHTS_ROLE_BOUNDARIES", "ADP_INSIGHTS_REGISTRY_HTTPS_ADDRESSES"}
 SERVICE_SETTINGS = {"ADP_INSIGHTS_SERVICE_GATEWAY_URL", "ADP_INSIGHTS_EXPORT_GATEWAY_URL"}
+REGISTRATION_SETTINGS = {"ADP_INSIGHTS_CONTROLLER_TENANT_ID"}
 STAGES = {"infra", "emitter", "worker", "distiller", "continuous", "disable-continuous", "verify"}
 
 
@@ -86,11 +88,13 @@ def validate(parameter, *, account, region, environment, stage):
         raise ValueError("Deployment configuration schema or target differs")
     settings = document["settings"]
     supported = set(SETTINGS.values())
-    if not isinstance(settings, dict) or set(settings) not in (supported, supported - SERVICE_SETTINGS):
+    if not isinstance(settings, dict) or set(settings) not in (
+            supported, supported - SERVICE_SETTINGS,
+            supported - REGISTRATION_SETTINGS, supported - SERVICE_SETTINGS - REGISTRATION_SETTINGS):
         raise ValueError("Deployment configuration must contain exactly the supported settings")
     # Existing snapshots can still run ordinary release stages while the new
     # service authorities are staged. Continuous release requires both URLs.
-    settings = {**dict.fromkeys(SERVICE_SETTINGS, ""), **settings}
+    settings = {**dict.fromkeys(SERVICE_SETTINGS | REGISTRATION_SETTINGS, ""), **settings}
     for key, value in settings.items():
         # GITHUB_ENV line framing must never be controlled by parameter values.
         if not isinstance(value, str) or not re.fullmatch(r"[ -~]{0,4096}", value):
