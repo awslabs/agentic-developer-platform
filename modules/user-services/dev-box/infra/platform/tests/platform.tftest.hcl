@@ -67,6 +67,131 @@ run "endpoints_key_and_builder" {
     condition     = aws_ssm_parameter.ssm_endpoint_security_group_id.value == aws_security_group.endpoints[0].id && aws_ssm_parameter.kms_key_arn.name == "/adp/example/dev-box/kms-key-arn"
     error_message = "The foundation stack reads the endpoint group and key from SSM."
   }
+  assert {
+    condition     = length(aws_iam_role_policy.image_builder[0].policy) <= 10240
+    error_message = "The fully rendered inline build policy must fit IAM's 10240-character role limit."
+  }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      alltrue([for action in statement.Action : startswith(action, "ec2:Describe")])
+      if try(statement.Resource == "*", false)
+    ])
+    error_message = "Only EC2 discovery may use a wildcard resource; no EC2 mutation or SSM session may do so."
+  }
+  assert {
+    condition = length(setintersection(toset(flatten([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement : statement.Action
+      ])), toset([
+      "ec2:CopyImage", "ec2:RegisterImage", "ec2:CreateVolume", "ec2:AttachVolume", "ec2:DetachVolume",
+      "ec2:ModifySnapshotAttribute", "ec2:AuthorizeSecurityGroupIngress", "ec2:DeleteTags",
+    ]))) == 0
+    error_message = "The fixed amazon-ebs build must not gain copy, sharing, network mutation, arbitrary volume or ownership-removal permissions."
+  }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      try(statement.Condition.StringEquals["aws:ResourceTag/adp:builder-caller"] == "$${aws:userid}" && statement.Condition.StringEquals["aws:ResourceTag/adp:image-builder"] == "adp-example-dev-box-image", false)
+      if length(setintersection(toset(statement.Action), toset([
+        "ec2:StopInstances", "ec2:TerminateInstances", "ec2:DeleteKeyPair", "ec2:DeleteSnapshot",
+        "ec2:DeleteVolume", "ec2:DeregisterImage", "ec2:ModifyInstanceAttribute", "ec2:ModifyImageAttribute",
+      ]))) > 0
+    ])
+    error_message = "Every lifecycle mutation must require both this builder and the current authenticated caller; missing or another caller's tags must not pass."
+  }
+  assert {
+    condition = alltrue([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      try(statement.Condition.StringEquals["aws:RequestTag/adp:builder-caller"] == "$${aws:userid}" && statement.Condition.StringEquals["aws:RequestTag/adp:image-builder"] == "adp-example-dev-box-image", false)
+      if contains(["LaunchBuilderInstance", "LaunchBuilderVolumes", "LaunchPrivateBuilderInterface", "CreateBuilderKey", "CreateBuilderImageAndSnapshots", "AtomicBuilderTags"], statement.Sid)
+    ])
+    error_message = "New instances, ENIs, volumes, keys, AMIs and snapshots must have caller ownership in the creation request, before cleanup can run."
+  }
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      toset(statement.Resource) == toset([
+        "arn:aws:ec2:us-east-1::image/*", "arn:aws:ec2:us-east-1::snapshot/*",
+        "arn:aws:ec2:us-east-1:000000000000:subnet/subnet-0123456789abcdef0",
+        "arn:aws:ec2:us-east-1:000000000000:security-group/${aws_security_group.image_builder[0].id}",
+      ]) if statement.Sid == "LaunchImageAndNetwork"
+    ])
+    error_message = "Input images/snapshots are launch-only; network access is limited to the exact builder subnet and security group."
+  }
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Condition.StringEquals["ec2:InstanceType"] == "t3.small" &&
+      statement.Condition.StringEquals["ec2:InstanceProfile"] == aws_iam_instance_profile.image_builder_instance[0].arn &&
+      statement.Condition.StringEquals["ec2:MetadataHttpTokens"] == "required"
+      if statement.Sid == "LaunchBuilderInstance"
+      ]) && one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Condition.Bool["ec2:AssociatePublicIpAddress"] == "false" &&
+      statement.Condition.StringEquals["ec2:Subnet"] == "arn:aws:ec2:us-east-1:000000000000:subnet/subnet-0123456789abcdef0"
+      if statement.Sid == "LaunchPrivateBuilderInterface"
+      ]) && one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Condition.Bool["ec2:Encrypted"] == "true" if statement.Sid == "LaunchBuilderVolumes"
+    ])
+    error_message = "The launch must remain small, private, encrypted, IMDSv2-only and use the exact build instance profile."
+  }
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      toset(statement.Condition.StringEquals["ec2:CreateAction"]) == toset(["RunInstances", "CreateKeyPair", "CreateImage"])
+      if statement.Sid == "AtomicBuilderTags"
+      ]) && one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Condition.StringEquals["aws:RequestTag/adp:builder-caller"] == "$${aws:userid}" &&
+      statement.Condition.StringEquals["aws:ResourceTag/adp:builder-caller"] == "$${aws:userid}" &&
+      statement.Condition.StringEquals["aws:RequestTag/adp:image-builder"] == statement.Condition.StringEquals["aws:ResourceTag/adp:image-builder"]
+      if statement.Sid == "RetagBuilderResources"
+    ])
+    error_message = "Tag-on-create authorization must not permit standalone ownership claims; later tagging must preserve already-owned caller and builder tags."
+  }
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      toset(statement.Condition.StringEquals["ec2:Attribute"]) == toset(["description", "imdsSupport"])
+      if statement.Sid == "BuilderImageAttributes"
+      ]) && one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Condition.StringEquals["ec2:Attribute"] == "enaSupport"
+      if statement.Sid == "BuilderEnaAttribute"
+    ])
+    error_message = "Attribute permissions must not permit AMI sharing or changing a builder's security groups."
+  }
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Resource == "arn:aws:ec2:us-east-1:000000000000:instance/*" &&
+      statement.Condition.StringEquals["aws:ResourceTag/adp:builder-caller"] == "$${aws:userid}" &&
+      statement.Condition.StringEquals["aws:ResourceTag/adp:image-builder"] == "adp-example-dev-box-image" &&
+      statement.Condition.Bool["ssm:SessionDocumentAccessCheck"] == "true"
+      if statement.Sid == "SessionManagerBuilder"
+      ]) && one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Resource == "arn:aws:ssm:us-east-1::document/AWS-StartPortForwardingSession"
+      if statement.Sid == "SessionManagerForwardingDocument"
+      ]) && one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Resource == "arn:aws:ssm:us-east-1:000000000000:session/*" &&
+      statement.Condition.StringEquals["ssm:resourceTag/aws:ssmmessages:session-id"] == "$${aws:userid}"
+      if statement.Sid == "SessionManagerOwnSessions"
+    ])
+    error_message = "Session Manager must use the exact forwarding document, caller-owned build instances and only sessions started by this STS caller."
+  }
+  assert {
+    condition = one([
+      for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
+      statement.Resource == aws_iam_role.image_builder_instance[0].arn &&
+      statement.Condition.StringEquals["iam:PassedToService"] == "ec2.amazonaws.com"
+      if contains(statement.Action, "iam:PassRole")
+    ])
+    error_message = "PassRole must require EC2 and the exact generated build instance role."
+  }
+
 }
 
 run "existing_endpoints_without_builder" {
