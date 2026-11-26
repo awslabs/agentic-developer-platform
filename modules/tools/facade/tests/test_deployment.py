@@ -126,7 +126,10 @@ def test_only_dedicated_irsa_can_invoke_tools_gateway():
     # discover them — the interceptor refuses calls without a façade assertion.
     # Everyone else is denied explicitly.
     assert "gateway_invokers = concat([var.tools_facade_role_arn], local.gateway_verifier_role_arns)" in tools
-    assert 'var.gateway_primary_verifier_role_arn : "arn:aws:iam::${var.aws_account_id}:role/ADP-Agent-${var.environment}-platform"' in tools
+    assert (
+        'var.gateway_primary_verifier_role_arn : '
+        '"arn:aws:iam::${var.aws_account_id}:role/ADP-Agent-${var.environment}-platform"'
+    ) in tools
     assert "Principal = { AWS = local.gateway_verifier_role_arns }" in tools
     assert 'Condition = { ArnNotEquals = { "aws:PrincipalArn" = local.gateway_invokers } }' in tools
     assert "var.adp_gateway_role_arn" not in tools
