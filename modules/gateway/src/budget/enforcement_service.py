@@ -2489,7 +2489,7 @@ class BudgetEnforcementService:
         """
         return self._pricing.estimate_request_cost(model_id, request_body)
 
-    def estimate_cost_from_payload_size(self, model_id: str, content_length: int) -> Decimal:
+    def estimate_cost_from_payload_size(self, model_id: str, content_length: int, *, max_output_tokens: int | None = None) -> Decimal:
         """
         Estimate the cost of a request from its model and serialized size.
 
@@ -2500,11 +2500,12 @@ class BudgetEnforcementService:
         Args:
             model_id: Model ID for the request
             content_length: Value of the request's ``content-length`` header
+            max_output_tokens: Validated output ceiling from a bounded host request
 
         Returns:
             Estimated cost in USD
         """
-        return self._pricing.estimate_cost_from_payload_size(model_id, content_length)
+        return self._pricing.estimate_cost_from_payload_size(model_id, content_length, max_output_tokens=max_output_tokens)
 
     async def check_agent_budget(
         self,
