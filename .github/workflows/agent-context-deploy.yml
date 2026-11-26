@@ -371,6 +371,12 @@ jobs:
             exit 1
           fi
 
+      - name: Resolve cluster DNS before activation
+        run: |
+          set -euo pipefail
+          DNS_CIDR=$(python3 modules/agent-context/scripts/ingestion-cluster-dns.py --cluster "$EKS_CLUSTER" --region "$AWS_REGION")
+          echo "INGESTION_CLUSTER_DNS_CIDR=$DNS_CIDR" >> "$GITHUB_ENV"
+
       - name: Verify fresh Gateway ingestion prerequisite before activation
         run: python3 modules/agent-context/scripts/verify-ingestion-preflight.py
 
