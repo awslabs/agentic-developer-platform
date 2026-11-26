@@ -113,7 +113,7 @@ jobs:
           terraform_version: '1.14.6'
           terraform_wrapper: false
       - name: Install isolated installer test dependencies
-        run: pip install pytest boto3 cryptography psycopg2-binary sqlalchemy alembic asyncpg pyyaml 'pgserver==0.1.4'
+        run: pip install pytest boto3 cryptography psycopg2-binary 'sqlalchemy[asyncio]>=2.0,<3.0' alembic asyncpg pyyaml 'pgserver==0.1.4'
       - name: Verify actual plans, ownership and first-install database migrations
         # Mandatory local PostgreSQL16 binary; no Docker daemon, cloud identity
         # or test skip. The fixture documents its one pgcrypto DDL shim, so this
