@@ -189,7 +189,13 @@ def validate_contract(c, original):
         )
     review = c["compatibility"]
     require(
-        set(review) == {"gateway_diff_sha256", "review_reference", "rationale"}
+        set(review)
+        in (
+            {"gateway_diff_sha256", "review_reference", "rationale"},
+            {"gateway_diff_sha256", "review_reference", "rationale", "gateway_diff_format"},
+        )
+        and review.get("gateway_diff_format", "git-patch/v1")
+        in ("git-patch/v1", "git-tree-changes/v1")
         and SHA.fullmatch(review["gateway_diff_sha256"])
         and all(
             isinstance(review[k], str) and review[k].strip()
@@ -266,6 +272,38 @@ def original_and_lane(c, api=gh):
     )
 
 
+def gateway_change_manifest(old, new):
+    """Bind exact changed paths, modes and objects without rendering a patch.
+
+    Patch output depends on Git settings, attributes and binary compression.
+    Tree entries identify the content itself, including deletions and symlinks.
+    Hex paths preserve arbitrary Git filename bytes without locale conversion.
+    """
+
+    def tree(revision):
+        raw = subprocess.check_output(
+            ["git", "ls-tree", "-r", "-z", "--full-tree", revision], cwd=ROOT
+        )
+        entries = {}
+        for entry in raw.split(b"\0"):
+            if entry:
+                identity, path = entry.split(b"\t", 1)
+                entries[path] = identity.decode("ascii").split(" ")
+        return entries
+
+    before, after = tree(old), tree(new)
+    changes = [
+        {"path_hex": path.hex(), "before": before.get(path), "after": after.get(path)}
+        for path in sorted(before.keys() | after.keys())
+        if before.get(path) != after.get(path)
+    ]
+    return json.dumps(
+        {"format": "git-tree-changes/v1", "base": old, "head": new, "changes": changes},
+        sort_keys=True,
+        separators=(",", ":"),
+    ).encode("ascii")
+
+
 def source_compatibility(c, original):
     require(
         read(["git", "rev-parse", "HEAD"]).strip() == c["build_revision"],
@@ -281,12 +319,19 @@ def source_compatibility(c, original):
         subprocess.run(
             ["git", "merge-base", "--is-ancestor", ancestor, descendant], cwd=ROOT, check=True
         )
-    diff = subprocess.check_output(
-        ["git", "diff", "--binary", "--no-ext-diff", old, new, "--"], cwd=ROOT
-    )
+    if c["compatibility"].get("gateway_diff_format") == "git-tree-changes/v1":
+        diff = gateway_change_manifest(old, new)
+    else:
+        diff = subprocess.check_output(
+            ["git", "diff", "--binary", "--no-ext-diff", old, new, "--"], cwd=ROOT
+        )
+    actual = hashlib.sha256(diff).hexdigest()
     require(
-        hashlib.sha256(diff).hexdigest() == c["compatibility"]["gateway_diff_sha256"],
-        "Gateway changes differ from compatibility review",
+        actual == c["compatibility"]["gateway_diff_sha256"],
+        "Gateway changes differ from compatibility review: expected "
+        + c["compatibility"]["gateway_diff_sha256"]
+        + ", observed "
+        + actual,
     )
     # Existing migrations may not be edited/deleted; new heads must come from
     # the actual released Gateway source, not the recovery checkout's heads.
