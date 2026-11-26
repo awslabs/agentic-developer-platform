@@ -244,7 +244,7 @@ def test_namespace_kubeconfig_export_is_private_and_does_not_overwrite(tmp_path)
     export_spec.loader.exec_module(module)
     calls = []
 
-    def request(method, path, body):
+    def request(method, path, body, **kwargs):
         calls.append((method, path, body))
         return {
             "kubeconfig": "private-bearer",
@@ -281,3 +281,60 @@ def test_status_does_not_count_same_name_replacement_or_foreign_pod(changed):
             request,
             value,
         )
+
+
+@pytest.mark.parametrize(
+    "outcome", ["rotated", "expired", "forbidden", "other-503", "unknown-outcome"]
+)
+def test_namespace_export_retries_only_current_projection(
+    outcome, tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+
+    spec = importlib.util.spec_from_file_location(
+        "workspace_kubeconfig_retry", SOURCE.with_name("workspace_kubeconfig.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    clock = [0.0]
+    monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        module.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds)
+    )
+    calls = []
+
+    class ResponseError(Exception):
+        pass
+
+    error = ResponseError("Do not print provider detail or token")
+    error.status_code = 403 if outcome == "forbidden" else 503
+    error.code = {
+        "other-503": "gateway_unavailable",
+        "unknown-outcome": "unknown_mutation_outcome",
+    }.get(outcome, "namespace_credential_unavailable")
+
+    def request(method, path, body, *, timeout):
+        calls.append((method, path, body, timeout))
+        if outcome != "rotated" or len(calls) <= 2:
+            raise error
+        return {
+            "kubeconfig": "private-bearer",
+            "expires_at": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        }
+
+    api = SimpleNamespace(run_id="same-original-run", request=request)
+    path = tmp_path / "private.kubeconfig"
+    if outcome == "rotated":
+        module.export(api, "00000000-0000-4000-8000-000000000001", path)
+        assert len(calls) == 3 and clock[0] == 4
+        assert path.stat().st_mode & 0o777 == 0o600
+    else:
+        with pytest.raises(ResponseError) as caught:
+            module.export(api, "00000000-0000-4000-8000-000000000001", path)
+        assert caught.value is error
+        assert not path.exists()
+        assert clock[0] == (60 if outcome == "expired" else 0)
+        if outcome != "expired":
+            assert len(calls) == 1
+    assert all(call[2] == {"product_run_id": "same-original-run"} for call in calls)
+    assert all(0 < call[3] <= 15 for call in calls)

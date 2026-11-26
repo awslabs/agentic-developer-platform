@@ -19,8 +19,19 @@ export KUBECONFIG="$PRIVATE_KUBECONFIG_PATH"
 Choose a new absolute filename in a private temporary directory; the helper
 creates it with mode 0600 and refuses existing files. It uses the current original
 issue's signing proxy and the existing workspace kubeconfig API. It prints only
-the path and expiry. Refresh into a new file before expiry, switch `KUBECONFIG`,
-and unlink the old file. Remove the final file during cleanup.
+the path and expiry. During normal credential rotation it waits up to 60 seconds
+for the current projection; authorization refusals are not retried. Refresh into
+a new file before each workload apply, status, logs/exec and cleanup phase,
+switch `KUBECONFIG`, and unlink the old file. Rotation revokes the previous
+ServiceAccount before its token's advertised expiry, so expiry alone is not a
+refresh schedule. On Kubernetes 401, export again using this same original issue,
+then read the original object's UID and status before resuming a mutation. Never
+replay a write merely because authentication or its response was interrupted.
+
+A long-running kubectl proxy, exec or log session does not refresh its token in
+place. End and restart that session with the fresh file when needed; keep test
+phases short enough to observe this explicitly. Remove the final file during
+cleanup.
 
 Continue the existing `launch`, `wireguard-node-N`, `wireguard-gateway-N`,
 `join-node-N`, and `finalize-node-N` actions. The installed API labels and prepares

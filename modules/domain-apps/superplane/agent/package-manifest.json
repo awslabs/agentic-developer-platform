@@ -6,6 +6,7 @@
     "skills/skypilot/SKILL.md",
     "skills/skypilot/scripts/capacity_task.py",
     "skills/skypilot/scripts/grouped_serving.py",
+    "skills/skypilot/scripts/workspace_kubeconfig.py",
     "skills/skypilot/scripts/hybrid_node.py",
     "skills/skypilot/scripts/hybrid_wireguard.py",
     "skills/skypilot/references/eks-hybrid.md",

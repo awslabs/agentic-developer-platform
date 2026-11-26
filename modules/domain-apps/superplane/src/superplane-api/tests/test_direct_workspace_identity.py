@@ -45,7 +45,12 @@ def member(tmp_path, monkeypatch):
     }
     operation = SimpleNamespace(
         grant=SimpleNamespace(
-            lease=SimpleNamespace(org_id="org-a", workspace_id="workspace-a")
+            lease=SimpleNamespace(
+                org_id="org-a",
+                workspace_id="workspace-a",
+                expires_at=datetime.now(UTC) + timedelta(minutes=15),
+                runtime_deadline=datetime.now(UTC) + timedelta(minutes=15),
+            )
         ),
         request=SimpleNamespace(
             parameters={
@@ -58,7 +63,9 @@ def member(tmp_path, monkeypatch):
             }
         ),
     )
-    context = SimpleNamespace(target=target, verify=AsyncMock(), session=AsyncMock())
+    context = SimpleNamespace(
+        target=target, operation=operation, verify=AsyncMock(), session=AsyncMock()
+    )
     ca = ssl.DER_cert_to_PEM_cert(
         ssl.create_default_context().get_ca_certs(binary_form=True)[0]
     )
@@ -221,3 +228,86 @@ async def test_review_exception_requires_exact_current_member_target(member, cha
             member.operation, target, "POST", REVIEW, body=BODY
         )
     assert member.calls == []
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("org_id", "foreign"),
+        ("generation", "b" * 64),
+        ("namespace_uid", "replacement-namespace"),
+        ("namespace", "foreign"),
+        ("service_account_uid", "replacement-sa"),
+    ],
+)
+async def test_projection_retry_never_accepts_changed_member_identity(
+    member, monkeypatch, field, value
+):
+    from app.services import direct_execution
+
+    metadata = member.config["extensions"][0]["extension"]
+    metadata[field] = value
+    if field != "service_account_uid":
+        metadata["revision"] = 2
+    member.credential.write_text(json.dumps(member.config))
+    sleep = AsyncMock(side_effect=AssertionError("Wrong identity must not retry"))
+    monkeypatch.setattr(direct_execution, "asyncio", SimpleNamespace(sleep=sleep))
+    with pytest.raises(OperationRefused):
+        await member.workspace.verify(member.operation, member.target)
+    sleep.assert_not_awaited()
+    assert not member.calls
+
+
+@pytest.mark.parametrize("bound", ["lease", "workload"])
+async def test_projection_wait_respects_original_execution_deadline(
+    member, monkeypatch, bound
+):
+    from app.services import direct_execution
+    from superplane_executor.workspace import MemberProjectionPending
+
+    projected = member.config["extensions"][0]["extension"]
+    projected.update(revision=2, service_account_uid="next-sa")
+    member.credential.write_text(json.dumps(member.config))
+    started = datetime.now(UTC)
+    elapsed = [0]
+    if bound == "lease":
+        member.operation.grant.lease.expires_at = started + timedelta(seconds=3)
+    else:
+        member.operation.request.parameters["registered_deadline_utc"] = (
+            started + timedelta(seconds=3)
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return started + timedelta(seconds=elapsed[0])
+
+    async def wait(seconds):
+        elapsed[0] += seconds
+
+    monkeypatch.setattr(direct_execution, "datetime", Clock)
+    monkeypatch.setattr(direct_execution, "asyncio", SimpleNamespace(sleep=wait))
+    with pytest.raises(MemberProjectionPending):
+        await member.workspace.verify(member.operation, member.target)
+    assert 0 < elapsed[0] <= 3
+    assert not member.calls
+
+
+async def test_projection_wait_does_not_retry_revoked_original_issue(
+    member, monkeypatch
+):
+    from app.services import direct_execution
+
+    projected = member.config["extensions"][0]["extension"]
+    projected.update(revision=2, service_account_uid="next-sa")
+    member.credential.write_text(json.dumps(member.config))
+    member.context.verify.side_effect = [
+        None,
+        OperationRefused("original issue revoked"),
+    ]
+    sleep = AsyncMock()
+    monkeypatch.setattr(direct_execution, "asyncio", SimpleNamespace(sleep=sleep))
+    with pytest.raises(OperationRefused, match="original issue revoked"):
+        await member.workspace.verify(member.operation, member.target)
+    sleep.assert_awaited_once_with(2)
+    assert not member.calls

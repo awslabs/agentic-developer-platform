@@ -55,7 +55,7 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
         "aws-prejoin",
         "aws-native",
     }
-    count = 1 if prejoin_recovery else 2
+    count = options.get("node_count", 1 if prejoin_recovery else 2)
     c.aws_hybrid = aws_hybrid
     c.physical_gpus = options.get("physical_gpus", 1)
     c.allocatable_gpus = c.physical_gpus
@@ -78,6 +78,8 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
     ]
     previous = installed["plan"]
     plan = nebius_profile(count=count)
+    if options.get("routed_pods"):
+        plan["hybrid"].update(private_api_dns=True, remote_pod_cidr="10.211.0.0/22")
     for key in (
         "cluster_id",
         "cluster_arn",
@@ -271,7 +273,16 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
             "remoteNetworkConfig": {
                 "remoteNodeNetworks": [
                     {"cidrs": plan["hybrid"]["eks_remote_node_cidrs"]}
-                ]
+                ],
+                **(
+                    {
+                        "remotePodNetworks": [
+                            {"cidrs": [plan["hybrid"]["remote_pod_cidr"]]}
+                        ]
+                    }
+                    if options.get("routed_pods")
+                    else {}
+                ),
             },
         }
     }
@@ -371,7 +382,14 @@ async def nebius_run(registered, monkeypatch, request):  # noqa: F811
                 {
                     "status": "gateway-peer-removed"
                     if payload["action"] == "remove"
+                    else "gateway-pod-route-configured"
+                    if payload["action"] == "route"
                     else "gateway-peer-configured",
+                    **(
+                        {"pod_cidr": payload["pod_cidr"]}
+                        if payload["action"] == "route"
+                        else {}
+                    ),
                     **(
                         {"shared_gateway_preserved": True}
                         if payload["action"] == "remove"
