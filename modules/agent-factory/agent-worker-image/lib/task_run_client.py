@@ -42,6 +42,7 @@ _ACTIONS = frozenset(
         "model",
         "cyber",
         "tool-authorize",
+        "supervisor-operation",
         "l5-setup-read",
         "l5-setup-operation",
         "repository-source",
