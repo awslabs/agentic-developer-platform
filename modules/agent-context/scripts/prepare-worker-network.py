@@ -134,7 +134,9 @@ def inventory(policies, pods, namespaces, nodeclasses):
     if any(p["metadata"]["namespace"] == "adp-agents" and p["metadata"]["name"] == "default-deny-egress" for p in rows):
         require(any(p["metadata"]["namespace"] == "adp-agents" and network.collector_allowed(p) for p in rows),
                 "Install the canonical ADOT collector DNS/HTTPS egress policy before network preparation")
-    order = lambda r: (r["metadata"].get("namespace", ""), r["metadata"]["name"])
+    def order(r):
+        return (r["metadata"].get("namespace", ""), r["metadata"]["name"])
+
     return {"policies": sorted(rows, key=order), "selected_pods": sorted(selected, key=order),
             "namespaces": sorted([meta(n) for n in namespaces["items"]], key=lambda r: r["name"]),
             "nodeclasses": sorted([{"metadata": meta(n), "spec": n["spec"]} for n in nodeclasses["items"]], key=order)}
