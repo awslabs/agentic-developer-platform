@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -34,6 +34,19 @@ describe('Flow supervisor', () => {
     expect(screen.queryByText('Flow complete')).not.toBeInTheDocument();
   });
 
+  it('shows the current guidance outcome instead of its earlier queued tool receipt', async () => {
+    const created_at = new Date().toISOString();
+    show({ enabled: true, status: 'complete', activities: [{ id: 'steer', node_id: 'n', run_id: 'r', status: 'progress_observed',
+      reason: 'Simplify the approach', instruction: 'Keep the small table.', outcome: 'Engine confirmed completion.', created_at }],
+      tool_activities: [{ id: 'steer', node_id: 'n', operation: 'steer', status: 'queued', detail: 'Delivery unverified', created_at }],
+      checks: [{ id: 'check', trigger: 'scheduled', status: 'completed', created_at, completed_at: created_at }] });
+    await screen.findByText('Latest guidance');
+    expect(within(screen.getByText('Latest guidance').parentElement!).getByText('Progress observed after guidance')).toBeVisible();
+    await userEvent.click(screen.getByText('Supervisor activity (2)'));
+    expect(screen.queryByText('Delivery unverified')).not.toBeInTheDocument();
+    expect(screen.queryByText('Steering request')).not.toBeInTheDocument();
+  });
+
   it('shows supervision off independently of ordinary delivery', async () => {
     show();
     expect(await screen.findByText('Supervisor off')).toBeVisible();
@@ -66,7 +79,7 @@ describe('Flow supervisor', () => {
     await screen.findByText('Checking progress');
     expect(screen.getByRole('checkbox')).toBeDisabled();
     await userEvent.click(screen.getByText('Supervisor activity (1)'));
-    expect(screen.getByText(/Guidance queued/)).toBeVisible();
+    expect(within(screen.getByRole('list', { name: 'Supervisor guidance history' })).getByText(/Guidance queued/)).toBeVisible();
     expect(screen.queryByText('Guidance delivered')).not.toBeInTheDocument();
   });
 });
