@@ -64,14 +64,41 @@ fail closed. Unamended ledgers retain the default of two.
 A repeated acceptance of the same preview returns `already_accepted` without a
 write, even after later reservations. A conditional-write conflict or ambiguous
 response requires readback and reconciliation; it never triggers an automatic
-deployment or retry. This version supports one extension per original ledger;
-it refuses another amendment. Do not reset the ledger to obtain another one.
+deployment or retry. Do not reset the ledger to obtain another extension.
 
 Reconcile the story's stable acceptance criteria with the owner-approved limit
 before activation. Keep the original requirement revision and decision in the
 audit history. All image, migration, permission, budget, isolation, evaluation
-and cleanup gates still apply. Legacy release scripts reject version 2; use the
-reviewed source supporting this contract for subsequent recovery.
+and cleanup gates still apply. Legacy release scripts reject amended ledger
+versions they do not understand; use the reviewed source supporting the
+selected contract for subsequent recovery.
+
+
+## A later owner-approved extension
+
+Keep the current ledger and every earlier approval intact. A later extension
+uses `product-context-activation-amendment/v2` with the same fields above and
+one additional field, `previous_ledger`, containing the complete current ledger.
+Set `original_ledger_sha256` to that ledger's canonical digest,
+`activations_used` to its complete entry count, and `prior_limit` to its currently
+verified limit. `additional_attempts` must come from a new explicit owner
+decision. Its amendment identifier and decision reference must differ from every
+earlier approval, and its decision time must not predate existing authority.
+Do not manufacture an approval record while that decision is pending.
+
+Publish a new immutable approval object and use the same preview/accept commands.
+The preview now reports `product-context-activation-preview/v2`. Acceptance
+writes ledger version 3 and preserves all activation entries; the new approval
+retains the exact previous ledger, including its original approval reference.
+Every subsequent reservation validates the whole approval chain. A changed or
+missing earlier approval, altered history, stale current ledger, reused decision,
+or incorrect prior limit prevents the extension. Verification is bounded to
+16 amendments; no missing or oversized chain falls back to a default allowance.
+
+A duplicate acceptance of the latest approved preview is read-only. An older
+preview cannot replace a later amendment. The amendment only changes the
+campaign's attempt allowance; deployments still require their original native
+admission, accounting and release evidence.
 
 
 ## Final Gateway replica verification

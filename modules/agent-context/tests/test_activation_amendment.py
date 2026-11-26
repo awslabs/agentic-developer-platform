@@ -53,11 +53,14 @@ def store(monkeypatch):
         "approval": approval,
         "version": 1,
         "writes": [],
+        "extra_approvals": {},
     }
 
     def read(bucket, key):
         assert bucket == "private-fixture.invalid"
-        assert key in {"context/approval.json", "context/activations.json"}
+        assert key in {"context/approval.json", "context/activations.json"} | set(state["extra_approvals"])
+        if key in state["extra_approvals"]:
+            return deepcopy(state["extra_approvals"][key]), etag()
         return deepcopy(state["approval" if key.endswith("approval.json") else "ledger"]), etag()
 
     def etag():
@@ -286,3 +289,147 @@ def test_digest_contract_is_independent_of_pretty_printing():
         release.document_digest({"z": 2, "a": "\u00e9"})
         == hashlib.sha256(b'{"a":"\\u00e9","z":2}').hexdigest()
     )
+
+
+FOLLOWUP = "s3://private-fixture.invalid/context/approval-002.json"
+
+
+def prepare_followup(store):
+    preview = amend(store)
+    amend(store, preview["preview_sha256"])
+    for run in (102, 103, 104):
+        reserve(run)
+    previous = deepcopy(store["ledger"])
+    approval = {
+        **deepcopy(store["approval"]),
+        "schema_version": "product-context-activation-amendment/v2",
+        "amendment_id": "owner-recovery-002",
+        "prior_limit": 5,
+        "activations_used": 5,
+        "additional_attempts": 1,
+        "previous_ledger": previous,
+        "original_ledger_sha256": release.document_digest(previous),
+        "owner_approval": {"actor": "fixture-owner", "reference": "private-owner-decision-002",
+                           "approved_at": "2026-01-02T00:00:00+00:00"},
+    }
+    store["extra_approvals"]["context/approval-002.json"] = approval
+    return approval
+
+
+def followup(store, preview=None):
+    approval = store["extra_approvals"]["context/approval-002.json"]
+    return release.amend_activation_limit(LEDGER, FOLLOWUP, release.document_digest(approval), preview)
+
+
+def test_later_approval_preserves_all_five_attempts_and_authorizes_only_one_more(store):
+    approval = prepare_followup(store)
+    previous = deepcopy(store["ledger"])
+    with pytest.raises(ValueError, match="budget exhausted"):
+        reserve(105)
+    preview = followup(store)
+    assert preview["preview"]["prior_limit"] == 5
+    assert preview["preview"]["new_limit"] == 6
+    assert len(store["writes"]) == 4
+    accepted = followup(store, preview["preview_sha256"])
+    assert accepted["limit"] == 6
+    assert store["ledger"]["schema_version"] == 3
+    assert store["ledger"]["activations"] == previous["activations"]
+    assert approval["previous_ledger"] == previous
+    assert reserve(105) == 6
+    with pytest.raises(ValueError, match="budget exhausted"):
+        reserve(106)
+    assert followup(store, preview["preview_sha256"])["status"] == "already_accepted"
+    assert len(store["writes"]) == 6
+
+
+@pytest.mark.parametrize("fault", ["prior_limit", "history", "missing_owner", "same_decision", "same_id", "snapshot", "used", "zero"])
+def test_later_approval_does_not_rewrite_or_reuse_existing_authority(store, fault):
+    approval = prepare_followup(store)
+    if fault == "prior_limit":
+        approval["prior_limit"] = 99
+    elif fault == "history":
+        approval["previous_ledger"]["activations"][0]["run_id"] = "999/1"
+        approval["original_ledger_sha256"] = release.document_digest(approval["previous_ledger"])
+    elif fault == "missing_owner":
+        approval["owner_approval"] = {}
+    elif fault == "same_decision":
+        approval["owner_approval"] = deepcopy(store["approval"]["owner_approval"])
+    elif fault == "same_id":
+        approval["amendment_id"] = store["approval"]["amendment_id"]
+    elif fault == "snapshot":
+        approval["original_ledger_sha256"] = "0" * 64
+    elif fault == "used":
+        approval["activations_used"] = 4
+    else:
+        approval["additional_attempts"] = 0
+    with pytest.raises(ValueError):
+        followup(store)
+    assert len(store["writes"]) == 4
+
+
+def test_later_approval_stale_preview_cannot_write(store):
+    prepare_followup(store)
+    preview = followup(store)
+    store["version"] += 1
+    with pytest.raises(ValueError, match="stale"):
+        followup(store, preview["preview_sha256"])
+    assert len(store["writes"]) == 4
+
+
+def test_later_limit_still_requires_the_original_approval(store):
+    prepare_followup(store)
+    preview = followup(store)
+    followup(store, preview["preview_sha256"])
+    store["approval"]["additional_attempts"] = 10
+    with pytest.raises(ValueError, match="digest changed"):
+        reserve(105)
+    assert len(store["writes"]) == 5
+
+
+def test_later_contract_cannot_replace_unamended_ledger(store):
+    prepare_followup(store)
+    store["ledger"] = deepcopy(store["original"])
+    with pytest.raises(ValueError, match="Initial activation"):
+        followup(store)
+    assert len(store["writes"]) == 4
+
+
+@pytest.mark.parametrize("fault", [None, "reused_first", "older_decision", "old_snapshot"])
+def test_further_amendment_validates_the_entire_approval_chain(store, fault):
+    second = prepare_followup(store)
+    preview = followup(store)
+    followup(store, preview["preview_sha256"])
+    reserve(105)
+    previous = deepcopy(store["ledger"])
+    third = {**deepcopy(second), "amendment_id": "owner-recovery-003", "prior_limit": 6,
+             "activations_used": 6, "previous_ledger": previous,
+             "original_ledger_sha256": release.document_digest(previous),
+             "owner_approval": {"actor": "fixture-owner", "reference": "private-owner-decision-003",
+                                "approved_at": "2026-01-03T00:00:00+00:00"}}
+    if fault == "reused_first":
+        third["owner_approval"]["reference"] = store["approval"]["owner_approval"]["reference"]
+    elif fault == "older_decision":
+        third["owner_approval"]["approved_at"] = "2026-01-01T00:00:00+00:00"
+    elif fault == "old_snapshot":
+        third.update(previous_ledger=second["previous_ledger"], prior_limit=5, activations_used=5,
+                     original_ledger_sha256=second["original_ledger_sha256"])
+    store["extra_approvals"]["context/approval-003.json"] = third
+    args = (LEDGER, "s3://private-fixture.invalid/context/approval-003.json", release.document_digest(third))
+    if fault:
+        with pytest.raises(ValueError):
+            release.amend_activation_limit(*args)
+        assert len(store["writes"]) == 6
+    else:
+        plan = release.amend_activation_limit(*args)
+        assert plan["preview"]["new_limit"] == 7
+        release.amend_activation_limit(*args, plan["preview_sha256"])
+        assert reserve(106) == 7
+        with pytest.raises(ValueError, match="budget exhausted"):
+            reserve(107)
+        assert store["ledger"]["activations"][:6] == previous["activations"]
+
+
+def test_approval_chain_has_a_bounded_verification_depth(store):
+    with pytest.raises(ValueError, match="verification bound"):
+        release.activation_limit(store["ledger"], LEDGER, "a" * 40, "agent-context", _depth=16)
+    assert not store["writes"]
