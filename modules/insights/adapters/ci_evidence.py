@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from .source import check, envelope, reference
+from . import incident_evidence
 
 
 def normalize(document, *, tenant_id, project_id, source_connection_id):
@@ -79,6 +80,10 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
         records[-1]["report_details"] = details
     for record in records:
         record.update({key: document[key] for key in ("source_system", "source_scope") if key in document})
+    incident_records = incident_evidence.records(document, records[-1])
+    if incident_records:
+        records[-1]["incident_source_document"] = document
+        records.extend(incident_records)
     return records
 
 

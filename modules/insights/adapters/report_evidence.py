@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 
 from jsonschema import Draft202012Validator
 
-from . import ci_evidence
+from . import ci_evidence, incident_evidence
 
 
 MAX_BYTES = 16 * 1024 * 1024
@@ -18,7 +18,7 @@ MAX_ITEMS = 10_000
 PARSER_VERSION = "adp-report-1"
 MEDIA_TYPES = {"junit": "application/xml", "cobertura": "application/xml",
                "coverage.py": "application/json", "lcov": "text/plain",
-               "sarif": "application/sarif+json", "gate-decision": "application/json"}
+               "sarif": "application/sarif+json", "gate-decision": "application/json", "incident-report": "application/json"}
 DESCRIPTOR = Draft202012Validator(json.loads(
     (Path(__file__).resolve().parents[1] / "schemas/report-evidence-v1.json").read_text()))
 IDENTITY = ("tenant_id", "project_id", "source_connection_id", "subject_sha",
@@ -125,6 +125,15 @@ def lcov(content):
 
 
 def summary(kind, content, context):
+    if kind == "incident-report":
+        if context.get("selection"):
+            raise ReportGap("report_selection_mismatch")
+        try:
+            report = incident_evidence.validate(json.loads(content), context)
+        except ValueError as error:
+            raise ReportGap(str(error) if str(error) in {
+                "malformed_report", "report_subject_mismatch"} else "malformed_report") from None
+        return {"incident_report": report}
     if kind == "junit":
         return {"results": junit(content, context["selection"])}
     if kind == "cobertura":

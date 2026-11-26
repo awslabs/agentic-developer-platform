@@ -26,9 +26,11 @@ COPY modules/insights/emitter/upload_sessions.py /app/upload_sessions.py
 COPY modules/insights/schemas/admission-v2.json /app/admission-v2.json
 COPY modules/insights/adapters/source.py modules/insights/adapters/story_history.py modules/insights/adapters/jira_snapshot.py modules/insights/adapters/deployment_evidence.py /app/insights/adapters/
 COPY modules/insights/adapters/repository_deployments.py /app/insights/adapters/repository_deployments.py
+COPY modules/insights/adapters/incident_evidence.py /app/insights/adapters/incident_evidence.py
 COPY modules/insights/adapters/__init__.py modules/insights/adapters/ci_evidence.py modules/insights/adapters/native_lineage.py modules/insights/adapters/report_evidence.py modules/insights/adapters/requirements.py modules/insights/adapters/usage_lineage.py /app/insights/adapters/
 COPY modules/insights/schemas/source-evidence-v1.json modules/insights/schemas/deployment-evidence-v1.json modules/insights/schemas/report-evidence-v1.json /app/insights/schemas/
 COPY modules/insights/schemas/usage-evidence-v1.json /app/insights/schemas/usage-evidence-v1.json
+COPY modules/insights/schemas/incident-report-v1.json /app/insights/schemas/incident-report-v1.json
 COPY modules/insights/schemas/tracker-snapshot-v1.json /app/insights/schemas/tracker-snapshot-v1.json
 COPY modules/insights/schemas/validate.py /app/schemas/validate.py
 COPY modules/insights/schemas/lineage/v1 /app/schemas/lineage/v1

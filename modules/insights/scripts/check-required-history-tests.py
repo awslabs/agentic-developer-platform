@@ -48,6 +48,10 @@ REQUIRED_JIRA = {
 
 
 REQUIRED_DORA = {
+    "test_dora_incidents.DoraIncidentTest.test_both_ci_hooks_retain_bytes_through_admission_publication_and_metric_read",
+    "test_dora_incidents.DoraIncidentTest.test_missing_or_partial_incident_population_never_becomes_zero",
+    "test_dora_incidents.DoraIncidentTest.test_foreign_links_invalid_time_and_duplicate_incidents_are_gaps",
+    "test_dora_incidents.DoraIncidentTest.test_admission_rejects_tampered_projection_or_missing_incident_artifact",
     "test_dora_collection.DoraCollectionTest.test_real_admission_and_publication_supply_frequency_and_commit_sample",
     "test_dora_collection.DoraCollectionTest.test_missing_or_partial_native_coverage_does_not_manufacture_population",
     "test_dora_collection.DoraCollectionTest.test_foreign_commit_cannot_reach_admission",

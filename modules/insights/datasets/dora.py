@@ -54,6 +54,7 @@ def report(records, *, selected, start, end, environment, as_of):
     coverage = [row for row in rows if row.get("record_type") == "delivery_coverage"
                 and (row.get("environment") == environment or row.get("all_environments") is True)
                 and row.get("complete") is True
+                and (not row.get("observed_at") or instant(row["observed_at"]) <= observed_at)
                 and row.get("evidence_ref")]
 
     def covered(feed, until):
@@ -148,10 +149,31 @@ def report(records, *, selected, start, end, environment, as_of):
     # production change. Use an incident with an explicit causal deployment ref.
     eligible = [row for row in successful if instant(row["observed_at"]) + timedelta(days=7) <= observed_at]
     eligible_refs = {reference(row): row for row in eligible}
-    incidents, failures, durations = {}, set(), []
+    eligible_ids = {str(row["deployment_id"]): row for row in eligible}
     for row in rows:
-        if row.get("record_type") != "deployment_incident" or not row.get("evidence_ref"):
+        representative = eligible_ids.get(str(row.get("deployment_id")))
+        if (row.get("record_type") == "deployment_attempt" and representative is not None
+                and row.get("environment") == environment and row.get("outcome") == "succeeded"
+                and row.get("receipt_sha256") and row.get("receipt_version_id")
+                and instant(row["observed_at"]) <= observed_at):
+            eligible_refs[reference(row)] = representative
+    incidents, failures, durations = {}, set(), []
+    latest_incidents = {}
+    for row in rows:
+        if (row.get("record_type") != "deployment_incident" or not row.get("evidence_ref")
+                or row.get("environment", environment) != environment):
             continue
+        at = instant(row.get("observed_at") or row.get("event_time") or row["started_at"])
+        if at > observed_at:
+            continue
+        key = row["incident_id"]
+        previous = latest_incidents.get(key)
+        facts = ("started_at", "restored_at", "caused_by_deployment_ref")
+        if previous and at == previous[0] and any(row.get(field) != previous[1].get(field) for field in facts):
+            raise ValueError("conflicting incident evidence")
+        if previous is None or at > previous[0]:
+            latest_incidents[key] = (at, row)
+    for _, row in latest_incidents.values():
         caused = row.get("caused_by_deployment_ref")
         if not isinstance(caused, dict) or reference(caused) not in eligible_refs:
             continue
@@ -161,11 +183,8 @@ def report(records, *, selected, start, end, environment, as_of):
             if not instant(deployment["observed_at"]) <= occurred <= instant(deployment["observed_at"]) + timedelta(days=7):
                 continue
             incident_id = row["incident_id"]
-            previous = incidents.get(incident_id)
-            if previous and previous != row:
-                raise ValueError("conflicting incident evidence")
             incidents[incident_id] = row
-            failures.add(reference(caused))
+            failures.add(reference(deployment))
         except (KeyError, TypeError, AttributeError):
             continue
     failure_gaps = set()

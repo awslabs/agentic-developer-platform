@@ -37,13 +37,75 @@ its own. Page, byte, deadline and admission limits remain enforced. Deployments
 from partial jobs remain useful observations but cannot establish a complete
 frequency denominator.
 
-Causal incident records must identify the exact admitted deployment reference,
+Causal incident records identify the exact admitted deployment reference,
 incident ID, start time, restoration time, and retained evidence reference.
-Incident coverage is separate from deployment coverage. The repository
-collection feeds currently produce deployment coverage and deployed commit
-samples; they do not yet produce complete causal incident coverage. The two
-incident-dependent metrics remain unavailable until an admitted incident source
-supplies that evidence. No incidents or coverage are inferred from an empty list.
+The existing GitHub Actions and GitLab CI completion hooks accept the
+`incident-report` format described below. They retain the original bytes through
+the same scoped upload sessions as test reports. Admission reparses those bytes
+and compares the normalized incident records before committing them. A changed
+projection, missing artifact or foreign source reference fails admission.
+
+Incident coverage is separate from deployment coverage. Repository collection
+does not infer incidents from issues or failed pipelines. A source must explicitly
+report the full incident population for an environment and time interval. A
+partial or missing report leaves the two incident-dependent metrics unavailable.
+An empty list establishes zero failures only with explicit complete incident
+coverage and a nonempty, mature deployment population.
+
+## Publishing incident evidence
+
+Use the existing [CI completion hooks](integrations/ci/README.md) with a report
+descriptor whose `format` is `incident-report`, an empty test `selection`, and
+the digest of the retained JSON bytes. The metadata's run, job, attempt, revision,
+provider and repository must match the current runner. The source-owned incident
+export must satisfy [incident-report-v1.json](schemas/incident-report-v1.json).
+For example, this fictional report identifies a deployment already in history:
+
+```json
+{
+  "schema_version": "incident-report/1.0",
+  "source_system": "github",
+  "source_scope": "42",
+  "subject_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_id": "314",
+  "run_attempt": 1,
+  "job_id": "incident-export",
+  "environment": "staging",
+  "observed_at": "2026-11-20T00:00:00Z",
+  "coverage": {
+    "start": "2026-11-01T00:00:00Z",
+    "end": "2026-11-20T00:00:00Z",
+    "complete": true
+  },
+  "incidents": [{
+    "incident_id": "outage-7",
+    "started_at": "2026-11-02T01:00:00Z",
+    "restored_at": "2026-11-02T03:00:00Z",
+    "caused_by_deployment_ref": {
+      "tenant_id": "tenant-example",
+      "project_id": "project-example",
+      "source_connection_id": "source-example",
+      "record_type": "deployment_attempt",
+      "record_id": "deployment-example",
+      "record_revision": "retained-revision-example"
+    }
+  }]
+}
+```
+
+The causal reference must be copied from the actual admitted deployment; its
+revision is not a Git SHA. GitLab uses `source_system: gitlab` and its numeric
+project ID, pipeline ID and job ID. The existing source publisher derives these
+identities independently from runner variables. It does not grant source consent.
+
+Reports are bounded to 16 MiB, 9,998 incidents and a coverage interval of at most
+90 days. Incident start must lie inside the interval; restoration must follow
+start and cannot be later than `observed_at`. Use `restored_at: null` for an open
+incident. A later report can supply its restoration without rewriting history;
+the latest observation for that incident and environment wins. Conflicting
+observations at the same time remain an error. Repeated statuses or reports do
+not add failures. A causal reference to another successful status of the same
+deployment still counts that deployment once.
 
 For a live demo, first verify current source access, an active collector cell,
 collection/export consent, compatible reviewed service images, and a sealed

@@ -21,8 +21,9 @@ DEPLOYMENT_VALIDATOR = Draft202012Validator(
 def check(document, kind, *, tenant_id, project_id, source_connection_id):
     validator = DEPLOYMENT_VALIDATOR if kind == "deployment" else VALIDATOR
     if kind != "deployment" and "report_details" in document:
-        registry = Registry().with_resource("report-evidence-v1.json", Resource.from_contents(
-            json.loads((ROOT / "schemas/report-evidence-v1.json").read_text())))
+        registry = Registry().with_resources((name, Resource.from_contents(
+            json.loads((ROOT / "schemas" / name).read_text()))) for name in (
+                "report-evidence-v1.json", "incident-report-v1.json"))
         validator = Draft202012Validator(VALIDATOR.schema, format_checker=FormatChecker(), registry=registry)
     errors = list(validator.iter_errors(document))
     if errors:
