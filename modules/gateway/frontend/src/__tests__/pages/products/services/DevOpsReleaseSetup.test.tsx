@@ -50,7 +50,7 @@ it.each(['ready', 'discovering'])('renders the final %s status after asynchronou
   const card = screen.getByText('Set up with ADP Agent').closest('details')!;
   expect(card.querySelector('summary')).toHaveTextContent('Reading result…');
   await act(async () => { finish(); await refreshed; });
-  await waitFor(() => expect(card.querySelector('summary')).toHaveTextContent(phase === 'ready' ? 'Ready' : 'Needs attention'));
+  await waitFor(() => expect(card.querySelector('summary')).toHaveTextContent(phase === 'ready' ? 'Setup completed' : 'Needs attention'));
   expect(api.downloadSetupDocument).toHaveBeenCalledTimes(1);
 });
 it('shows a result error without applying invalid setup values or leaving a reading indicator', async () => {
@@ -169,11 +169,12 @@ it('prefills unique profile choices and retains typed user edits when the Task c
   await userEvent.click(screen.getByRole('button', { name: 'Save release setup' }));
   expect(api.saveSetupDraft).toHaveBeenCalledWith('product', 'project', 'release_readiness', expect.objectContaining({ values: expect.objectContaining({ pipeline: 'custom.yml', branch: 'main' }) }));
 });
-it('reconnects on refresh and keeps live progress while the card is collapsed', async () => {
+it.each([false, true])('keeps live progress and Task controls when compact is %s', async compact => {
   vi.mocked(api.readSetupDraft).mockResolvedValue({ ...draft, task, selection });
-  view();
+  render(<ReleaseForm productId="product" projectId="project" tenantId="tenant" capability="release_readiness" compact={compact} />);
   await waitFor(() => expect(readTaskEvents).toHaveBeenCalled());
-  await userEvent.click(screen.getByText('Set up with ADP Agent'));
+  if (!compact) await userEvent.click(screen.getByText('Set up with ADP Agent'));
+  expect(screen.getByText('Set up with ADP Agent').closest('details')).not.toHaveAttribute('open');
   act(() => update({ kind: 'event', cursor: 'cursor-one', event: { task_id: task.task_id!, sequence: 1, type: 'agent.progress',
     timestamp: '2026-11-22T12:00:00Z', data: { message: 'Checking release pipeline' } } }));
   expect(screen.getAllByText('Checking release pipeline')[0]).toBeVisible();
@@ -249,6 +250,15 @@ it('shows separate capability cards without a capability dropdown', async () => 
   expect(screen.getByText('Release readiness')).toBeVisible();
   expect(screen.getByText('Release verification')).toBeVisible();
   expect(screen.queryByLabelText('Capability')).not.toBeInTheDocument();
+  expect(screen.getAllByText('Setup only')).toHaveLength(2);
+  expect(screen.getByText(/AWS will remove this release testing capability on December 2, 2026/)).toBeVisible();
+  const card = screen.getByRole('region', { name: 'Release readiness', exact: true });
+  await waitFor(() => expect(within(card).getByText('Set up with ADP Agent')).toBeVisible());
+  expect(within(card).getByText('Set up with ADP Agent').closest('details')).not.toHaveAttribute('open');
+  await userEvent.click(within(card).getByText('Configure release readiness', { exact: true }));
+  expect(within(card).getByLabelText(/Repository/)).toBeVisible();
+  expect(within(card).getByLabelText(/Branch/)).toBeVisible();
+  expect(api.submitSetupTask).not.toHaveBeenCalled();
 });
 
 it('prepares explicit scoped configuration and testing from the existing incident card', async () => {

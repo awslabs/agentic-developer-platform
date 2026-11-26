@@ -445,7 +445,7 @@ export default function ProductOverview() {
       {tab === 'insights' && productId && projectId && <ProductInsights key={key} productId={productId} projectId={projectId} />}
       {!activeService && (tab === 'release' || tab === 'operate') && productId && projectId && <ProductLifecycle workspace={tab} productId={productId} projectId={projectId} />}
       {tab === 'agents' && !activeService && productId && projectId && <ProductAgents productId={productId} projectId={projectId} />}
-      {activeService && productId && projectId && <section className={`product-agent-detail${activeService === 'security' ? '' : ' blueprint-card product-card'}`}>
+      {activeService && productId && projectId && <section className={`product-agent-detail${activeService === 'security' || activeService === 'devops' ? '' : ' blueprint-card product-card'}`}>
         <Link className="product-action-link" to={workspacePath(productId, projectId, tab)}>← Back to {tab === 'release' ? 'Release' : tab === 'operate' ? 'Operate' : 'Agents'}</Link>
         <h2>{agentNames[activeService]}</h2>
         <CompactServiceJourney capability={new URLSearchParams(location.search).get('capability')} onNavigate={hash => navigate({ pathname: location.pathname, search: location.search, hash })}><ProductServices key={`${server.tenant_id}:${productId}:${projectId}:${activeService}`} productId={productId} projectId={projectId} tenantId={server.tenant_id} activeService={activeService} compact /></CompactServiceJourney>
