@@ -470,7 +470,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
         <fieldset disabled={editingLocked} className="security-setup-steps">
           <label className="security-enable"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} /> Enable Security for this Product</label>
           {!enabled && <p className="security-note">Security is disabled. Saved schedules and run settings are retained; assessments require Security to be enabled and access approved.</p>}
-          <section className="security-setup-step" aria-labelledby="security-location-title">
+          <section className="blueprint-card security-setup-step security-shared-setup" aria-labelledby="security-location-title">
             <header><div><h3 id="security-location-title">Shared AWS setup</h3><p>The account and region below apply to all Security capabilities.</p></div></header>
             <div className="security-form-grid">
               <label>AWS account<select aria-label="AWS account" value={connection} onChange={event => { setConnection(event.target.value); setOverrideReason(current => current || 'Selected the AWS target in Security setup.'); }}>
@@ -514,7 +514,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                     : !workspace ? 'Connect or select a Security workspace.'
                       : 'Review workspace access in the shared setup before running.';
               const title = capability === 'vulnerability_remediation' ? 'Code vulnerabilities' : securityCapabilityName(capability);
-              return <section key={capability} className="security-capability-card" aria-label={`${title} setup`}>
+              return <section key={capability} className="blueprint-card security-capability-card" aria-label={`${title} setup`}>
                 <header className="security-capability-header">
                   <div><h3>{title}{capability === 'vulnerability_remediation' && <> <small>AWS Continuum</small></>}</h3></div>
                   <span className="security-capability-status" data-state={ready ? 'ready' : selected ? 'attention' : 'inactive'}>{status}</span>
