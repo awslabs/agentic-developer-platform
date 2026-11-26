@@ -12,20 +12,37 @@ from src.agentauth.envelope import sign_envelope
 from src.agentauth.grants import AgentAction
 
 from .models import OrchestrationFlow, OrchestrationNode
-from .supervisor_contract import aware
+from .supervisor_contract import Guidance, SupervisorReport, aware
 from .supervisor_models import FlowSupervisor, SupervisorCheck, SupervisorGuidance
 
 
-async def checking_task_is_live(check, now):
+async def checking_task_authorizes_guidance(check, now):
     from src.tasks.routes import get_store
 
     task = await run_in_threadpool(get_store().repository.read_task, check.task_id)
-    return bool(
-        task
-        and task.get("scope") == {"tenant": check.org_id, "canonical_principal": "human:" + check.owner_id}
-        and task.get("state") in {"accepted", "queued", "running", "waiting_for_input"}
-        and datetime.fromisoformat(task["deadline_at"].replace("Z", "+00:00")) > now
-    )
+    if (
+        not task
+        or task.get("scope") != {"tenant": check.org_id, "canonical_principal": "human:" + check.owner_id}
+        or datetime.fromisoformat(task["deadline_at"].replace("Z", "+00:00")) <= now
+    ):
+        return False
+    if task.get("state") in {"accepted", "queued", "running", "waiting_for_input"}:
+        return True
+    # The Task can finish before the scheduler projects its successful result
+    # onto SupervisorCheck. Apply the same report validation as reconcile so
+    # that this short window does not revoke already queued guidance. Failed,
+    # cancelled and malformed results remain refusals; all flow fences below
+    # still apply at the physical handoff.
+    result = task.get("result")
+    if task.get("state") != "completed" or not isinstance(result, dict) or result.get("process_exit_validated") is not True:
+        return False
+    try:
+        report = SupervisorReport.model_validate(result.get("report"))
+        for value in report.recommendations:
+            Guidance.model_validate_json(value)
+    except ValueError:
+        return False
+    return True
 
 
 async def current_authority(db, command, *, now):
@@ -34,7 +51,7 @@ async def current_authority(db, command, *, now):
     check = await db.get(SupervisorCheck, command.check_id)
     if check is None or check.org_id != command.org_id or check.status not in {"checking", "completed"}:
         raise BootstrapRefusedError("supervisor check unavailable")
-    if check.status == "checking" and not await checking_task_is_live(check, now):
+    if check.status == "checking" and not await checking_task_authorizes_guidance(check, now):
         raise BootstrapRefusedError("Supervisor Task no longer authorizes guidance")
     supervisor = await db.scalar(
         select(FlowSupervisor)

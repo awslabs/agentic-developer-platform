@@ -26,6 +26,12 @@ Cancellation, disabling supervision, an owner/plan change or a different worker
 attempt revoke outstanding authority. A queued command is not evidence of
 delivery; delivery is not evidence that work succeeded.
 
+The SDK emits distinct investigation and report-preparation progress updates
+before finalizing its Task. Queued guidance remains eligible if that Task has
+successfully finalized but the engine has not yet projected its valid report
+onto the check. Failed, cancelled or invalid reports grant no such authority;
+the flow, plan, owner, setting and worker-attempt checks still apply at handoff.
+
 Workers retain context on their existing issue branches at
 `.adp/supervisor/<flow-id>/<node-id>.md`. The supervisor reads those checkpoints
 but cannot write or commit them.
