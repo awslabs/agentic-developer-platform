@@ -27,6 +27,7 @@ async def cancel(
 ):
     owner = deployment_operations.composition(request)
     unused_proof = None
+    unused_receipt = None
     if getattr(owner, "ledger", None) is None:
         raise ProvisioningUnavailable("workload cancellation accounting is unavailable")
     principal = await GrantBackedAuthority(async_session_factory).resolve(
@@ -249,7 +250,7 @@ async def cancel(
         # Release only after domain locks are committed. The ledger independently
         # revalidates the closed native fence and both stores, and replays its receipt.
         try:
-            await owner.ledger.release(
+            unused_receipt = await owner.ledger.release(
                 reservation=unused_proof[0],
                 reason="authenticated cancellation before any provider call",
                 unused_cancellation=unused_proof[1],
@@ -283,7 +284,9 @@ async def cancel(
                 str(org_id),
                 str(workspace_id),
             )
-    if intent.status == "Deleted" and state["state"] in {
+    if (intent.status == "Deleted" or unused_receipt is not None) and state[
+        "state"
+    ] in {
         "succeeded",
         "failed",
         "cancelled",
@@ -291,7 +294,13 @@ async def cancel(
         from app.services.capacity_requests import refresh_owner_cancelled_child
 
         await refresh_owner_cancelled_child(
-            request, db, principal, intent, original, registration
+            request,
+            db,
+            principal,
+            intent,
+            original,
+            registration,
+            unused_receipt=unused_receipt,
         )
         await db.commit()
     return {

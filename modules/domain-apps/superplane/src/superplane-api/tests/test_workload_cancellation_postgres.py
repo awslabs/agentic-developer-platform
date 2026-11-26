@@ -1,5 +1,6 @@
 """Real admission, cancellation fencing, budget and quota; remote CI only."""
 
+# ruff: noqa: F811
 import asyncio
 import os
 import uuid
@@ -314,11 +315,18 @@ async def recovered_unused(cancellable, batch_runtime):
     from harness_jobs.recovery import sweep_scoped_expired_leases
     from unittest.mock import AsyncMock
     from app.models.operation_approval import OperationSettlementReceipt
+    from app.models.capacity_request import (
+        CapacityRequest,
+        CapacityAllocation,
+        CapacitySlot,
+    )
 
     c = cancellable
     async with c.sessions() as db:
         connection = await db.connection()
         await connection.run_sync(OperationSettlementReceipt.__table__.create)
+        for model in (CapacityRequest, CapacityAllocation, CapacitySlot):
+            await connection.run_sync(model.__table__.create)
         await db.commit()
     created = await create(c)
     await batch_runtime.publish(SimpleNamespace(**created))
