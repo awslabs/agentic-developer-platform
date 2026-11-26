@@ -18,7 +18,7 @@ REPORT_SCHEMA = Draft202012Validator(json.loads(
     (Path(__file__).resolve().parents[1] / "schemas/report-evidence-v1.json").read_text()))
 REPORT_MEDIA_TYPES = {"junit": "application/xml", "cobertura": "application/xml",
                       "coverage.py": "application/json", "lcov": "text/plain",
-                      "sarif": "application/sarif+json", "gate-decision": "application/json"}
+                      "sarif": "application/sarif+json", "gate-decision": "application/json", "incident-report": "application/json"}
 
 
 def encoded(value):

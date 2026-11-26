@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["format", "artifact_id", "version_id", "sha256"],
   "properties": {
-    "format": {"enum": ["junit", "cobertura", "coverage.py", "lcov", "sarif", "gate-decision"]},
+    "format": {"enum": ["junit", "cobertura", "coverage.py", "lcov", "sarif", "gate-decision", "incident-report"]},
     "artifact_id": {"type": "string", "minLength": 1, "maxLength": 256},
     "version_id": {"type": "string", "minLength": 1, "maxLength": 256},
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}

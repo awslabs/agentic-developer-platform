@@ -17,8 +17,9 @@ contains the source scope (`tenant_id`, `project_id`, `source_connection_id`),
 `job_id`, `produced_at`, `test_source_time`, `selection`, a `tool` object with
 `name`, `version` and `config_revision`, and a `report` descriptor with
 `format`, `artifact_id`, `version_id`, and SHA-256 `sha256` of the retained bytes.
-Supported formats are JUnit, Cobertura, coverage.py, LCOV, SARIF and
-gate-decision. Source-owned metadata must agree with the current runner and
+Supported formats are JUnit, Cobertura, coverage.py, LCOV, SARIF,
+gate-decision and [causal incident reports](../../dora.md#publishing-incident-evidence).
+Source-owned metadata must agree with the current runner and
 broker delegation. The Insights workflow creates JUnit metadata from its
 retained pytest output and admits it only after the retention step on authorized
 dispatch.

@@ -82,6 +82,7 @@ class InsightsCiContractTest(unittest.TestCase):
                       for names in history_check.REQUIRED_REFRESH.values() for name in names]
         selection += ["test_jira_snapshot.JiraSnapshotTest." + name
                       for names in history_check.REQUIRED_JIRA.values() for name in names]
+        selection += sorted(history_check.REQUIRED_DORA)
         report = {"selection": selection,
                   "results": [{"test_id": test_id, "outcome": "passed"} for test_id in selection]}
         history_check.check(report)
@@ -119,6 +120,14 @@ class InsightsCiContractTest(unittest.TestCase):
                         history_check.check({**report, "results": [item for item in report["results"]
                                              if item["test_id"] != test_id] +
                                              [{"test_id": test_id, "outcome": "skipped"}]})
+
+        for test_id in history_check.REQUIRED_DORA:
+            with self.subTest(dora_scenario=test_id):
+                with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                    history_check.check({**report, "selection": [item for item in selection if item != test_id]})
+                with self.assertRaisesRegex(ValueError, "required history scenarios"):
+                    history_check.check({**report, "results": [item for item in report["results"]
+                        if item["test_id"] != test_id] + [{"test_id": test_id, "outcome": "skipped"}]})
 
     def test_jira_go_scenarios_fail_ci_if_missing_or_skipped(self):
         spec = importlib.util.spec_from_file_location(

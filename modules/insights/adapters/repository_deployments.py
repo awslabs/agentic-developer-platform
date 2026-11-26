@@ -4,10 +4,13 @@ import base64
 import hashlib
 import json
 import re
+from datetime import datetime
+
+from .source import reference
 
 
 def repository_documents(deployment, status, *, provider, source_native_id, tenant_id, project_id,
-                         product_id, source_connection_id, policy_revision, observed_at, source_repository_url=None):
+                         product_id, source_connection_id, policy_revision, observed_at, source_repository_url=None, native_commit=None):
     if provider not in ("github", "gitlab") or not isinstance(deployment, dict) or not isinstance(source_native_id, str):
         raise ValueError("invalid repository deployment source")
     deployment_id = deployment.get("id")
@@ -47,9 +50,13 @@ def repository_documents(deployment, status, *, provider, source_native_id, tena
         raise ValueError("native deployment status missing")
     if source_time is not None and (not isinstance(source_time, str) or not source_time.endswith("Z")):
         raise ValueError("invalid native deployment observation time")
-    raw = json.dumps({"provider": provider, "source_native_id": source_native_id,
-                      "source_repository_url": source_repository_url, "deployment": deployment,
-                      "status": status}, sort_keys=True, separators=(",", ":")).encode()
+    native = {"provider": provider, "source_native_id": source_native_id,
+              "source_repository_url": source_repository_url, "deployment": deployment, "status": status}
+    if native_commit is not None:
+        native["commit"] = native_commit
+    commit_record = deployment_commit_record(native, tenant_id=tenant_id, project_id=project_id,
+                                             source_connection_id=source_connection_id)
+    raw = json.dumps(native, sort_keys=True, separators=(",", ":")).encode()
     revision = hashlib.sha256(raw).hexdigest()
     payload = {"status": source_status, "observed_at": source_time, "artifact_digest": None} if source_status and source_time else None
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest() if payload else None
@@ -75,4 +82,34 @@ def repository_documents(deployment, status, *, provider, source_native_id, tena
         "source_commit": commit, "actual_revision": None,
         "native_item_b64": base64.b64encode(raw).decode(), "native_sha256": revision, "native_kind": provider,
         "receipt": {"version_id": revision, "sha256": digest, "observer": provider, "payload": payload} if payload else None,
+        **({"commit_ref": reference(commit_record)} if commit_record else {}),
     }]
+
+
+def deployment_commit_record(native, *, tenant_id, project_id, source_connection_id):
+    """Project the deployed revision's commit; do not infer all intervening changes."""
+    provider, deployment, status = native["provider"], native["deployment"], native["status"]
+    commit = native.get("commit") if provider == "github" else ((status or deployment).get("deployable") or {}).get("commit")
+    if commit is None:
+        return None
+    if not isinstance(commit, dict):
+        raise ValueError("invalid native commit")
+    sha = deployment.get("sha") or (status or {}).get("sha")
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+        raise ValueError("deployment commit identity missing")
+    if provider == "github":
+        if commit.get("sha") != sha or commit.get("url") != native["source_repository_url"] + "/commits/" + sha:
+            raise ValueError("foreign deployment commit")
+        at = (commit.get("commit") or {}).get("committer", {}).get("date")
+    elif provider == "gitlab":
+        if commit.get("id") != sha:
+            raise ValueError("foreign deployment commit")
+        at = commit.get("committed_date")
+    else:
+        raise ValueError("invalid commit provider")
+    if not isinstance(at, str) or datetime.fromisoformat(at.replace("Z", "+00:00")).tzinfo is None:
+        raise ValueError("native commit timestamp missing")
+    revision = hashlib.sha256(json.dumps(commit, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return {"tenant_id": tenant_id, "project_id": project_id, "source_connection_id": source_connection_id,
+            "source_system": provider, "source_scope": native["source_native_id"], "record_type": "commit",
+            "record_id": sha, "record_revision": revision, "committed_at": at}

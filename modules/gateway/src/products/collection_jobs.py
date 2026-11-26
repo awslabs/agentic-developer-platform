@@ -1645,6 +1645,16 @@ async def verify_publication_authority(tenant: str, job_id: str, db: AsyncSessio
         "source_keys": keys,
         "source_bindings": source_bindings,
         "window": {"start": job.request["cutoff"], "end": _aware(job.created_at).isoformat()},
+        "deployment_coverage": {
+            "complete": (
+                job.request.get("source_refresh") is True
+                and job.request.get("continuation_cursor") is None
+                and job.receipt.get("continuation_cursor") is None
+            ),
+            "policy_revision": str(realm.revision),
+        }
+        if feed_mode == "repository.deployments.v1"
+        else None,
     }
 
 

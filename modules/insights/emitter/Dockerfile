@@ -11,7 +11,9 @@ COPY modules/insights/emitter/registry_runtime.py modules/insights/emitter/regis
 COPY modules/insights/schemas/registry/v1/admission.schema.json /app/registry-admission.schema.json
 COPY modules/insights/schemas/admission-v2.json /app/admission-v2.json
 COPY modules/insights/adapters/source.py modules/insights/adapters/deployment_evidence.py /app/insights/adapters/
+COPY modules/insights/adapters/ci_evidence.py modules/insights/adapters/incident_evidence.py /app/insights/adapters/
 COPY modules/insights/schemas/source-evidence-v1.json modules/insights/schemas/deployment-evidence-v1.json /app/insights/schemas/
+COPY modules/insights/schemas/report-evidence-v1.json modules/insights/schemas/incident-report-v1.json /app/insights/schemas/
 COPY modules/insights/emitter/usage_adapter.py /app/emitter/usage_adapter.py
 COPY modules/insights/emitter/registry_adapter.py modules/insights/emitter/registry_runtime.py modules/insights/emitter/s3_admission.py /app/
 COPY modules/insights/schemas/registry/v1/admission.schema.json /app/registry-admission.schema.json

@@ -73,6 +73,7 @@
           "unsafe_report", "malformed_report", "report_selection_mismatch", "report_subject_mismatch",
           "unsupported_report", "report_incomplete", "coverage_denominator_unknown"
         ]}},
+        "incident_report": {"$ref": "incident-report-v1.json"},
         "security_findings": {
           "type": "object", "additionalProperties": false,
           "properties": {

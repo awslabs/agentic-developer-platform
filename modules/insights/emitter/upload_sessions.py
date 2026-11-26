@@ -23,12 +23,12 @@ RECORD_VALIDATOR = Draft202012Validator(json.loads(SCHEMA_PATH.read_text()))
 REPORT_MEDIA_TYPES = {"junit": "application/xml", "cobertura": "application/xml",
                       "coverage.py": "application/json", "lcov": "text/plain",
                       "sarif": "application/sarif+json",
-                      "gate-decision": "application/json"}
+                      "gate-decision": "application/json", "incident-report": "application/json"}
 
 
 class ReportDescriptor(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    format: Literal["junit", "cobertura", "coverage.py", "lcov", "sarif", "gate-decision"]
+    format: Literal["junit", "cobertura", "coverage.py", "lcov", "sarif", "gate-decision", "incident-report"]
     artifact_id: str = Field(min_length=1, max_length=256)
     version_id: str = Field(min_length=1, max_length=256)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -254,6 +254,7 @@ class UploadSessions:
         report_ids = {report[0] for report in reports}
         referenced_reports = set()
         deployment_records = []
+        incident_records = []
         for index, item in enumerate(session["objects"]):
             data = self.sink.read_upload_object(session, index, item["size"])
             if data is None:
@@ -286,6 +287,10 @@ class UploadSessions:
                 sources.update(self._sources(line, session))
                 if line.get("record_type") == "deployment_attempt" or "source_document" in line:
                     deployment_records.append(line)
+                if (line.get("record_type") == "deployment_incident"
+                        or line.get("record_type") == "delivery_coverage" and line.get("feed") == "incidents"
+                        or "incident_source_document" in line):
+                    incident_records.append(line)
                 references = [line.get("report")]
                 if isinstance(line.get("artifact_refs"), list):
                     references.extend(line["artifact_refs"])
@@ -302,6 +307,31 @@ class UploadSessions:
             verified.append(data)
         if reports - referenced_reports:
             self.reject(session, "unreferenced_report")
+        if incident_records:
+            from insights.adapters.ci_evidence import normalize as normalize_ci
+
+            expected_incidents = []
+            raw_reports = {(item["report"]["artifact_id"], item["report"]["version_id"], item["sha256"]): data
+                           for item, data in zip(session["objects"], verified) if "report" in item}
+            for line in incident_records:
+                if "incident_source_document" not in line:
+                    continue
+                try:
+                    document = line["incident_source_document"]
+                    report = document["report"]
+                    raw = raw_reports[tuple(report[key] for key in ("artifact_id", "version_id", "sha256"))]
+                    if (json.loads(raw) != document["report_details"]["incident_report"]
+                            or document["source_revision"] != session["source_revision"]
+                            or document["policy_revision"] != session["policy_revision"]):
+                        raise ValueError("incident source differs from retained report")
+                    expected_incidents.extend(normalize_ci(document, tenant_id=session["tenant_id"],
+                        project_id=session["project_id"], source_connection_id=session["sources"][0]))
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    self.reject(session, "invalid_incident_evidence")
+            def canonical(lines):
+                return sorted(json.dumps(line, sort_keys=True, separators=(",", ":")) for line in lines)
+            if canonical(incident_records) != canonical(expected_incidents):
+                self.reject(session, "invalid_incident_evidence")
         try:
             self.allowed(token, actor, project_id, session["product_id"], sources)
         except HTTPException:

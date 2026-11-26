@@ -53,7 +53,7 @@ func deploymentID(raw json.RawMessage, source collection.Source, repositoryURL s
 	return id, nil
 }
 
-func deploymentObservation(source collection.Source, deployment json.RawMessage, status json.RawMessage, repositoryURL string) (collection.NativeRecord, collection.BatchItem, error) {
+func deploymentObservation(source collection.Source, deployment json.RawMessage, status json.RawMessage, repositoryURL string, commits ...json.RawMessage) (collection.NativeRecord, collection.BatchItem, error) {
 	id, err := deploymentID(deployment, source, repositoryURL)
 	if err != nil {
 		return collection.NativeRecord{}, collection.BatchItem{}, err
@@ -82,18 +82,26 @@ func deploymentObservation(source collection.Source, deployment json.RawMessage,
 	if len(status) != 0 {
 		statusValue = status
 	}
+	var commit json.RawMessage
+	if len(commits) > 1 {
+		return collection.NativeRecord{}, collection.BatchItem{}, collection.ErrIncomplete
+	}
+	if len(commits) == 1 {
+		commit = commits[0]
+	}
 	encoded, err := json.Marshal(struct {
 		Provider            string          `json:"provider"`
 		SourceNativeID      string          `json:"source_native_id"`
 		SourceRepositoryURL *string         `json:"source_repository_url"`
 		Deployment          json.RawMessage `json:"deployment"`
 		Status              any             `json:"status"`
+		Commit              json.RawMessage `json:"commit,omitempty"`
 	}{source.Tool, source.Scope, func() *string {
 		if source.Tool == "github" {
 			return &repositoryURL
 		}
 		return nil
-	}(), deployment, statusValue})
+	}(), deployment, statusValue, commit})
 	if err != nil {
 		return collection.NativeRecord{}, collection.BatchItem{}, collection.ErrIncomplete
 	}
@@ -238,7 +246,7 @@ func collectDeploymentPages(source collection.Source, job collection.Job, saved 
 					statuses = []json.RawMessage{nil}
 				}
 				for _, status := range statuses {
-					record, item, err := deploymentObservation(source, deployment, status, listed.SourceRepositoryURL)
+					record, item, err := deploymentObservation(source, deployment, status, listed.SourceRepositoryURL, observed.Commit)
 					if err != nil || items[item.Key].Revision != "" {
 						return result, nil, "", collection.ErrIncomplete
 					}
