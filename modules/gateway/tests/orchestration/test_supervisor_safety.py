@@ -156,10 +156,7 @@ async def test_unconfirmed_guidance_retries_before_next_paid_check(session, monk
     monkeypatch.setattr(supervisor_controls, "deliver_pending", delivery)
     factory = async_sessionmaker(session.bind, expire_on_commit=False)
     await supervisor.run_supervisor_pass(factory)
-    if status == "queued":
-        delivery.assert_not_awaited()
-    else:
-        delivery.assert_awaited_once_with(factory, flow_id=flow.id, org_id=flow.org_id)
+    delivery.assert_awaited_once_with(factory, flow_id=flow.id, org_id=flow.org_id)
     evidence.assert_not_awaited()
 
 
@@ -259,3 +256,133 @@ async def test_startup_wait_rechecks_soon_without_a_paid_task(session, monkeypat
     assert await supervisor.prepare(session, flow, setting, now=now) is None
     assert setting.next_check_at == now + timedelta(seconds=30)
     assert await session.scalar(select(func.count()).select_from(SupervisorCheck)) == 1
+
+
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        ("applied", "delivered"),
+        ("delivered", "delivered"),
+        ("rejected", "rejected"),
+        ("cancelled", "cancelled"),
+        ("unknown", "unknown"),
+        ("pending", "handoff_authorized"),
+    ],
+)
+async def test_reconcile_physical_delivery_without_replaying(session, status, expected):
+    from src.activity.control_schemas import CommandAcknowledgement, ControlStateResponse
+
+    _, _, _, _, command = await seeded(session)
+    command.status = "handoff_authorized"
+    await session.commit()
+    at = datetime.now(UTC).isoformat()
+    service = SimpleNamespace(
+        state_for_agent=AsyncMock(
+            return_value=ControlStateResponse(
+                run_id="run",
+                generation=1,
+                available=True,
+                state="running",
+                commands=[CommandAcknowledgement(command_id=command.id, action="steer", status=status, delivered_at=at, reason="Native outcome")],
+            )
+        )
+    )
+    await supervisor_controls.reconcile_delivery(session, service, command)
+    assert command.status == expected
+    assert (command.delivered_at is not None) == (expected == "delivered")
+    service.state_for_agent.assert_awaited_once_with(run_id="run", tenant_id=command.org_id, generation=1)
+
+
+@pytest.mark.parametrize("initial,expected", [("queued", "superseded"), ("handoff_authorized", "unknown")])
+@pytest.mark.parametrize("cause", ["terminal", "generation", "expiry", "missing"])
+async def test_unavailable_worker_never_implies_delivery(session, initial, expected, cause):
+    from src.activity.control_schemas import ControlStateResponse
+    from src.activity.control_service import ControlError
+
+    _, _, _, _, command = await seeded(session)
+    command.status = initial
+    if cause == "expiry":
+        command.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    await session.commit()
+    read = AsyncMock(
+        return_value=ControlStateResponse(
+            run_id="run", generation=2 if cause == "generation" else 1, state="terminal" if cause == "terminal" else "unavailable"
+        )
+    )
+    if cause == "missing":
+        read.side_effect = ControlError(404, "run not found")
+    await supervisor_controls.reconcile_delivery(session, SimpleNamespace(state_for_agent=read), command)
+    assert command.status == expected
+    assert command.delivered_at is None
+
+
+async def test_worker_claim_alone_cannot_confirm_delivery(session):
+    from src.activity.control_schemas import CommandAcknowledgement, ControlStateResponse
+
+    _, _, _, _, command = await seeded(session)
+    command.status = "queued"
+    await session.commit()
+    service = SimpleNamespace(
+        state_for_agent=AsyncMock(
+            return_value=ControlStateResponse(
+                run_id="run",
+                generation=1,
+                state="running",
+                commands=[CommandAcknowledgement(command_id=command.id, action="steer", status="applied")],
+            )
+        )
+    )
+    await supervisor_controls.reconcile_delivery(session, service, command)
+    assert command.status == "queued"
+    assert command.delivered_at is None
+
+
+@pytest.mark.parametrize("status", ["queued", "handoff_authorized"])
+async def test_disabled_supervisor_still_reconciles_outstanding_guidance(session, monkeypatch, status):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    flow, setting, _, check, command = await seeded(session)
+    setting.enabled = False
+    flow.execution_paused = True
+    check.reservation_released = True
+    command.status = status
+    await session.commit()
+    monkeypatch.setenv("FEATURE_ORCHESTRATION_ENGINE_ENABLED", "true")
+    monkeypatch.setattr(supervisor, "prepare", AsyncMock(return_value=None))
+    monkeypatch.setattr(supervisor_budget, "settle_checks", AsyncMock())
+    deliver = AsyncMock()
+    monkeypatch.setattr(supervisor_controls, "deliver_pending", deliver)
+    await supervisor.run_supervisor_pass(async_sessionmaker(session.bind, expire_on_commit=False))
+    deliver.assert_awaited_once()
+    assert deliver.call_args.kwargs == {"flow_id": flow.id, "org_id": flow.org_id}
+
+
+@pytest.mark.parametrize("initial", ["queued", "uncertain", "handoff_authorized"])
+async def test_delivery_pass_reads_queued_commands_without_resubmitting(session, monkeypatch, initial):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from src.activity.control_schemas import CommandAcknowledgement, ControlStateResponse
+
+    flow, _, _, _, command = await seeded(session)
+    command.status = initial
+    await session.commit()
+    service = SimpleNamespace(
+        state_for_agent=AsyncMock(
+            return_value=ControlStateResponse(
+                run_id="run",
+                generation=1,
+                state="running",
+                commands=[
+                    CommandAcknowledgement(command_id=command.id, action="steer", status="pending"),
+                ],
+            )
+        ),
+        command_for_agent=AsyncMock(),
+    )
+    monkeypatch.setattr("src.activity.control_service.ControlService", lambda **kwargs: service)
+    monkeypatch.setattr("src.agentauth.routes.get_agent_runtime", lambda: SimpleNamespace(store=object()))
+    await supervisor_controls.deliver_pending(async_sessionmaker(session.bind, expire_on_commit=False), flow_id=flow.id, org_id=flow.org_id)
+    service.state_for_agent.assert_awaited_once()
+    service.command_for_agent.assert_not_awaited()
+    await session.refresh(command)
+    assert command.status == ("queued" if initial == "uncertain" else initial)
