@@ -671,13 +671,13 @@ async def refresh_cleanup(request, db, parent):
 
 
 async def refresh_owner_cancelled_child(
-    request, db, principal, intent, original, registration
+    request, db, principal, intent, original, registration, *, unused_receipt=None
 ):
     """Project native cleanup during authenticated owner cancellation.
 
     This is bookkeeping for the exact original child, not capacity admission.
-    The existing native terminal/finalizer proof remains the slot-release gate;
-    expired parent approvals and cumulative spend are never rewritten.
+    Complete finalizer proof or a freshly validated native unused-cancellation
+    receipt gates slot release. Parent approvals and cumulative spend are unchanged.
     """
     child = await db.scalar(
         select(CapacityAllocation).where(
@@ -714,6 +714,49 @@ async def refresh_owner_cancelled_child(
         or child.request_payload != encode_payload(original.request)
     ):
         raise ProvisioningRefused("Original capacity cancellation binding changed")
+    if unused_receipt is not None:
+        # The caller obtained this receipt from the existing ledger release in
+        # this cancellation request. That owner rechecks the closed native fence,
+        # original authorization, and absence of shared and domain effects.
+        from app.models.operation_approval import OperationSettlementReceipt
+
+        receipt = await db.get(OperationSettlementReceipt, unused_receipt)
+        if receipt is None:
+            raise ProvisioningRefused(
+                "Original unused cancellation receipt unavailable"
+            )
+        payload = json.loads(receipt.payload_json)
+        digest = hashlib.sha256(receipt.payload_json.encode()).hexdigest()
+        if (
+            receipt.receipt_id != "unused-cancellation:" + digest
+            or receipt.payload_digest != digest
+            or receipt.operation_id != registration.operation_id
+            or receipt.disposition != "released"
+            or any(
+                payload.get(key) != value
+                for key, value in {
+                    "kind": "recovered-cancellation-before-provider",
+                    "operation_id": registration.operation_id,
+                    "deployment_id": str(intent.id),
+                    "org_id": principal.org_id,
+                    "workspace_id": principal.workspace_id,
+                    "requester": principal.subject,
+                    "allocation_id": registration.allocation_id,
+                    "plan_digest": registration.plan_digest,
+                    "source_fence": receipt.claim_fence_token,
+                    "reservation_id": receipt.reservation_id,
+                    "provider_calls": 0,
+                    "domain_effects": 0,
+                }.items()
+            )
+        ):
+            raise ProvisioningRefused("Original unused cancellation receipt changed")
+        child.state = "cleaned"
+        await db.execute(
+            delete(CapacitySlot).where(CapacitySlot.allocation_id == child.id)
+        )
+        await db.flush()
+        return
     await refresh_cleanup(request, db, parent)
 
 
