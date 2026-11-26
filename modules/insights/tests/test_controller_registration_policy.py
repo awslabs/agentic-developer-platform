@@ -25,7 +25,11 @@ class ControllerRegistrationPolicyTest(unittest.TestCase):
             "Resource": "arn:aws:ssm:us-east-1:000000000000:parameter/adp/dev/gateway/agent-registry-table",
         })
         self.assertEqual(self.statements["InsightsRegistryMetadata"], {
-            "Sid": "InsightsRegistryMetadata", "Effect": "Allow", "Action": "dynamodb:DescribeTable",
+            "Sid": "InsightsRegistryMetadata", "Effect": "Allow",
+            # aws_dynamodb_table in the pinned AWS provider reads all four,
+            # even when the configuration consumes only its ARN and key schema.
+            "Action": ["dynamodb:DescribeTable", "dynamodb:DescribeContinuousBackups",
+                       "dynamodb:DescribeTimeToLive", "dynamodb:ListTagsOfResource"],
             "Resource": "arn:aws:dynamodb:us-east-1:000000000000:table/bedrockgw-dev-agent-registry",
         })
 
@@ -33,7 +37,10 @@ class ControllerRegistrationPolicyTest(unittest.TestCase):
         entry = self.statements["InsightsControllerRegistration"]
         self.assertEqual(entry["Effect"], "Allow")
         self.assertEqual(entry["Resource"], "arn:aws:dynamodb:us-east-1:000000000000:table/bedrockgw-dev-agent-registry")
-        self.assertEqual(set(entry["Action"]), {"dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem"})
+        # The provider updates an existing item using UpdateItem, not PutItem.
+        self.assertEqual(set(entry["Action"]), {
+            "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
+        })
         self.assertEqual(entry["Condition"], {
             "ForAllValues:StringEquals": {"dynamodb:LeadingKeys": ["adp-dev-insights-controller"]},
             "Null": {"dynamodb:LeadingKeys": "false"},

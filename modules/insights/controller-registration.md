@@ -21,8 +21,10 @@ original Insights backend before planning. Never manage it from two backends.
 Review a fresh plan under the backend's existing lock. Initial registration
 should add one item using the current IAM role ID, with no role/trust changes,
 replacements or unrelated drift. The deployment policy prerequisite adds only
-the registry parameter read, table metadata read, and item operations restricted
-to this exact key. An authorized access owner applies that prerequisite; the
+the registry parameter read, table metadata reads, and item operations restricted
+to this exact key. The pinned AWS provider reads the table, continuous backups,
+TTL and tags; its item lifecycle uses GetItem, PutItem, UpdateItem and DeleteItem.
+An authorized access owner applies that prerequisite; the
 deployment identity gains no IAM mutation permissions.
 
 After application, verify the stored role ID, tenant and two project-export
