@@ -371,7 +371,7 @@ warn() {{ echo "WARN: $*"; }}
             self.assertIn("Dev Box: off", out)
             code, out = self._run_dev_box_gate(root, "--dev-box", "on")
             self.assertNotEqual(code, 0)
-            self.assertIn("requires environments/dev/modules/dev-box.tfvars", out)
+            self.assertIn("requires --dev-box-config FILE", out)
             code, out = self._run_dev_box_gate(root, "--dev-box", "maybe")
             self.assertNotEqual(code, 0)
             self.assertIn("--dev-box must be on or off", out)
