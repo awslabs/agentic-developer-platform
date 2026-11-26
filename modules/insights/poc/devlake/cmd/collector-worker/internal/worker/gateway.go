@@ -542,6 +542,7 @@ type Page struct {
 	SourceNativeID      string `json:"source_native_id,omitempty"`
 	SourceRepositoryURL string `json:"source_repository_url,omitempty"`
 	Deployment          []byte `json:"deployment,omitempty"`
+	Commit              []byte `json:"commit,omitempty"`
 }
 
 func (gateway *Gateway) Page(ctx context.Context, source collection.Source, kind string, page, limit int) (Page, error) {
@@ -578,6 +579,7 @@ func (gateway *Gateway) page(ctx context.Context, source collection.Source, kind
 		SourceNativeID      string `json:"source_native_id"`
 		SourceRepositoryURL string `json:"source_repository_url"`
 		Deployment          []byte `json:"deployment"`
+		Commit              []byte `json:"commit"`
 	}
 	query := url.Values{"kind": {kind}, "page": {jsonNumber(page)}, "limit": {jsonNumber(limit)}}
 	if parent != nil {
@@ -595,7 +597,7 @@ func (gateway *Gateway) page(ctx context.Context, source collection.Source, kind
 	}
 	return Page{Payload: result.Payload, Complete: *result.Complete, Private: *result.Private,
 		SourceNativeID: result.SourceNativeID, SourceRepositoryURL: result.SourceRepositoryURL,
-		Deployment: result.Deployment}, nil
+		Deployment: result.Deployment, Commit: result.Commit}, nil
 }
 
 func jsonNumber(number int) string { encoded, _ := json.Marshal(number); return string(encoded) }

@@ -42,6 +42,7 @@ WORKER_CONTEXT_PATHS = (
     "modules/insights/worker/deployment_runtime.py",
     "modules/insights/worker/story_trace.py",
     "modules/insights/worker/events.py",
+    "modules/insights/worker/dora_runtime.py",
     "modules/insights/worker/dataset_runtime.py",
     "modules/insights/worker/publication_refresh.py",
     "modules/insights/worker/schedule_runtime.py",

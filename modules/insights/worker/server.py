@@ -20,6 +20,7 @@ from story_runtime import story_router
 from deployment_runtime import deployment_router
 from story_trace import trace_router
 from events import events_router
+from dora_runtime import dora_router
 from s3_admission import S3Admission
 
 
@@ -60,6 +61,8 @@ app.include_router(dataset_router(authority(), store(),
 app.include_router(trace_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_STORY_TRACE_ENABLED") == "true"))
 app.include_router(events_router(authority(), store(),
+    enabled=lambda: os.environ.get("INSIGHTS_STORY_TRACE_ENABLED") == "true"))
+app.include_router(dora_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_STORY_TRACE_ENABLED") == "true"))
 app.include_router(schedule_router(authority(), store(),
     enabled=lambda: os.environ.get("INSIGHTS_DATASET_SCHEDULE_ENABLED") == "true",

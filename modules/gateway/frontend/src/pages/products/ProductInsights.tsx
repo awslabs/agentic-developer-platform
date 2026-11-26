@@ -9,6 +9,7 @@ import type { PipelineGrantRequest, PipelineHistory as PipelineHistoryResponse, 
 import { getProduct, listSourceBindings, verifySourceBinding } from '@/services/products';
 import { workspacePath } from './productWorkspaceNavigation';
 import ProductInsightEvents from './ProductInsightEvents';
+import ProductDora from './ProductDora';
 
 const reports = {
   delivery: { title: 'Delivery performance', source: 'DevLake', description: 'PR cycle time, throughput and production delivery metrics.', metrics: [
@@ -472,9 +473,12 @@ export default function ProductInsights(props: Props) {
   const [evidence, setEvidence] = useState(false);
   const [history, setHistory] = useState(false);
   const [story, setStory] = useState(false);
+  const [dora, setDora] = useState(false);
   const selected = report ? reports[report] : null;
   return <section className="blueprint-card product-card product-lifecycle" aria-label="Product insights">
     <header className="product-section-heading"><div><h2>Insights</h2><p className="product-muted">Understand delivery performance, quality and engineering outcomes.</p></div><button className="product-action-link" onClick={() => setSources(true)}>Data sources &amp; coverage</button></header>
+    <button className="product-action-link" onClick={() => setDora(value => !value)} aria-expanded={dora}>DORA metrics</button>
+    {dora && <ProductDora key={`${props.productId}:${props.projectId}`} {...props} />}
     <nav className="product-build-tabs" role="tablist" aria-label="Insights views" onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
       event.preventDefault();

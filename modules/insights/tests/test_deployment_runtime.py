@@ -136,7 +136,7 @@ class DeploymentPublicationTest(unittest.TestCase):
             )
         )
 
-    def body(self, *, second_state="success", split=False):
+    def body(self, *, second_state="success", split=False, native_commit=None):
         repository_url = "https://api.github.com/repos/example-org/example-repo"
         if self.source["Tool"] == "gitlab":
             repository_url = None
@@ -184,6 +184,8 @@ class DeploymentPublicationTest(unittest.TestCase):
                 "deployment": deployment,
                 "status": status,
             }
+            if native_commit is not None:
+                native["commit"] = native_commit
             raw = json.dumps(native, separators=(",", ":")).encode()
             revision = digest(raw)
             record_id = f"{deployment['id']}:{status['id']}:{revision[:16]}"

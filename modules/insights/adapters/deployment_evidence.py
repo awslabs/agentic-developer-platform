@@ -159,7 +159,7 @@ def normalize(document, *, tenant_id, project_id, source_connection_id):
                     source_native_id=item["source_native_id"], tenant_id=tenant_id, project_id=project_id,
                     product_id=document["product_id"], source_connection_id=source_connection_id,
                     policy_revision=document["policy_revision"], observed_at=document["produced_at"],
-                    source_repository_url=item["source_repository_url"],
+                    source_repository_url=item["source_repository_url"], native_commit=item.get("commit"),
                 )
             else:
                 expected = native_documents(item, source_connection_id=source_connection_id,

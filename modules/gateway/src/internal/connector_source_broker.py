@@ -1169,6 +1169,7 @@ async def provider_page(
     client = client or httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False)
     close_github = False
     source_repository_url = None
+    deployment_commit = None
     try:
         if not 1 <= page <= 10000 or not 1 <= limit <= 100 or binding.provider == "linear" and page > 5:
             raise ValueError()
@@ -1290,6 +1291,28 @@ async def provider_page(
                     or len({item["id"] for item in statuses}) != len(statuses)
                 ):
                     raise ValueError()
+                # Retain the provider commit bytes separately from statuses.
+                # The selected installation/repository and existing deadline
+                # fence this read; caller-supplied URLs are never followed.
+                sha = selected.get("sha")
+                if sha is not None:
+                    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+                        raise ValueError()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise HTTPException(409, detail={"code": "collection_incomplete"})
+                    try:
+                        deployment_commit, _ = await asyncio.wait_for(
+                            bounded_read(client, source_repository_url + "/commits/" + sha,
+                                         headers=headers_auth, timeout=remaining), timeout=remaining)
+                    except TimeoutError:
+                        raise HTTPException(409, detail={"code": "collection_incomplete"}) from None
+                    commit = json.loads(deployment_commit)
+                    if (len(detail) + len(payload) + len(deployment_commit) > MAX_RESPONSE
+                            or commit.get("sha") != sha
+                            or commit.get("url") != source_repository_url + "/commits/" + sha
+                            or not isinstance((commit.get("commit") or {}).get("committer", {}).get("date"), str)):
+                        raise ValueError()
             elif kind in ("story_event", "story_merge", "story_review"):
                 payload, complete = await story_linked_page(
                     client,
@@ -1474,6 +1497,8 @@ async def provider_page(
         result = {"payload": base64.b64encode(payload).decode(), "complete": complete, "private": private}
         if source_repository_url is not None:
             result.update(source_native_id=binding.native_id, source_repository_url=source_repository_url)
+        if deployment_commit is not None:
+            result["commit"] = base64.b64encode(deployment_commit).decode()
         return result
     except (ValueError, KeyError, TypeError, httpx.HTTPError):
         raise HTTPException(409, detail={"code": "source_read_unavailable"}) from None

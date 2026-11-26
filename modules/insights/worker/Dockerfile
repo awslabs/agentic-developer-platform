@@ -10,6 +10,7 @@ COPY modules/insights/worker/story_runtime.py /app/story_runtime.py
 COPY modules/insights/worker/deployment_runtime.py /app/deployment_runtime.py
 COPY modules/insights/worker/story_trace.py /app/story_trace.py
 COPY modules/insights/worker/events.py /app/events.py
+COPY modules/insights/worker/dora_runtime.py /app/dora_runtime.py
 COPY modules/insights/worker/dataset_runtime.py /app/dataset_runtime.py
 COPY modules/insights/worker/publication_refresh.py /app/publication_refresh.py
 COPY modules/insights/worker/schedule_runtime.py /app/schedule_runtime.py

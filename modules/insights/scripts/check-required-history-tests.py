@@ -47,6 +47,15 @@ REQUIRED_JIRA = {
 }
 
 
+REQUIRED_DORA = {
+    "test_dora_collection.DoraCollectionTest.test_real_admission_and_publication_supply_frequency_and_commit_sample",
+    "test_dora_collection.DoraCollectionTest.test_missing_or_partial_native_coverage_does_not_manufacture_population",
+    "test_dora_collection.DoraCollectionTest.test_foreign_commit_cannot_reach_admission",
+    "test_dora_runtime.DoraRuntimeTest.test_cross_project_repository_and_release_revocation_are_denied",
+    "test_dora_runtime.DoraRuntimeTest.test_tampered_history_is_not_used",
+}
+
+
 def check(report):
     prefix = "test_story_trace_dataset.StoryTraceDatasetTest."
     expected = {prefix + name for name in REQUIRED}
@@ -56,6 +65,7 @@ def check(report):
                     for names in REQUIRED_REFRESH.values() for name in names)
     expected.update("test_jira_snapshot.JiraSnapshotTest." + name
                     for names in REQUIRED_JIRA.values() for name in names)
+    expected.update(REQUIRED_DORA)
     selection = set(report["selection"])
     passed = {item["test_id"] for item in report["results"] if item["outcome"] == "passed"}
     if not expected <= selection & passed:

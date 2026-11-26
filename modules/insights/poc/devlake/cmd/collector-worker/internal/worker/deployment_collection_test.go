@@ -145,3 +145,21 @@ func TestDeploymentNestedStatusPagesResumeAtPinnedParent(t *testing.T) {
 		t.Fatalf("changed parent list released records: %v", err)
 	}
 }
+
+func TestDeploymentCommitRetainedUnderSameSealedRevision(t *testing.T) {
+	source := collection.Source{CellID: "cell", TenantID: "tenant", ProjectID: "project", Tool: "github", ConnectionID: "source", Scope: "42"}
+	url := "https://api.github.com/repos/example-org/example-repo"
+	deployment := json.RawMessage(`{"id":91,"repository_url":"` + url + `","url":"` + url + `/deployments/91"}`)
+	status := json.RawMessage(`{"id":101,"deployment_url":"` + url + `/deployments/91","state":"success"}`)
+	commit := json.RawMessage(`{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","commit":{"committer":{"date":"2026-10-01T00:00:00Z"}}}`)
+	record, item, err := deploymentObservation(source, deployment, status, url, commit)
+	var wrapper map[string]json.RawMessage
+	if err != nil || json.Unmarshal(record.Payload, &wrapper) != nil || string(wrapper["commit"]) != string(commit) || string(item.NativeBytes) != string(item.NormalizedBytes) {
+		t.Fatalf("native commit missing from sealed observation: %v", err)
+	}
+	changed := json.RawMessage(strings.Replace(string(commit), "2026-10-01", "2026-10-02", 1))
+	other, _, err := deploymentObservation(source, deployment, status, url, changed)
+	if err != nil || other.Revision == record.Revision || other.Key == record.Key {
+		t.Fatalf("changed commit retained the original seal: %v", err)
+	}
+}

@@ -187,7 +187,7 @@ def records(pages, scope, source, generation):
                 status,
                 provider=source["Tool"],
                 source_native_id=source["Scope"],
-                source_repository_url=native["source_repository_url"],
+                source_repository_url=native["source_repository_url"], native_commit=native.get("commit"),
                 tenant_id=source["TenantID"],
                 project_id=source["ProjectID"],
                 product_id=scope["product_id"],
@@ -212,6 +212,23 @@ def records(pages, scope, source, generation):
             prepared.append((record, observation["source_policy_version"]))
     if count != receipt["items"]:
         raise ValueError("receipt item count mismatch")
+    coverage = scope.get("deployment_coverage") or {}
+    if coverage.get("complete") is True:
+        from insights.datasets.dora import instant
+        window = scope["window"]
+        if instant(window["end"]) <= instant(window["start"]) or not coverage.get("policy_revision"):
+            raise ValueError("invalid deployment coverage window")
+        prepared.append(({
+            "tenant_id": source["TenantID"], "project_id": source["ProjectID"], "product_id": scope["product_id"],
+            "source_connection_id": source["ConnectionID"], "source_system": source["Tool"],
+            "source_scope": source["Scope"], "record_type": "delivery_coverage",
+            "record_id": "deployments/" + source["Scope"] + "/" + receipt["batch_id"],
+            "record_revision": receipt["content_digest"], "source_revision": receipt["content_digest"],
+            "mapping_version": "deployment-coverage/1", "feed": "deployments", "complete": True,
+            "all_environments": True, "start": window["start"], "end": window["end"],
+            "evidence_ref": receipt["content_digest"], "batch_id": receipt["batch_id"],
+            "binding_generation": source["BindingGeneration"],
+        }, coverage["policy_revision"]))
     return prepared
 
 
