@@ -1470,17 +1470,30 @@ async def test_failed_join_with_unobserved_node_cannot_close_as_prejoin(nebius_r
     # Registration can create a Node before finalize records its UID. Removing
     # the SSM identity alone does not prove this unobserved node was removed.
     c.kube.nodes[node_name] = {"metadata": {"name": node_name, "uid": "orphan-uid"}}
-    final = await c.invoke()
-    assert final["operation_state"] == "running"
-    assert not final["cleanup_confirmed"] and not final["budget_released"]
+    # Cleanup observed a 404 before this orphan appeared. The retained name
+    # still participates in the finalizer after SSM deregistration; a 200 with
+    # no originally captured UID is UNKNOWN and must refuse settlement.
+    with pytest.raises(OperationRefused, match="allocation reconciliation"):
+        await c.invoke()
     assert node_name in c.kube.nodes
     async with c.connections.connect() as connection:
         assert (
             await connection.fetchval(
-                "SELECT stage FROM harness_provider_call_intent WHERE operation_kind='join-node-0'"
+                "SELECT state FROM harness_operations WHERE operation_id=$1",
+                c.operation_id,
             )
-            == "intended"
+            == "running"
         )
+        assert (
+            await connection.fetchval("SELECT state FROM operation_budget_reservations")
+            == "confirmed"
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT outcome FROM harness_provider_call_intent WHERE operation_kind='join-node-0'"
+            )
+        ).startswith("absent:")
+    assert c.hybrid_requests[failed["requests"][-1]["request_id"]]["status"] == "FAILED"
 
 
 @pytest.mark.parametrize("metadata_key", ["activations", "nodes"])

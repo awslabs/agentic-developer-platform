@@ -489,6 +489,21 @@ class NebiusFinalizer(Finalizer):
                     frozenset({bykind[f"join-node-{i}"]}),
                 ),
             )
+        # Cleanup can learn a managed node's name after a failed join without
+        # ever observing its UID. Retain that identity after SSM removal so the
+        # independent finalizer must still see a fresh Kubernetes 404.
+        for i, name in self.provider.meta.get("cleanup_node_names", {}).items():
+            ref = "node:" + name + ":"
+            resources.setdefault(
+                ref,
+                AllocationResource(
+                    ref,
+                    "aws",
+                    ref,
+                    "kubernetes_node",
+                    frozenset({bykind[f"join-node-{i}"]}),
+                ),
+            )
         for i, s in self.provider.meta.get("steps", {}).items():
             if i.startswith("wireguard-gateway-") and s.get("request_id"):
                 ref = f"arn:aws:ssm:{plan.cluster_region}:{plan.data['provider_account_id']}:command/{s['request_id']}"
@@ -741,7 +756,7 @@ async def reconcile_failed_launch(provider, observations):
 
 
 async def reconcile_failed_step(provider, observations):
-    """Resolve failed pre-join setup only after its entire allocation is gone.
+    """Resolve failed hybrid effects only after their entire allocation is gone.
 
     A successful launch can be followed by failed node or gateway setup. The
     original terminal request remains FAILED; ABSENT describes its cleaned-up
@@ -757,25 +772,33 @@ async def reconcile_failed_step(provider, observations):
     ):
         return False, False
     failed = [item for item in observations if item["status"] == "FAILED"]
-    if not any(
-        item["action"].startswith(("wireguard-node-", "wireguard-gateway-"))
-        for item in failed
-    ) or any(
+    if not failed or any(
         item["action"] != "down"
-        and not item["action"].startswith(("wireguard-node-", "wireguard-gateway-"))
+        and not item["action"].startswith(
+            ("wireguard-node-", "wireguard-gateway-", "join-node-", "finalize-node-")
+        )
         for item in failed
     ):
         return False, False
-    # A failed join can register a node before its UID has been observed. Do not
-    # infer node absence from empty cached metadata after removing SSM identity.
-    if (
-        any(
-            item["action"].startswith(("join-node-", "finalize-node-"))
+    # A join may partially register a node. Its original cleanup must first
+    # verify Node absence while the original activation still identifies it,
+    # then remove the gateway peer and SSM registration. Do not infer that
+    # sequence from empty compute inventory or erased activation metadata.
+    joined = (
+        {
+            item["action"].rsplit("-", 1)[1]
             for item in observations
-        )
-        or provider.meta.get("activations")
-        or provider.meta.get("nodes")
-    ):
+            if item["action"].startswith(("join-node-", "finalize-node-"))
+        }
+        | set(provider.meta.get("activations", {}))
+        | set(provider.meta.get("nodes", {}))
+    )
+    cleaned = {
+        item["action"].rsplit("-", 1)[1]
+        for item in observations
+        if item["action"].startswith("cleanup-node-") and item["observed"]
+    }
+    if not joined <= cleaned:
         return False, False
     if not any(
         item["action"] == "down" and (item["status"] == "FAILED" or item["observed"])
@@ -1006,6 +1029,29 @@ async def submit(provider, action):
             call = await read_call(
                 connection, idempotency_key=step_key(context.record, previous)
             )
+            if (
+                kind.startswith("cleanup-node-")
+                and previous.operation_kind == "delete_cluster"
+                and call is not None
+                and call.outcome in {None, CallOutcome.ABSENT}
+            ):
+                down = [r for r in rows if r["operation_kind"] == "delete_cluster"]
+                require(
+                    len(down) == 1
+                    and down[0]["idempotency_key"] == call.idempotency_key
+                    and down[0]["operation_id"] == context.record.operation_id
+                    and down[0]["cluster_name"] == call.target
+                    and bool(down[0]["request_id"]),
+                    "Original failed down request is unavailable",
+                )
+                status, _ = await status_for(provider, down[0])
+                require(
+                    status == "FAILED", "Original down request is not terminal failed"
+                )
+                # This only permits the existing cleanup branch below to check
+                # fresh complete compute absence before any mutation. The failed
+                # down remains unresolved until the full resource finalizer.
+                continue
             require(
                 call is not None and call.outcome is CallOutcome.SUCCEEDED,
                 "Observe the preceding original action before advancing",
@@ -1045,7 +1091,7 @@ async def submit(provider, action):
         # can return instance metadata. This path proves no resource absence.
         inventory = None
     else:
-        inventory = await provider.inventory()
+        inventory = await provider.inventory(fresh=kind.startswith("cleanup-node-"))
     index = (
         None if kind in {"launch", "delete_cluster"} else int(kind.rsplit("-", 1)[1])
     )
@@ -1080,7 +1126,34 @@ async def submit(provider, action):
         if not node and provider.meta.get("activations", {}).get(str(index), {}).get(
             "activation_id"
         ):
-            node = await provider.observe_node(index)
+            managed = await provider.managed(index)
+            if managed is not None:
+                node = {"name": managed["InstanceId"]}
+                provider.meta.setdefault("cleanup_node_names", {})[str(index)] = node[
+                    "name"
+                ]
+                await provider.save()
+            else:
+                # A failed join may have registered before losing its response.
+                # Empty SSM now is not proof that it never created a Node. Before
+                # erasing the activation, require its actual unused counter.
+                aid = provider.meta["activations"][str(index)]["activation_id"]
+                answer = await provider.aws(
+                    "ssm",
+                    "describe_activations",
+                    Filters=[{"FilterKey": "ActivationIds", "FilterValues": [aid]}],
+                    MaxResults=5,
+                )
+                entries = answer.get("ActivationList")
+                require(
+                    not answer.get("NextToken")
+                    and isinstance(entries, list)
+                    and len(entries) == 1
+                    and entries[0].get("ActivationId") == aid
+                    and type(entries[0].get("RegistrationsCount")) is int
+                    and entries[0]["RegistrationsCount"] == 0,
+                    "Original node registration absence is unresolved",
+                )
         if node:
             response = await provider.workspace.request(
                 context.operation,
