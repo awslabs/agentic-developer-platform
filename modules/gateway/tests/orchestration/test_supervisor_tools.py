@@ -278,7 +278,7 @@ async def test_early_sdk_guidance_does_not_need_task_completion(session, scope, 
     result = await tools.execute_operation(session, scope.values, body("steer", payload))
     assert result["status"] == "queued"
     command = await session.get(SupervisorGuidance, result["command_id"])
-    monkeypatch.setattr(supervisor_controls, "checking_task_is_live", AsyncMock(return_value=True))
+    monkeypatch.setattr(supervisor_controls, "checking_task_authorizes_guidance", AsyncMock(return_value=True))
     assert await supervisor_controls.current_authority(session, command, now=datetime.now(UTC)) == scope.check
     assert scope.check.status == "checking" and scope.check.completed_at is None
     assert json.loads(command.request_body)["command_id"] == command.id
@@ -289,12 +289,63 @@ async def test_early_sdk_guidance_does_not_need_task_completion(session, scope, 
 async def test_task_cancellation_revokes_in_progress_guidance(monkeypatch):
     from unittest.mock import Mock
 
-    from src.orchestration.supervisor_controls import checking_task_is_live
+    from src.orchestration.supervisor_controls import checking_task_authorizes_guidance
 
     check = SimpleNamespace(task_id="task", org_id="tenant", owner_id="owner")
     raw = {"scope": {"tenant": "tenant", "canonical_principal": "human:owner"}, "state": "running", "deadline_at": "2099-01-01T00:00:00Z"}
     monkeypatch.setattr("src.tasks.routes.get_store", lambda: SimpleNamespace(repository=SimpleNamespace(read_task=Mock(return_value=raw))))
-    assert await checking_task_is_live(check, datetime.now(UTC))
+    assert await checking_task_authorizes_guidance(check, datetime.now(UTC))
     for state in ["cancelling", "cancelled", "failed", "completed"]:
         raw["state"] = state
-        assert not await checking_task_is_live(check, datetime.now(UTC))
+        assert not await checking_task_authorizes_guidance(check, datetime.now(UTC))
+
+
+async def test_completed_task_can_deliver_before_check_projection_without_weakening_fences(session, scope, monkeypatch):
+    from src.orchestration.supervisor_controls import current_authority
+
+    raw = {
+        "scope": {"tenant": scope.flow.org_id, "canonical_principal": "human:owner"},
+        "state": "completed",
+        "deadline_at": "2099-01-01T00:00:00Z",
+        "result": {
+            "process_exit_validated": True,
+            "report": {"summary": "Guidance queued; delivery unverified", "recommendations": [], "uncertainties": []},
+        },
+    }
+    monkeypatch.setattr("src.tasks.routes.get_store", lambda: SimpleNamespace(repository=SimpleNamespace(read_task=Mock(return_value=raw))))
+    command = SimpleNamespace(check_id=scope.check.id, org_id=scope.flow.org_id, node_id=scope.node.id, expires_at=datetime(2099, 1, 1, tzinfo=UTC))
+    assert scope.check.status == "checking"
+    assert await current_authority(session, command, now=datetime.now(UTC)) == scope.check
+    scope.setting.revision += 1
+    await session.flush()
+    from src.agentauth.bootstrap import BootstrapRefusedError
+
+    with pytest.raises(BootstrapRefusedError):
+        await current_authority(session, command, now=datetime.now(UTC))
+
+
+@pytest.mark.parametrize("change", ["failed", "cancelled", "cancelling", "exit", "report", "recommendation", "owner", "deadline"])
+async def test_completed_task_guidance_requires_verified_success(monkeypatch, change):
+    from src.orchestration.supervisor_controls import checking_task_authorizes_guidance
+
+    check = SimpleNamespace(task_id="task", org_id="tenant", owner_id="owner")
+    raw = {
+        "scope": {"tenant": "tenant", "canonical_principal": "human:owner"},
+        "state": "completed",
+        "deadline_at": "2099-01-01T00:00:00Z",
+        "result": {"process_exit_validated": True, "report": {"summary": "Guidance queued", "recommendations": [], "uncertainties": []}},
+    }
+    monkeypatch.setattr("src.tasks.routes.get_store", lambda: SimpleNamespace(repository=SimpleNamespace(read_task=Mock(return_value=raw))))
+    if change in {"failed", "cancelled", "cancelling"}:
+        raw["state"] = change
+    elif change == "exit":
+        raw["result"]["process_exit_validated"] = False
+    elif change == "report":
+        raw["result"]["report"] = {}
+    elif change == "recommendation":
+        raw["result"]["report"]["recommendations"] = ["not a valid guidance document"]
+    elif change == "owner":
+        raw["scope"]["canonical_principal"] = "human:other"
+    else:
+        raw["deadline_at"] = "2000-01-01T00:00:00Z"
+    assert not await checking_task_authorizes_guidance(check, datetime.now(UTC))
