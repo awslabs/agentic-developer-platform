@@ -5,7 +5,11 @@ Codex SDK persona as DevOps setup. Its separate `l5-service-security-agent` skil
 handles the selected Security capability. It does not introduce another persona
 or a second agent for the same setup.
 
-Select an assessment, then open **Set up with ADP Agent**. Repository and AWS
+Security setup shows the shared AWS account, Region and workspace above a card for
+each supported capability: Code vulnerabilities, Threat modeling and Code scanning.
+Each card quotes and links the corresponding AWS documentation and states the
+current ADP integration scope. Select the capability you want to enable, then open
+its **Set up with ADP Agent** section. Repository and AWS
 environment choices come from the Product profile; a unique choice is prefilled.
 Existing form choices seed the selection where possible. Add optional
 instructions and choose **Populate setup**. The Task inspects relevant files at
@@ -14,9 +18,13 @@ Security configuration. Progress and follow-up instructions use the ordinary
 Task API and its activity stream. Reopening the page reconnects to the retained
 Task for that capability.
 
-The typed `setup-autofill.json` result populates missing fields in the existing
-Security form. User edits, including edits made while the Task runs, take
-precedence. Save through the existing **Save setup** action. Native workspace
+The typed `setup-autofill.json` result populates missing fields in that capability
+card. Each capability retains its own source selection, branch, manual trigger and
+daily schedule. Editing one card preserves the other capabilities and their trigger
+identities. The setup Task status remains visible when the editing fields are
+collapsed. Continuum repair delivery and automatic remediation are in the Code
+vulnerabilities card; its verification rescan is optional and collapsed by default.
+User edits, including edits made while the Task runs, take precedence. Save through the existing **Save setup** action. Native workspace
 verification, access consent and run admission remain separate existing actions.
 Autofill never starts a scan or changes schedules, budgets, delivery mode or the
 optional verification rescan setting.

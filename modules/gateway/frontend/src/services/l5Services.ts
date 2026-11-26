@@ -409,7 +409,9 @@ export const refreshSecurityProfile = (productId: string, projectId: string, pro
   });
 
 export const saveSecurityConfiguration = (
-  productId: string, projectId: string, settings: Partial<Omit<SecuritySettings, 'profile_ref'>>,
+  productId: string, projectId: string, settings: Partial<Omit<SecuritySettings, 'profile_ref' | 'continuum_branch_selector' | 'code_review_branch_selector'>> & {
+    continuum_branch_selector?: RecordReference | null; code_review_branch_selector?: RecordReference | null;
+  },
   etag?: string, receipt = productReceipt(), evidenceChallenge?: string,
 ) => apiClient.requestWithEtag<SecurityConfiguration>(`${securityPath(productId, projectId)}/configuration`, {
   method: 'PUT',

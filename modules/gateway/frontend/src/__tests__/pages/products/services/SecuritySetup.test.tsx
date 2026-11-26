@@ -43,14 +43,15 @@ describe('Security setup limits and reviewed Product refresh', () => {
     expect(await screen.findByLabelText('Maximum cost per assessment (USD)')).toHaveValue('2.50');
     await userEvent.clear(screen.getByLabelText('Maximum cost per assessment (USD)'));
     await userEvent.type(screen.getByLabelText('Maximum cost per assessment (USD)'), '1.25');
-    await userEvent.click(screen.getByRole('button', { name: 'Save advanced settings' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Done', exact: true }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
     await waitFor(() => expect(saveSecurityConfiguration).toHaveBeenCalledWith('product-one', 'project-one', expect.objectContaining({
       limits: { ...limits, max_cost: '1.25' }, triggers: configuration.value.settings.triggers,
     }), configuration.etag, undefined, undefined));
   });
   it('does not send untouched limits or create a budget', async () => {
     mount();
-    await screen.findByLabelText('Assessment type');
+    await screen.findByLabelText('Enable Threat modeling');
     await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     expect(vi.mocked(saveSecurityConfiguration).mock.calls[0][2]).not.toHaveProperty('limits');
     expect(refreshSecurityProfile).not.toHaveBeenCalled();
@@ -120,8 +121,8 @@ describe('Security setup limits and reviewed Product refresh', () => {
     await userEvent.click(screen.getByLabelText('I reviewed this Product revision and the effect on inherited Security setup'));
     await userEvent.click(screen.getByRole('button', { name: 'Apply reviewed Product profile' }));
     expect(screen.getByLabelText('Maximum cost per assessment (USD)')).toBeDisabled();
-    expect(screen.getByLabelText('Threat modeling')).toBeDisabled();
-    expect(screen.getByLabelText('Daily UTC time for threat_model')).toBeDisabled();
+    expect(screen.getByLabelText('Enable Threat modeling')).toBeDisabled();
+    expect(screen.getByLabelText('Enable Code scanning')).toBeDisabled();
     await userEvent.type(screen.getByLabelText('Maximum cost per assessment (USD)'), '9');
     expect(screen.getByLabelText('Maximum cost per assessment (USD)')).toHaveValue('2.50');
     const saved = { ...configuration, value: { ...configuration.value, hash: 'hash-four', settings: { ...configuration.value.settings, profile_ref: { ...ref, record_revision: '4' } } } };
@@ -143,7 +144,7 @@ describe('Security setup limits and reviewed Product refresh', () => {
   it('blocks writes after an uncertain ordinary save until the saved configuration is reloaded', async () => {
     vi.mocked(saveSecurityConfiguration).mockRejectedValue(new Error('response lost'));
     mount();
-    await screen.findByLabelText('Assessment type');
+    await screen.findByLabelText('Enable Threat modeling');
     await userEvent.click(screen.getByRole('button', { name: 'Save setup' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Reload Security configuration');
     expect(screen.getByRole('button', { name: 'Save setup' })).toBeDisabled();
@@ -167,6 +168,8 @@ it('shows the repository name without a home repository and saves the original p
   vi.mocked(inspectProductSource).mockResolvedValue({ items: [{ ...github, resources: [{ kind: 'repository', native_id: '12345', full_name: 'example/application' }] }] } as never);
   vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
   mount();
+  await screen.findByRole('region', { name: 'Code scanning setup' });
+  await userEvent.click(within(screen.getByRole('region', { name: 'Code scanning setup' })).getByText('Edit setup'));
   expect(await screen.findByRole('option', { name: 'example/application' })).toBeInTheDocument();
   expect(screen.getByLabelText('Repository')).toHaveValue(JSON.stringify([source.tenant_id, source.project_id, source.source_connection_id, source.record_id]));
   await waitFor(() => expect(screen.getByLabelText('Scan branch')).toHaveValue('trunk'));
@@ -197,7 +200,8 @@ it('selects by AWS account ID and saves the exact associated connection with its
   await userEvent.click(screen.getByRole('button', { name: 'Advanced settings', exact: true }));
   await userEvent.clear(screen.getByLabelText('Why use these Security settings?'));
   await userEvent.type(screen.getByLabelText('Why use these Security settings?'), 'Assess the production account');
-  await userEvent.click(screen.getByRole('button', { name: 'Save advanced settings', exact: true }));
+  await userEvent.click(screen.getByRole('button', { name: 'Done', exact: true }));
+  await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
   const saved = vi.mocked(saveSecurityConfiguration).mock.calls[0][2];
   expect(saved.connection_ref).toEqual(second);
   expect(saved.overrides).toContainEqual({ field: 'connection_ref', reason: 'Assess the production account', value: second });
@@ -217,7 +221,7 @@ it('shows server-inherited Product inputs and AWS settings immediately after the
     ...configuration.value.settings, source_refs: [source], connection_ref: connection, region: 'us-east-1',
   } } } as never);
   mount();
-  await userEvent.selectOptions(await screen.findByLabelText('Assessment type'), 'threat_model');
+  await userEvent.click(await screen.findByLabelText('Enable Threat modeling'));
   await userEvent.click(screen.getByRole('button', { name: 'Save setup', exact: true }));
   await screen.findByText(/Security setup saved/);
   expect(screen.getByLabelText('AWS account')).toHaveValue('0');

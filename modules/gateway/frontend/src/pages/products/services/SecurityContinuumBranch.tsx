@@ -89,7 +89,7 @@ export default function SecurityContinuumBranch({ capability = 'vulnerability_re
   }
   return <fieldset aria-label={capability === 'code_review' ? 'Code scanning branch selection' : 'Continuum branch selection'} disabled={disabled}>
     <div className="security-form-grid">
-      <label>{capability === 'code_review' ? 'Repository' : 'Continuum repository'}<select value={repositoryKey(selected)} onChange={event => {
+      <label>{capability === 'code_review' ? 'Repository' : 'Continuum repository'}<select aria-label={capability === 'code_review' ? 'Repository' : 'Continuum repository'} value={repositoryKey(selected)} onChange={event => {
         const source = repositories.find(item => repositoryKey(item) === event.target.value);
         onReadyChange(false);
         if (source) onSourceChange?.(source);
@@ -98,7 +98,7 @@ export default function SecurityContinuumBranch({ capability = 'vulnerability_re
         <option value="">Choose a repository</option>
         {repositories.map(source => <option key={repositoryKey(source)} value={repositoryKey(source)}>{sourceName(source)}</option>)}
       </select></label>
-      {!registeredRevision && <label>{capability === 'code_review' ? 'Scan branch' : 'Scan and PR target branch'}<select value={branch} disabled={disabled || !page || current.loading} onChange={event => {
+      {!registeredRevision && <label>{capability === 'code_review' ? 'Scan branch' : 'Scan and PR target branch'}<select aria-label={capability === 'code_review' ? 'Scan branch' : 'Scan and PR target branch'} value={branch} disabled={disabled || !page || current.loading} onChange={event => {
         if (!selected || !page?.branches.some(item => item.name === event.target.value)) return;
         onChange({ ...selected, record_type: 'repository_branch', record_revision: event.target.value }, true);
         onReadyChange(true);

@@ -49,3 +49,34 @@
   .security-workspace .devops-setup-dialog-content, .security-workspace .devops-setup-dialog > header { padding: 16px; }
   .security-workspace .security-setup-footer .security-actions { gap: 16px; }
 }
+
+/* Each capability owns its source, schedule and setup Task. Shared AWS setup stays above. */
+.security-workspace .security-capability-cards { display: grid; gap: 20px; }
+.security-workspace .security-capability-card { min-width: 0; padding: 24px; border: 1px solid var(--security-line); border-radius: 12px; background: var(--security-surface); }
+.security-workspace .security-capability-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.security-workspace .security-capability-header h3 { margin: 0; }
+.security-workspace .security-capability-header h3 small { display: block; margin-top: 4px; font-weight: 400; }
+.security-workspace .security-capability-status { flex-shrink: 0; padding: 3px 10px; border-radius: 20px; font-size: 12px; background: var(--security-subtle); color: var(--security-muted); }
+.security-workspace .security-capability-status[data-state="ready"] { background: #ecfdf5; color: #065f46; }
+.security-workspace .security-capability-status[data-state="attention"] { background: #fffbeb; color: #92400e; }
+.security-workspace .security-capability-description { margin: 16px 0 10px; padding: 0 0 0 14px; border-left: 3px solid var(--security-line); }
+.security-workspace .security-capability-description p { margin: 0 0 6px; font-size: 13px; }
+.security-workspace .security-capability-description a { font-size: 12px; color: var(--color-primary-600, #2563eb); text-decoration: underline; }
+.security-workspace .security-capability-scope { font-size: 13px; color: var(--security-muted); margin: 0 0 16px; }
+.security-workspace .security-capability-summary { margin: 12px 0; font-size: 13px; color: var(--security-muted); overflow-wrap: anywhere; }
+.security-workspace .security-capability-fields { border-top: 1px solid var(--security-line); }
+.security-workspace .security-capability-fields > summary { padding: 14px 0; cursor: pointer; font-weight: 600; }
+.security-workspace .security-capability-fields > fieldset { border: 0; padding: 0 0 16px; margin: 0; min-width: 0; display: grid; gap: 20px; }
+.security-workspace .security-capability-fields :is(details, fieldset) { min-width: 0; }
+.security-workspace .security-capability-fields details > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.security-workspace .security-capability-fields details[open] > * + * { margin-top: 14px; }
+.security-workspace .security-capability-remediation { display: grid; gap: 14px; padding: 16px; border-radius: 8px; background: var(--security-subtle); }
+.security-workspace .security-capability-remediation p { margin: 0; color: var(--security-muted); font-size: 13px; }
+.security-workspace .security-capability-agent { margin-top: 8px; }
+.security-workspace .security-capability-agent .l5-disclosure > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.security-workspace .security-capability-agent .l5-disclosure > summary > span { margin-left: auto; }
+@media (max-width: 700px) {
+  .security-workspace .security-capability-card { padding: 16px; }
+  .security-workspace .security-capability-header { flex-wrap: wrap; gap: 8px; }
+  .security-workspace .security-capability-agent .l5-disclosure > summary > span { margin-left: 0; flex-basis: 100%; }
+}
