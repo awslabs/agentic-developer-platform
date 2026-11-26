@@ -428,9 +428,9 @@ resource "aws_iam_role_policy" "image_builder" {
         Condition = { StringEquals = local.image_builder_request_tags }
       },
       {
-        # Packer uses the typed Description.Value field, not the primitive
-        # Attribute selector. Its base description ends with a 40-char commit;
-        # the Crew description is constant. Both require current ownership.
+        # Packer uses Description.Value, but EC2 can also supply the normalized
+        # ec2:Attribute=Description context. Require the typed value and current
+        # ownership; an optional selector must agree with that field.
         Sid      = "BuilderImageDescription"
         Effect   = "Allow"
         Action   = ["ec2:ModifyImageAttribute"]
@@ -443,7 +443,8 @@ resource "aws_iam_role_policy" "image_builder" {
               "Pinned Crew profile on approved private Dev Box base",
             ]
           }
-          Null = { "ec2:Attribute" = "true", "ec2:Attribute/ImdsSupport" = "true" }
+          StringEqualsIfExists = { "ec2:Attribute" = "Description" }
+          Null                 = { "ec2:Attribute/ImdsSupport" = "true" }
         }
       },
       {
@@ -452,8 +453,9 @@ resource "aws_iam_role_policy" "image_builder" {
         Action   = ["ec2:ModifyImageAttribute"]
         Resource = "arn:aws:ec2:${var.region}::image/*"
         Condition = {
-          StringEquals = merge(local.image_builder_resource_tags, { "ec2:Attribute/ImdsSupport" = "v2.0" })
-          Null         = { "ec2:Attribute" = "true", "ec2:Attribute/Description" = "true" }
+          StringEquals         = merge(local.image_builder_resource_tags, { "ec2:Attribute/ImdsSupport" = "v2.0" })
+          StringEqualsIfExists = { "ec2:Attribute" = "ImdsSupport" }
+          Null                 = { "ec2:Attribute/Description" = "true" }
         }
       },
       {

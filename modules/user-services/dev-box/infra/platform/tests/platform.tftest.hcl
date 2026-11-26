@@ -164,17 +164,17 @@ run "endpoints_key_and_builder" {
         "Clean Dev Box Linux base, source ${join("", [for index in range(40) : "?"])}",
         "Pinned Crew profile on approved private Dev Box base",
       ]) &&
-      statement.Condition.Null["ec2:Attribute"] == "true" &&
+      statement.Condition.StringEqualsIfExists["ec2:Attribute"] == "Description" &&
       statement.Condition.Null["ec2:Attribute/ImdsSupport"] == "true"
       if statement.Sid == "BuilderImageDescription"
       ]) && one([
       for statement in jsondecode(aws_iam_role_policy.image_builder[0].policy).Statement :
       statement.Condition.StringEquals["ec2:Attribute/ImdsSupport"] == "v2.0" &&
-      statement.Condition.Null["ec2:Attribute"] == "true" &&
+      statement.Condition.StringEqualsIfExists["ec2:Attribute"] == "ImdsSupport" &&
       statement.Condition.Null["ec2:Attribute/Description"] == "true"
       if statement.Sid == "BuilderImageImdsSupport"
     ])
-    error_message = "Typed Description/ImdsSupport keys must match Packer values and reject mixed typed fields or primitive selectors; the primitive ec2:Attribute key cannot authorize typed requests."
+    error_message = "Typed Description/ImdsSupport values remain mandatory, optional normalized selectors must agree, and mixed typed fields must fail."
   }
   assert {
     condition = (

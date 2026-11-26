@@ -19,7 +19,7 @@ resources, even if it supplies the earlier tag value.
 | CreateKeyPair | `run_tags` in `TagSpecifications` | Both ownership request tags; account and region key-pair ARN. |
 | RunInstances | `run_tags` on instance and interface; `run_volume_tags` on volumes, all in `TagSpecifications` | Ownership request tags on new resources; existing key must already belong to this caller. Exact subnet, SG, instance profile, `t3.small`, IMDSv2, no public IPv4, encrypted volumes. |
 | CreateImage | `run_tags` in image **and snapshot** `TagSpecifications` | Existing instance ownership plus separate request-tag checks on new image/snapshot resources. |
-| ModifyImageAttribute | Typed `Description.Value` and `ImdsSupport.Value` in separate requests | Existing ownership; typed `ec2:Attribute/Description` matches the template descriptions, or `ec2:Attribute/ImdsSupport` equals `v2.0`. No instance-attribute permission is needed: templates leave ENA unset. |
+| ModifyImageAttribute | Typed `Description.Value` and `ImdsSupport.Value` in separate requests | Existing ownership and exact permitted typed values; any `ec2:Attribute` selector must agree with the typed field. No instance-attribute permission is needed: templates leave ENA unset. |
 | Stop/terminate, delete key/volume/snapshot, deregister image | Packer's normal and failed-build cleanup | Existing ownership, explicit regional resource types. No untagged or other-session cleanup permission. |
 | CreateTags | Atomic create authorization, then final image/snapshot metadata | `ec2:CreateAction` only for RunInstances, CreateKeyPair and CreateImage. Standalone calls require existing ownership **and** matching requested ownership, so they cannot claim or transfer resources. |
 | StartSession | Exact `AWS-StartPortForwardingSession` document and build instance | Both `ssm:resourceTag` ownership values, `BoolIfExists` document-access check on both allows, separate exact AWS document ARN. |
@@ -68,8 +68,11 @@ the live acceptance check.
 
 ## Typed image attributes
 
-Amazon plugin 1.3.10 sends the typed `Description` and `ImdsSupport` objects,
-not the separate primitive `Attribute` selector. Its exact description values are:
+Amazon plugin 1.3.10 sends the typed `Description` and `ImdsSupport` objects
+without setting the separate SDK `Attribute` property. That does not mean the
+authorization context omits `ec2:Attribute`: a decoded EC2 request with
+`Description.Value` supplied both `ec2:Attribute/Description` and the normalized
+`ec2:Attribute=Description`. Its exact description values are:
 
 - Base: `Clean Dev Box Linux base, source ${var.source_revision}`, where the
   template validates `source_revision` as 40 lowercase hexadecimal characters.
@@ -82,11 +85,14 @@ commit in IAM. Both grants require the current builder/caller ownership tags.
 The IMDS grant permits only the typed value `v2.0`.
 
 The [EC2 attribute-key guide](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-policies-for-amazon-ec2.html#attribute-key)
-distinguishes typed `ec2:Attribute/Description` / `ec2:Attribute/ImdsSupport` from
-primitive `ec2:Attribute`; the keys and values must match the actual SDK fields.
-Each grant also requires the primitive selector and other supported typed field
-to be absent, using `Null`. Consequently, matching one allowed field is not
-enough to authorize a mixed Description/ImdsSupport or primitive-selector request.
+documents both typed `ec2:Attribute/Description` / `ec2:Attribute/ImdsSupport`
+and `ec2:Attribute`. Each grant requires its typed value, and uses
+`StringEqualsIfExists` so a present selector must equal `Description` or
+`ImdsSupport`, respectively. Requiring the selector to be absent rejects the
+observed valid typed request. The optional selector cannot grant access by
+itself: the typed value and both ownership tags remain mandatory. Each grant
+also requires the other supported typed field to be absent using `Null`, so
+mixed Description/ImdsSupport requests and mismatched selectors receive no allow.
 
 Complex `LaunchPermission` has no supported attribute condition key; this policy
 does not invent one. A standalone sharing request has neither permitted typed
@@ -128,7 +134,11 @@ authorization references and [SSM caller-owned sessions](https://docs.aws.amazon
 
 `terraform test` checks rendered permissions, the inline-policy size limit and
 ownership/network/session restrictions, typed attribute keys, mutual exclusion,
-and agreement with the actual template descriptions. Image tests check atomic tag wiring and
+and agreement with the actual template descriptions. The representative decoded
+description-context fixture reproduces the selector-absence regression without
+private identities. Offline image cases also cover IMDS values, optional and
+wrong selectors, missing typed values, mixed fields and missing/wrong ownership;
+they do not claim a live IMDS mutation has succeeded. Image tests check atomic tag wiring and
 execute the build commands with fake AWS/Packer executables to prove both builds
 use the authenticated caller and fail before launch on AMI lookup errors. Packer
 validation checks the actual pinned plugin schema. These are offline checks;

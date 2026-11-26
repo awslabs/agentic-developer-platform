@@ -1,8 +1,9 @@
-"""Offline IAM cases for the actual builder policy, not live SSM context discovery."""
+"""Offline IAM cases for the actual builder policy and representative contexts."""
 
 import copy
 from fnmatch import fnmatchcase
 import importlib.util
+import json
 from pathlib import Path
 import sys
 
@@ -66,7 +67,7 @@ def statements():
 
 
 def allowed(statements, action, resource, context):
-    """Evaluate only this policy's Allow/StringEquals/Bool[IfExists] subset.
+    """Evaluate only the Allow/condition subset used by these policy statements.
 
     Each StartSession resource is evaluated with its own explicitly supplied
     context. This is not an IAM service simulator or a context-key oracle.
@@ -78,14 +79,19 @@ def allowed(statements, action, resource, context):
             continue
         matched = True
         for operator, conditions in row.get("Condition", {}).items():
-            assert operator in ("StringEquals", "Bool", "BoolIfExists")
+            assert operator in ("StringEquals", "StringEqualsIfExists", "StringLike", "Null", "Bool", "BoolIfExists")
             for key, value in conditions.items():
+                if operator == "Null":
+                    matched &= (key not in context) == (value == "true")
+                    continue
                 if key not in context:
-                    matched &= operator == "BoolIfExists"
+                    matched &= operator.endswith("IfExists")
                     continue
                 if value == "${aws:userid}":
                     value = context.get("aws:userid")
-                matched &= context[key] == value
+                values = value if isinstance(value, list) else [value]
+                matched &= any(fnmatchcase(context[key], item) if operator == "StringLike"
+                               else context[key] == item for item in values)
         if matched:
             return True
     return False
@@ -167,3 +173,112 @@ def test_document_check_applies_to_every_start_allow_and_ownership_is_not_option
         assert row["Condition"]["BoolIfExists"] == {CHECK: "true"}
     target = next(row for row in start if row["Sid"] == "SessionManagerBuilder")
     assert target["Condition"]["StringEquals"] == {OWNER_TAG: "${aws:userid}", PROJECT_TAG: PROJECT}
+
+
+@pytest.fixture
+def image_statements():
+    return [row for row in render_builder_policy()["Statement"]
+            if "ec2:ModifyImageAttribute" in row["Action"]]
+
+
+@pytest.fixture
+def description_request():
+    # Sanitized shape of a decoded EC2 authorization context: the typed value
+    # and normalized selector coexist even though Packer sends Description.Value.
+    return json.loads((Path(__file__).parent / "fixtures/image-description-auth-context.json").read_text())
+
+
+def image_allowed(statements, request):
+    return allowed(statements, request["action"], request["resource"], request["context"])
+
+
+def test_decoded_description_context_regression(image_statements, description_request):
+    assert image_allowed(image_statements, description_request)
+    legacy = copy.deepcopy(image_statements)
+    for row in legacy:
+        row["Condition"].pop("StringEqualsIfExists")
+        row["Condition"]["Null"]["ec2:Attribute"] = "true"
+    assert not image_allowed(legacy, description_request)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("Description", "Clean Dev Box Linux base, source " + "a" * 40),
+    ("Description", "Pinned Crew profile on approved private Dev Box base"),
+    ("ImdsSupport", "v2.0"),
+])
+@pytest.mark.parametrize("selector_present", [False, True])
+def test_typed_image_fields_allow_matching_or_absent_selector(
+    image_statements, description_request, field, value, selector_present
+):
+    context = description_request["context"]
+    context.pop("ec2:Attribute/Description")
+    context[f"ec2:Attribute/{field}"] = value
+    if selector_present:
+        context["ec2:Attribute"] = field
+    else:
+        context.pop("ec2:Attribute")
+    assert image_allowed(image_statements, description_request)
+
+
+@pytest.mark.parametrize("selector", ["ImdsSupport", "LaunchPermission", "ProductCodes", "description"])
+def test_description_rejects_wrong_or_unsupported_selector(image_statements, description_request, selector):
+    description_request["context"]["ec2:Attribute"] = selector
+    assert not image_allowed(image_statements, description_request)
+
+
+@pytest.mark.parametrize("field,value,selector", [
+    ("Description", "arbitrary description", "Description"),
+    ("Description", "Clean Dev Box Linux base, source " + "a" * 39, "Description"),
+    ("Description", "Clean Dev Box Linux base, source " + "a" * 41, "Description"),
+    ("ImdsSupport", "v1.0", "ImdsSupport"),
+    ("ImdsSupport", "v2.0", "Description"),
+])
+def test_wrong_image_value_or_selector_has_no_allow(
+    image_statements, description_request, field, value, selector
+):
+    context = description_request["context"]
+    context.pop("ec2:Attribute/Description")
+    context[f"ec2:Attribute/{field}"] = value
+    context["ec2:Attribute"] = selector
+    assert not image_allowed(image_statements, description_request)
+
+
+@pytest.mark.parametrize("selector", [None, "Description", "ImdsSupport", "LaunchPermission", "ProductCodes"])
+def test_selector_alone_never_grants_image_mutation(image_statements, description_request, selector):
+    context = description_request["context"]
+    context.pop("ec2:Attribute/Description")
+    if selector is None:
+        context.pop("ec2:Attribute")
+    else:
+        context["ec2:Attribute"] = selector
+    assert not image_allowed(image_statements, description_request)
+
+
+@pytest.mark.parametrize("selector", [None, "Description", "ImdsSupport"])
+def test_mixed_typed_image_fields_have_no_allow(image_statements, description_request, selector):
+    context = description_request["context"]
+    context["ec2:Attribute/ImdsSupport"] = "v2.0"
+    if selector is None:
+        context.pop("ec2:Attribute")
+    else:
+        context["ec2:Attribute"] = selector
+    assert not image_allowed(image_statements, description_request)
+
+
+@pytest.mark.parametrize("key,value", [
+    ("aws:ResourceTag/adp:builder-caller", None),
+    ("aws:ResourceTag/adp:builder-caller", "AROATESTBUILDER:AWSCodeBuild-other-build"),
+    ("aws:ResourceTag/adp:image-builder", None),
+    ("aws:ResourceTag/adp:image-builder", "adp-other-dev-box-image"),
+])
+def test_image_attribute_requires_both_owned_tags(image_statements, description_request, key, value):
+    if value is None:
+        description_request["context"].pop(key)
+    else:
+        description_request["context"][key] = value
+    assert not image_allowed(image_statements, description_request)
+
+
+def test_image_attribute_stays_in_its_region(image_statements, description_request):
+    description_request["resource"] = description_request["resource"].replace(REGION, "us-west-2")
+    assert not image_allowed(image_statements, description_request)
