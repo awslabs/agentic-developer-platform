@@ -80,9 +80,18 @@ class IssueWorkspace(Workspace):
     async def request(
         self, operation, target, method, path, *, body=None, headers=None
     ):
-        # This adapter only observes. The original issue worker performs its
-        # approved workload and UID-bound deletion using its ordinary broker.
-        if method != "GET" or body is not None or headers:
+        # SelfSubjectReview is the existing namespace-member identity check,
+        # expressed as POST by Kubernetes; it persists no workload or fleet object.
+        identity_review = (
+            target.get("membership_credential") is not None
+            and method == "POST"
+            and path == "/apis/authentication.k8s.io/v1/selfsubjectreviews"
+            and body
+            == {"apiVersion": "authentication.k8s.io/v1", "kind": "SelfSubjectReview"}
+        )
+        # The original issue worker owns workload changes. No other POST or
+        # caller-supplied headers can use this observation adapter.
+        if ((method != "GET" or body is not None) and not identity_review) or headers:
             raise OperationRefused("direct API Kubernetes access is observation-only")
         await self.context.verify()
         if target.get("membership_credential") is not None:
@@ -90,6 +99,10 @@ class IssueWorkspace(Workspace):
             from urllib.parse import parse_qs, urlsplit
 
             require(eligible(self.context.target) and target == self.context.target)
+            if identity_review:
+                return await Workspace.request(
+                    self, operation, target, method, path, body=body
+                )
             provider = getattr(self, "provider", None)
             if path.startswith("/api/v1/nodes/"):
                 require(provider is not None)
