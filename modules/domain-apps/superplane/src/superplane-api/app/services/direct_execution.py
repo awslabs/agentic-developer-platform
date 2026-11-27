@@ -6,6 +6,8 @@ There is no background task, RPC worker, or replacement operation queue here.
 
 import asyncio
 import json
+import logging
+import time
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -39,6 +41,7 @@ from app.services.controller_deployments import require_current_approval
 from app.services.provisioning import ProvisioningUnavailable
 
 LEASE_DURATION = timedelta(minutes=15)
+logger = logging.getLogger(__name__)
 
 
 def require_configured():
@@ -246,6 +249,28 @@ class Context:
         self._session = None
 
     async def verify(self, operation_id=None, expected=None, *, require_active=False):
+        from app.adapters.operation_dispatch import verification_reads
+
+        started = time.monotonic()
+        outcome = "failed"
+        try:
+            # No answer survives this call. All admission, membership, approval,
+            # lease and cancellation checks below still execute at every phase.
+            with verification_reads():
+                result = await self._verify(
+                    operation_id, expected, require_active=require_active
+                )
+            outcome = "verified"
+            return result
+        finally:
+            logger.info(
+                "execution verification: stage=current_authority operation_id=%s duration_ms=%.1f outcome=%s",
+                getattr(self.record, "operation_id", operation_id),
+                (time.monotonic() - started) * 1000,
+                outcome,
+            )
+
+    async def _verify(self, operation_id=None, expected=None, *, require_active=False):
         from superplane_executor.registered_target import require_current
 
         from app.services.compute_connection import from_operation
