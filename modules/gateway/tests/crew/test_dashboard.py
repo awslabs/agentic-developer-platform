@@ -79,7 +79,7 @@ def build_dashboard(monkeypatch, origin="https://crew.example.test"):
     host_app = app.router.routes[0].app
 
     class Registry:
-        async def acquire(self, tenant_id, user_id):
+        async def acquire(self, tenant_id, user_id, *, wait_seconds=0):
             return FakeCrewLease()
 
     monkeypatch.setattr(dashboard_module, "crew_connection_registry", Registry)
@@ -241,8 +241,8 @@ async def test_every_proxied_request_takes_a_connection_lease_and_no_rate_token(
     leases = []
 
     class Registry:
-        async def acquire(self, tenant_id, user_id):
-            leases.append((tenant_id, user_id))
+        async def acquire(self, tenant_id, user_id, *, wait_seconds=0):
+            leases.append((tenant_id, user_id, wait_seconds))
             return FakeCrewLease()
 
     monkeypatch.setattr(dashboard_module, "crew_connection_registry", Registry)
@@ -258,14 +258,92 @@ async def test_every_proxied_request_takes_a_connection_lease_and_no_rate_token(
         ("GET", "/favicon.ico"),
         ("GET", "/api/chat/slots"),
         ("POST", "/api/chat/slots"),
+        ("POST", "/assets/not-a-static-read.js"),
         ("GET", "/"),
     ]
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
         for method, path in requests:
             response = await client.request(method, path, headers={"Cookie": signed_cookie()})
             assert response.status_code == 200, (method, path, response.text)
-    assert len(leases) == len(requests) and all(lease == ("tenant-a", "user-a") for lease in leases)
+    assert len(leases) == len(requests) and all(lease[:2] == ("tenant-a", "user-a") for lease in leases)
+    assert [lease[2] for lease in leases] == [5, 5, 0, 0, 0, 0, 0]
     assert app.state.ratelimit_service.calls == []
+
+
+@pytest.mark.timeout(10)
+async def test_asset_burst_drains_through_the_same_owner_connection_cap(dashboard, monkeypatch):
+    """A cold HTTP/2 page load queues its chunks instead of failing module imports."""
+    app, _, resolved, _ = dashboard
+    server = fakeredis.FakeServer()
+    all_started = asyncio.Event()
+    send_assets = asyncio.Event()
+    attempts = 0
+    active = 0
+    peak = 0
+    size = 16
+    cap = 4
+
+    class Registry(CrewConnectionRegistry):
+        async def acquire(self, *args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            if attempts == size:
+                all_started.set()
+            return await super().acquire(*args, **kwargs)
+
+    monkeypatch.setattr(
+        dashboard_module, "crew_connection_registry", lambda: Registry(fakeredis.aioredis.FakeRedis(server=server), "asset-burst", cap)
+    )
+
+    async def fake_pod(request):
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            await send_assets.wait()
+            return httpx.Response(200, content=b"export const ready = true;", headers={"content-type": "text/javascript"})
+        finally:
+            active -= 1
+
+    monkeypatch.setattr(dashboard_module, "crew_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(fake_pod), trust_env=False))
+    app.state.ratelimit_service.calls.clear()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
+        requests = [asyncio.create_task(client.get(f"/assets/chunk-{index}.js", headers={"Cookie": signed_cookie()})) for index in range(size)]
+        try:
+            await asyncio.wait_for(all_started.wait(), 3)
+            send_assets.set()
+            responses = await asyncio.gather(*requests)
+        finally:
+            send_assets.set()
+            await asyncio.gather(*requests, return_exceptions=True)
+    assert [response.status_code for response in responses] == [200] * size
+    assert 0 < peak <= cap
+    assert len(resolved) == size and all(owner == CrewOwner("tenant-a", "user-a") for owner in resolved)
+    assert app.state.ratelimit_service.calls == []
+    async with fakeredis.aioredis.FakeRedis(server=server) as redis:
+        assert [key async for key in redis.scan_iter(match="crew-proxy:*")] == []
+
+
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+@pytest.mark.parametrize(("credential", "status"), [("missing", 401), ("other_owner", 404), ("revoked", 404), ("stale_generation", 409)])
+async def test_asset_wait_never_precedes_owner_and_target_authorization(dashboard, monkeypatch, method, credential, status):
+    app, _, _, _ = dashboard
+    monkeypatch.setattr(dashboard_module, "crew_connection_registry", lambda: pytest.fail("unauthorized asset entered connection admission"))
+    monkeypatch.setattr(dashboard_module, "crew_http_client", lambda: pytest.fail("unauthorized asset reached the host"))
+    headers = {}
+    if credential != "missing":
+        headers["Cookie"] = signed_cookie(
+            "user-b" if credential == "other_owner" else "user-a", generation=2 if credential == "stale_generation" else 1
+        )
+    if credential == "revoked":
+
+        async def revoked(*args, **kwargs):
+            raise ChatAuthorizationRefusedError("chat_principal_not_tenant_member")
+
+        monkeypatch.setattr(proxy, "tenant_member_principal", revoked)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://crew.example.test") as client:
+        response = await client.request(method, "/assets/private-chunk.js", headers=headers)
+    assert response.status_code == status
 
 
 async def test_the_connection_cap_is_the_only_proxy_level_refusal(dashboard, monkeypatch):
@@ -274,7 +352,7 @@ async def test_the_connection_cap_is_the_only_proxy_level_refusal(dashboard, mon
     host_app.dependency_overrides[crew_identity] = lambda: identity("user-a")
 
     class Registry:
-        async def acquire(self, tenant_id, user_id):
+        async def acquire(self, tenant_id, user_id, *, wait_seconds=0):
             raise CrewConnectionLimitError
 
     monkeypatch.setattr(dashboard_module, "crew_connection_registry", Registry)

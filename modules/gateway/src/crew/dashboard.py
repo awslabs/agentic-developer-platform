@@ -46,6 +46,7 @@ from src.shared.schemas.auth import TokenContext
 # that; a mint refused for any other reason (lease fenced, bad response) is not retried.
 CREW_HANDOFF_WAIT_BUDGET_SECONDS = float(os.environ.get("CREW_HANDOFF_WAIT_BUDGET_SECONDS", "20"))
 CREW_HANDOFF_RETRY_INTERVAL_SECONDS = 2.0
+CREW_ASSET_CONNECTION_WAIT_SECONDS = 5.0
 _monotonic = time.monotonic
 
 
@@ -398,7 +399,13 @@ async def crew_rate_and_connection(request: Request, target: ResolvedCrewTarget,
     # API calls, SSE and WebSocket upgrades alike (cause 22).
     try:
         registry = crew_connection_registry()
-        lease = await registry.acquire(target.lease.tenant_id, target.lease.user_id)
+        options = {}
+        if request.method in {"GET", "HEAD"} and request.url.path.startswith("/assets/"):
+            # HTTP/2 module preloads can exceed the cap during a normal cold open.
+            # Queue those reads briefly after crew_access; never bypass or raise
+            # the shared cap, and never retry an upstream request or a mutation.
+            options["wait_seconds"] = CREW_ASSET_CONNECTION_WAIT_SECONDS
+        lease = await registry.acquire(target.lease.tenant_id, target.lease.user_id, **options)
     except (CrewConnectionLimitError, CrewConnectionUnavailableError) as exc:
         status = 429 if isinstance(exc, CrewConnectionLimitError) else 503
         return JSONResponse({"error": "crew_connection_limit" if status == 429 else "crew_admission_unavailable"}, status_code=status)
