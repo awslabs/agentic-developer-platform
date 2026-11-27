@@ -31,14 +31,24 @@ SHELL = helper("publish_shell_model")
 RUNS = ("11111111-2222-4333-8444-555555555555", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
 
+def private_text(path, content):
+    path.write_text(content)
+    path.chmod(0o600)
+
+
 @pytest.mark.parametrize("new_image", [False, True], ids=["stop-start", "new-image-replace"])
 def test_checkpoint_free_boots_keep_owner_data_and_replace_run_authority(host, tmp_path, monkeypatch, new_image):  # noqa: F811
     monkeypatch.setenv("ADP_CREW_CHECKPOINTS_ENABLED", "false")
     root, home, fresh, _ = _fresh(host)
     client_certificate = (root / "crew-host" / "client-ca.pem").read_text()
     scope = {**fresh, "run_id": RUNS[0]}
-    owner_home = home / ".adp-host" / "home" / "ec2-user"
-    owner_home.mkdir(parents=True, mode=0o700)
+    # The controller uses install -d -m 0700 for protected state. mkdir(parents=True)
+    # would create its intermediate parents with modes inherited from the test shell.
+    state = home / ".adp-host"
+    state.mkdir(mode=0o700)
+    (state / "home").mkdir(mode=0o700)
+    owner_home = state / "home" / "ec2-user"
+    owner_home.mkdir(mode=0o700)
     owner_file = owner_home / "design.md"
     owner_file.write_text("owner work must survive both boots")
     shared = home / ".adp-host" / "workspace"
@@ -53,14 +63,14 @@ def test_checkpoint_free_boots_keep_owner_data_and_replace_run_authority(host, t
 
     def publish_trust(current):
         (root / "crew-host").mkdir(mode=0o700, exist_ok=True)
-        (root / "crew-host" / "client-ca.pem").write_text(client_certificate)
+        private_text(root / "crew-host" / "client-ca.pem", client_certificate)
         authority = {key: current[key] for key in RESTORE.SCOPE_FIELDS}
         authority["gateway_fingerprint"] = hashlib.sha256(RESTORE.ssl.PEM_cert_to_DER_cert(client_certificate)).hexdigest()
-        (root / "crew-host.json").write_text(json.dumps(authority))
-        (root / "crew-model.json").write_text(json.dumps({
+        private_text(root / "crew-host.json", json.dumps(authority))
+        private_text(root / "crew-model.json", json.dumps({
             "run_id": current["run_id"], "lease_generation": current["lease_generation"], "model_id": "approved-model",
         }))
-        profile.write_text(json.dumps({"revision": current["profile_revision"]}))
+        private_text(profile, json.dumps({"revision": current["profile_revision"]}))
 
     def no_checkpoint_fetch(*args, **kwargs):
         pytest.fail("basic stop/start or retained-workspace Replace cannot require checkpoint storage")
@@ -105,7 +115,7 @@ def test_checkpoint_free_boots_keep_owner_data_and_replace_run_authority(host, t
     assert owner_ca.is_symlink() and owner_ca.read_text() == client_certificate
     # A partial first attempt in this new boot contains no run ID. It can be retired
     # only after current root authority and the retained owner marker have been verified.
-    (root / "crew-restore.json").write_text(json.dumps({"checkpoint_id": None, "manifest_sha256": None}))
+    private_text(root / "crew-restore.json", json.dumps({"checkpoint_id": None, "manifest_sha256": None}))
     assert RESTORE.ensure_host(next_scope, None, **common) == "resumed"
     assert RESTORE.read_marker(home, os.getuid())["resume_count"] == old_marker["resume_count"] + 1
     assert (home / "memory.db").read_bytes() == b"Crew conversation state"
