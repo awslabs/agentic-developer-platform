@@ -30,7 +30,12 @@ def repository_context():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("malformed", [False, True])
 async def test_repository_page_registers_exact_export_revision_and_retains_revocation(
-    test_client, db_session, two_sources, app, monkeypatch, malformed  # noqa: F811
+    test_client,
+    db_session,
+    two_sources,  # noqa: F811
+    app,
+    monkeypatch,
+    malformed,
 ):
     from src.auth.vault_routes import get_secrets_manager
     from src.internal import connector_source_broker as broker
