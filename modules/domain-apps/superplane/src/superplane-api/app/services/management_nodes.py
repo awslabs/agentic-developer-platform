@@ -52,7 +52,9 @@ class _RequestTransport:
         if self.manager is None:
             from app.services.management_registration import management_clients
 
-            manager = management_clients(config, authority, workspace, self.verify_setup)
+            manager = management_clients(
+                config, authority, workspace, self.verify_setup
+            )
             issuer, _ = manager.__enter__()
             self.manager, self.issuer = manager, issuer
         self.issuer._verify_transport()
@@ -163,7 +165,9 @@ async def request(context, method, path, *, body=None, content_type=None):
 
         with transport.lock:
             transport.active = stopped
-            issuer = transport.client(config, authority, str(context.intent.workspace_id))
+            issuer = transport.client(
+                config, authority, str(context.intent.workspace_id)
+            )
             api = issuer.client.client
             wire = api.rest_client.request
 
@@ -282,6 +286,12 @@ def evidence(receipt):
 
 
 async def prepare(provider, index):
+    # One node and one mutation per execution poll. Kubernetes retains labels
+    # and approvals, so the next poll resumes from live state without a new job.
+    if getattr(provider, "_node_preparation_attempted", False):
+        return False
+    if hasattr(provider, "_node_preparation_attempted"):
+        provider._node_preparation_attempted = True
     observed = await provider.observe_node(index, include_document=True)
     if observed is None:
         return False
@@ -321,6 +331,9 @@ async def prepare(provider, index):
                 for k, v in wanted.items()
             )
         )
+        if hasattr(provider, "_node_documents"):
+            provider._node_documents[receipt["name"]] = node
+        return False
     response = await request(
         provider.context,
         "GET",
@@ -363,6 +376,8 @@ async def prepare(provider, index):
         current = await owned_read(provider, receipt["name"])
         require(current.status_code == 200)
         approved = approval(csr, current.json(), original)
+        if hasattr(provider, "_node_documents"):
+            provider._node_documents[receipt["name"]] = current.json()
         response = await request(
             provider.context,
             "PUT",
@@ -372,6 +387,7 @@ async def prepare(provider, index):
             body=approved,
         )
         require(response.status_code == 200)
+        return False
     return True
 
 
@@ -475,8 +491,14 @@ async def observations(provider):
             .get("cleaned")
         ):
             continue
-        response = await owned_read(provider, receipt["name"])
-        if response.status_code == 200:
-            validate_node(response.json(), evidence(receipt))
-            result.append(response.json())
+        # Use a Node read already validated during this same execution call.
+        # The map is reset on every request and never retained in provider.meta.
+        document = getattr(provider, "_node_documents", {}).get(receipt["name"])
+        if document is None:
+            response = await owned_read(provider, receipt["name"])
+            if response.status_code != 200:
+                continue
+            document = response.json()
+        validate_node(document, evidence(receipt))
+        result.append(document)
     return result

@@ -227,7 +227,17 @@ async def test_management_identity_through_launch_join_readiness_and_cleanup(
         ):
             await c.invoke(f"{prefix}-{index}")
             if prefix == "finalize-node":
-                await c.invoke()  # Confirm the submitted exact Pod route.
+                # Labels, certificates and routing advance on separate polls.
+                for _ in range(6):
+                    progress = await c.invoke()
+                    if next(
+                        r["observed"]
+                        for r in progress["requests"]
+                        if r["action"] == f"finalize-node-{index}"
+                    ):
+                        break
+                else:
+                    pytest.fail("original node finalization did not complete")
     ready = await c.invoke()
     assert len(ready["nodes"]) == len(ready["node_observations"]) == 4
     assert all(node["ready"] and node["gpus"] == 1 for node in ready["nodes"])
