@@ -13,22 +13,28 @@ from src.products.connector_policy import descriptor_digest
 
 
 def fixture(provider="gitlab"):
-    source = dict(tenant_id="tenant", project_id="project", source_connection_id="source",
-                  record_type="repository", record_id="42", record_revision="source-revision")
-    current = dict(provider=provider, source_selections=[source], tenant_id="tenant",
-                   project_id="project", cell_id="cell", attempt_id="attempt")
+    source = dict(
+        tenant_id="tenant",
+        project_id="project",
+        source_connection_id="source",
+        record_type="repository",
+        record_id="42",
+        record_revision="source-revision",
+    )
+    current = dict(provider=provider, source_selections=[source], tenant_id="tenant", project_id="project", cell_id="cell", attempt_id="attempt")
     detail = {"id": 91, "project_id": 42, "status": "success", "name": "é <&"}
-    result = dict(payload=base64.b64encode(json.dumps(detail, ensure_ascii=False).encode()).decode(),
-                  complete=True, source_native_id="42")
+    result = dict(payload=base64.b64encode(json.dumps(detail, ensure_ascii=False).encode()).decode(), complete=True, source_native_id="42")
     return current, result
 
 
 def test_gitlab_policy_matches_collector_native_bytes():
     current, result = fixture()
     candidates = deployment_identities(current, "deployment_detail", result, 10)
-    raw = ('{"provider":"gitlab","source_native_id":"42","source_repository_url":null,'
-           '"deployment":{"id":91,"project_id":42,"status":"success","name":"é \\u003c\\u0026"},'
-           '"status":{"id":91,"project_id":42,"status":"success","name":"é \\u003c\\u0026"}}').encode()
+    raw = (
+        '{"provider":"gitlab","source_native_id":"42","source_repository_url":null,'
+        '"deployment":{"id":91,"project_id":42,"status":"success","name":"é \\u003c\\u0026"},'
+        '"status":{"id":91,"project_id":42,"status":"success","name":"é \\u003c\\u0026"}}'
+    ).encode()
     revision = hashlib.sha256(raw).hexdigest()
     identity, parents = candidates[1]
     assert identity["record_revision"] == revision
@@ -45,10 +51,15 @@ def test_github_status_revisions_remain_distinct_and_foreign_status_is_rejected(
     current, result = fixture("github")
     url = "https://api.github.com/repos/example/repo"
     detail = dict(id=91, repository_url=url)
-    statuses = [dict(id=101, deployment_url=url + "/deployments/91", state="failure"),
-                dict(id=102, deployment_url=url + "/deployments/91", state="success")]
-    result.update(deployment=base64.b64encode(json.dumps(detail, ensure_ascii=False).encode()).decode(),
-                  payload=base64.b64encode(json.dumps(statuses).encode()).decode(), source_repository_url=url)
+    statuses = [
+        dict(id=101, deployment_url=url + "/deployments/91", state="failure"),
+        dict(id=102, deployment_url=url + "/deployments/91", state="success"),
+    ]
+    result.update(
+        deployment=base64.b64encode(json.dumps(detail, ensure_ascii=False).encode()).decode(),
+        payload=base64.b64encode(json.dumps(statuses).encode()).decode(),
+        source_repository_url=url,
+    )
     candidates = deployment_identities(current, "deployment_status", result, 10)
     assert len(candidates) == 3 and candidates[1][0]["record_revision"] != candidates[2][0]["record_revision"]
     statuses[0]["deployment_url"] = url + "/deployments/92"
