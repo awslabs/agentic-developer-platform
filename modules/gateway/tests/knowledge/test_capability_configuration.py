@@ -402,3 +402,12 @@ async def test_admin_without_product_membership_cannot_persist_automatic_policy(
     # Ordinary administration remains available without granting background authority.
     response = await client.put(path, json={"expected_revision": 0})
     assert response.status_code == 200, response.text
+
+
+def test_large_repository_compute_limit_is_opt_in_and_bounded():
+    from pydantic import ValidationError
+
+    assert Configuration().limits.compute_seconds == 300
+    assert Configuration(limits={"compute_seconds": 7200}).limits.compute_seconds == 7200
+    with pytest.raises(ValidationError):
+        Configuration(limits={"compute_seconds": 7201})

@@ -10,7 +10,7 @@ import tempfile
 import time
 
 from isolated_runner import ParserBackend
-from parser_transport import CHUNK_BYTES, MAX_BYTES, unpack
+from parser_transport import CHUNK_BYTES, MAX_BYTES, MAX_OUTPUT_BYTES, unpack
 
 
 class ProductParserBackend(ParserBackend):
@@ -113,7 +113,7 @@ class ProductParserBackend(ParserBackend):
         receipt = call("receipt", {})
         if (
             type(receipt.get("bytes")) is not int
-            or not 0 < receipt["bytes"] <= MAX_BYTES + CHUNK_BYTES
+            or not 0 < receipt["bytes"] <= min(MAX_OUTPUT_BYTES, input_manifest.resource_limits.output_bytes_max) + CHUNK_BYTES
         ):
             raise ValueError("Parser result length exceeds limit")
         with tempfile.TemporaryFile() as output_archive:

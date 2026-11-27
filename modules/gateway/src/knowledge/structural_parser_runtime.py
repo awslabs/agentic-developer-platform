@@ -22,7 +22,8 @@ from websockets.sync.client import connect
 
 NAMESPACE = "agent-context-parser"
 CHUNK = 1024 * 1024
-MAX_BYTES = 512 * 1024 * 1024
+MAX_BYTES = 512 * 1024 * 1024  # Source admission remains unchanged.
+MAX_OUTPUT_BYTES = 1024 * 1024 * 1024
 IMAGE = re.compile(r"[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}")
 SHA = re.compile(r"[0-9a-f]{64}")
 SECURITY = {
@@ -67,7 +68,7 @@ def descriptor(authority, plan, args, image):
         and len(set(languages)) == len(languages)
     )
     deadline = args["deadline_seconds"]
-    require(type(deadline) is int and 1 <= deadline <= min(3600, config["limits"]["compute_seconds"]))
+    require(type(deadline) is int and 1 <= deadline <= min(7200, config["limits"]["compute_seconds"]))
     manifest = {
         "invocation_id": authority.attempt_id,
         "asset_id": authority.asset_id,
@@ -76,7 +77,7 @@ def descriptor(authority, plan, args, image):
         "output_dir": "/output",
         "source_digest": args["source_digest"],
         "allowed_languages": sorted(languages),
-        "resource_limits": {"cpu_millicores": 2000, "memory_mib": 4096, "deadline_seconds": deadline, "output_bytes_max": MAX_BYTES},
+        "resource_limits": {"cpu_millicores": 2000, "memory_mib": 4096, "deadline_seconds": deadline, "output_bytes_max": MAX_OUTPUT_BYTES},
     }
     return {
         "manifest": manifest,
@@ -121,7 +122,7 @@ def job_manifest(authority, selected):
     ]
     exporter = container("export", "export", [("output", True), ("export", False)])
     exporter["readinessProbe"] = {"exec": {"command": ["test", "-f", "/export/receipt.json"]}, "periodSeconds": 1, "failureThreshold": 3}
-    volumes = {"stage": "512Mi", "source": "512Mi", "input": "1Mi", "output": "512Mi", "tmp": "2Gi", "home": "512Mi", "export": "513Mi"}
+    volumes = {"stage": "512Mi", "source": "512Mi", "input": "1Mi", "output": "1Gi", "tmp": "2Gi", "home": "512Mi", "export": "1025Mi"}
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
@@ -332,6 +333,6 @@ def _transfer(runtime, authority, selected, operation, args, *, expected_uid):
         require(not args)
         return runtime.execute(pod, "export", ["receipt"])
     if operation == "read":
-        require(set(args) == {"offset"} and type(args["offset"]) is int and 0 <= args["offset"] <= MAX_BYTES + CHUNK)
+        require(set(args) == {"offset"} and type(args["offset"]) is int and 0 <= args["offset"] <= MAX_OUTPUT_BYTES + CHUNK)
         return runtime.execute(pod, "export", ["read", str(args["offset"])])
     raise HTTPException(409, "Unknown structural parser operation")

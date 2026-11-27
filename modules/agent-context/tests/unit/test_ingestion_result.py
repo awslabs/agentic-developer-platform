@@ -27,13 +27,13 @@ def worker(monkeypatch):
 
 
 def test_repository_stage_budget_fits_worker_job_and_queue_lease(worker, monkeypatch, tmp_path):
-    """The selected 1h Product budget starts after repository clone/search."""
+    """The selected 2h Product budget starts after repository clone/search."""
     import yaml
     launch = MagicMock(return_value={})
     monkeypatch.setattr(worker, "_run_subprocess", launch)
     worker.ingest_repo("owner/repository", {})
     process_seconds = launch.call_args.kwargs["timeout"]
-    assert process_seconds >= 1200 + 3600  # initial stages + maximum Product stage budget
+    assert process_seconds >= 1200 + 7200  # initial stages + maximum Product stage budget
     manifest = next(row for row in yaml.safe_load_all(
         (INGESTION.parents[1] / "manifests/ingestion-scaledjob.yaml").read_text()
     ) if row and row.get("kind") == "ScaledJob")

@@ -40,7 +40,7 @@ def receipt_for(operation):
     return IndexReceipt.model_validate(operation.receipt).model_dump(mode="json")
 
 
-def new_index_operation(tenant_id, product_id, actor_id, body, assets):
+def new_index_operation(tenant_id, product_id, actor_id, body, assets, *, compute_seconds=3600):
     operation_id = str(uuid.uuid4())
     document = body.model_dump(mode="json")
     receipt = IndexReceipt(
@@ -68,7 +68,9 @@ def new_index_operation(tenant_id, product_id, actor_id, body, assets):
         product_id=product_id,
         project_id=body.project_id,
         state="queued",
-        retry_at=utcnow() + timedelta(minutes=85),
+        # Allow clone/search, queue admission and terminal reporting around
+        # the configured producer budget before recovery fences the attempt.
+        retry_at=utcnow() + timedelta(seconds=max(5100, compute_seconds + 1800)),
         expires_at=utcnow() + timedelta(days=1),
     )
 
@@ -176,7 +178,7 @@ async def create_index_request(
         raise HTTPException(409, detail={"code": "configuration_revision_changed"})
     assets = await require_sources(context_db, gateway_db, actor.org_id, product_id, body.project_id, body.sources, configuration)
 
-    operation = new_index_operation(actor.org_id, product_id, access.member_id, body, assets)
+    operation = new_index_operation(actor.org_id, product_id, access.member_id, body, assets, compute_seconds=configuration.limits.compute_seconds)
     receipt = operation.receipt
     gateway_db.add(operation)
     try:

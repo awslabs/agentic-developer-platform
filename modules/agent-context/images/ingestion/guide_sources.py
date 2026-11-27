@@ -9,7 +9,16 @@ SOURCE_BYTES = 256 * 1024
 MAX_FILES = 32  # Existing publication artifact contract.
 CONTAINERS = {"modules", "packages", "apps", "services", "libs"}
 CODE = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java", ".html", ".sql"}
-SUPPORT = {"tests", "test", "__tests__", "fixtures", "node_modules", "vendor", "dist", "build", ".github"}
+TEST_DIRECTORIES = {"tests", "test", "__tests__"}
+EXCLUDED = {"fixtures", "node_modules", "vendor", "dist", "build", ".github"}
+SUPPORT = TEST_DIRECTORIES | EXCLUDED
+
+
+def is_test(path):
+    p = Path(path)
+    return bool(TEST_DIRECTORIES.intersection(p.parts)) or p.name.startswith("test_") or any(
+        suffix in p.name for suffix in (".test.", ".spec.", "_test.")
+    )
 
 
 def module_path(path):
@@ -37,7 +46,7 @@ def discover(snapshot):
                 continue
             total += 1
             relative = p.relative_to(snapshot).as_posix()
-            if p.suffix.lower() in CODE | {".md", ".rst"} and not any(part in SUPPORT for part in p.parts):
+            if p.suffix.lower() in CODE | {".md", ".rst"} and not any(part in EXCLUDED for part in Path(relative).parts):
                 if 0 < p.stat().st_size <= 4 * 1024 * 1024:
                     paths.append(relative)
     # Round-robin modules and then their directories, so a large early module
@@ -54,16 +63,20 @@ def discover(snapshot):
                 balanced.append(queue.popleft())
             pending = [queue for queue in pending if queue]
         queues[module] = deque(balanced)
+    balanced = []
+    while queues:
+        for module in sorted(queues):
+            balanced.append(queues[module].popleft())
+        queues = {key: queue for key, queue in queues.items() if queue}
+    # Preserve the runtime inventory before admitting supporting tests. A large
+    # test suite must not push the implementation it verifies out of the plan.
     selected = []
     used = 0
-    while queues and len(selected) < 10000:
-        for module in sorted(queues):
-            path = queues[module].popleft()
-            size = len(path.encode()) + 4
-            if used + size <= 768 * 1024 and len(selected) < 10000:
-                selected.append(path)
-                used += size
-        queues = {key: queue for key, queue in queues.items() if queue}
+    for path in sorted(balanced, key=is_test):
+        size = len(path.encode()) + 4
+        if used + size <= 768 * 1024 and len(selected) < 10000:
+            selected.append(path)
+            used += size
     return selected, total
 
 
@@ -123,7 +136,9 @@ def plan_topics(snapshot, inventory, complete, request):
         "If legacy/global and Product-scoped paths coexist, select the Product-specific runtime implementation. "
         "Split this workflow across two topics if needed to include the actual guide generator and Product read routes. "
         "Do not substitute a legacy design document or generic MCP server for these concrete implementation files. "
-        "Do not spend the guide on package initializers, maintenance tools, build images or tests. "
+        "Include focused tests alongside the implementation of principal workflows, and explain what behavior they verify. "
+        "For Product Knowledge, include guide generation and retrieval tests with their implementation. "
+        "Do not spend the guide on package initializers, maintenance tools or build images. "
         "Use titles that explain behavior. Select connected files, not merely similarly named files."
     )
     directories = defaultdict(list)
@@ -172,4 +187,6 @@ def _validate_topics(raw, inventory):
         selected.update(paths)
     if len(selected) > MAX_FILES:
         raise RuntimeError("Guide plan exceeds evidence artifact allowance")
+    if any(is_test(path) for path in inventory) and not any(is_test(path) for path in selected):
+        raise RuntimeError("Guide plan omits available test evidence; pair focused tests with a principal workflow")
     return topics

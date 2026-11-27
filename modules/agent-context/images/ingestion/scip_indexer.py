@@ -707,6 +707,7 @@ def _index_python(clone_path: str) -> tuple[str | None, str | None]:
 PYTHON_PARTITION_FILES = 200
 PYTHON_PARTITION_MIN_FILES = 25
 PYTHON_PARTITION_OUTPUT_LIMIT = 512 * 1024 * 1024
+PYTHON_MERGED_OUTPUT_LIMIT = 1024 * 1024 * 1024
 
 
 def _index_python_partitions(clone_path, files, command, env, destination):
@@ -784,7 +785,7 @@ def _index_python_partitions(clone_path, files, command, env, destination):
                         # before accumulating the bounded repository index.
                         from scip_structure_wire import _document, _message
                         output.write(_message(field, raw, _document(value)))
-                    if output.tell() > PYTHON_PARTITION_OUTPUT_LIMIT:
+                    if output.tell() > PYTHON_MERGED_OUTPUT_LIMIT:
                         return None, "Merged Python output exceeds the bounded output limit"
                 if not selected <= seen:
                     return None, "Python partition did not index every selected source"

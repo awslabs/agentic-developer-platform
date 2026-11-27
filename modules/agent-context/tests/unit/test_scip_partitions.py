@@ -156,3 +156,27 @@ def test_partition_merge_compacts_documentation_before_retained_bound(tmp_path, 
     parsed = Index()
     parsed.ParseFromString(data)
     assert sorted(d.relative_path for d in parsed.documents) == sorted(files)
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_merged_repository_can_exceed_one_partition_but_remains_bounded(tmp_path, monkeypatch, overflow):
+    files = [f"f{n:04}.py" for n in range(400)]
+    metadata = field(1, field(3, b"file:///repo"))
+    expected = metadata + b"".join(field(2, field(1, p.encode())) for p in files)
+    monkeypatch.setattr(scip_indexer, "PYTHON_PARTITION_OUTPUT_LIMIT", len(expected) * 3 // 4)
+    monkeypatch.setattr(scip_indexer, "PYTHON_MERGED_OUTPUT_LIMIT", len(expected) - int(overflow))
+    output = tmp_path / "index.scip"
+
+    def execute(command, **kwargs):
+        selected = json.loads((tmp_path / "scip-pyrightconfig.json").read_text())["include"]
+        output.write_bytes(metadata + b"".join(field(2, field(1, p.encode())) for p in selected))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(scip_indexer.subprocess, "run", execute)
+    result, error = scip_indexer._index_python_partitions(str(tmp_path), files, ["indexer"], {}, str(output))
+    if overflow:
+        assert result is None and "Merged Python output" in error
+        assert not (tmp_path / "index.scip.partitions").exists()
+    else:
+        assert result == str(output) and error is None
+        assert output.read_bytes() == expected

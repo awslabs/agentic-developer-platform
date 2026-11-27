@@ -40,7 +40,7 @@ class RefreshPolicy(BaseModel):
 
 class ResourceLimits(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    compute_seconds: int = Field(default=300, ge=1, le=3600)
+    compute_seconds: int = Field(default=300, ge=1, le=7200)
     model_tokens: int = Field(default=8192, ge=1, le=8192)
     concurrency: int = Field(default=1, ge=1, le=4)
 

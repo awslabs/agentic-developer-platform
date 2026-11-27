@@ -2,8 +2,8 @@
 
 Validates:
   1. load_to_neptune() default batch_size=200 propagates to _load_vertices/_load_edges
-  2. sqs-worker TIMEOUTS["repo"] == 4800
-  3. sqs-worker receive_message called with VisibilityTimeout=5400
+  2. sqs-worker TIMEOUTS["repo"] == 8400
+  3. sqs-worker receive_message called with VisibilityTimeout=9000
   4. Bounded retry with exponential backoff for retryable errors (#3173)
   5. Non-retryable errors skip retry (#3173)
   6. error_rate in load_to_neptune result (#3173)
@@ -170,10 +170,10 @@ class TestNeptuneLoaderBatchSize:
 
 
 class TestSqsWorkerTimeouts:
-    """Assert TIMEOUTS['repo'] == 4800 and VisibilityTimeout == 5400."""
+    """Assert TIMEOUTS['repo'] == 8400 and VisibilityTimeout == 9000."""
 
-    def test_repo_timeout_is_4800(self):
-        """TIMEOUTS['repo'] must be 4800 seconds (including initial Product repository stages)."""
+    def test_repo_timeout_is_8400(self):
+        """TIMEOUTS['repo'] must be 8400 seconds (including initial Product repository stages)."""
         # Import with mocked dependencies that sqs-worker needs at module level
         with (
             patch.dict(
@@ -219,8 +219,8 @@ class TestSqsWorkerTimeouts:
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
 
-            assert mod.TIMEOUTS["repo"] == 4800, (
-                f"Expected TIMEOUTS['repo']=4800, got {mod.TIMEOUTS['repo']}"
+            assert mod.TIMEOUTS["repo"] == 8400, (
+                f"Expected TIMEOUTS['repo']=8400, got {mod.TIMEOUTS['repo']}"
             )
 
     def test_url_timeout_unchanged(self):
@@ -268,8 +268,8 @@ class TestSqsWorkerTimeouts:
             assert mod.TIMEOUTS["doc"] == 300
             assert mod.TIMEOUTS["infra"] == 300
 
-    def test_visibility_timeout_is_5400(self):
-        """receive_sqs_message() must call receive_message with VisibilityTimeout=5400."""
+    def test_visibility_timeout_is_9000(self):
+        """receive_sqs_message() must call receive_message with VisibilityTimeout=9000."""
         mock_sqs_client = MagicMock()
         mock_sqs_client.receive_message.return_value = {"Messages": []}
 
@@ -321,11 +321,11 @@ class TestSqsWorkerTimeouts:
             # Call receive_sqs_message
             mod.receive_sqs_message()
 
-            # Verify VisibilityTimeout=5400 was passed
+            # Verify VisibilityTimeout=9000 was passed
             mock_sqs_client.receive_message.assert_called_once()
             call_kwargs = mock_sqs_client.receive_message.call_args
-            assert call_kwargs[1]["VisibilityTimeout"] == 5400, (
-                f"Expected VisibilityTimeout=5400, got {call_kwargs[1].get('VisibilityTimeout')}"
+            assert call_kwargs[1]["VisibilityTimeout"] == 9000, (
+                f"Expected VisibilityTimeout=9000, got {call_kwargs[1].get('VisibilityTimeout')}"
             )
 
 

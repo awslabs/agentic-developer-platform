@@ -241,7 +241,10 @@ def test_runtime_readback_refuses_changed_isolation(monkeypatch, mutation):
         kube.pod(authority, value, job)
 
 
-@pytest.mark.parametrize("configured,requested,allowed", [(300, 900, False), (1200, 900, True), (3600, 3600, True), (3600, 3601, False)])
+@pytest.mark.parametrize(
+    "configured,requested,allowed",
+    [(300, 900, False), (1200, 900, True), (3600, 3600, True), (3600, 3601, False), (7200, 7200, True), (7200, 7201, False), (9000, 7201, False)],
+)
 def test_long_parser_deadline_requires_product_budget(configured, requested, allowed):
     authority, plan, args = selected()
     plan["configuration"]["limits"]["compute_seconds"] = configured
@@ -302,3 +305,16 @@ def test_finalization_and_refusals_are_never_replayed(operation, error):
     with pytest.raises(type(error)):
         runtime.transfer(fake, authority, value, operation, arguments, expected_uid="job-uid")
     assert len(fake.calls) == 1
+
+
+def test_output_capacity_does_not_expand_source_admission():
+    authority, plan, args = selected()
+    args["archive_bytes"] = 512 * 1024 * 1024
+    value = runtime.descriptor(authority, plan, args, IMAGE)
+    assert value["manifest"]["resource_limits"]["output_bytes_max"] == 1024 * 1024 * 1024
+    volumes = {v["name"]: v["emptyDir"]["sizeLimit"] for v in runtime.job_manifest(authority, value)["spec"]["template"]["spec"]["volumes"]}
+    assert volumes["source"] == volumes["stage"] == "512Mi"
+    assert volumes["output"] == "1Gi" and volumes["export"] == "1025Mi"
+    args["archive_bytes"] += 1
+    with pytest.raises(HTTPException):
+        runtime.descriptor(authority, plan, args, IMAGE)

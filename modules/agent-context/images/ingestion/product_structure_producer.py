@@ -9,6 +9,7 @@ import time
 from capability_plan import ProducerReceipt, hash_source
 from isolated_runner import IsolatedParserRunner
 from parser_manifest import ResourceLimits
+from parser_transport import MAX_OUTPUT_BYTES
 from parser_capability import Authorizer, FetchCapability, ParseCapability, PublishCapability
 from product_structure import MAX_RECORDS, source_bundles, structure_records
 from product_publication_pages import MAX_RECORDS as MAX_PAGED_RECORDS, publish
@@ -28,7 +29,7 @@ class ProductJobAuthorizer(Authorizer):
         self.asset = job["registry_asset_id"]
         self.attempt = job["ingestion_attempt_id"]
         self.invocation = self.attempt
-        self.deadline = min(int(budget_seconds), 3600)
+        self.deadline = min(int(budget_seconds), 7200)
         self.expires = time.time() + self.deadline
 
     def _bind(self, asset_id, attempt_id):
@@ -42,11 +43,13 @@ class ProductJobAuthorizer(Authorizer):
 
     def issue_parse(self, asset_id, attempt_id, *, source_dir="", output_dir="", allowed_languages=None):
         return ParseCapability(**self._bind(asset_id, attempt_id), source_dir=source_dir,
-                               output_dir=output_dir, allowed_languages=allowed_languages or [], deadline_seconds=self.deadline)
+                               output_dir=output_dir, allowed_languages=allowed_languages or [], deadline_seconds=self.deadline,
+                               output_bytes_max=MAX_OUTPUT_BYTES)
 
     def issue_publish(self, asset_id, attempt_id, **kwargs):
         return PublishCapability(**self._bind(asset_id, attempt_id),
-                                 allowed_prefixes=[f"scip/{asset_id}/"], expires_at=self.expires)
+                                 allowed_prefixes=[f"scip/{asset_id}/"], expires_at=self.expires,
+                                 max_publish_bytes=MAX_OUTPUT_BYTES)
 
 
 def produce_structure(
@@ -71,7 +74,7 @@ def produce_structure(
         raise ValueError("Product structural source is not the admitted snapshot")
     if budget_seconds <= 0:
         raise ValueError("Product structural budget exhausted")
-    backend = ProductParserBackend(timeout=min(int(budget_seconds), 3600))
+    backend = ProductParserBackend(timeout=min(int(budget_seconds), 7200))
     runner = IsolatedParserRunner(backend=backend, authorizer=ProductJobAuthorizer(job, budget_seconds))
     with regular_source_snapshot(snapshot) as (parser_source, omitted_links):
         if hash_source(parser_source) != source_hash:
@@ -83,7 +86,8 @@ def produce_structure(
         log.info("Product structure: parsing regular source files; omitted %d symlink aliases", len(omitted_links))
         parsed = runner.run(parser_source, job["source"], allowed_languages=["python", "typescript", "javascript"],
                             asset_id=job["registry_asset_id"], attempt_id=job["ingestion_attempt_id"],
-                            resource_limits=ResourceLimits(deadline_seconds=min(int(budget_seconds), 3600)))
+                            resource_limits=ResourceLimits(deadline_seconds=min(int(budget_seconds), 7200),
+                                                           output_bytes_max=MAX_OUTPUT_BYTES))
     try:
         if parsed.status != "complete" or not parsed.scip_files:
             raise ValueError("Isolated Product structural parsing unavailable: " + parsed.status)
