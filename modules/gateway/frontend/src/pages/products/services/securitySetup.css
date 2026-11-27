@@ -69,6 +69,7 @@
 .security-workspace .security-capability-fields { border-top: 1px solid var(--security-line); padding: 16px 0 0; }
 .security-workspace .security-capability-fields > fieldset { border: 0; padding: 0 0 16px; margin: 0; min-width: 0; display: grid; gap: 20px; }
 .security-workspace .security-capability-fields :is(details, fieldset) { min-width: 0; }
+.security-workspace .security-capability-fields .security-form-grid > p { grid-column: 1 / -1; }
 .security-workspace .security-capability-fields details > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
 .security-workspace .security-capability-fields details[open] > * + * { margin-top: 14px; }
 .security-workspace .security-capability-remediation { display: grid; gap: 14px; padding-top: 16px; border-top: 1px solid var(--security-line); }
