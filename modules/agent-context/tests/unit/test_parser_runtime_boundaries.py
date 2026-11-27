@@ -19,8 +19,9 @@ from source_snapshot import source_snapshot  # noqa: E402
 
 
 class FakeParser:
-    def __init__(self):
+    def __init__(self, language="python"):
         self.calls = []
+        self.language = language
 
     def is_available(self):
         return True
@@ -32,16 +33,16 @@ class FakeParser:
         self.calls.append((manifest, source, output))
         assert not Path(source, ".git").exists()
         body = b"validated SCIP fixture"
-        Path(output, "python.scip").write_bytes(body)
+        Path(output, f"{self.language}.scip").write_bytes(body)
         value = ParseOutputManifest(
             invocation_id=manifest.invocation_id,
             asset_id=manifest.asset_id,
             attempt_id=manifest.attempt_id,
             languages=[
                 LanguageResult(
-                    language="python",
+                    language=self.language,
                     success=True,
-                    scip_path="python.scip",
+                    scip_path=f"{self.language}.scip",
                     digest=hashlib.sha256(body).hexdigest(),
                     output_bytes=len(body),
                 )
@@ -526,6 +527,38 @@ def test_backend_cannot_return_ungranted_language(tmp_path, monkeypatch):
     assert backend.calls[0][0].allowed_languages == ["go"]
     assert result.status == "error" and "language outside its grant" in result.error
     assert not result.scip_files
+
+
+@pytest.mark.parametrize("granted,extension,family", [
+    ("javascript", "js", "typescript"),
+    ("kotlin", "kt", "java"),
+    ("scala", "scala", "java"),
+])
+@pytest.mark.parametrize("unrelated_output", [False, True])
+def test_shared_indexer_family_preserves_raw_input_grant(
+    tmp_path, monkeypatch, granted, extension, family, unrelated_output
+):
+    from dep_preparation import PreparedDeps
+
+    Path(tmp_path, f"code.{extension}").write_text("// source fixture\n")
+    Path(tmp_path, "ungranted.py").write_text("x = 1\n")
+    prepare = Mock(return_value=PreparedDeps())
+    monkeypatch.setattr("isolated_runner.prepare_dependencies", prepare)
+    backend = FakeParser(language="python" if unrelated_output else family)
+    result = IsolatedParserRunner(
+        backend=backend, authorizer=NarrowingAuthorizer(allowed_languages=[granted])
+    ).run(str(tmp_path), "org/repo")
+    try:
+        assert prepare.call_args.args[1] == [granted]
+        assert backend.calls[0][0].allowed_languages == [granted]
+        if unrelated_output:
+            assert result.status == "error" and "language outside its grant" in result.error
+            assert not result.scip_files
+        else:
+            assert result.status == "complete", result.error
+            assert set(result.scip_files) == {family}
+    finally:
+        result.cleanup()
 
 
 def test_explicit_test_subprocess_enforces_granted_deadline(tmp_path, monkeypatch):
