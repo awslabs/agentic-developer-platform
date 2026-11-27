@@ -830,12 +830,10 @@ async def unstarted_hybrid_absent(provider, *, inventory=None):
         and getattr(provider, "unused_cleanup_proof", None) != proof
     ):
         # A terminal down response alone is insufficient. Read both original
-        # requests and a fresh complete provider listing before closing a step.
+        # request outcomes and a fresh complete listing before closing a step.
         for kind in ("launch", "delete_cluster"):
-            if await provider.sky.status(bykind[kind]["request_id"]) not in {
-                "FAILED",
-                "SUCCEEDED",
-            }:
+            status, _ = await status_for(provider, bykind[kind])
+            if status not in {"FAILED", "SUCCEEDED"}:
                 return False
         if inventory is None:
             inventory = await provider.inventory(fresh=True)

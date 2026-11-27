@@ -110,12 +110,20 @@ async def test_failed_launch_no_effect_cleanup_preserves_absent_journal(
         )
 
 
+@pytest.mark.parametrize("history", ["available", "missing"])
 async def test_successful_launch_before_hybrid_setup_cleans_without_gateway_command(
     nebius_run,
+    monkeypatch,
+    history,
 ):
     c = nebius_run
     await c.invoke("launch")
     await c.invoke("down")
+    if history == "missing":
+        status = AsyncMock(
+            side_effect=OperationRefused("SkyPilot request identity unavailable")
+        )
+        monkeypatch.setattr(SkyPilot, "status", status)
     await c.invoke("cleanup-node-0")
     await c.invoke("cleanup-node-1")
     result = await c.invoke()
@@ -126,6 +134,17 @@ async def test_successful_launch_before_hybrid_setup_cleans_without_gateway_comm
         if item["action"].startswith("cleanup-node-")
     ] == ["ABSENT", "ABSENT"]
     assert c.cloud.commands == {} and c.hybrid_requests == {}
+
+    if history == "missing":
+        status.assert_not_awaited()
+    async with c.connections.connect() as connection:
+        rows = await connection.fetch(
+            "SELECT operation_kind,outcome FROM harness_provider_call_intent WHERE operation_id=$1 AND operation_kind IN ('launch','delete_cluster')",
+            c.operation_id,
+        )
+        assert len(rows) == 2 and all(
+            row["outcome"].startswith("succeeded:") for row in rows
+        )
 
 
 @pytest.mark.parametrize(
