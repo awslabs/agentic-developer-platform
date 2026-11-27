@@ -19,7 +19,7 @@ def pipeline_identities(current, kind, result, limit, native_rows):
     candidates = [(source, [])]
     if current["provider"] == "github" and kind == "repository":
         row = json.loads(payload)
-        if type(row.get("id")) is not int or str(row["id"]) != source["record_id"]:
+        if not isinstance(row, dict) or type(row.get("id")) is not int or str(row["id"]) != source["record_id"]:
             raise ValueError("foreign repository")
         identity = {**source, "record_revision": story_revision(row, payload)}
         if identity != source:
