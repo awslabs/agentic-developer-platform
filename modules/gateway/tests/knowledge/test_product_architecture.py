@@ -42,7 +42,7 @@ async def test_map_exposes_publication_date_with_qualified_revision(monkeypatch,
         return value
 
     rows = [{**row, "record_id": f"file-{index}"} for index in range(count)]
-    context = SimpleNamespace(execute=AsyncMock(side_effect=[result([source]), result(rows)]))
+    context = SimpleNamespace(execute=AsyncMock(side_effect=[result([source]), result([{"publication_id": "publication"}]), result(rows)]))
     monkeypatch.setattr(product_map, "require_product_access", AsyncMock())
     monkeypatch.setattr(
         product_map,
@@ -58,6 +58,16 @@ async def test_map_exposes_publication_date_with_qualified_revision(monkeypatch,
     assert value["groups"][0]["name"] == "example/repository"
     assert value["groups"][0]["indexed_at"] == "2026-01-02T00:00:00+00:00"
     assert value["groups"][0]["analyzed_revision"] == "revision"
-    assert "p.created_at AS indexed_at" in str(context.execute.call_args_list[1].args[0])
+    assert "p.created_at AS indexed_at" in str(context.execute.call_args_list[2].args[0])
     assert value["components"][0]["file"] == "app.py"
     assert value["coverage"]["truncated"] == (count > 200)
+
+
+@pytest.mark.asyncio
+async def test_map_refuses_ambiguous_current_publications_without_scanning_records():
+    result = MagicMock()
+    result.mappings.return_value.all.return_value = [{"publication_id": "first"}, {"publication_id": "second"}]
+    db = SimpleNamespace(execute=AsyncMock(return_value=result))
+    rows, truncated = await product_map.map_record_window(db, {"tenant": "tenant", "product": "product", "asset": "asset"}, 200)
+    assert rows == [] and truncated
+    assert db.execute.await_count == 1

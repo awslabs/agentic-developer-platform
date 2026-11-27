@@ -174,6 +174,8 @@ async def test_map_filters_revoked_sources_before_assembly(monkeypatch, product_
                 )
             assert params["asset"] == SOURCE
             rows = publication()["records"]
+            if str(statement).startswith("SELECT p.id::text AS publication_id "):
+                rows = [{"publication_id": publication()["publication_id"]}]
             return SimpleNamespace(mappings=lambda: SimpleNamespace(all=lambda: rows))
 
     async def grant(db, tenant, product, selected, *, lock):

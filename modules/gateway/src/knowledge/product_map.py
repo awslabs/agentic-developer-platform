@@ -114,28 +114,55 @@ def group_map(product_id, sources, *, max_nodes=200):
     }
 
 
-MAP_ROWS = """SELECT p.id::text AS publication_id, p.source_revision, p.created_at AS indexed_at,
-            p.artifact_manifest, r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs,
-            r.origin, r.coverage, r.from_id, r.to_id, r.relation_type
-            FROM understanding_publications AS p
+MAP_SCOPE_FROM = """FROM understanding_publications AS p
             JOIN knowledge_assets AS asset ON asset.id=p.asset_id AND asset.tenant_id=p.tenant_id
               AND asset.product_id=p.product_id AND asset.ingestion_attempt_id=p.attempt_id
               AND asset.status IN ('complete', 'partial') AND asset.product_source IS NOT NULL
               AND (asset.product_source->>'binding_generation')::bigint=p.binding_generation
               AND asset.metadata->'context_plan'->>'source_revision'=p.source_revision
               AND (asset.metadata->'context_plan'->>'configuration_revision')::bigint=p.configuration_revision
-            JOIN understanding_records AS r ON r.publication_id=p.id
-            WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.asset_id=CAST(:asset AS uuid)
-              AND p.state='current' AND p.producer='structure' AND r.kind!='annotation'"""
+"""
+MAP_SCOPE_WHERE = """WHERE p.tenant_id=:tenant AND p.product_id=:product AND p.asset_id=CAST(:asset AS uuid)
+              AND p.state='current' AND p.producer='structure'"""
+
+MAP_ROWS = (
+    """SELECT p.id::text AS publication_id, p.source_revision, p.created_at AS indexed_at,
+            p.artifact_manifest, r.record_id, r.kind, r.native_ref, r.payload, r.evidence_refs,
+            r.origin, r.coverage, r.from_id, r.to_id, r.relation_type
+"""
+    + MAP_SCOPE_FROM
+    + " JOIN understanding_records AS r ON r.publication_id=p.id "
+    + MAP_SCOPE_WHERE
+    + " AND r.kind!='annotation'"
+)
 
 
 async def map_record_window(db, scope, max_nodes):
+    # Resolve the current, authorized publication before touching its records.
+    # A fixed publication ID lets PostgreSQL use the ordered map index rather
+    # than sorting the entire graph across an otherwise unbounded join.
+    publications = list(
+        (
+            await db.execute(
+                text("SELECT p.id::text AS publication_id " + MAP_SCOPE_FROM + MAP_SCOPE_WHERE + " LIMIT 2"),
+                scope,
+            )
+        )
+        .mappings()
+        .all()
+    )
+    if not publications:
+        return [], False
+    if len(publications) != 1:
+        return [], True
+    scope = {**scope, "publication": publications[0]["publication_id"]}
     rows = list(
         (
             await db.execute(
                 text(
                     MAP_ROWS
                     + """
+        AND p.id=CAST(:publication AS uuid)
         ORDER BY (r.kind='edge' AND r.relation_type='calls') DESC NULLS LAST,
           CASE WHEN r.payload->>'type'='file' THEN 0 ELSE 1 END,
           r.payload->>'file', r.record_id LIMIT :record_limit"""
