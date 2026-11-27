@@ -42,6 +42,7 @@ from app.services.provisioning import ProvisioningUnavailable
 
 LEASE_DURATION = timedelta(minutes=15)
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 
 def require_configured():
