@@ -14,6 +14,119 @@ from app.services.direct_execution import IssueWorkspace
 from app.services.nebius_execution import IssueNebiusProvider
 
 
+@pytest.mark.asyncio
+async def test_failed_join_cleanup_retains_only_fresh_node_absence(
+    allocation, monkeypatch
+):
+    from harness_jobs.inventory import AllocationResource, ResourcePresence
+    from app.services.nebius_execution import NebiusFinalizer, cleanup_activation
+
+    provider, node, _ = allocation
+    name = node["metadata"]["name"]
+    wire = AsyncMock(return_value=httpx.Response(404))
+    monkeypatch.setattr(nodes, "request", wire)
+    # The failed join registered with SSM but never created an observable Node.
+    assert await provider.observe_node(0) is None
+    assert not provider.meta.get("nodes")
+    provider.meta["cleanup_node_names"] = {"0": name}
+    activation = provider.meta["activations"]["0"]
+    activation.update(name="original", tags={})
+    provider.plan.hybrid["role_arn"] = "arn:aws:iam::123456789012:role/node"
+    remaining = {"activation": True, "managed": True}
+
+    async def aws(service, method, **kwargs):
+        assert service == "ssm"
+        if method == "describe_activations":
+            return {
+                "ActivationList": [
+                    {
+                        "ActivationId": "original-activation",
+                        "DefaultInstanceName": "original",
+                        "IamRole": "node",
+                        "Tags": [],
+                    }
+                ]
+                if remaining["activation"]
+                else []
+            }
+        if method == "describe_instance_information":
+            return {
+                "InstanceInformationList": [
+                    {
+                        "ActivationId": "original-activation",
+                        "ResourceType": "ManagedInstance",
+                        "InstanceId": name,
+                    }
+                ]
+                if remaining["managed"]
+                else []
+            }
+        if method == "deregister_managed_instance":
+            assert kwargs == {"InstanceId": name}
+            remaining["managed"] = False
+            return {}
+        assert method == "delete_activation" and kwargs == {
+            "ActivationId": "original-activation"
+        }
+        remaining["activation"] = False
+        return {}
+
+    provider.aws = AsyncMock(side_effect=aws)
+    await cleanup_activation(provider, 0)
+    assert activation["state"] == "cleaned" and not any(remaining.values())
+    provider.meta["steps"] = {
+        "cleanup-node-0": {"cleaned": True, "request_id": "original-cleanup"}
+    }
+    finalizer = object.__new__(NebiusFinalizer)
+    finalizer.provider = provider
+    reference = "node:" + name + ":"
+    resource = AllocationResource(
+        reference, "aws", reference, "kubernetes_node", frozenset({"original-join"})
+    )
+    wire.reset_mock()
+    result = await finalizer.observe(
+        provider.context.operation, provider.context.target, provider.plan, resource
+    )
+    assert result.presence is ResourcePresence.ABSENT and result.queried_by == reference
+    wire.assert_awaited_once_with(provider.context, "GET", "/api/v1/nodes/" + name)
+    assert not provider.meta.get("nodes")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "fault", ["foreign", "activation_unfinished", "cleanup_unfinished", "live_node"]
+)
+async def test_retained_cleanup_name_never_adopts_or_expands_authority(
+    allocation, monkeypatch, fault
+):
+    provider, node, _ = allocation
+    name = node["metadata"]["name"]
+    provider.aws.return_value = {"InstanceInformationList": []}
+    provider.meta["activations"]["0"]["state"] = "cleaned"
+    provider.meta["steps"] = {"cleanup-node-0": {"cleaned": True}}
+    provider.meta["cleanup_node_names"] = {"0": name}
+    wire = AsyncMock(return_value=httpx.Response(404))
+    monkeypatch.setattr(nodes, "request", wire)
+    if fault == "foreign":
+        name = "mi-" + "2" * 17
+    elif fault == "activation_unfinished":
+        provider.meta["activations"]["0"]["state"] = "cleaning"
+    elif fault == "cleanup_unfinished":
+        provider.meta["steps"]["cleanup-node-0"]["cleaned"] = False
+    else:
+        # Even matching labels/providerID cannot replace the missing original UID.
+        wire.return_value = httpx.Response(200, json=node)
+    with pytest.raises(OperationRefused):
+        await provider.workspace.request(
+            provider.context.operation,
+            provider.context.target,
+            "GET",
+            "/api/v1/nodes/" + name,
+        )
+    assert wire.await_count == int(fault == "live_node")
+    assert not provider.meta.get("nodes")
+
+
 @pytest.fixture
 def allocation(monkeypatch):
     name = "mi-" + "1" * 17

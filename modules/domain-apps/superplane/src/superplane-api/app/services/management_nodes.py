@@ -196,6 +196,22 @@ async def owned_read(provider, name):
                 if saved:
                     require(node["metadata"].get("uid") == saved["uid"])
             return response
+        # Failed joins can retain a cleanup name without ever observing a Node
+        # UID. After SSM removal that original name permits only a fresh absence
+        # check, never adoption of a live/replaced Node or a mutation.
+        if (
+            managed is None
+            and not saved
+            and provider.meta["activations"][str(index)].get("state") == "cleaned"
+            and provider.meta.get("steps", {})
+            .get("cleanup-node-" + str(index), {})
+            .get("cleaned")
+            is True
+            and provider.meta.get("cleanup_node_names", {}).get(str(index)) == name
+        ):
+            response = await request(provider.context, "GET", "/api/v1/nodes/" + name)
+            require(response.status_code == 404)
+            return response
     raise OperationRefused("Node is outside the original allocation")
 
 
