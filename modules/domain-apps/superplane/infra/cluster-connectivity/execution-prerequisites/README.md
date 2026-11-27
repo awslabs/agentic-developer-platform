@@ -72,11 +72,14 @@ ECS resource, including an untagged managed node. The executor does not need an
 existing-resource tagging grant. IAM simulation checks this separation; a real
 tagged `CreateActivation` must verify the service's unresourced dependency.
 
-`DeleteActivation` supports no resource ARN or tag condition. Its regional grant
-is omitted by default. Before running a workload, set an explicit
+Hybrid setup installs regional `ssm:DeleteActivation` permission alongside
+activation creation. Ordinary workloads reuse this permission without per-run
+IAM changes. `DeleteActivation` supports no resource ARN or tag condition.
+For an intentionally temporary installation, an explicit
 `hybrid_execution.activation_cleanup_window` with RFC3339 `starts_at` and
-`ends_at`; the resulting IAM date conditions bound the grant to that window.
-Allow enough time for failure cleanup and verify the grant before provisioning.
+`ends_at` still limits the permission to that window. Remove an existing window
+in the installation inputs to use repeatable cleanup, then review and apply
+the resulting policy change through the authorized infrastructure operator.
 The executor still verifies original activation ownership; this is not a claim
 of per-activation IAM isolation. See the
 [Systems Manager authorization reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssystemsmanager.html).
