@@ -686,7 +686,8 @@ class Installer:
         # second rolling update. Recheck UID/resourceVersion on the existing core.
         deployment = json.loads(self.run(["kubectl", "get", "deployment", "bedrockgateway", "-n", "adp-gateway", "-o", "json"]))
         annotations = deployment["spec"]["template"]["metadata"].get("annotations", {})
-        token = digest(encoded({key: expected[key] for key in ("ADP_TOOLS_GATEWAY_ROLE_ARN", "ADP_TOOLS_FACADE_ROLE_ARN", "ADP_TOOLS_ASSERTION_KEY_ARN")}))
+        token = digest(encoded({key: expected[key] for key in ("ADP_TOOLS_GATEWAY_ROLE_ARN", "ADP_TOOLS_FACADE_ROLE_ARN",
+                                                              "ADP_TOOLS_ASSERTION_KEY_ARN", "ADP_TOOLS_RECONCILER_ROLE_ARN")}))
         if annotations.get("adp.io/tools-prepared") != token:
             patch = [{"op": "test", "path": "/metadata/uid", "value": deployment["metadata"]["uid"]},
                      {"op": "test", "path": "/metadata/resourceVersion", "value": deployment["metadata"]["resourceVersion"]},

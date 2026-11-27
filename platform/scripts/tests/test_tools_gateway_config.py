@@ -23,6 +23,7 @@ VALUES = {
     "ADP_TOOLS_FACADE_ROLE_ARN": f"arn:aws:iam::{ACCOUNT}:role/adp-dev-role-tools-facade",
     "ADP_TOOLS_ASSERTION_KEY_ARN": f"arn:aws:kms:{REGION}:{ACCOUNT}:key/00000000-0000-0000-0000-000000000002",
 }
+COMPLETE = {**VALUES, "ADP_TOOLS_RECONCILER_ROLE_ARN": f"arn:aws:iam::{ACCOUNT}:role/adp-dev-role-tools-reconciler"}
 NAMES = [f"/adp/{ENV}/tools/{suffix}" for suffix in config.PARAMETERS.values()]
 MISSING = {"Parameters": [], "InvalidParameters": NAMES}
 
@@ -52,7 +53,8 @@ def published(values=VALUES):
 
 class ToolsGatewayConfigTests(unittest.TestCase):
     def resolve(self, responses):
-        with patch.object(config, "read_command", side_effect=responses) as reads:
+        with patch.object(config, "read_parameters", side_effect=responses[:1]), \
+                patch.object(config, "read_command", side_effect=responses[1:]) as reads:
             result = config.resolve(ACCOUNT, REGION, ENV)
         return result, reads.call_args_list
 
@@ -60,17 +62,17 @@ class ToolsGatewayConfigTests(unittest.TestCase):
         for existing in (None, current({}), current(dict.fromkeys(VALUES, ""))):
             with self.subTest(existing=existing):
                 result, reads = self.resolve([MISSING, existing])
-                self.assertEqual(result, dict.fromkeys(VALUES, ""))
-                self.assertEqual(len(reads), 2)
+                self.assertEqual(result, dict.fromkeys(COMPLETE, ""))
+                self.assertEqual(len(reads), 1)
 
     def test_prepared_runtime_survives_gateway_upgrade_without_ssm_publication(self):
         before = [deepcopy(MISSING), current(), deployment()]
         saved = deepcopy(before)
         result, reads = self.resolve(before)
-        self.assertEqual(result, VALUES)
+        self.assertEqual(result, COMPLETE)
         self.assertEqual(before, saved)
         self.assertEqual([call.args[:3] for call in reads], [
-            ("aws", "ssm", "get-parameters"), ("kubectl", "get", "configmap"), ("kubectl", "get", "deployment"),
+            ("kubectl", "get", "configmap"), ("kubectl", "get", "deployment"),
         ])
         self.assertNotIn("put-parameter", repr(reads))
 
@@ -79,19 +81,45 @@ class ToolsGatewayConfigTests(unittest.TestCase):
         # predate the portable first installer's fixed role naming convention.
         release = {**VALUES, "ADP_TOOLS_GATEWAY_ROLE_ARN": f"arn:aws:iam::{ACCOUNT}:role/tools/qualified-gateway"}
         result, reads = self.resolve([published(release)])
-        self.assertEqual(result, release)
-        self.assertEqual(len(reads), 1)
+        self.assertEqual(result, {**release, config.RECONCILER: COMPLETE[config.RECONCILER]})
+        self.assertEqual(len(reads), 0)
 
     def test_explicitly_cleared_configuration_does_not_restore_old_marker_values(self):
-        result, reads = self.resolve([MISSING, current(dict.fromkeys(VALUES, ""))])
-        self.assertFalse(any(result.values()))
-        self.assertEqual(len(reads), 2, "a stale deployment annotation cannot reactivate cleared configuration")
+        for keys in (VALUES, COMPLETE):
+            result, reads = self.resolve([MISSING, current(dict.fromkeys(keys, ""))])
+            self.assertEqual(result, dict.fromkeys(COMPLETE, ""))
+            self.assertEqual(len(reads), 1, "a stale deployment annotation cannot reactivate cleared configuration")
+
+    def test_legacy_and_current_prepared_markers_retain_the_canonical_cleanup_role(self):
+        for values, marker_values in ((VALUES, VALUES), (COMPLETE, VALUES), (COMPLETE, COMPLETE)):
+            with self.subTest(values=values, marker_values=marker_values):
+                result, _ = self.resolve([MISSING, current(values), deployment(marker_values)])
+                self.assertEqual(result, COMPLETE)
+
+    def test_enabled_explicitly_cleared_or_foreign_cleanup_role_is_not_legacy_absence(self):
+        for role in ("", COMPLETE[config.RECONCILER] + "-foreign", COMPLETE[config.RECONCILER].replace(ACCOUNT, "999999999999")):
+            values = {**VALUES, config.RECONCILER: role}
+            for marker_values in (VALUES, values, COMPLETE):
+                with self.subTest(role=role, marker_values=marker_values), self.assertRaises(ValueError):
+                    self.resolve([MISSING, current(values), deployment(marker_values)])
+        with self.assertRaises(ValueError):
+            self.resolve([MISSING, current(VALUES), deployment(COMPLETE)])
+
+    def test_both_gateway_entrypoints_render_all_four_runtime_values(self):
+        for path in (ROOT / "platform/scripts/deploy-all.sh", ROOT / ".github/workflows/gateway-deploy.yml"):
+            source = path.read_text()
+            binding = next(line.strip() for line in source.splitlines() if line.strip().startswith("read -r ADP_TOOLS_GATEWAY_ROLE_ARN"))
+            self.assertEqual(binding, 'read -r ' + ' '.join(config.VARIABLES) + ' <<< "$TOOLS_GATEWAY_VALUES"')
+            for name in config.VARIABLES:
+                self.assertIn('s|__' + name + '__|${' + name + '}|g', source)
+        self.assertIn('ADP_TOOLS_RECONCILER_ROLE_ARN: "__ADP_TOOLS_RECONCILER_ROLE_ARN__"',
+                      (ROOT / "modules/gateway/k8s/configmap.yaml").read_text())
 
     def test_partial_ssm_release_is_not_combined_with_prepared_values(self):
         partial = published()
         partial["Parameters"].pop()
         partial["InvalidParameters"] = [NAMES[-1]]
-        with patch.object(config, "read_command", return_value=partial) as reads:
+        with patch.object(config, "read_parameters", return_value=partial) as reads:
             with self.assertRaises(ValueError):
                 config.resolve(ACCOUNT, REGION, ENV)
         self.assertEqual(reads.call_count, 1)
@@ -145,6 +173,21 @@ class ToolsGatewayConfigTests(unittest.TestCase):
                 config.read_command("aws", "ssm", "get-parameters")
             self.assertNotIn("private error", str(result.exception))
 
+    def test_individual_reads_use_existing_permission_and_preserve_inventory(self):
+        responses = [subprocess.CompletedProcess([], 0, json.dumps({"Parameter": item}), "")
+                     for item in published()["Parameters"]]
+        with patch.object(config.subprocess, "run", side_effect=responses) as calls:
+            self.assertEqual(config.resolve(ACCOUNT, REGION, ENV), COMPLETE)
+        self.assertEqual([call.args[0][2] for call in calls.call_args_list], ["get-parameter"] * 3)
+        self.assertEqual([call.args[0][4] for call in calls.call_args_list], NAMES)
+
+    def test_individual_denial_or_malformed_response_is_not_absence(self):
+        for result in (subprocess.CompletedProcess([], 1, "", "AccessDeniedException: private"),
+                       subprocess.CompletedProcess([], 0, "{}", "")):
+            with self.subTest(result=result), patch.object(config.subprocess, "run", return_value=result):
+                with self.assertRaises(ValueError):
+                    config.resolve(ACCOUNT, REGION, ENV)
+
     def test_command_line_keeps_prepared_bindings_and_emits_nothing_on_read_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
@@ -154,7 +197,7 @@ from pathlib import Path
 data = json.loads(Path(os.environ['TOOLS_FIXTURE']).read_text())
 name = Path(sys.argv[0]).name
 if name == 'aws':
-    assert sys.argv[1:3] == ['ssm', 'get-parameters']
+    assert sys.argv[1:3] == ['ssm', 'get-parameter']
     key = 'parameters'
 else:
     assert sys.argv[1] == 'get' and sys.argv[2] in ('configmap', 'deployment')
@@ -163,6 +206,12 @@ if data.get('refuse') == key:
     print('private provider error', file=sys.stderr)
     raise SystemExit(1)
 value = data[key]
+if key == 'parameters':
+    parameter_name = sys.argv[sys.argv.index('--name') + 1]
+    if parameter_name in value['InvalidParameters']:
+        print('An error occurred (ParameterNotFound)', file=sys.stderr)
+        raise SystemExit(1)
+    value = {'Parameter': next(p for p in value['Parameters'] if p['Name'] == parameter_name)}
 if value is not None:
     print(json.dumps(value))
 '''
@@ -179,7 +228,7 @@ if value is not None:
                                             capture_output=True, text=True, timeout=5)
                     if refusal is None:
                         self.assertEqual(result.returncode, 0, result.stderr)
-                        self.assertEqual(result.stdout.split(), list(VALUES.values()))
+                        self.assertEqual(result.stdout.split(), list(COMPLETE.values()))
                     else:
                         self.assertNotEqual(result.returncode, 0)
                         self.assertEqual(result.stdout, "")

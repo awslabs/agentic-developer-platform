@@ -37,8 +37,8 @@ class SelfManagedParityTests(unittest.TestCase):
         for renderer in (DEPLOY_ALL, WORKFLOW):
             self.assertIn('modules/gateway/scripts/tools-gateway-config.py', renderer)
             self.assertIn('"$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID")', renderer)
-            self.assertIn('read -r ADP_TOOLS_GATEWAY_ROLE_ARN ADP_TOOLS_FACADE_ROLE_ARN ADP_TOOLS_ASSERTION_KEY_ARN <<< "$TOOLS_GATEWAY_VALUES"', renderer)
-            for key in ("ADP_TOOLS_GATEWAY_ROLE_ARN", "ADP_TOOLS_FACADE_ROLE_ARN", "ADP_TOOLS_ASSERTION_KEY_ARN"):
+            self.assertIn('read -r ADP_TOOLS_GATEWAY_ROLE_ARN ADP_TOOLS_FACADE_ROLE_ARN ADP_TOOLS_ASSERTION_KEY_ARN ADP_TOOLS_RECONCILER_ROLE_ARN <<< "$TOOLS_GATEWAY_VALUES"', renderer)
+            for key in ("ADP_TOOLS_GATEWAY_ROLE_ARN", "ADP_TOOLS_FACADE_ROLE_ARN", "ADP_TOOLS_ASSERTION_KEY_ARN", "ADP_TOOLS_RECONCILER_ROLE_ARN"):
                 self.assertIn(f's|__{key}__|${{{key}}}|g', renderer)
 
     def test_sandbox_data_url_is_derived_identically_from_the_ca_configmap_name(self):
