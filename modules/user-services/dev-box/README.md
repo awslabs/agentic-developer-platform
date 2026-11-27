@@ -831,6 +831,10 @@ crew pods use (#7202), with nothing but its instance role:
   empty home restores — fresh for a first host (#8171), otherwise from the owner's latest
   verified checkpoint, which a Replace inherits. So a Replace onto a **new** disk, or a
   released box provisioned again, comes back with the owner's memory.
+  A first host with no selected checkpoint can initialize while optional checkpoint
+  storage is disabled. Its identity and generation still require verification. If the
+  owner has a selected checkpoint, restoration remains unavailable until checkpoints
+  are enabled; disabling backups never silently discards that selection.
 
 Live verification after a deploy: stop the box from the UI, then
 `aws s3 ls s3://adp-<env>-crew-checkpoints-<account>/ --recursive` shows
