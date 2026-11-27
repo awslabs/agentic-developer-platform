@@ -196,6 +196,15 @@ class Installer:
         self.gateway = None
         self.recovery = read(recovery) if recovery is not None else None
         self.recovered_browser_uid = None
+        recovery_journal = self.work / "failed-browser-state-recovery.private.json"
+        if recovery_journal.exists():
+            saved = read(recovery_journal)
+            require(saved.get("status") == "state_recovered", "uncertain Browser state recovery requires original-owner reconciliation")
+            require(saved.get("source_revision") == self.config["source_revision"]
+                    and saved.get("backend") == self.config["backends"]["shared"]
+                    and isinstance(saved.get("deployment_uid"), str) and bool(saved["deployment_uid"]),
+                    "recovered Browser journal differs from original operation")
+            self.recovered_browser_uid = saved["deployment_uid"]
         if self.recovery is not None:
             path = self.work / "failed-browser-recovery-input.private.json"
             require(not path.exists() or read(path) == self.recovery, "original recovery input changed")
@@ -481,6 +490,16 @@ class Installer:
             require(self.aws("sts", "get-caller-identity")["Account"] == self.config["account"], "profile target changed")
             require(comparable_state(self.state(name, env)) == comparable_state(before), "state changed after fresh plan")
             require(digest(plan_path.read_bytes()) == result["plan_sha256"], "fresh plan artifact changed")
+            if name == "shared" and self.recovered_browser_uid is not None:
+                change = browser_recovery.one_browser(plan)["change"]
+                require(all(change[side]["metadata"][0].get("uid") == self.recovered_browser_uid
+                            for side in ("before", "after")), "fresh plan changed recovered Browser UID")
+                actual = json.loads(self.run(["kubectl", "get", "deployment",
+                                              f"adp-{self.config['environment']}-shared-tools-browser", "-n",
+                                              self.config["core"]["browser_namespace"], "-o", "json"]))
+                write(directory / "recovered-browser.before-apply.private.json", actual)
+                require(actual["metadata"].get("uid") == self.recovered_browser_uid
+                        and not actual["metadata"].get("deletionTimestamp"), "live recovered Browser changed before apply")
             result["status"] = "applying"
             write(directory / "review.json", result)
             try:

@@ -197,7 +197,9 @@ The operation records `failed-browser-state-recovery.private.json` before the
 state write. An interrupted recovery is not replayed automatically. Reconcile
 that receipt and the original backend first; after a verified successful state
 recovery, subsequent retries omit the recovery flag and use the ordinary fresh
-plan path. Any healthy workload, extra taint, changed ownership or different
+plan path. The successful recovery journal retains the Deployment UID for every
+subsequent fresh-plan and immediate pre-apply identity check. Any healthy
+workload, extra taint, changed ownership or different
 failure requires separate owner reconciliation.
 
 Private `prepared.private.json` and attempt evidence contain actual target

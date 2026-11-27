@@ -177,7 +177,25 @@ def test_state_transition_allows_only_native_untaint_and_one_serial(case, change
         state_only(case["current"], after, comparable=installer.comparable_state)
 
 
-@pytest.mark.parametrize("scenario", ["success", "live_changed", "already_attempted", "fresh_delete"])
+@pytest.mark.parametrize("status", ["state_recovered", "untaint_started"])
+def test_resume_retains_recovered_uid_or_refuses_uncertain_state_write(case, tmp_path, status):
+    work = tmp_path / "resume"
+    owner = installer.Installer(case["config"], work)
+    installer.write(work / "failed-browser-state-recovery.private.json", {
+        "status": status, "source_revision": case["config"]["source_revision"],
+        "backend": case["config"]["backends"]["shared"], "deployment_uid": "original-uid"})
+    owner.lock.close()
+    if status == "state_recovered":
+        resumed = installer.Installer(case["config"], work)
+        assert resumed.recovered_browser_uid == "original-uid" and resumed.recovery is None
+        resumed.lock.close()
+    else:
+        with pytest.raises(Refused, match="uncertain"):
+            installer.Installer(case["config"], work)
+
+
+@pytest.mark.parametrize("scenario", ["success", "live_changed", "already_attempted", "fresh_delete",
+                                     "replacement_during_plan", "replacement_after_plan"])
 def test_canonical_recovery_never_applies_tainted_preview_or_replays_uncertain_untaint(case, tmp_path, scenario):
     path = tmp_path / "recovery.json"
     installer.write(path, case["request"])
@@ -190,8 +208,14 @@ def test_canonical_recovery_never_applies_tainted_preview_or_replays_uncertain_u
     fresh = deepcopy(case["plan"])
     fresh["resource_changes"][0]["change"]["actions"] = ["update"]
     fresh["resource_changes"][0].pop("action_reason")
+    fresh_change = fresh["resource_changes"][0]["change"]
+    fresh_change["before"]["metadata"][0]["uid"] = "original-uid"
+    fresh_change["after"]["metadata"] = deepcopy(fresh_change["before"]["metadata"])
     if scenario == "fresh_delete":
         fresh["resource_changes"].append(resource("aws_sqs_queue.browser[0]", ["delete"]))
+    if scenario == "replacement_during_plan":
+        for side in ("before", "after"):
+            fresh_change[side]["metadata"][0]["uid"] = "replacement-uid"
     def initialize(stage, directory):
         directory.mkdir()
         return {}
@@ -210,12 +234,15 @@ def test_canonical_recovery_never_applies_tainted_preview_or_replays_uncertain_u
     def aws(*args):
         return {"Role": operator_role()} if args[0] == "iam" else operator_identity()
     observations = [deepcopy(case["observed"]) for _ in range(3)]
+    live_before_apply = deepcopy(case["observed"]["deployment"])
+    if scenario == "replacement_after_plan":
+        live_before_apply["metadata"]["uid"] = "replacement-uid"
     if scenario == "live_changed":
         observations[1]["pods"]["items"] = [{"metadata": {"name": "consumer"}}]
     with patch.object(owner, "source"), patch.object(owner, "aws", side_effect=aws), \
          patch.object(owner, "initialize", side_effect=initialize), patch.object(owner, "state", side_effect=lambda *a: deepcopy(current)), \
          patch.object(owner, "tf", side_effect=tf), patch.object(owner, "browser_observation", side_effect=observations), \
-         patch.object(owner, "run", return_value=json.dumps(case["observed"]["deployment"]).encode()):
+         patch.object(owner, "run", return_value=json.dumps(live_before_apply).encode()):
         if scenario == "success":
             assert owner.stage("shared", VARIABLES, apply=True)["status"] == "applied"
         else:
@@ -223,7 +250,7 @@ def test_canonical_recovery_never_applies_tainted_preview_or_replays_uncertain_u
                 owner.stage("shared", VARIABLES, apply=True)
     untaints = [call for call in calls if call[0] == "untaint"]
     applies = [call for call in calls if call[0] == "apply"]
-    assert len(untaints) == (1 if scenario in {"success", "fresh_delete"} else 0)
+    assert len(untaints) == (0 if scenario in {"live_changed", "already_attempted"} else 1)
     assert len(applies) == (1 if scenario == "success" else 0)
     if applies:
         assert applies[0][-1] == plan_paths[1] and plan_paths[1] != plan_paths[0]
