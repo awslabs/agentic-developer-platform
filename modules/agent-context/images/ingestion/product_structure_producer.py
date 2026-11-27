@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import time
 
 from capability_plan import ProducerReceipt, hash_source
@@ -15,6 +16,8 @@ from product_parser_backend import ProductParserBackend
 from scip_structure_wire import StructuralSCIPReader
 from scip_indexer import _consolidate_languages, detect_languages
 from scope import asset_storage_prefix, parse_scope_from_env
+
+log = logging.getLogger(__name__)
 
 
 class ProductJobAuthorizer(Authorizer):
@@ -89,6 +92,7 @@ def produce_structure(
                 or not all(result.success and result.scip_path for result in manifest.languages)):
             raise ValueError("Incomplete Product structural language coverage")
         indexes = [StructuralSCIPReader(path) for path in parsed.scip_files.values()]
+        log.info("Product structure: parser complete; collecting source evidence")
         bundles, offsets = source_bundles(snapshot, indexes)
         if hash_source(snapshot) != source_hash:
             raise ValueError("Product source changed during structural parsing")
@@ -117,6 +121,7 @@ def produce_structure(
             artifacts.append(artifact)
             segments.append((artifact, base, base + len(bundle)))
             base += len(bundle)
+        log.info("Product structure: %d evidence objects uploaded; extracting records from %d files", len(artifacts), len(offsets))
         records = structure_records(
             indexes,
             offsets,
@@ -129,6 +134,7 @@ def produce_structure(
         )
         if not records:
             raise ValueError("No supported Product structural records")
+        log.info("Product structure: publishing %d records", len(records))
         header = {
             "source_revision": plan["source_revision"],
             "source_hash": source_hash,
@@ -143,6 +149,7 @@ def produce_structure(
             )["publication_id"]
         else:
             publication = publish(job_client.call, header, artifacts, records)
+        log.info("Product structure: publication committed")
         artifact = artifacts[0]
         key = artifact["object_key"]
         return ProducerReceipt(

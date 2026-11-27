@@ -13,7 +13,7 @@ def receive():
     queue = os.environ["SQS_QUEUE_URL"]
     sqs = boto3.client("sqs", region_name=os.environ.get("AWS_REGION", "us-east-1"))
     response = sqs.receive_message(
-        QueueUrl=queue, MaxNumberOfMessages=1, WaitTimeSeconds=20, VisibilityTimeout=4200
+        QueueUrl=queue, MaxNumberOfMessages=1, WaitTimeSeconds=20, VisibilityTimeout=5400
     )
     messages = response.get("Messages", [])
     target = Path(os.environ.get("INGESTION_JOB_FILE", "/admission/job.json"))

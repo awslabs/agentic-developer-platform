@@ -2,6 +2,9 @@
 
 import hashlib
 import json
+import logging
+
+log = logging.getLogger(__name__)
 
 MAX_PAGE_BYTES = 4 * 1024 * 1024
 MAX_PAGES = 512
@@ -65,6 +68,8 @@ def publish(call, header, artifacts, records):
         )
         if receipt != {"publication_id": publication, "page_index": index, "state": "admitted"}:
             raise ValueError("Structural page receipt differs")
+        if index == 0 or (index + 1) % 16 == 0 or index + 1 == len(pages):
+            log.info("Product structure: %d/%d publication pages admitted", index + 1, len(pages))
     receipt = call("understanding.commit", {**header, "publication_id": publication})
     if receipt != {"publication_id": publication, "state": "admitted"}:
         raise ValueError("Structural publication was not committed")
