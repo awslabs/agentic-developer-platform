@@ -22,7 +22,7 @@ set -euo pipefail
 #   ./platform/scripts/deploy-all.sh --skip-admin-bootstrap     # Skip first-admin DB seeding (step 8)
 #   ./platform/scripts/deploy-all.sh --skip-webhook-ingress     # Skip webhook-ingress stack (step 9)
 #   ./platform/scripts/deploy-all.sh --dev-box on               # Also run the optional Dev Box module (step 12)
-#   ./platform/scripts/deploy-all.sh --dev-box-only             # Platform + Dev Box only (existing environment)
+#   ./platform/scripts/deploy-all.sh --dev-box-only             # Add Dev Box and selected gateway dependencies
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -67,7 +67,7 @@ ALLOW_KNOWN_CLAUDE_GAP=false
 CHAT_MODE="${ADP_CHAT_MODE:-retire}"
 CHAT_EXCEPTION="${ADP_CHAT_EXCEPTION:-}"
 # Dev Box (#7998): OPTIONAL module. on | off | "" (decide from the environment's
-# dev-box.tfvars stage_enabled); --dev-box-only runs platform + Dev Box alone.
+# dev-box.tfvars stage_enabled); dashboards also select the gateway dependency.
 DEV_BOX_MODE="${ADP_DEV_BOX:-}"
 DEV_BOX_ONLY=false
 DEV_BOX_CONFIG=""
@@ -83,6 +83,7 @@ export ADP_GITLAB_AUTOMATION_DIR=""
 PRODUCT_PROFILE_MODE=""
 PRODUCT_ONBOARDING_MODE=""
 GATEWAY_PRODUCT_ARGS=()
+GATEWAY_CREW_ARGS=()
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -146,7 +147,7 @@ while [ "$#" -gt 0 ]; do
       echo "  --gateway-only         Platform + gateway only"
       echo "  --agent-factory-only   Platform + agent-factory only"
       echo "  --agent-context-only   Platform + agent-context only"
-      echo "  --dev-box-only         Platform + Dev Box only (add the optional module to an existing environment)"
+      echo "  --dev-box-only         Add Dev Box to an existing environment (includes gateway rollout for dashboards)"
       echo "  --gitlab-only          Add/update GitLab on an existing gateway; requires --update"
       echo "  --gitlab-plan-only     Save private GitLab plans without applying; requires --gitlab-only"
       echo "  --gitlab on|off        Optional GitLab (fresh default off; omitted updates retain selection)"
@@ -372,6 +373,14 @@ case "$DEV_BOX_MODE" in
        echo "Dev Box: off (optional module not selected; --dev-box on or stage_enabled = true in environments/$ENVIRONMENT/modules/dev-box.tfvars enables it)" ;;
   *) fail "--dev-box must be on or off (got: $DEV_BOX_MODE)" ;;
 esac
+
+# The module's dashboard selection includes its existing gateway dependency.
+# Resolve it before scope/preflight; off never changes gateway feature flags.
+DEV_BOX_DASHBOARD=false
+if [ "$DEV_BOX_MODE" = on ]; then
+  DEV_BOX_DASHBOARD=$(python3 "$SCRIPT_DIR/crew_dashboard_inputs.py" --requested "$DEV_BOX_TFVARS") \
+    || fail "Invalid Dev Box dashboard selection"
+fi
 
 # =============================================================================
 # Mutual exclusion checks
@@ -716,6 +725,15 @@ if [ "$UPDATE_MODE" = true ] && [ "$DEPLOY_GATEWAY" = true ]; then
   ok "Gateway update tfvars: $GATEWAY_UPDATE_VAR_FILE"
 fi
 if [ "$DEPLOY_GATEWAY" = true ] && [ "$CI_MODE" = false ] && [ "$DESTROY" = false ]; then
+  GATEWAY_CREW_ARGS=()
+  if [ "$DEV_BOX_DASHBOARD" = true ] && [ "$UPDATE_MODE" = true ]; then
+    CREW_INPUT_ARGS=(--var-file "$GATEWAY_UPDATE_VAR_FILE")
+    [ "$UPDATE_MODE" = false ] || CREW_INPUT_ARGS+=(--preserved "$UPGRADE_RUN_DIR/gateway.tfvars.json")
+    GATEWAY_CREW_EDGE=$(python3 "$SCRIPT_DIR/crew_dashboard_inputs.py" "${CREW_INPUT_ARGS[@]}") \
+      || fail "Cannot select the target's Crew dashboard dependency"
+    GATEWAY_CREW_ARGS=(-var crew_dashboard_enabled=true -var "crew_dashboard_edge=$GATEWAY_CREW_EDGE")
+    ok "Dev Box dashboard: gateway Crew edge $GATEWAY_CREW_EDGE (chat settings retained)"
+  fi
   PRODUCT_INPUT_ARGS=()
   [ "$UPDATE_MODE" = false ] || PRODUCT_INPUT_ARGS+=(--preserved "$UPGRADE_RUN_DIR/gateway.tfvars.json")
   [ "$RESUME" = false ] || PRODUCT_INPUT_ARGS+=(--resume)

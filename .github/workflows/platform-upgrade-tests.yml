@@ -13,6 +13,8 @@ on:
       - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
       - 'platform/scripts/product_profile_inputs.py'
+      - 'platform/scripts/crew_dashboard_inputs.py'
+      - 'platform/scripts/tests/test_crew_dashboard_install.py'
       - 'platform/scripts/product_onboarding_inputs.py'
       - 'platform/scripts/tests/test_product_onboarding_entrypoint.py'
       - 'platform/scripts/tests/test_product_onboarding_install.py'
@@ -141,6 +143,8 @@ on:
       - 'platform/scripts/tests/test_gitlab_install.py'
       - 'platform/scripts/deploy-all.sh'
       - 'platform/scripts/product_profile_inputs.py'
+      - 'platform/scripts/crew_dashboard_inputs.py'
+      - 'platform/scripts/tests/test_crew_dashboard_install.py'
       - 'platform/scripts/product_onboarding_inputs.py'
       - 'platform/scripts/tests/test_product_onboarding_entrypoint.py'
       - 'platform/scripts/tests/test_product_onboarding_install.py'
@@ -426,6 +430,7 @@ jobs:
         run: terraform test -no-color -filter=tests/vpc_permissions.tftest.hcl
         working-directory: modules/gateway/infra/modules/orchestration-tick
       - run: python -m unittest discover -s platform/scripts/tests -p test_update_safety.py -v
+      - run: python -m unittest discover -s platform/scripts/tests -p test_crew_dashboard_install.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_deployment_recovery.py -v
       - run: python -m unittest discover -s platform/scripts/tests -p test_product_profile_install.py -v
       - run: python -m pytest platform/scripts/tests/test_product_onboarding_entrypoint.py platform/scripts/tests/test_product_onboarding_install.py -q
