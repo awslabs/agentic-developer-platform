@@ -133,7 +133,8 @@ resource "aws_iam_role_policy" "node" {
   name = "describe-management-cluster"
   role = aws_iam_role.node.id
   policy = jsonencode({ Version = "2012-10-17", Statement = [
-    { Effect = "Allow", Action = "eks:DescribeCluster", Resource = local.cluster_arn }
+    { Effect = "Allow", Action = "eks:DescribeCluster", Resource = local.cluster_arn },
+    { Effect = "Allow", Action = "eks:ListAccessEntries", Resource = local.cluster_arn }
   ] })
 }
 resource "aws_iam_role_policy_attachment" "node" {
