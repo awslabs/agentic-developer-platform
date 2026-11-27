@@ -532,8 +532,10 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
         await continue_generation.wait()
         # Providers may split a long answer into hundreds of tiny fragments.
         remaining = answer_text[len("Revoked source claim") :]
-        for offset in range(0, len(remaining), 13):
-            await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": remaining[offset : offset + 13]})
+        fragment_size = 29
+        assert len(range(0, len(remaining), fragment_size)) >= 200
+        for offset in range(0, len(remaining), fragment_size):
+            await kwargs["on_event"]({"type": "text_delta", "index": 0, "text": remaining[offset : offset + fragment_size]})
         return provider_result
 
     async def contexts():
@@ -569,21 +571,25 @@ async def test_product_claims_wait_for_current_sources_before_release(model, tra
         "deliver_response": True,
         "evidence": evidence,
     }
-    request = asyncio.create_task(
-        model.client.post(
-            "/v1/chat/model/invoke",
-            json=body,
-            headers={"Accept": MEDIA_TYPE} if stream else None,
+    # A readiness timeout or failed assertion must drain the request before
+    # the fixture closes its database; otherwise a later case can hang during
+    # event-loop cleanup with the previous request still holding connections.
+    async with asyncio.TaskGroup() as requests:
+        request = requests.create_task(
+            model.client.post(
+                "/v1/chat/model/invoke",
+                json=body,
+                headers={"Accept": MEDIA_TYPE} if stream else None,
+            )
         )
-    )
-    try:
-        async with asyncio.timeout(5):
-            await first_delta.wait()
-        transport.client.send_message.assert_not_called()
-        revoked = revoke_after_pause
-    finally:
-        continue_generation.set()
-    response = await request
+        try:
+            async with asyncio.timeout(5):
+                await first_delta.wait()
+            transport.client.send_message.assert_not_called()
+            revoked = revoke_after_pause
+        finally:
+            continue_generation.set()
+    response = request.result()
     if revoke_after_pause:
         if stream:
             frames = [json.loads(line) for line in response.text.splitlines()]
