@@ -36,6 +36,7 @@ ATLASSIAN_WRITES = frozenset({
 SYNCHRONOUS_TOOLS = STATELESS_READ_TOOLS | MEMORY_TOOLS | ATLASSIAN_WRITES
 WRITE_REPORT_PARTITION = "atlassian-write-report"
 WRITE_READBACK_PARTITION = "atlassian-write-readback"
+BROWSER_NO_START_PROOFS = ("start_not_dispatched", "provider_start_unattempted")
 
 
 class ExecutionStore:
@@ -703,7 +704,7 @@ class ExecutionStore:
                 else:
                     return current
             elif self.termination_proved(item, provider_evidence):
-                evidence = ("start_not_dispatched" if root_tool == "browser___start" and
+                evidence = (provider_evidence["cleanup_proof"] if root_tool == "browser___start" and
                             provider_evidence.get("provider_status") == "NOT_STARTED" else "provider_terminated")
                 proof_condition = ""
             else:
@@ -763,7 +764,7 @@ class ExecutionStore:
                  (root == "websearch___search" and evidence == "historical_operations_settled") or
                  (root in {"browser___start", "code_interpreter___start"} and
                   evidence == "provider_terminated") or
-                 (root == "browser___start" and evidence == "start_not_dispatched")))
+                 (root == "browser___start" and evidence in BROWSER_NO_START_PROOFS)))
 
     @staticmethod
     def termination_proved(item, evidence):
@@ -774,7 +775,7 @@ class ExecutionStore:
                 evidence.get("status") == "confirmed" and evidence.get("termination_confirmed") is True and
                 (root != "browser___start" or evidence.get("provider_status") == "TERMINATED" or
                  (evidence.get("provider_status") == "NOT_STARTED" and
-                  evidence.get("cleanup_proof") == "start_not_dispatched")))
+                  evidence.get("cleanup_proof") in BROWSER_NO_START_PROOFS)))
 
     def fence_due(self):
         now = int(self.clock())
@@ -965,7 +966,7 @@ class ExecutionStore:
                 ExpressionAttributeNames={"#state": "state"},
                 ExpressionAttributeValues={":closing": {"S": "closing"}, ":closed": {"S": "closed"},
                     ":confirmed": {"S": "confirmed"},
-                    ":evidence": {"S": "start_not_dispatched" if item["tool"]["S"] == "browser___start" and
+                    ":evidence": {"S": evidence["cleanup_proof"] if item["tool"]["S"] == "browser___start" and
                                   evidence.get("provider_status") == "NOT_STARTED" else "provider_terminated"},
                     ":now": {"N": str(int(self.clock()))}, ":tool": item["tool"],
                     ":attempt": item["cleanup_attempts"]},
