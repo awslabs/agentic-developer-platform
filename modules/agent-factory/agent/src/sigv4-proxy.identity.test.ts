@@ -132,6 +132,25 @@ test.each(['protected', 'shared', 'protected-responses', 'protected-tools'])('%s
     expect(await request(deploymentPath + '?workspace=foreign')).toBe(404);
     expect(await request('/superplane/v1/operation-approvals')).toBe(404);
     expect(captures.length).toBe(captureCount);
+    const kubeconfigPath = deploymentPath.replace('/deployments', '/kubeconfig');
+    const kubeconfigBody = Buffer.from('{ "product_run_id": "protected-run" }');
+    expect(await request(kubeconfigPath, kubeconfigBody)).toBe(mode.startsWith('protected') ? 200 : 404);
+    if (mode.startsWith('protected')) {
+      const kubeconfig = captures.pop()!;
+      expect(kubeconfig.path).toBe('/api' + kubeconfigPath);
+      expect(kubeconfig.body.equals(kubeconfigBody)).toBe(true);
+      expect(kubeconfig.headers['x-adp-run-credential']).toBe('refreshed-credential');
+      expect(kubeconfig.headers['x-adp-workload-token']).toBe('current-pod');
+      expect(kubeconfig.headers['x-adp-report-credential']).toBeUndefined();
+      expect(kubeconfig.headers.authorization).toContain('Credential=LOCAL_PLATFORM_KEY/');
+    }
+    for (const method of ['GET', 'PUT', 'PATCH', 'DELETE']) {
+      expect(await request(kubeconfigPath, kubeconfigBody, method)).toBe(404);
+    }
+    for (const suffix of ['?workspace=foreign', '/nested']) {
+      expect(await request(kubeconfigPath + suffix, kubeconfigBody)).toBe(404);
+    }
+    expect(captures.length).toBe(captureCount);
     const executionPath = deploymentPath + '/00000000-0000-4000-8000-000000000002/execution';
     for (const [directPath, method] of [
       [executionPath, 'GET'], [executionPath, 'POST'],

@@ -622,7 +622,86 @@ async def test_transport_capability_requires_deployed_configuration(route_store,
     assert (await proxy.installation_support())["configured"] is False
 
 
-def test_kubeconfig_post_forwards_only_bearer_and_preserves_domain_denial(client, monkeypatch):
+@pytest.mark.parametrize("upstream_status", [200, 403, 503])
+def test_issue_kubeconfig_preserves_original_identity_body_and_domain_result(client, monkeypatch, upstream_status):
+    calls = []
+    path = "/workspaces/00000000-0000-4000-8000-000000000001/kubeconfig"
+    content = b'{ "product_run_id": "original-run" }'
+    payload = {"result": "domain-result"}
+
+    def upstream(request):
+        calls.append(request)
+        return httpx.Response(upstream_status, json=payload)
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(upstream), **kw))
+    response = client.post(
+        "/superplane/v1" + path,
+        content=content,
+        headers={
+            "Content-Type": "application/json",
+            "X-Adp-Run-Credential": "original-run-proof",
+            "X-Adp-Workload-Token": "original-pod-proof",
+            "X-Org-Id": "spoofed-org",
+            "X-Workspace-Id": "spoofed-workspace",
+        },
+    )
+    assert response.status_code == upstream_status
+    assert response.json() == payload
+    assert response.headers["cache-control"] == "no-store"
+    assert len(calls) == 1
+    assert calls[0].method == "POST" and calls[0].url.path == path
+    assert calls[0].content == content
+    assert calls[0].headers["x-adp-run-credential"] == "original-run-proof"
+    assert calls[0].headers["x-adp-workload-token"] == "original-pod-proof"
+    assert all(name not in calls[0].headers for name in ("authorization", "x-org-id", "x-workspace-id"))
+
+
+@pytest.mark.parametrize(
+    "fault,status",
+    [
+        ("missing_run", 403),
+        ("missing_pod", 403),
+        ("mixed_bearer", 403),
+        ("no_identity", 401),
+        ("query", 403),
+        ("nested", 404),
+        ("GET", 404),
+        ("PUT", 404),
+        ("PATCH", 404),
+        ("DELETE", 404),
+        ("invalid_workspace", 403),
+    ],
+)
+def test_issue_kubeconfig_rejects_invalid_identity_or_route_without_forwarding(client, monkeypatch, fault, status):
+    def unexpected_upstream(**kwargs):
+        pytest.fail("refused kubeconfig request reached upstream")
+
+    monkeypatch.setattr(proxy.httpx, "AsyncClient", unexpected_upstream)
+    path = "/superplane/v1/workspaces/00000000-0000-4000-8000-000000000001/kubeconfig"
+    headers = {"X-Adp-Run-Credential": "run-proof", "X-Adp-Workload-Token": "pod-proof"}
+    method = "POST"
+    if fault == "missing_run":
+        headers.pop("X-Adp-Run-Credential")
+    elif fault == "missing_pod":
+        headers.pop("X-Adp-Workload-Token")
+    elif fault == "mixed_bearer":
+        headers["Authorization"] = "Bearer borrowed-human"
+    elif fault == "no_identity":
+        headers = {}
+    elif fault == "query":
+        path += "?workspace=foreign"
+    elif fault == "nested":
+        path += "/nested"
+    elif fault == "invalid_workspace":
+        path = path.replace("00000000-0000-4000-8000-000000000001", "example")
+    else:
+        method = fault
+    response = client.request(method, path, headers=headers, json={"product_run_id": "original-run"})
+    assert response.status_code == status
+
+
+def test_kubeconfig_post_forwards_bearer_and_preserves_domain_denial(client, monkeypatch):
     forwarded = []
 
     def upstream(request):
