@@ -538,8 +538,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                   {' · '}{schedule.enabled ? `Daily at ${schedule.time} UTC` : 'On demand'}</p>
                 {selected && !ready && !editedSinceRefresh && <p className="security-note">{attention}</p>}
                 {cardErrors[capability] && <p role="alert" id={`${formId}-${capability}-error`}>{cardErrors[capability]}</p>}
-                {available && <details className="security-capability-fields" open={selected && !saved || Boolean(cardErrors[capability])}>
-                  <summary>{selected ? 'Edit setup' : 'Setup fields'}</summary>
+                {available && <div className="security-capability-fields">
                   <fieldset disabled={editingLocked || !available || !selected}>
                     {capability === 'threat_model' ? <label>Architecture document <small>Required to run</small>
                       <select aria-label="Architecture input" aria-required="true" value={input ? inputs.sources[0] : ''}
@@ -564,32 +563,6 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                         if (index >= 0) chooseInputs(capability, [String(index)]);
                       }} />}
                     <div className="security-form-grid">
-                      <label>Run frequency<select aria-label={`Run frequency for ${title}`} value={schedule.enabled ? 'daily' : 'once'}
-                        onChange={event => chooseInputs(capability, inputs.sources, event.target.value as 'once' | 'daily')}>
-                        <option value="once">On demand</option><option value="daily">Daily schedule</option>
-                      </select></label>
-                      {schedule.enabled && <label>Daily time (UTC)<input type="time" aria-label={`Daily UTC time for ${capability}`} aria-invalid={Boolean(cardErrors[capability] && !cronOf(schedule.time))} aria-describedby={cardErrors[capability] ? `${formId}-${capability}-error` : undefined} value={schedule.time}
-                        onChange={event => { editCapability(capability); setScheduleEdits(current => new Set([...current, capability])); setSchedules(current => ({ ...current, [capability]: { ...schedule, time: event.target.value } })); }} /></label>}
-                    </div>
-                    {schedule.enabled && <p className="security-note">Daily runs require current approved access. Review access in the shared setup section.</p>}
-                    {capability === 'vulnerability_remediation' && <div className="security-capability-remediation">
-                      <h4>Remediation</h4>
-                      <label><input type="checkbox" checked={autoRemediate} onChange={event => setAutoRemediate(event.target.checked)} /> Automatically apply remediation after new Continuum scans</label>
-                      <p>One ADP developer Task repairs the eligible findings. You can also start remediation from a result.</p>
-                      <label>Repair delivery<select aria-label="Repair delivery" value={deliveryMode} onChange={event => setDeliveryMode(event.target.value as 'pull_request' | 'auto_merge')}>
-                        <option value="pull_request">Create a PR / MR</option><option value="auto_merge">Automatically merge after CI</option>
-                      </select></label>
-                      <p>Automatic merge requires passing checks and repository approvals. Applies to new repairs.</p>
-                      <details><summary>Optional verification rescan</summary>
-                        <label><input type="checkbox" checked={autoRescan} onChange={event => setAutoRescan(event.target.checked)} /> Run a Continuum verification rescan after each repair</label>
-                        <p>Adds one paid scan of the repaired revision. Off by default.</p>
-                      </details>
-                      <details open={!continuum}><summary>Continuum source connection · {continuum ? 'Saved' : 'Setup required'}</summary>
-                        <p>Use the saved Product integration for this AWS account. ADP Agent can populate an existing integration.</p>
-                        <SecurityContinuumFields value={continuum} connection={selectedConnection} onChange={setContinuum} />
-                      </details>
-                    </div>}
-                    <details className="security-capability-advanced"><summary>Advanced {title.toLowerCase()} settings</summary>
                       <label>Security workspace<select aria-label={`Workspace for ${capability}`} value={inputs.binding}
                         onChange={event => {
                           editCapability(capability);
@@ -599,6 +572,31 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                         }}><option value="">{savedBindings.length > 1 ? 'Choose a workspace' : 'Connect a workspace in shared setup'}</option>
                         {savedBindings.map(item => <option key={item.binding_id} value={item.binding_id}>Security connection · {item.binding_id.slice(0, 8)}</option>)}
                       </select></label>
+                      <label>Run frequency<select aria-label={`Run frequency for ${title}`} value={schedule.enabled ? 'daily' : 'once'}
+                        onChange={event => chooseInputs(capability, inputs.sources, event.target.value as 'once' | 'daily')}>
+                        <option value="once">On demand</option><option value="daily">Daily schedule</option>
+                      </select></label>
+                      {schedule.enabled && <label>Daily time (UTC)<input type="time" aria-label={`Daily UTC time for ${capability}`} aria-invalid={Boolean(cardErrors[capability] && !cronOf(schedule.time))} aria-describedby={cardErrors[capability] ? `${formId}-${capability}-error` : undefined} value={schedule.time}
+                        onChange={event => { editCapability(capability); setScheduleEdits(current => new Set([...current, capability])); setSchedules(current => ({ ...current, [capability]: { ...schedule, time: event.target.value } })); }} /></label>}
+                    </div>
+                    {schedule.enabled && <p className="security-note">Daily runs require current approved access. Review access in the shared setup section.</p>}
+                    {capability === 'vulnerability_remediation' && <>
+                      <SecurityContinuumFields value={continuum} connection={selectedConnection} onChange={setContinuum} />
+                      <div className="security-capability-remediation">
+                        <h4>Remediation</h4>
+                        <label><input type="checkbox" checked={autoRemediate} onChange={event => setAutoRemediate(event.target.checked)} /> Automatically apply remediation after new Continuum scans</label>
+                        <p>One ADP developer Task repairs the eligible findings. You can also start remediation from a result.</p>
+                        <label>Repair delivery<select aria-label="Repair delivery" value={deliveryMode} onChange={event => setDeliveryMode(event.target.value as 'pull_request' | 'auto_merge')}>
+                          <option value="pull_request">Create a PR / MR</option><option value="auto_merge">Automatically merge after CI</option>
+                        </select></label>
+                        <p>Automatic merge requires passing checks and repository approvals. Applies to new repairs.</p>
+                        <div>
+                          <label><input type="checkbox" checked={autoRescan} onChange={event => setAutoRescan(event.target.checked)} /> Run a Continuum verification rescan after each repair</label>
+                          <p>Adds one paid scan of the repaired revision. Off by default.</p>
+                        </div>
+                      </div>
+                    </>}
+                    <details className="security-capability-advanced"><summary>Advanced {title.toLowerCase()} settings</summary>
                       <label><input type="checkbox" checked={inputs.enabled} onChange={event => {
                         editCapability(capability); setManualEdits(current => new Set([...current, capability])); setManuals(current => ({ ...current, [capability]: { ...inputs, enabled: event.target.checked } }));
                       }} /> Allow on-demand assessments</label>
@@ -610,7 +608,7 @@ export default function SecurityConfiguration({ productId, projectId, tenantId, 
                       <p>Workspace readiness: {workspace ? securityReadinessSummary(workspace.readiness) || 'Check access before running' : 'Select a verified workspace'}.</p>
                     </details>
                   </fieldset>
-                </details>}
+                </div>}
                 {available && <div className="security-capability-agent" data-security-setup-agent>
                   <SecuritySetupAgent key={`${tenantId}:${productId}:${projectId}:${capability}`} productId={productId} projectId={projectId}
                     tenantId={tenantId ?? configuration?.value.scope.tenant_id ?? ''} capability={capability} options={options}

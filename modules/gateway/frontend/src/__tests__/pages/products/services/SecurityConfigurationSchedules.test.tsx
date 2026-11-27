@@ -76,8 +76,6 @@ describe('Security scheduled assessments in the configuration page', () => {
   const card = (title: string) => screen.getByRole('region', { name: `${title} setup` });
   async function edit(title: string) {
     await screen.findByRole('region', { name: `${title} setup` });
-    const details = card(title).querySelector<HTMLDetailsElement>('.security-capability-fields')!;
-    if (!details.open) await userEvent.click(within(card(title)).getByText(/^(Edit setup|Setup fields)$/));
     return within(card(title));
   }
   const savedSettings = () => vi.mocked(saveSecurityConfiguration).mock.calls.at(-1)![2];
@@ -104,6 +102,11 @@ describe('Security scheduled assessments in the configuration page', () => {
     expect(card('Code scanning')).toHaveTextContent('Custom requirement packs and native pull-request review comments are not configured here');
     expect(screen.queryByRole('spinbutton', { name: 'Run deadline (seconds)' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Save setup' })).toHaveLength(1);
+    expect(screen.getByLabelText('Architecture input')).toBeVisible();
+    expect(screen.getByLabelText('Repository', { exact: true })).toBeVisible();
+    expect(screen.getByLabelText('Scan branch')).toBeVisible();
+    expect(screen.getByLabelText('Daily UTC time for code_review')).toBeVisible();
+    expect(screen.queryByText('Edit setup')).not.toBeInTheDocument();
   });
 
   it('keeps per-capability setup Tasks mounted and instructions separate from unsaved native edits', async () => {
@@ -296,7 +299,6 @@ describe('Security scheduled assessments in the configuration page', () => {
     vi.mocked(getSecurityOptions).mockResolvedValue({ ...options, capabilities: ['vulnerability_remediation'] } as never);
     vi.mocked(getSecurityConfiguration).mockResolvedValue({ value: { ...configurationValue, settings: { ...configurationValue.settings, capabilities: ['vulnerability_remediation'], triggers: [] } }, etag: '"configuration-four"' } as never);
     mount(); const fields = await edit('Code vulnerabilities');
-    await userEvent.click(fields.getByText('Optional verification rescan'));
     expect(fields.getByLabelText('Run a Continuum verification rescan after each repair')).not.toBeChecked();
     await userEvent.click(fields.getByLabelText('Run a Continuum verification rescan after each repair')); await save();
     expect(savedSettings().continuum_auto_rescan).toBe(true);

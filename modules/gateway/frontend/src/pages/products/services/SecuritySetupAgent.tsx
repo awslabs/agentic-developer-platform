@@ -40,7 +40,7 @@ export default function SecuritySetupAgent({ productId, projectId, tenantId, cap
     }
     const patch: SecurityAutofill = {};
     // Autofill only empty fields. A user choice, including edits during a Task,
-    // always wins. Selecting another source in the agent card cannot overwrite it.
+    // always wins.
     if (!current.connection && target) patch.connection = target;
     const connection = current.connection || target;
     const exactTarget = target && connection && sameRef(connection, target);
@@ -62,14 +62,13 @@ export default function SecuritySetupAgent({ productId, projectId, tenantId, cap
   return <ReleaseForm productId={productId} projectId={projectId} tenantId={tenantId} capability={capability}
     security={{ values, onAutofill: populate, selection: choices => {
       const selectedSource = current.branch || current.source;
-      const repository = choices.find(o => o.kind === 'repository' && o.connection_id === selectedSource?.source_connection_id
+      const repositories = choices.filter(o => o.kind === 'repository' && o.connection_id === selectedSource?.source_connection_id
         && (o.native_id === selectedSource?.record_id
           || selectedSource?.record_type === 'document' && selectedSource.record_id.startsWith(o.native_id + ':')));
       const targets = choices.filter(o => o.kind === 'environment' && o.connection_id === current.connection?.record_id
-        && (!current.region || o.region === current.region));
-      if (!repository && targets.length !== 1) return undefined;
+        && o.native_id === current.region);
       return {
-        repository_binding_id: repository?.binding_id ?? (capability === 'threat_model' ? null : ''),
+        repository_binding_id: repositories.length === 1 ? repositories[0].binding_id : capability === 'threat_model' ? null : '',
         repository_branch: current.branch?.record_revision || null,
         environment_binding_id: targets.length === 1 ? targets[0].binding_id : '',
       };

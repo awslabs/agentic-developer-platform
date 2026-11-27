@@ -187,7 +187,6 @@ it('shows the repository name without a home repository and saves the original p
   vi.mocked(saveSecurityConfiguration).mockResolvedValue(configuration as never);
   mount();
   await screen.findByRole('region', { name: 'Code scanning setup' });
-  await userEvent.click(within(screen.getByRole('region', { name: 'Code scanning setup' })).getByText('Edit setup'));
   expect(await screen.findByRole('option', { name: 'example/application' })).toBeInTheDocument();
   expect(screen.getByLabelText('Repository')).toHaveValue(JSON.stringify([source.tenant_id, source.project_id, source.source_connection_id, source.record_id]));
   await waitFor(() => expect(screen.getByLabelText('Scan branch')).toHaveValue('trunk'));
