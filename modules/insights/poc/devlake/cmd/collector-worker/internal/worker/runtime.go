@@ -187,8 +187,11 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		result = Result{BatchID: batchID, ContentDigest: batch.ContentSHA256, Items: len(batch.Items)}
 		if gateway.Claim.SourceRefresh {
 			cursor, readErr := collection.ReadVerifiedCheckpoint(ctx, writer, reader, job.Sources[0])
-			if readErr != nil || cursor == nil {
-				return result, collection.ErrIncomplete
+			if readErr != nil {
+				return result, readErr
+			}
+			if cursor == nil {
+				return result, traceError("checkpoint_missing", collection.ErrIncomplete)
 			}
 			var next pageContinuation
 			if json.Unmarshal([]byte(*cursor), &next) == nil && next.Kind != "" && next.Page > 0 {
@@ -234,9 +237,12 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		var err error
 		if gateway.Claim.SourceRefresh {
 			prior, readErr := collection.ReadVerifiedCheckpoint(ctx, writer, reader, source)
-			if readErr != nil || gateway.Claim.ContinuationCursor != "" &&
+			if readErr != nil {
+				return result, readErr
+			}
+			if gateway.Claim.ContinuationCursor != "" &&
 				(prior == nil || *prior != gateway.Claim.ContinuationCursor) {
-				return result, collection.ErrIncomplete
+				return result, traceError("checkpoint_cursor", collection.ErrIncomplete)
 			}
 			if source.FeedMode == "repository.deployments.v1" {
 				current, normalized, continuation, err = collectDeployments(ctx, gateway, writer,

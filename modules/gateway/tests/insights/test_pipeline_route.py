@@ -191,18 +191,30 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
         bindings[1].kind = "repository"
     if selection == "ongoing":
         bindings = bindings[:1]
-        db_session.add(ProductInsightsPolicy(
-            tenant_id=member.org_id, product_id=product_id, project_id=project_id,
-            enabled=True, feeds=[{"feed": "gitlab", "mode": "pipeline.runs.v1",
-                                  "binding_id": bindings[0].id, "binding_generation": bindings[0].generation}],
-        ))
+        db_session.add(
+            ProductInsightsPolicy(
+                tenant_id=member.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                enabled=True,
+                feeds=[{"feed": "gitlab", "mode": "pipeline.runs.v1", "binding_id": bindings[0].id, "binding_generation": bindings[0].generation}],
+            )
+        )
         for number in range(105):
             unrelated = {**root.identity, "record_id": f"unrelated-{number}"}
-            db_session.add(ConnectorEvidenceDependency(
-                tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
-                identity_hash=descriptor_digest(unrelated), identity=unrelated, revision=1,
-                policy_refs=[], depends_on=[], state="active",
-            ))
+            db_session.add(
+                ConnectorEvidenceDependency(
+                    tenant_id=member.org_id,
+                    project_id=project_id,
+                    cell_id="example-cell",
+                    identity_hash=descriptor_digest(unrelated),
+                    identity=unrelated,
+                    revision=1,
+                    policy_refs=[],
+                    depends_on=[],
+                    state="active",
+                )
+            )
     await db_session.commit()
     if selection == "single":
         bindings = bindings[:1]

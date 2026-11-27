@@ -1,9 +1,12 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
 )
 
 func TestFailureStageDoesNotExposeCause(t *testing.T) {
@@ -17,5 +20,13 @@ func TestFailureStageDoesNotExposeCause(t *testing.T) {
 	}
 	if FailureStage(secret) != "pickup" {
 		t.Fatal("unknown errors must remain redacted")
+	}
+}
+
+func TestFailureStageRetainsCheckpointValidationStage(t *testing.T) {
+	_, cause := collection.ReadVerifiedCheckpoint(context.Background(), nil, nil, collection.Source{})
+	err := traceError("collect_source", cause)
+	if FailureStage(err) != "collect_source/checkpoint_context" || !errors.Is(err, collection.ErrIncomplete) {
+		t.Fatalf("checkpoint diagnostic was lost: %s", FailureStage(err))
 	}
 }
