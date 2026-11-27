@@ -1,4 +1,5 @@
 import base64
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -54,6 +55,25 @@ def test_job_is_offline_credential_free_and_parser_cannot_write_input():
         assert not container.get("envFrom")
         assert container["securityContext"]["allowPrivilegeEscalation"] is False
         assert container["securityContext"]["capabilities"] == {"drop": ["ALL"]}
+
+
+def test_parser_status_accepts_descriptor_after_database_key_reordering(monkeypatch):
+    authority, plan, args = selected()
+    value = runtime.descriptor(authority, plan, args, IMAGE)
+    job = runtime.job_manifest(authority, value)
+    job["metadata"]["uid"] = "job-uid"
+    pod = {
+        "metadata": {"ownerReferences": [{"uid": "job-uid", "kind": "Job", "controller": True}]},
+        "spec": deepcopy(job["spec"]["template"]["spec"]),
+        "status": {},
+    }
+    persisted = json.loads(json.dumps(value, sort_keys=True))
+    kube = object.__new__(runtime.KubernetesParser)
+    monkeypatch.setattr(kube, "request", lambda *a, **kw: (200, {"items": [pod]}))
+    assert kube.pod(authority, persisted, job) == pod
+    persisted["archive_bytes"] += 1
+    with pytest.raises(HTTPException, match="container changed"):
+        kube.pod(authority, persisted, job)
 
 
 @pytest.mark.parametrize(
