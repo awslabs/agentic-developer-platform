@@ -63,7 +63,7 @@ def _authorized_read(storage, bucket, secret, parameters, *, gateway_url, opener
         raise reader.ReadError(503, "reader_deadline") from None
 
 
-def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
+def pipeline_router(gateway_url, storage, bucket, opener=urlopen, *, read_gateway_url=None):
     reader.query_limits()
     origin = urlsplit(gateway_url)
     if (
@@ -112,7 +112,7 @@ def pipeline_router(gateway_url, storage, bucket, opener=urlopen):
                     expires_at=expires_at,
                     cancelled=cancelled,
                     read_function=partial(
-                        _authorized_read, gateway_url=gateway_url, opener=opener,
+                        _authorized_read, gateway_url=read_gateway_url or gateway_url, opener=opener,
                         authorization=authorization, expires_at=expires_at,
                     ),
                 ),
