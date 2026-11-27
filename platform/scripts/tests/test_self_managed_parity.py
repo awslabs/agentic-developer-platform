@@ -18,16 +18,13 @@ WORKFLOW = (ROOT / ".github/workflows/gateway-deploy.yml").read_text()
 
 
 class SelfManagedParityTests(unittest.TestCase):
-    def test_configmap_chat_and_tools_keys_are_rendered_from_the_same_parameters(self):
+    def test_configmap_chat_keys_are_rendered_from_the_same_parameters(self):
         for key, parameter in (
             ("ADP_CHAT_INPUT_QUEUE_URL", "/adp/${ENVIRONMENT}/agent-gateway/chat-input-queue-url"),
             ("ADP_CHAT_RESPONSE_QUEUE_URL", "/adp/${ENVIRONMENT}/agent-gateway/response-queue-url"),
             ("BG_INTAKE_SESSIONS_TABLE", "/adp/${ENVIRONMENT}/agent-gateway/sessions-table"),
             ("BG_INTAKE_CONTEXT_TABLE", "/adp/${ENVIRONMENT}/agent-gateway/context-table"),
             ("BG_INTAKE_INGEST_FUNCTION", "/adp/${ENVIRONMENT}/agent-gateway/ingest-function"),
-            ("ADP_TOOLS_GATEWAY_ROLE_ARN", "/adp/${ENVIRONMENT}/tools/target-role-arn"),
-            ("ADP_TOOLS_FACADE_ROLE_ARN", "/adp/${ENVIRONMENT}/tools/caller-role-arn"),
-            ("ADP_TOOLS_ASSERTION_KEY_ARN", "/adp/${ENVIRONMENT}/tools/assertion-signing-key-arn"),
             ("ADP_CHAT_SANDBOX_CA_CONFIGMAP", "/adp/${ENVIRONMENT}/gateway/chat-sandbox-ca-configmap"),
         ):
             with self.subTest(key=key):
@@ -35,6 +32,14 @@ class SelfManagedParityTests(unittest.TestCase):
                 self.assertIn(f'{key}=$(get_ssm "{parameter}"', WORKFLOW)
                 self.assertIn(f's|__{key}__|${{{key}}}|g', DEPLOY_ALL)
                 self.assertIn(f's|__{key}__|${{{key}}}|g', WORKFLOW)
+
+    def test_tools_use_the_shared_published_or_prepared_resolver(self):
+        for renderer in (DEPLOY_ALL, WORKFLOW):
+            self.assertIn('modules/gateway/scripts/tools-gateway-config.py', renderer)
+            self.assertIn('"$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID")', renderer)
+            self.assertIn('read -r ADP_TOOLS_GATEWAY_ROLE_ARN ADP_TOOLS_FACADE_ROLE_ARN ADP_TOOLS_ASSERTION_KEY_ARN <<< "$TOOLS_GATEWAY_VALUES"', renderer)
+            for key in ("ADP_TOOLS_GATEWAY_ROLE_ARN", "ADP_TOOLS_FACADE_ROLE_ARN", "ADP_TOOLS_ASSERTION_KEY_ARN"):
+                self.assertIn(f's|__{key}__|${{{key}}}|g', renderer)
 
     def test_sandbox_data_url_is_derived_identically_from_the_ca_configmap_name(self):
         # Empty CA name -> empty URL; otherwise the fixed in-cluster listener (#7899).

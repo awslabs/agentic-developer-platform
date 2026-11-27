@@ -1882,12 +1882,11 @@ print(json.dumps(v, separators=(",", ":")))')
   ADP_MODEL_ROOT_BINDINGS_SED=$(printf '%s' "$ADP_MODEL_ROOT_BINDINGS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" bindings)
   ADP_ARC_MODEL_BINDINGS_RAW=$(get_authority_ssm "/adp/${ENVIRONMENT}/gateway/arc-model-bindings" "[]")
   ADP_ARC_MODEL_BINDINGS_SED=$(printf '%s' "$ADP_ARC_MODEL_BINDINGS_RAW" | python3 "$ROOT_DIR/platform/scripts/render-model-root-config.py" bindings)
-  # Chat intake, chat queues and tools-plane identities (parity with
-  # gateway-deploy.yml; the SSM parameters are published by the agent-factory
-  # and tools stacks). Empty values leave the corresponding surface disabled.
-  ADP_TOOLS_GATEWAY_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/target-role-arn" "")
-  ADP_TOOLS_FACADE_ROLE_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/caller-role-arn" "")
-  ADP_TOOLS_ASSERTION_KEY_ARN=$(_get_ssm "/adp/${ENVIRONMENT}/tools/assertion-signing-key-arn" "")
+  # Published Tools parameters take precedence. An installed, prepared Tools
+  # runtime has no release parameters yet; retain only its verified binding.
+  TOOLS_GATEWAY_VALUES=$(python3 "$ROOT_DIR/modules/gateway/scripts/tools-gateway-config.py" "$ENVIRONMENT" "$AWS_REGION" "$ACCOUNT_ID") \
+    || fail "Cannot resolve Tools runtime bindings"
+  read -r ADP_TOOLS_GATEWAY_ROLE_ARN ADP_TOOLS_FACADE_ROLE_ARN ADP_TOOLS_ASSERTION_KEY_ARN <<< "$TOOLS_GATEWAY_VALUES"
   NATIVE_CREDENTIALS_VALUES=$(python3 "${ROOT_DIR}/modules/gateway/scripts/native-credential-config.py" "$ENVIRONMENT" "$AWS_REGION" "${ACCOUNT_ID}")
   read -r ADP_NATIVE_CREDENTIALS_ENABLED ADP_NATIVE_CREDENTIALS_ISSUER ADP_NATIVE_CREDENTIALS_APPROVAL_ORIGIN ADP_NATIVE_CREDENTIALS_KEY_ID ADP_NATIVE_CREDENTIALS_KEY_ARN <<< "$NATIVE_CREDENTIALS_VALUES"
   BG_INTAKE_SESSIONS_TABLE=$(_get_ssm "/adp/${ENVIRONMENT}/agent-gateway/sessions-table" "adp-${ENVIRONMENT}-agent-gateway-sessions")
