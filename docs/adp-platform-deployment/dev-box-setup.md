@@ -98,6 +98,14 @@ future bindings for a fresh full-platform installation. Pass the same reviewed
 JSON on future published-release Dev Box updates; the launcher does not copy a dirty checkout's
 inputs. `--dev-box off` skips the module and cannot combine with its config.
 
+With `dashboard_enabled=true`, the installer also updates the existing gateway
+and frontend through their normal release checks. It creates the Crew dashboard
+edge through gateway Terraform, using CloudFront's hostname for a first setup,
+and reuses an existing configured Crew edge on updates. The selection and origin
+are retained for later upgrades. Dev Box works independently of the chat surface;
+the account's chat settings are preserved. Keep the release checkout and wait
+for the complete installer result before opening the Dev Box.
+
 The JSON's account, environment and region must match the active target before
 any provisioning. The release checkout retains rendered private inputs and the
 module's receipts under `.adp-dev-box/<env>/release`. The existing canonical
