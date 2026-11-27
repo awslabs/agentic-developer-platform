@@ -26,7 +26,8 @@ BEGIN
                  'db902ed429de0cd914efe352bb192bab72bcb410b6441fef8a8e207d7554b8d6',
                  '063c5665b420f80b123d8580fc56fe7ca2d30b85454feb6053b3f65e8c5878ff',
                  '44bbfa76c120e37f90b132917114f2a2ec5794d341226b09789da20a0bc412ac',
-                 '57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f')
+                 '57a353db189cf9dec23a74bd2bbe19cd9414b93c5c64c68686789f925f910d9f',
+                 'cf5c2d3956487ef2b2b07c02219e7d24de91b99e84a7b893bfdbbec222b7d748')
            OR status <> 'applied') THEN
         RAISE EXCEPTION 'incompatible schema receipt' USING ERRCODE = '55000';
     END IF;
@@ -408,7 +409,7 @@ BEGIN
             IF source_identity ? 'FeedMode' OR source_identity ? 'BindingGeneration' THEN
                 IF NOT coalesce(
                     (source_identity->>'Tool' IN ('github', 'gitlab') AND
-                     source_identity->>'FeedMode' IN ('repository.story_history.v1', 'pipeline.runs.v1')) OR
+                     source_identity->>'FeedMode' IN ('repository.story_history.v1', 'pipeline.runs.v1', 'repository.deployments.v1')) OR
                     (source_identity->>'Tool' = 'jira' AND source_identity->>'FeedMode' = 'backlog.issue_snapshot.v1'), false) OR
                    jsonb_typeof(source_identity->'BindingGeneration') IS DISTINCT FROM 'number' OR
                    coalesce(source_identity->>'BindingGeneration', '') !~ '^[1-9][0-9]*$' OR
@@ -450,7 +451,19 @@ BEGIN
             SELECT 1 FROM jsonb_array_elements_text(manifest->'SourceKeys') AS source(value)
             WHERE source.value::jsonb - 'FeedMode' - 'BindingGeneration' = key - 'Kind' - 'NativeID'
         ) THEN RAISE EXCEPTION 'item outside batch source coverage'; END IF;
-        IF (coalesce(key->>'Tool', '') IN ('sonarqube', 'jenkins', 'argocd', 'gitlab', 'pagerduty', 'linear', 'slack') OR
+        IF key->>'Kind' = 'deployment_observation' AND coalesce(doc->>'RemovalReason', '') = '' THEN
+            IF coalesce(key->>'Tool', '') NOT IN ('github', 'gitlab') OR
+               coalesce(doc->>'FieldMapVersion', '') <> 'repository-deployments/1' OR
+               doc->'RawDataOrigin' IS NOT NULL OR coalesce((doc->>'NativeConnectionID')::bigint, 0) <> 0 OR
+               (doc->'Links' IS NOT NULL AND doc->'Links' NOT IN ('null'::jsonb, '[]'::jsonb)) OR
+               NOT EXISTS (
+                   SELECT 1 FROM jsonb_array_elements_text(manifest->'SourceKeys') AS source(value)
+                   WHERE source.value::jsonb - 'FeedMode' - 'BindingGeneration' = key - 'Kind' - 'NativeID'
+                     AND source.value::jsonb->>'FeedMode' = 'repository.deployments.v1'
+               ) THEN
+                RAISE EXCEPTION 'deployment observation requires feed-qualified source without inferred links';
+            END IF;
+        ELSIF (coalesce(key->>'Tool', '') IN ('sonarqube', 'jenkins', 'argocd', 'gitlab', 'pagerduty', 'linear', 'slack') OR
             key->>'Tool' = 'github' AND key->>'Kind' IN ('cicd_pipelines', 'cicd_tasks')) AND
            coalesce(doc->>'RemovalReason', '') = '' THEN
             IF NOT (manifest ? 'SourceKeys' AND manifest ? 'SourceBindings') OR

@@ -3,6 +3,7 @@ package worker
 import (
 	"encoding/json"
 	"errors"
+	"github.com/apache/devlake/cmd/adp-collector-worker/internal/collection"
 )
 
 // StageError exposes a fixed operation name, never source payloads or driver errors.
@@ -21,6 +22,10 @@ func FailureStage(err error) string {
 			stage += "/" + nested
 		}
 		return stage
+	}
+	var batch *collection.BatchDatabaseError
+	if errors.As(err, &batch) {
+		return batch.DiagnosticStage()
 	}
 	return "pickup"
 }

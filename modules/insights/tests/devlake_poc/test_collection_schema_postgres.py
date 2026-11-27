@@ -255,6 +255,40 @@ class CollectionSchemaPostgresTest(unittest.TestCase):
                         self.assertEqual(bytes(row[0]), batch[1][0])
             self.assertEqual(writer.execute("SELECT count(*) FROM devlake_meta.collection_checkpoints").fetchone()[0], 4)
 
+    def test_deployments_seal_for_both_providers_and_reject_unscoped_payloads(self):
+        with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
+            for index, tool in enumerate(("github", "gitlab")):
+                self.begin(writer, index, f"deployment-{tool}")
+                base, checkpoints = self.feed_batch("repository.deployments.v1", collection_generation=index + 1)
+                manifest = json.loads(base[2])
+                old_key = manifest["SourceKeys"][0]
+                source = json.loads(old_key)
+                source["Tool"] = tool
+                source_key = encoded(source).decode()
+                manifest["SourceKeys"] = [source_key]
+                manifest["SourceBindings"] = {source_key: manifest["SourceBindings"][old_key]}
+                checkpoints[0]["source_key"] = source_key
+                item = json.loads(base[1][0])
+                item["Key"].update(Tool=tool, Kind="deployment_observation", NativeID="17:success:r1")
+                item["FieldMapVersion"] = "repository-deployments/1"
+
+                def packed(value):
+                    payload = encoded(value)
+                    doc = json.loads(encoded(manifest))
+                    doc["ItemDigests"] = [dict(Key=value["Key"], SHA256=hashlib.sha256(payload).hexdigest())]
+                    return (base[0], [payload], encoded(doc))
+
+                for mutation in ({"FieldMapVersion": "wrong"}, {"NativeConnectionID": 1},
+                                 {"RawDataOrigin": {}}, {"Links": [{"Relation": "inferred"}]}):
+                    with self.subTest(tool=tool, mutation=mutation):
+                        with self.assertRaises(self.pg.Error):
+                            self.seal(writer, packed({**item, **mutation}), index + 1, checkpoints)
+                valid = packed(item)
+                self.assertEqual(self.seal(writer, valid, index + 1, checkpoints), hashlib.sha256(valid[2]).digest())
+                with self.pg.connect(self.dsns["reader"]) as reader:
+                    stored = reader.execute("SELECT item_payload FROM devlake_meta.collection_batch_items WHERE batch_id=%s", (base[0],)).fetchone()[0]
+                    self.assertEqual(bytes(stored), valid[1][0])
+
     def test_feed_contract_upgrade_retains_legacy_batch_and_checkpoint(self):
         legacy, checkpoints = self.feed_batch("")
         with self.pg.connect(self.dsns["writer"], autocommit=True) as writer:
