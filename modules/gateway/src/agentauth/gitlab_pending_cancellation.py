@@ -158,6 +158,10 @@ class GitlabPendingCancellation:
             for row in (grant, authority):
                 require(datetime.fromisoformat(row["expires_at"]["S"].replace("Z", "+00:00")).tzinfo is not None)
             metadata = {key: execution[key] for key in ("gitlab_binding", "provider", "provider_instance", "provider_repository_id", "issue_number")}
+            # Admission seals its optional repository snapshot in the same
+            # digest. Legacy roots have no snapshot; never synthesize one.
+            if "repository_context" in execution:
+                metadata["repository_context"] = execution["repository_context"]
             require(dispatch["execution_metadata_digest"] == {"S": envelope_digest(metadata)})
             event = self.store.client.get_item(
                 TableName=self.events_table,
@@ -289,7 +293,7 @@ class GitlabPendingCancellation:
         }
         self.verify_receipt(ended, context, receipt)
         encoded = TypeSerializer().serialize(receipt)
-        update = unchanged(self.store.table, execution, absent=self.forbidden | CANCELLATION_FIELDS)
+        update = unchanged(self.store.table, execution, absent=self.forbidden | CANCELLATION_FIELDS | {"repository_context"})
         update["UpdateExpression"] = (
             "SET #ended = :ended, abort_command_id = :command, abort_body_digest = :digest, "
             f"abort_requested_at = :now, abort_requested_attempt = :attempt, {self.receipt_name} = :receipt"
