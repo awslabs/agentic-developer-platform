@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from collections import deque
 from collections.abc import Awaitable, Callable
 from copy import deepcopy
@@ -20,7 +21,8 @@ from src.knowledge import capability_configuration, indexed_passages, understand
 from src.knowledge.guide_routes import read_guides
 from src.knowledge.product_access import require_product_access
 from src.knowledge.product_sources import current_grant
-from src.knowledge.search import KnowledgeSearchRequest, search_knowledge
+from src.knowledge.search import KnowledgeSearchRequest, KnowledgeSearchResponse, search_knowledge
+from src.knowledge.search_billing import SearchBudgetUnavailable
 from src.shared.database import get_db
 from src.shared.database_agent_context import get_agent_context_db
 from src.shared.schemas.auth import TokenContext
@@ -275,8 +277,11 @@ async def _collect_claims(body, context_db, gateway_db, actor, product_id, resul
             continue
         source_coverage.append({"source_id": guide["source_id"], "kind": "guide", "coverage": guide.get("coverage", {})})
         for section in guide["sections"]:
+            content = section.get("body")
+            if isinstance(content, str):
+                content = content.split("\n\nCurrent cited source (", 1)[0]
             claim = _claim(
-                section.get("body"),
+                content,
                 source_id=guide["source_id"],
                 kind="guide",
                 native_revision=guide["analyzed_revision"],
@@ -329,7 +334,45 @@ def _partial_coverage(coverage):
     )
 
 
-def _rank_claims(claims):
+def _rank_claims(claims, question=""):
+    words = set(re.findall(r"[a-z0-9_]+", question.lower())) - {
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "by",
+        "can",
+        "do",
+        "does",
+        "for",
+        "from",
+        "how",
+        "i",
+        "in",
+        "is",
+        "it",
+        "of",
+        "on",
+        "or",
+        "the",
+        "this",
+        "to",
+        "what",
+        "where",
+        "which",
+        "with",
+    }
+
+    # Rank within each source before the existing fair source interleave.
+    # Evidence text/identities and the conservative output bound remain intact.
+    def relevance(claim):
+        tokens = set(re.findall(r"[a-z0-9_]+", claim["text"].lower()))
+        return len(words & tokens)
+
+    claims = sorted(claims, key=relevance, reverse=True)
     groups = {}
     for claim in claims:
         groups.setdefault(claim["source_id"], deque()).append(claim)
@@ -347,7 +390,7 @@ def _bound_claims(claims, body, model_token_limit):
     selected = []
     used_bytes = 0
     omissions = {"items": 0, "tokens": 0}
-    for claim in _rank_claims(claims):
+    for claim in _rank_claims(claims, body.question):
         size = len(json.dumps(claim, ensure_ascii=False, sort_keys=True).encode("utf-8"))
         if len(selected) >= body.max_items:
             omissions["items"] += 1
@@ -431,13 +474,20 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
     _, configuration = await capability_configuration.load(context_db, actor.org_id, product_id)
     if not configuration.capabilities.search:
         raise HTTPException(503, "Product search is unavailable")
-    result = await search_knowledge(
-        KnowledgeSearchRequest(query=body.question, scope="product", product_id=product_id, limit=20),
-        context_db,
-        gateway_db,
-        actor,
-        request,
-    )
+    search_failure = None
+    try:
+        result = await search_knowledge(
+            KnowledgeSearchRequest(query=body.question, scope="product", product_id=product_id, limit=20),
+            context_db,
+            gateway_db,
+            actor,
+            request,
+        )
+    except SearchBudgetUnavailable as error:
+        # No new search is authorized. Stored guide/service reads have their
+        # own current-access fences and remain useful without paid inference.
+        search_failure = error
+        result = KnowledgeSearchResponse(items=[], query=body.question)
     all_claims, source_coverage = await _collect_claims(body, context_db, gateway_db, actor, product_id, result)
     current_claims = [
         claim
@@ -446,6 +496,8 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
         or (claim["native_revision"] == claim["analyzed_revision"] and not claim.get("conflicting_revisions"))
     ]
     claims, truncation = _bound_claims(_cite(deepcopy(current_claims)), body, configuration.limits.model_tokens)
+    if search_failure is not None and not claims:
+        raise search_failure
     formatted = format_claims(deepcopy(claims))
     if before_release is not None:
         await before_release()
@@ -471,6 +523,8 @@ async def assemble_answer(body, context_db, gateway_db, actor, product_id, reque
     claims = validate_claims(formatted, claims)
     present = {claim["kind"] for claim in claims}
     missing = [kind for kind in ("repository", "guide", "service") if kind not in present]
+    if search_failure is not None:
+        missing.append("indexed_search")
     partial_sources = []
     for source in source_coverage:
         if _partial_coverage(source["coverage"]) and source not in partial_sources:

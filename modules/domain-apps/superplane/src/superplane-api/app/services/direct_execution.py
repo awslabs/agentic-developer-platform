@@ -42,6 +42,7 @@ from app.services.provisioning import ProvisioningUnavailable
 
 LEASE_DURATION = timedelta(minutes=15)
 logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
 
 
 def require_configured():
@@ -123,7 +124,6 @@ class IssueWorkspace(Workspace):
         # caller-supplied headers can use this observation adapter.
         if ((method != "GET" or body is not None) and not identity_review) or headers:
             raise OperationRefused("direct API Kubernetes access is observation-only")
-        await self.context.verify()
         if target.get("membership_credential") is not None:
             from app.services.management_nodes import eligible, owned_read, require
             from urllib.parse import parse_qs, urlsplit
@@ -145,6 +145,7 @@ class IssueWorkspace(Workspace):
                     )
                 require(False)
             if identity_review:
+                await self.context.verify()
                 return await Workspace.request(
                     self, operation, target, method, path, body=body
                 )
@@ -174,6 +175,7 @@ class IssueWorkspace(Workspace):
                 return httpx.Response(200, json={"items": nodes, "metadata": {}})
             # This adapter never authenticates to management with the Product
             # role. Workload reads retain the projected namespace member token.
+            await self.context.verify()
             namespace = "/namespaces/" + target["namespace"] + "/"
             require(
                 namespace in path
@@ -181,6 +183,7 @@ class IssueWorkspace(Workspace):
                 and "%" not in path.split("?", 1)[0]
             )
             return await Workspace.request(self, operation, target, method, path)
+        await self.context.verify()
         binding = target["registered_binding"]
         if target["endpoint"].rstrip("/") == self.management_endpoint:
             raise OperationRefused("registered target is the management API")

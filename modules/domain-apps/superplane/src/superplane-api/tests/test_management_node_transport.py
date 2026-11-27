@@ -88,11 +88,14 @@ def transport(monkeypatch, tmp_path):
         setup=None,
         refresh=None,
         thread_done=Event(),
+        setups=0,
+        authority=authority,
     )
 
     @contextmanager
     def management_clients(config_arg, authority_arg, workspace, verify):
         assert authority_arg is authority and workspace == "workspace"
+        state.setups += 1
         try:
             # Same read-only setup callback fan-out that caused ~150s of
             # repeated full gateway admission in the real operation.
@@ -129,6 +132,8 @@ def transport(monkeypatch, tmp_path):
 
     monkeypatch.setattr(api.rest_client.pool_manager, "request", http)
     yield state
+    if cached := getattr(context, "_management_node_transport", None):
+        cached.close()
     api.close()
 
 
@@ -162,8 +167,8 @@ async def test_real_sdk_auth_serialization_and_native_wire_boundary(
         transport.context, method, path, body=body, content_type=content_type
     )
     assert result.status_code == 200 and result.json() == transport.response
-    assert transport.events == ["native", "refresh", "native", "http", "native"]
-    assert transport.context.verify.await_count == 3
+    assert transport.events == ["refresh", "native", "http"]
+    assert transport.context.verify.await_count == 1
     called_method, url, kwargs = transport.calls[0]
     requested, actual = urlsplit(path), urlsplit(url)
     assert called_method == method
@@ -203,12 +208,18 @@ async def test_setup_or_auth_change_prevents_requested_wire_call(
     transport, monkeypatch, fault
 ):
     if fault == "revoked":
+        revoked = False
+
+        def revoke():
+            nonlocal revoked
+            revoked = True
 
         async def native(**_):
             transport.events.append("native")
-            if transport.events.count("native") > 1:
+            if revoked:
                 raise OperationRefused("native approval revoked")
 
+        transport.refresh = revoke
         transport.context.verify.side_effect = native
     elif fault == "expired":
         # Advance only the adapter clock during authentication. Even a later
@@ -272,6 +283,7 @@ async def test_only_actual_request_cancellation_stops_the_thread(
     if protected_cleanup:
         with pytest.raises(asyncio.CancelledError):
             await task
+    await nodes.close(transport.context)
     assert await asyncio.to_thread(transport.thread_done.wait, 5)
     assert len(transport.calls) == int(protected_cleanup)
 
@@ -306,3 +318,37 @@ async def test_terminal_node_reads_survive_but_csr_writes_stop(
                 transport.context, "PUT", CSR + "/csr-original/approval", body={}
             )
         assert transport.calls == []
+
+
+@pytest.mark.asyncio
+async def test_one_request_reuses_setup_but_rechecks_each_wire_call(transport):
+    await nodes.request(transport.context, "GET", NODE)
+    await nodes.request(transport.context, "PATCH", NODE, body=[])
+    assert transport.setups == 1
+    assert transport.context.verify.await_count == 2
+    assert transport.events == ["refresh", "native", "http"] * 2
+    assert not transport.thread_done.is_set()
+    await nodes.close(transport.context)
+    assert transport.thread_done.is_set()
+    with pytest.raises(OperationRefused):
+        await nodes.request(transport.context, "GET", NODE)
+    assert len(transport.calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_reused_transport_refuses_changed_installed_authority(transport):
+    await nodes.request(transport.context, "GET", NODE)
+    transport.authority.document["revision"] = "changed"
+    with pytest.raises(OperationRefused):
+        await nodes.request(transport.context, "PATCH", NODE, body=[])
+    assert transport.setups == 1 and len(transport.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_reused_transport_does_not_reuse_a_previous_authorization(transport):
+    await nodes.request(transport.context, "GET", NODE)
+    transport.context.verify.side_effect = OperationRefused("native approval revoked")
+    with pytest.raises(OperationRefused, match="native approval revoked"):
+        await nodes.request(transport.context, "PATCH", NODE, body=[])
+    assert transport.setups == 1
+    assert len(transport.calls) == 1

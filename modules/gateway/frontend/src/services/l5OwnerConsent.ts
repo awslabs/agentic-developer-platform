@@ -99,7 +99,9 @@ export function devOpsSetupDraft(settings: ConsentConfiguration['settings'], sco
     && empty(settings.triggers) && selected !== undefined && devOpsSetupTarget(settings, scope) !== null
     && empty(selected.integrations) && empty(selected.trigger_policies) && empty(selected.incident_sources)
     && !selected.prevention_enabled && !(selected.prevention_policy as { enabled?: boolean } | undefined)?.enabled
-    && (!selected.browser_launch_policy || selected.browser_launch_policy === 'disabled') && empty(selected.permitted_native_actions);
+    && (!selected.browser_launch_policy || selected.browser_launch_policy === 'disabled'
+      || selected.browser_launch_policy === 'scoped_session' && selected.authentication_mode === 'scoped_iam_federation')
+    && empty(selected.permitted_native_actions);
 }
 export function validConsentPreview(result: Versioned<ConsentPreview>, configuration: ConsentConfiguration,
   service: ConsentService, selection: ConsentSelection, binding?: ConsentBinding) {

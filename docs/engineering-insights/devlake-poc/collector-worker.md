@@ -102,6 +102,8 @@ availability in the cell namespace before rollout is ready. Its default remains 
 the worker retains deny-all ingress and only bounded egress. Enabled deployment
 starts one replica with `--config /etc/devlake-worker/config.json --pickup`.
 
+For ongoing collection on EKS Auto Mode, set `enable_dns_egress=true` after verifying the installed `ApplicationNetworkPolicy` API. The worker then selects Auto Mode nodes and follows rotating DNS answers only for its configured Gateway API, regional STS endpoint and RDS host. Existing default-deny and DNS rules remain in place. This setting defaults to false for existing deployments.
+
 The worker polls the Gateway every 15 seconds with jitter. Pickup checks the
 registered IAM consumer, its selected cell and both feature flags, and returns
 only stored tenant/job IDs; idle pickup opens no cell connection or provider

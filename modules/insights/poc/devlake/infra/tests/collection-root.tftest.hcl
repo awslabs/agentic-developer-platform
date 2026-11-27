@@ -24,7 +24,7 @@ run "disabled_collection_reads_no_shared_state" {
   assert {
     condition = (length(data.terraform_remote_state.platform) == 0 && length(aws_iam_role.worker) == 0 &&
       length(kubernetes_namespace_v1.collection) == 0 && length(kubernetes_deployment_v1.worker) == 0 &&
-    length(aws_iam_role_policy.worker_database) == 0 && length(aws_iam_policy.worker_boundary) == 0)
+    length(aws_iam_role_policy.worker_database) == 0 && length(aws_iam_policy.worker_boundary) == 0 && length(kubernetes_manifest.worker_dns_egress) == 0)
     error_message = "Default-off collection must not read shared state or provision resources."
   }
 }
@@ -222,4 +222,39 @@ run "reject_unregistered_reader" {
     reader_db_username        = "fixture_writer"
   }
   expect_failures = [aws_iam_role.worker[0]]
+}
+
+run "ongoing_collection_tracks_only_its_aws_destinations" {
+  command = plan
+  variables {
+    enable_dns_egress         = true
+    enabled                   = true
+    connectors_enabled        = true
+    cell_id                   = "fixture-cell"
+    existing_db_endpoint      = "fixture.cluster-abc.us-east-1.rds.amazonaws.com"
+    existing_db_resource_id   = "cluster-FIXTURE123"
+    ca_configmap_name         = "approved-rds-ca"
+    schema_manifest_sha256    = "cf5c2d3956487ef2b2b07c02219e7d24de91b99e84a7b893bfdbbec222b7d748"
+    worker_image              = "registry.example.invalid/worker@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    worker_config_secret_name = "approved-cell-config"
+    gateway_api_id            = "abc123def4"
+    gateway_stage             = "prod"
+    allowed_egress_cidrs      = ["10.0.0.0/24"]
+    worker_role_boundary_arn  = "arn:aws:iam::000000000000:policy/operator-approved-worker"
+    writer_db_username        = "fixture_writer"
+    reader_db_username        = "fixture_reader"
+  }
+  assert {
+    condition = (
+      kubernetes_deployment_v1.worker[0].spec[0].template[0].spec[0].node_selector["eks.amazonaws.com/compute-type"] == "auto" &&
+      length(kubernetes_manifest.worker_dns_egress) == 1 &&
+      length(kubernetes_manifest.worker_dns_egress[0].manifest.spec.egress) == 3 &&
+      kubernetes_manifest.worker_dns_egress[0].manifest.spec.egress[0].to[0].domainNames == ["abc123def4.execute-api.us-east-1.amazonaws.com"] &&
+      kubernetes_manifest.worker_dns_egress[0].manifest.spec.egress[1].to[0].domainNames == ["sts.us-east-1.amazonaws.com"] &&
+      kubernetes_manifest.worker_dns_egress[0].manifest.spec.egress[2].to[0].domainNames == [var.existing_db_endpoint] &&
+      kubernetes_manifest.worker_dns_egress[0].manifest.spec.egress[2].ports[0].port == 5432 &&
+      length(kubernetes_network_policy_v1.deny) == 1
+    )
+    error_message = "Ongoing collection must follow only its exact AWS hosts on enforcing nodes while retaining default deny."
+  }
 }

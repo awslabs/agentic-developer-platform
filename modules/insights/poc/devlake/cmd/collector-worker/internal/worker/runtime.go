@@ -96,6 +96,12 @@ func Poll(ctx context.Context, config Config, gateway *Gateway, open OpenPool, i
 }
 
 func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (result Result, returned error) {
+	stage := "recover"
+	defer func() {
+		if returned != nil {
+			returned = &StageError{Stage: stage, Err: returned}
+		}
+	}()
 	if err := collection.CheckFlags(); err != nil {
 		return result, err
 	}
@@ -113,10 +119,12 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		}
 		return *receipt, nil
 	}
+	stage = "manifest"
 	digest, err := collection.PinnedManifestDigest(config.SchemaPath, config.BuildManifestPath)
 	if err != nil {
 		return result, err
 	}
+	stage = "admission"
 	job, err := gateway.Admit(ctx, config.TenantID, config.JobID, config.ClaimKey)
 	if err != nil {
 		return result, err
@@ -130,6 +138,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	if len(job.Sources) < 1 || len(job.Sources) > 20 || open == nil {
 		return result, ErrWork
 	}
+	stage = "cell"
 	target, err := selectCell(job, gateway.Contexts, config.Cells)
 	if err != nil {
 		return result, err
@@ -139,6 +148,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		return result, ErrWork
 	}
 	poolConfig := celldb.Config{Host: target.Host, Database: target.Database, Username: target.Writer, Region: target.Region, CAPath: target.CAPath, MaxOpen: 2}
+	stage = "database"
 	writer, err := open(poolConfig)
 	if err != nil {
 		return result, err
@@ -155,6 +165,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	if now.IsZero() || now.After(time.Now().UTC()) || time.Since(now) > 30*time.Minute {
 		return result, ErrWork
 	}
+	stage = "schema_authority"
 	if err := collection.Admit(ctx, job, gateway, migration, digest, now); err != nil {
 		return result, err
 	}
@@ -199,6 +210,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 	if operation == config.JobID && attempt == gateway.Claim.AttemptID {
 		previous--
 	}
+	stage = "generation"
 	generation, err := collection.StartGeneration(ctx, writer, job, gateway, migration, digest, now, previous, config.JobID, gateway.Claim.AttemptID)
 	if err != nil {
 		return result, err
@@ -214,6 +226,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		return result, collection.ErrIncomplete
 	}
 	for _, source := range job.Sources {
+		stage = "collect_source"
 		var current collection.Reconciled
 		var normalized map[collection.NativeKey]collection.BatchItem
 		var continuation string
@@ -231,6 +244,9 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 					item.PolicyVersion = fmt.Sprint(gateway.Contexts[source].PolicyRevision)
 					normalized[key] = item
 				}
+			} else if job.StoryHistory {
+				current, normalized, continuation, err = collectAndProcessStoryWindow(ctx, gateway, writer, reader,
+					source, job, generation, gateway.Claim.ContinuationCursor, true)
 			} else if source.Tool == "github" {
 				current, normalized, continuation, err = collectAndProcessGithubWindow(ctx, gateway, writer,
 					source, job, generation, gateway.Claim.ContinuationCursor, true)
@@ -258,6 +274,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			checkpointCursor = continuation
 			result.ContinuationCursor = continuation
 		}
+		stage = "incremental_plan"
 		plan, checkpoint, err := collection.PlanPersistedIncremental(ctx, writer, reader, job.Sources, source, generation,
 			gateway, collection.SQLGenerationReader{DB: writer}, current, checkpointCursor,
 			!gateway.Claim.SourceRefresh && fullSourceEnumeration(job), job.Cutoff.UTC(), now)
@@ -286,6 +303,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		} else if source.Tool != "github" && source.Tool != "jira" {
 			fieldMap = "devlake-pinned"
 		}
+		stage = "prepare_items"
 		prepared, err := collection.PrepareIncrementalItems(plan, upserts, fmt.Sprint(gateway.Contexts[source].PolicyRevision), fieldMap, "schema-v2")
 		if err != nil {
 			return result, err
@@ -309,6 +327,7 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 		}
 		items = issues
 	}
+	stage = "prepare_batch"
 	batch, err := collection.PrepareSourceBatch(batchID, first.CellID, generation, items, job.Sources)
 	if err != nil {
 		return result, err
@@ -319,15 +338,18 @@ func Run(ctx context.Context, config Config, gateway *Gateway, open OpenPool) (r
 			legacyItems = append(legacyItems, item)
 		}
 	}
+	stage = "seal_batch"
 	sealed, err := collection.PersistAndSealPreparedBatch(ctx, writer, job.Sources, gateway, batch, checkpoints,
 		func(transaction *sql.Tx) error { return persist(ctx, transaction, legacyItems) })
 	if err != nil {
 		return result, err
 	}
 	sealedDurably = true
+	stage = "read_batch"
 	if err := collection.ReadSealedBatch(ctx, reader, batch); err != nil {
 		return result, err
 	}
+	stage = "read_domain"
 	if !job.StoryHistory {
 		if _, err := collection.QueryCollectedDomain(ctx, reader, job.Sources, gateway, job.Cutoff.UTC(), now); err != nil {
 			return result, err
@@ -354,16 +376,16 @@ func completedRefreshItems(items, history []collection.BatchItem, current collec
 	for _, record := range current.Exclusions {
 		selected[record.Key] = true
 	}
-	for _, item := range history {
-		if !selected[item.Key] {
-			items = append(items, item)
-			selected[item.Key] = true
-		}
-	}
 	for _, record := range current.Allowed {
 		if !selected[record.Key] {
 			items = append(items, normalized[record.Key])
 			selected[record.Key] = true
+		}
+	}
+	for _, item := range history {
+		if !selected[item.Key] {
+			items = append(items, item)
+			selected[item.Key] = true
 		}
 	}
 	return items
@@ -389,7 +411,13 @@ func jiraSnapshotSelection(sources []collection.Source) bool {
 	return len(sources) == 1 && sources[0].Tool == "jira" && sources[0].FeedMode == "backlog.issue_snapshot.v1"
 }
 
-func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open OpenPool, existing *sql.DB, receipt Result) error {
+func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open OpenPool, existing *sql.DB, receipt Result) (returned error) {
+	stage := "publication_export"
+	defer func() {
+		if returned != nil {
+			returned = traceError(stage, returned)
+		}
+	}()
 	continuation, sources, err := gateway.Export(ctx, receipt)
 	if err != nil {
 		return err
@@ -403,6 +431,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 	} else if !pipelineSelection(sources) && !jiraSnapshotSelection(sources) {
 		return nil
 	}
+	stage = "publication_reader"
 	reader := existing
 	if reader == nil {
 		target, err := selectCell(collection.Job{Sources: sources}, gateway.Contexts, config.Cells)
@@ -416,6 +445,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 		}
 		defer reader.Close()
 	}
+	stage = "publication_batch"
 	batch, err := collection.LoadSealedBatch(ctx, reader, continuation.CellID, receipt.BatchID)
 	if err != nil || batch.ContentSHA256 != receipt.ContentDigest || len(batch.Items) != receipt.Items || len(batch.SourceKeys) != len(sources) {
 		return ErrWork
@@ -429,6 +459,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 			return ErrWork
 		}
 	}
+	stage = "publication_pages"
 	var pages []collection.AuthorizedExportPage
 	var cursor string
 	items, totalBytes := 0, 0
@@ -460,6 +491,7 @@ func publishCompleted(ctx context.Context, config Config, gateway *Gateway, open
 	if items != receipt.Items {
 		return ErrWork
 	}
+	stage = "publication_upload"
 	return gateway.Publish(ctx, continuation.PublicationURL, continuation.PublicationToken, batch.Generation, pages)
 }
 
@@ -554,7 +586,10 @@ func pageKinds(tool string, pageSize int) ([]collectionPageKind, error) {
 	result := make([]collectionPageKind, 0, len(kinds))
 	for _, kind := range kinds {
 		limit := pageSize
-		if (kind == "pipeline_detail" || kind == "workflow_run") && limit > 10 {
+		if kind == "workflow_run" {
+			limit = 1
+		}
+		if kind == "pipeline_detail" && limit > 10 {
 			limit = 10
 		}
 		result = append(result, collectionPageKind{kind: kind, limit: limit})
@@ -621,7 +656,7 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 		kinds, err = storyPageKinds(source.Tool, job.PageSize)
 	}
 	if err != nil {
-		return result, nil, "", err
+		return result, nil, "", traceError("source_page_643", err)
 	}
 	until := gateway.Claim.WindowEnd
 	if until.IsZero() {
@@ -637,18 +672,18 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 	expectedGeneration := start.FeedGeneration
 	if startCursor != "" {
 		if !refresh || json.Unmarshal([]byte(startCursor), &start) != nil || start.Page < 1 || start.Page > 10000 {
-			return result, nil, "", collection.ErrIncomplete
+			return result, nil, "", traceError("source_page_659", collection.ErrIncomplete)
 		}
 		var saved pageContinuation
 		_ = json.Unmarshal([]byte(startCursor), &saved)
 		if saved.FeedMode != source.FeedMode || saved.FeedGeneration != expectedGeneration {
-			return result, nil, "", collection.ErrIncomplete
+			return result, nil, "", traceError("source_page_664", collection.ErrIncomplete)
 		}
 		if saved.Cutoff.IsZero() || saved.Until.IsZero() {
 			start = pageContinuation{Kind: kinds[0].kind, Page: 1, Cutoff: job.Cutoff, Until: until,
 				FeedMode: source.FeedMode, FeedGeneration: saved.FeedGeneration}
 		} else if !start.Cutoff.Equal(job.Cutoff) || start.Until.Before(start.Cutoff) || start.Until.After(until) {
-			return result, nil, "", collection.ErrIncomplete
+			return result, nil, "", traceError("source_page_670", collection.ErrIncomplete)
 		}
 	}
 	progress := start
@@ -687,7 +722,7 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 			for page := firstPage; ; page++ {
 				used++
 				if used > job.PageLimit || page > 10000 {
-					return result, nil, "", collection.ErrIncomplete
+					return result, nil, "", traceError("source_page_709", collection.ErrIncomplete)
 				}
 				var records []sourceapi.Record
 				var response Page
@@ -700,23 +735,23 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 							response, err = gateway.Page(ctx, source, kind, page, spec.limit)
 						}
 						if err != nil {
-							return collection.NativePage{}, err
+							return collection.NativePage{}, traceError("source_page_722", err)
 						}
-						records, err = sourceapi.DecodePage(source.Tool, kind, source.Scope, response.Payload, spec.limit, response.Private)
-						return collection.NativePage{}, err
+						records, err = sourceapi.DecodePage(source.Tool, kind, source.Scope, response.Payload, spec.limit, response.Private && !privateCollection(gateway.Contexts[source]))
+						return collection.NativePage{}, traceError("source_page_725", err)
 					})
 				if err != nil {
-					return result, nil, "", err
+					return result, nil, "", traceError("source_page_728", err)
 				}
 				if !response.Complete && (len(records) == 0 || !refresh && used == job.PageLimit) {
-					return result, nil, "", collection.ErrIncomplete
+					return result, nil, "", traceError("source_page_731", collection.ErrIncomplete)
 				}
 				for _, record := range records {
 					key := collection.NativeKey{CellID: source.CellID, TenantID: source.TenantID, ProjectID: source.ProjectID,
 						Tool: source.Tool, ConnectionID: source.ConnectionID, Scope: source.Scope, Kind: record.Kind, NativeID: record.ID}
 					total += len(record.Raw)
 					if total > byteLimit || seen[key] && !refresh {
-						return result, nil, "", collection.ErrIncomplete
+						return result, nil, "", traceError("source_page_738", collection.ErrIncomplete)
 					}
 					if refresh && record.Updated != nil && record.Updated.After(start.Until) {
 						if !seen[key] {
@@ -753,19 +788,19 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 						switch kind {
 						case "story_issue":
 							if record.Story == nil || record.Story.NativeNumber == "" {
-								return result, nil, "", collection.ErrIncomplete
+								return result, nil, "", traceError("source_page_775", collection.ErrIncomplete)
 							}
 							storyParents = append(storyParents, StoryParent{ID: record.ID, Number: record.Story.NativeNumber,
 								StoryID: record.ID, StoryNumber: record.Story.NativeNumber})
 						case "story_merge":
 							if record.Story == nil || record.Story.ParentID != parent.ID || record.Story.NativeNumber == "" {
-								return result, nil, "", collection.ErrIncomplete
+								return result, nil, "", traceError("source_page_781", collection.ErrIncomplete)
 							}
 							reviewParents = append(reviewParents, StoryParent{ID: record.ID, Number: record.Story.NativeNumber,
 								StoryID: parent.ID, StoryNumber: parent.Number})
 						default:
 							if record.Story == nil || record.Story.ParentID != parent.ID {
-								return result, nil, "", collection.ErrIncomplete
+								return result, nil, "", traceError("source_page_787", collection.ErrIncomplete)
 							}
 						}
 					}
@@ -791,13 +826,13 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 					}
 					encoded, err := json.Marshal(normalized)
 					if err != nil {
-						return result, nil, "", err
+						return result, nil, "", traceError("source_page_813", err)
 					}
 					items[key] = collection.BatchItem{Key: key, Revision: record.Revision, NativeBytes: record.Raw, NormalizedBytes: encoded,
 						PolicyVersion: fmt.Sprint(gateway.Contexts[source].PolicyRevision), FieldMapVersion: "provider-native-v1", SchemaVersion: "schema-v2"}
 					if source.Tool == "github" && kind == "pull_request" && record.URL != "" {
 						if _, duplicate := nativePulls[record.URL]; duplicate {
-							return result, nil, "", collection.ErrIncomplete
+							return result, nil, "", traceError("source_page_819", collection.ErrIncomplete)
 						}
 						nativePulls[record.URL] = key
 					}
@@ -814,7 +849,7 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 				}
 				if used == job.PageLimit {
 					if !refresh {
-						return result, nil, "", collection.ErrIncomplete
+						return result, nil, "", traceError("source_page_836", collection.ErrIncomplete)
 					}
 					nextCursor = progress.encode(kind, page+1)
 					goto collected
@@ -822,11 +857,14 @@ func collectWindow(ctx context.Context, gateway *Gateway, writer *sql.DB, source
 			}
 		}
 		if job.StoryHistory && kind == "story_issue" && len(storyParents) == 0 {
-			return result, nil, "", collection.ErrIncomplete
+			if refresh {
+				return result, items, "", nil
+			}
+			return result, nil, "", traceError("source_page_844", collection.ErrIncomplete)
 		}
 	}
 	if !found {
-		return result, nil, "", collection.ErrIncomplete
+		return result, nil, "", traceError("source_page_848", collection.ErrIncomplete)
 	}
 collected:
 	if refresh && nextCursor == "" && (progress.PreviousDigest == "" || progress.Digest != progress.PreviousDigest) {

@@ -1,0 +1,68 @@
+import { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import { Button } from '@/components/ui/Button';
+import { askProductKnowledge, listProductGuides, type ProductAnswer, type ProductGuide } from '@/services/knowledge';
+import { GuideSection, guideProse } from './GuideSection';
+
+export function ProductKnowledgeAnswer({ productId }: { productId: string }) {
+  const [open, setOpen] = useState(false);
+  const [question, setQuestion] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<{ productId: string; answer: ProductAnswer; guides: ProductGuide[] } | null>(null);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => {
+    setResult(null); setQuestion(''); setError(''); setBusy(false); setOpen(false);
+    return () => request.current?.abort();
+  }, [productId]);
+
+  async function ask() {
+    request.current?.abort();
+    const controller = new AbortController(); request.current = controller;
+    setBusy(true); setError(''); setResult(null);
+    try {
+      const [answer, guides] = await Promise.all([
+        askProductKnowledge(productId, question.trim(), controller.signal),
+        listProductGuides(productId, {}, controller.signal).catch(() => ({ guides: [] })),
+      ]);
+      if (!controller.signal.aborted) setResult({ productId, answer, guides: guides.guides });
+    } catch {
+      if (!controller.signal.aborted) setError('Knowledge could not answer this question. Check source availability or try again.');
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  const current = result?.productId === productId ? result : null;
+  const claims = current?.answer.sections.flatMap(section => section.claims) ?? [];
+  return <section aria-label="Ask Knowledge" className="mb-5">
+    <Button variant="secondary" aria-expanded={open} onClick={() => setOpen(value => !value)}>Ask Knowledge</Button>
+    {open && <div className="mt-3 rounded-lg border p-4">
+      <form onSubmit={event => { event.preventDefault(); if (question.trim() && !busy) void ask(); }}>
+        <label htmlFor="knowledge-question" className="block font-medium">What do you want to understand?</label>
+        <textarea id="knowledge-question" value={question} onChange={event => setQuestion(event.target.value)} maxLength={4096}
+          placeholder="Explain a workflow, find a calculation, or locate where to change behavior."
+          className="my-3 min-h-20 w-full rounded border px-3 py-2 dark:bg-gray-900" />
+        <Button type="submit" disabled={busy || !question.trim()}>{busy ? 'Finding evidence…' : 'Ask'}</Button>
+      </form>
+      {error && <p role="alert" className="mt-3">{error}</p>}
+      {current && <article aria-label="Knowledge answer" className="mt-5 space-y-6">
+        <h3 className="font-semibold">Answer from indexed evidence</h3>
+        {current.answer.coverage.status !== 'complete' && <p className="text-sm text-gray-600 dark:text-gray-400">This answer covers part of the available source material.</p>}
+        {!claims.length && <p>No supporting evidence was found. Try a component or workflow name.</p>}
+        {claims.map((claim, index) => {
+          const guide = current.guides.find(item => item.source_id === claim.source_id && item.analyzed_revision === claim.analyzed_revision
+            && item.sections.some(section => guideProse(section).trim() === claim.text.trim()));
+          const section = guide?.sections.find(item => guideProse(item).trim() === claim.text.trim());
+          return <div key={`${claim.citation_id}:${index}`} className="border-t pt-4">
+            {guide && section ? <GuideSection guide={guide} section={section} /> : <>
+              <div className="live-markdown overflow-x-auto break-words text-sm leading-7"><ReactMarkdown skipHtml remarkPlugins={[remarkGfm]}
+                components={{ img: () => null, a: ({ children }) => <span>{children}</span> }}>{claim.text}</ReactMarkdown></div>
+              <p className="mt-3 break-all text-xs text-gray-500">{claim.kind === 'service' ? 'Service result' : 'Indexed source'} · revision {claim.analyzed_revision} · {claim.evidence.length} citation(s)</p>
+            </>}
+          </div>;
+        })}
+      </article>}
+    </div>}
+  </section>;
+}

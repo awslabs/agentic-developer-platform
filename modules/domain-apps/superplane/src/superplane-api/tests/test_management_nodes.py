@@ -273,7 +273,12 @@ async def test_original_join_prepare_ready_and_delete(allocation):
     assert provider.aws.call_args.kwargs["Filters"] == [
         {"Key": "ActivationIds", "Values": ["original-activation"]}
     ]
+    calls.clear()
     assert await nodes.prepare(provider, 0)
+    assert sum(
+        method == "GET" and path.startswith("/api/v1/nodes/")
+        for method, path, _ in calls
+    ) == 1
     instance = {
         "InstanceId": receipt["instance_id"],
         "SuperplaneRegion": "us-east-1",

@@ -155,7 +155,7 @@ func TestStoryRecoveryRequiresReaderBeforePublication(test *testing.T) {
 	defer server.Close()
 	gateway := &Gateway{URL: server.URL, Client: server.Client(), Sign: func(*http.Request, []byte) error { return nil }}
 	result, err := Run(test.Context(), Config{TenantID: "tenant", JobID: "job", ClaimKey: "original-claim"}, gateway, nil)
-	if err != ErrWork || result != want || !gateway.PublicationRequired || !gateway.RecoveredClaim.StoryHistory {
+	if !errors.Is(err, ErrWork) || result != want || !gateway.PublicationRequired || !gateway.RecoveredClaim.StoryHistory {
 		test.Fatalf("unpublished story receipt was acknowledged without a reader: %+v %v", result, err)
 	}
 }

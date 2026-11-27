@@ -56,7 +56,8 @@ it('renders hostile generated prose and cited source as inert text', async () =>
   vi.mocked(getProductGuide).mockResolvedValue({ ...guide, sections: [section] });
   const view = render(<ProductGuidesPanel productId="product-a" />);
   await userEvent.click(await screen.findByRole('button', { name: section.title }));
-  expect(await screen.findByText((text) => text.includes(hostile) && text.includes(source))).toBeInTheDocument();
+  expect(await screen.findByText((text) => text.includes(source))).toBeInTheDocument();
+  expect(view.container.querySelector('.live-markdown')).not.toHaveTextContent(source);
   expect(screen.getByRole('article', { name: 'Guide sections' })).toHaveTextContent(section.title);
   expect(screen.getByRole('article', { name: 'Guide sections' })).toHaveTextContent(section.source_paths[0]);
   expect(view.container.querySelector('img,script,svg,iframe,a[href]')).toBeNull();
@@ -102,4 +103,27 @@ it('filters by repository name and discards an outstanding read on filter change
   expect(screen.queryByRole('button', { name: 'Usage' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Web overview' })).toBeVisible();
   await waitFor(() => expect(screen.queryByRole('article')).not.toBeInTheDocument());
+});
+
+it('lets a reader navigate formatted explanations and follow the indexed source without reading excerpts', async () => {
+  const detailed = { ...guide, source_url: 'https://github.com/example/learning', sections: [
+    { ...guide.sections[0], body: 'Progress becomes mastery. [calculation](app.py#L1)\n\n| Input | Result |\n| --- | --- |\n| Progress | Mastery |\n\n```js\nmastery(progress)\n```\n\nCurrent cited source (app.py at revision-a):\nRAW SOURCE ONLY' },
+    { ...guide.sections[0], section_id: 'persistence', title: 'Progress persistence', order: 2, body: 'Progress is saved locally.' },
+  ] };
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [detailed] });
+  vi.mocked(getProductGuide).mockResolvedValue(detailed);
+  render(<ProductGuidesPanel productId="product-a" />);
+  await userEvent.click(await screen.findByRole('button', { name: 'Usage' }));
+  expect(await screen.findByRole('table')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'calculation' })).toHaveAttribute('href', 'https://github.com/example/learning/blob/revision-a/app.py#L1');
+  expect(document.querySelector('.live-markdown pre')).toHaveTextContent('mastery(progress)');
+  expect(document.querySelector('.live-markdown')).not.toHaveTextContent('RAW SOURCE ONLY');
+  expect(screen.getByText(/RAW SOURCE ONLY/)).not.toBeVisible();
+  const section = screen.getByRole('button', { name: 'Progress persistence' });
+  section.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(screen.getByRole('article')).toHaveTextContent('Progress is saved locally.');
+  expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Previous section' }));
+  expect(screen.getByRole('table')).toBeVisible();
 });

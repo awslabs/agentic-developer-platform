@@ -9,9 +9,11 @@ import base64
 import hashlib
 import ipaddress
 import json
+import logging
 import re
 import shlex
 import socket
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -46,6 +48,26 @@ KINDS = {
     "gpu_clusters": ("gpu_cluster_ids", "gpu_cluster"),
 }
 ACTIVE = {"PENDING", "WAITING", "RUNNING"}
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+
+async def timed_observation(provider, row, phase, call):
+    started = time.monotonic()
+    outcome = "interrupted"
+    try:
+        result = await call
+        outcome = "completed"
+        return result
+    finally:
+        logger.info(
+            "execution observation: operation_id=%s action=%s phase=%s duration_ms=%.1f outcome=%s",
+            provider.context.record.operation_id,
+            row["operation_kind"],
+            phase,
+            (time.monotonic() - started) * 1000,
+            outcome,
+        )
 
 
 def require(value, message="Original hybrid execution binding differs"):
@@ -368,7 +390,7 @@ class IssueNebiusProvider(Provider):
         )
         return item
 
-    async def observe_node(self, index):
+    async def observe_node(self, index, *, include_document=False):
         managed = await self.managed(index)
         if managed is None:
             return None
@@ -420,7 +442,9 @@ class IssueNebiusProvider(Provider):
         }
         self.meta["nodes"][str(index)] = result
         await self.save()
-        return result
+        # Preparation can use this same fresh, validated read. Do not persist
+        # the document or reuse it across execution requests.
+        return (result, node) if include_document else result
 
 
 class NebiusFinalizer(Finalizer):
@@ -1138,7 +1162,9 @@ async def execute(context, action, *, provider_type=None):
                 newly_observed = False
                 finalized_nodes = []
                 for row in await context.journal():
-                    status, result = await status_for(provider, row)
+                    status, result = await timed_observation(
+                        provider, row, "provider-status", status_for(provider, row)
+                    )
                     observations.append(
                         {
                             "action": "down"
@@ -1148,7 +1174,12 @@ async def execute(context, action, *, provider_type=None):
                             "status": status,
                         }
                     )
-                    changed = await observe(provider, row, status, result)
+                    changed = await timed_observation(
+                        provider,
+                        row,
+                        "native-observation",
+                        observe(provider, row, status, result),
+                    )
                     newly_observed = newly_observed or bool(changed)
                     async with context.owner.operation_connect() as connection:
                         confirmed = await read_call(
@@ -1293,7 +1324,12 @@ async def execute(context, action, *, provider_type=None):
                     "SELECT pg_advisory_unlock(hashtextextended($1,0))", key
                 )
     finally:
-        await sky.aclose()
+        from app.services.management_nodes import close
+
+        try:
+            await close(context)
+        finally:
+            await sky.aclose()
 
 
 async def provider_private_routes(provider, inventory):

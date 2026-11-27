@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type CheckpointUpdate struct {
@@ -104,14 +106,14 @@ func PersistAndSealPreparedBatch(ctx context.Context, db *sql.DB, sources []Sour
 			return "", ErrBatch
 		}
 		if err := persist(transaction); err != nil {
-			return "", ErrBatch
+			return "", batchDatabaseError("persist", err)
 		}
 	}
 	var returned []byte
 	if err := transaction.QueryRowContext(ctx,
 		"SELECT devlake_meta.seal_batch($1, $2, $3, $4::bytea[], $5::bytea, $6::jsonb)",
 		batch.CellID, batch.Generation, batch.BatchID, items, manifest, checkpointPayload).Scan(&returned); err != nil {
-		return "", ErrBatch
+		return "", batchDatabaseError("seal", err)
 	}
 	if hex.EncodeToString(returned) != batch.ContentSHA256 {
 		return "", ErrBatch
@@ -128,4 +130,35 @@ func PersistAndSealPreparedBatch(ctx context.Context, db *sql.DB, sources []Sour
 		return "", ErrBatch
 	}
 	return batch.ContentSHA256, nil
+}
+
+// BatchDatabaseError reports only bounded SQL codes and known schema invariants.
+// Driver messages, SQL detail and native payloads never leave the process.
+type BatchDatabaseError struct{ stage string }
+
+func (e *BatchDatabaseError) Error() string           { return "collection_batch_" + e.stage }
+func (e *BatchDatabaseError) Unwrap() error           { return ErrBatch }
+func (e *BatchDatabaseError) DiagnosticStage() string { return e.stage }
+func batchDatabaseError(operation string, err error) error {
+	stage := operation + "_database"
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) {
+		switch pg.Code {
+		case "40001", "42501", "23505", "23503", "23514", "P0001":
+			stage += "_" + pg.Code
+		}
+		switch pg.Message {
+		case "invalid feed-qualified source coverage":
+			stage += "_feed_coverage"
+		case "expanded native record requires scoped raw origin without inferred links":
+			stage += "_raw_origin"
+		case "checkpoint changed":
+			stage += "_checkpoint"
+		case "sealed batch conflict":
+			stage += "_batch_conflict"
+		case "batch item identity or digest mismatch":
+			stage += "_identity"
+		}
+	}
+	return &BatchDatabaseError{stage: stage}
 }

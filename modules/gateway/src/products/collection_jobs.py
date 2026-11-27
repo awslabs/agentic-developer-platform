@@ -437,6 +437,24 @@ async def admit_insights_job(
         expires_at=now + timedelta(minutes=30),
     )
     db.add(grant)
+    # The enabled project feed authorizes collection and publication together.
+    # Keep export authority bounded to this owner, cell, binding and source pin.
+    if body.mode is not None:
+        db.add(
+            ConnectorCollectionGrant(
+                tenant_id=grant.tenant_id,
+                project_id=grant.project_id,
+                binding_id=grant.binding_id,
+                binding_generation=grant.binding_generation,
+                cell_id=grant.cell_id,
+                consumer=grant.consumer,
+                purpose="export",
+                source_selections=grant.source_selections,
+                granting_actor_id=grant.granting_actor_id,
+                policy_revision=grant.policy_revision,
+                expires_at=grant.expires_at,
+            )
+        )
     await db.flush()
     if native_gitlab:
         db.add(
@@ -523,6 +541,7 @@ async def pickup_job(body: PickupInput, request: Request, response: Response, db
                         ProductOperation.request["jira_publication_required"].as_boolean().is_(True),
                     ),
                     ProductOperation.request["published_version"].as_string().is_(None),
+                    ProductOperation.receipt["continuation_cursor"].as_string().is_(None),
                 ),
             ),
         )
@@ -1285,7 +1304,7 @@ async def finish_job(tenant: str, job_id: str, body: FinishInput, request: Reque
         await authorize_children(db, actor, job, children)
     await retire_job(db, job, children, body.state, body.content_digest)
     if body.continuation_cursor is not None:
-        job.request = {**job.request, "pipeline_publication_required": False, "jira_publication_required": False}
+        job.request = {**job.request, "pipeline_publication_required": False, "story_publication_required": False, "jira_publication_required": False}
     job.receipt = receipt
     for child, _ in children:
         child.receipt = receipt

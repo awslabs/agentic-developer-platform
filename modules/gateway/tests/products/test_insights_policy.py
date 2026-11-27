@@ -548,3 +548,57 @@ async def test_ci_01_01_managed_gitlab_admission_reuses_current_home(test_client
     grant = await db_session.get(ConnectorCollectionGrant, (source_member.org_id, job.request["grant_ids"][0]))
     assert grant.source_selections[0]["source_connection_id"] == product.id
     assert job.request["insights_admission"]["policy_revision"] == saved.json()["revision"]
+
+
+@pytest.mark.asyncio
+async def test_scheduled_feed_can_export_without_a_manual_expiring_grant(test_client, db_session, two_sources):  # noqa: F811
+    policy_path, body, admission, binding = await configured_workload(test_client, db_session, two_sources)
+    mode = "backlog.issue_snapshot.v1"
+    body["feeds"] = [{**body["feeds"][0], "mode": mode}]
+    assert (await test_client.put(policy_path, json=body)).status_code == 200
+    admitted = await test_client.post(
+        "/internal/v1/collection-jobs/insights-admission",
+        json={**admission, "mode": mode},
+        headers={"Idempotency-Key": "scheduled_export_authority_1234"},
+    )
+    assert admitted.status_code == 201, admitted.text
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], admitted.json()["job_id"]))
+    collection = await db_session.get(ConnectorCollectionGrant, (two_sources["tenant"], job.request["grant_ids"][0]))
+    exports = (
+        await db_session.scalars(
+            select(ConnectorCollectionGrant).where(
+                ConnectorCollectionGrant.binding_id == binding.id,
+                ConnectorCollectionGrant.purpose == "export",
+            )
+        )
+    ).all()
+    assert len(exports) == 1
+    export = exports[0]
+    for field in (
+        "tenant_id",
+        "project_id",
+        "binding_id",
+        "binding_generation",
+        "cell_id",
+        "consumer",
+        "source_selections",
+        "granting_actor_id",
+        "policy_revision",
+        "expires_at",
+    ):
+        assert getattr(export, field) == getattr(collection, field)
+    path = f"/internal/v1/collection-jobs/{two_sources['tenant']}/{job.id}"
+    claim = await test_client.post(path + "/claim", json={"claim_key": "scheduled_export_claim_1234"})
+    assert claim.status_code == 200, claim.text
+    lease = {key: claim.json()[key] for key in ("attempt_id", "lease_fence")}
+    finished = await test_client.post(
+        path + "/finish",
+        json={**lease, "state": "succeeded", "content_digest": "a" * 64, "batch_id": "12345678-1234-1234-1234-123456789abc", "items": 0},
+    )
+    assert finished.status_code == 200, finished.text
+    result = await test_client.post(path + "/export", json=lease)
+    assert result.status_code == 200, result.text
+    disabled = await test_client.put(policy_path, json={**body, "expected_revision": 1, "enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    denied = await test_client.post(path + "/export", json=lease)
+    assert denied.status_code in (404, 409), denied.text

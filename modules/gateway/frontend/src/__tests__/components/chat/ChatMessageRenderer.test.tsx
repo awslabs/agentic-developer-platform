@@ -9,10 +9,10 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ChatMessageRenderer } from '@/components/chat/ChatMessageRenderer';
-import { getProductMap } from '@/services/knowledge';
+import { getProductMap, listProductGuides } from '@/services/knowledge';
 import type { ChatMessage } from '@/types/chat';
 
-vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn() }));
+vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), listProductGuides: vi.fn() }));
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -320,6 +320,7 @@ describe('ChatMessageRenderer', () => {
 
 it('opens the authorized architecture view only after an assistant answer completes', async () => {
   const product = '10000000-0000-4000-8000-000000000001';
+  vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
   vi.mocked(getProductMap).mockResolvedValue({ schema_version: 1, product_id: product, groups: [], components: [], edges: [],
     coverage: { status: 'partial', omissions: ['no_current_publications'], analyzed_revisions: [], source_count: 0, max_nodes: 200, truncated: false } });
   const message = makeMessage({ status: 'streaming', evidence: { status: 'partial', coverage: [], sources: [], has_more: false,
@@ -330,4 +331,5 @@ it('opens the authorized architecture view only after an assistant answer comple
   rerender(<ChatMessageRenderer message={{ ...message, status: 'complete' }} />);
   expect(await screen.findByText(/No current architecture has been verified/)).toBeVisible();
   expect(getProductMap).toHaveBeenCalledWith(product, expect.any(AbortSignal), { overview: true, directory: '', source_id: undefined });
+  expect(listProductGuides).toHaveBeenCalledWith(product, {}, expect.any(AbortSignal));
 });

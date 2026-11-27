@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { sourceLabel } from './sourceLabel';
+import { GuideSection } from './GuideSection';
 import { IndexedAt } from './IndexedAt';
 import { getProductGuide, listProductGuides, type ProductGuide } from '@/services/knowledge';
 
@@ -11,6 +12,7 @@ export function ProductGuidesPanel({ productId, emptyState }: { productId: strin
   const [coverage, setCoverage] = useState<ProductGuide['coverage'] | null>(null);
   const [selected, setSelected] = useState<ProductGuide | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sectionId, setSectionId] = useState('');
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
   const [stale, setStale] = useState(false);
@@ -49,6 +51,7 @@ export function ProductGuidesPanel({ productId, emptyState }: { productId: strin
         return;
       }
       setSelected(detail);
+      setSectionId(detail.sections[0]?.section_id ?? '');
     } catch {
       if (!controller.signal.aborted) setStale(true);
     } finally {
@@ -84,17 +87,28 @@ export function ProductGuidesPanel({ productId, emptyState }: { productId: strin
       </div>)}
       {reading && <p role="status">Loading guide sections…</p>}
       {stale && <p role="alert">This guide changed or became unavailable. Refresh guides before reading.</p>}
-      {selected && <article aria-label="Guide sections" className="mt-4 space-y-4">
-        {selected.sections.map(section => <section key={section.section_id}>
-          <h4 className="font-semibold">{section.title}</h4>
-          <p className="whitespace-pre-wrap">{section.body}</p>
-          <details className="text-sm"><summary className="cursor-pointer">Source details</summary>
-          <p className="break-all">Source revision {section.source_revision}; {section.citations.length} versioned citation(s).</p>
-          <ol>{section.citations.map((citation, index) => <li key={`${citation.version_id}:${index}`} className="text-sm">
-            {section.source_paths?.[index] || 'Source artifact'}: evidence version {citation.version_id}, bytes {citation.start}–{citation.end}
-          </li>)}</ol></details>
-        </section>)}
-      </article>}
+      {selected && <div className="mt-6 grid items-start gap-6 lg:grid-cols-[16rem_minmax(0,1fr)]">
+        <nav aria-label="Guide sections" className="max-h-[65vh] overflow-y-auto rounded-lg border p-3 lg:sticky lg:top-4">
+          <h4 className="mb-2 font-semibold">In this guide</h4>
+          {selected.sections.map(section => <button key={section.section_id} type="button"
+            aria-current={sectionId === section.section_id ? 'location' : undefined}
+            onClick={() => setSectionId(section.section_id)}
+            className={`block w-full rounded px-3 py-2 text-left text-sm ${sectionId === section.section_id
+              ? 'bg-blue-50 font-semibold text-blue-800 dark:bg-blue-950 dark:text-blue-200' : 'hover:bg-gray-100 dark:hover:bg-gray-800'}`}>
+            {section.title}
+          </button>)}
+        </nav>
+        <article aria-label="Guide sections" className="min-w-0">
+          {selected.sections.filter(section => section.section_id === sectionId).map(section =>
+            <GuideSection key={section.section_id} guide={selected} section={section} />)}
+          <div className="mt-6 flex justify-between gap-3 border-t pt-4">
+            {selected.sections.findIndex(section => section.section_id === sectionId) > 0
+              ? <Button variant="secondary" onClick={() => setSectionId(selected.sections[selected.sections.findIndex(section => section.section_id === sectionId) - 1].section_id)}>Previous section</Button> : <span />}
+            {selected.sections.findIndex(section => section.section_id === sectionId) < selected.sections.length - 1 &&
+              <Button variant="secondary" onClick={() => setSectionId(selected.sections[selected.sections.findIndex(section => section.section_id === sectionId) + 1].section_id)}>Next section</Button>}
+          </div>
+        </article>
+      </div>}
     </Card>
   </section>;
 }

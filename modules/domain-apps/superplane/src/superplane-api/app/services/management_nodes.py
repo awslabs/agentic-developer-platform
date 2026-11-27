@@ -7,8 +7,9 @@ proxy. The Product session and the namespace member token never enter it.
 import asyncio
 from datetime import UTC, datetime
 import ipaddress
+import json
 import re
-from threading import Event
+from threading import Event, Lock
 from urllib.parse import quote
 
 import httpx
@@ -29,15 +30,61 @@ def eligible(target):
     )
 
 
+class _RequestTransport:
+    """One installed client for one execution request; every wire call is checked."""
+
+    def __init__(self, binding, deadline):
+        self.binding, self.deadline = binding, deadline
+        self.lock, self.closed = Lock(), Event()
+        self.active = None
+        self.manager = self.issuer = None
+
+    def verify_setup(self):
+        require(
+            not self.closed.is_set()
+            and self.active is not None
+            and not self.active.is_set()
+            and datetime.now(UTC) < self.deadline
+        )
+
+    def client(self, config, authority, workspace):
+        self.verify_setup()
+        if self.manager is None:
+            from app.services.management_registration import management_clients
+
+            manager = management_clients(config, authority, workspace, self.verify_setup)
+            issuer, _ = manager.__enter__()
+            self.manager, self.issuer = manager, issuer
+        self.issuer._verify_transport()
+        return self.issuer
+
+    def close(self):
+        self.closed.set()
+        # Cancellation can leave to_thread running. Let its bounded wire call
+        # finish before closing the client; its next setup/wire check refuses.
+        with self.lock:
+            if self.manager is not None:
+                self.manager.__exit__(None, None, None)
+                self.manager = None
+
+
+async def close(context):
+    transport = getattr(context, "_management_node_transport", None)
+    if transport is not None:
+        await asyncio.to_thread(transport.close)
+
+
 async def request(context, method, path, *, body=None, content_type=None):
     """Private fixed-resource transport; callers validate original allocation IDs."""
     from app.services.management_registration import (
         configuration,
         installed,
-        management_clients,
     )
 
-    await context.verify(require_active=method != "GET")
+    # The execution was admitted before this adapter is reached. Recheck full
+    # current authority once, after SDK setup and immediately before the wire
+    # call below; repeating it before setup and after every reply adds no new
+    # effect boundary. Subsequent mutations and native settlement verify again.
     target = context.target
     require(eligible(target))
     config, entry = configuration(None)
@@ -82,6 +129,14 @@ async def request(context, method, path, *, body=None, content_type=None):
         Plan.operation_deadline(context.operation),
     )
     stopped = Event()
+    binding = json.dumps(
+        [config, authority.document, str(context.intent.workspace_id)], sort_keys=True
+    )
+    transport = getattr(context, "_management_node_transport", None)
+    if transport is None:
+        transport = _RequestTransport(binding, deadline)
+        context._management_node_transport = transport
+    require(transport.binding == binding)
 
     def verify_setup():
         # Transport construction performs only issuer/entry/cluster and policy
@@ -106,10 +161,9 @@ async def request(context, method, path, *, body=None, content_type=None):
     def execute():
         from kubernetes.client.exceptions import ApiException
 
-        with management_clients(
-            config, authority, str(context.intent.workspace_id), verify_setup
-        ) as (issuer, _):
-            issuer._verify_transport()
+        with transport.lock:
+            transport.active = stopped
+            issuer = transport.client(config, authority, str(context.intent.workspace_id))
             api = issuer.client.client
             wire = api.rest_client.request
 
@@ -165,12 +219,12 @@ async def request(context, method, path, *, body=None, content_type=None):
 
     try:
         response = await asyncio.to_thread(execute)
+        verify_setup()
     finally:
         # to_thread keeps running after coroutine cancellation. Its next setup
         # or pre-wire check must refuse before this request's clients are closed.
         stopped.set()
     require(len(response.content) <= 4 * 2**20)
-    await context.verify()
     return response
 
 
@@ -228,13 +282,11 @@ def evidence(receipt):
 
 
 async def prepare(provider, index):
-    receipt = await provider.observe_node(index)
-    if receipt is None:
+    observed = await provider.observe_node(index, include_document=True)
+    if observed is None:
         return False
+    receipt, node = observed
     original = evidence(receipt)
-    response = await owned_read(provider, receipt["name"])
-    require(response.status_code == 200)
-    node = response.json()
     validate_node(node, original)
     labels = node["metadata"].get("labels", {})
     wanted = {
@@ -359,12 +411,11 @@ def validate_pod_range(document, receipt, pool):
 
 async def pod_range(provider, index):
     pool = provider.plan.hybrid["remote_pod_cidr"]
-    receipt = await provider.observe_node(index)
-    if receipt is None:
+    observed = await provider.observe_node(index, include_document=True)
+    if observed is None:
         return None
-    current = await owned_read(provider, receipt["name"])
-    require(current.status_code == 200)
-    validate_node(current.json(), evidence(receipt))
+    receipt, node = observed
+    validate_node(node, evidence(receipt))
     response = await request(
         provider.context, "GET", "/apis/cilium.io/v2/ciliumnodes/" + receipt["name"]
     )

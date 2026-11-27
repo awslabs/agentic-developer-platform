@@ -124,7 +124,7 @@ func queryCollectedDomain(ctx context.Context, reader *sql.DB, sources []Source,
 				rows.Close()
 				return CollectedDomain{}, err
 			}
-			if sources[0].FeedMode == "repository.deployments.v1" &&
+			if sources[0].FeedMode != "" &&
 				!containsSourceKey(selection.sourceKeys, SourceCheckpointKey(sources[0])) {
 				ignored[batchID] = true
 				continue

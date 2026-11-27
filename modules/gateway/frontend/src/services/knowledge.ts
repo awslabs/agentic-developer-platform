@@ -78,6 +78,7 @@ export interface ProductGuideSection {
   objective: string;
   source_revision: string;
   source_paths: string[];
+  source_excerpts?: Array<{ path: string; text: string; first_line: number; last_line: number }>;
   citations: Array<{ bucket: string; object_key: string; version_id: string; sha256: string; start: number; end: number }>;
   coverage: { status: string; omitted_uncited_sections?: number; truncated?: boolean; unavailable_stages?: string[] };
 }
@@ -86,6 +87,8 @@ export interface ProductGuide {
   guide_id: string;
   source_id: string;
   source_name?: string;
+  asset_id?: string;
+  source_url?: string;
   indexed_at?: string | null;
   analyzed_revision: string;
   producer_version: string;
@@ -95,6 +98,24 @@ export interface ProductGuide {
 }
 
 const guidePath = (productId: string) => `/agent-context/products/${encodeURIComponent(productId)}/guides`;
+
+export interface ProductAnswer {
+  sections: Array<{ title: string; claims: Array<{ text: string; source_id: string; kind: string;
+    analyzed_revision: string; citation_id: string; evidence: Array<Record<string, unknown>> }> }>;
+  coverage: { status: string; missing_sources: string[] };
+}
+
+export async function askProductKnowledge(productId: string, question: string, signal?: AbortSignal): Promise<ProductAnswer> {
+  const result = await apiClient.post<ProductAnswer>(`/agent-context/products/${encodeURIComponent(productId)}/explain`, {
+    question, max_items: 5, max_tokens: 4000, freshness_policy: 'current',
+  }, signal);
+  if (!Array.isArray(result?.sections) || !result.coverage || result.sections.some(section =>
+    !Array.isArray(section.claims) || section.claims.some(claim => typeof claim.text !== 'string'
+      || !claim.citation_id || !Array.isArray(claim.evidence) || !claim.evidence.length))) {
+    throw new Error('Cited answer unavailable. Please try again.');
+  }
+  return result;
+}
 
 export async function listProductGuides(productId: string, filters: { source?: string; role?: string; objective?: string } = {}, signal?: AbortSignal) {
   const result = await apiClient.get<{ guides: ProductGuide[]; coverage?: ProductGuide['coverage'] }>(`${guidePath(productId)}${buildQueryString(filters)}`, signal);

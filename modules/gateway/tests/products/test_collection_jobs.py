@@ -305,6 +305,9 @@ async def test_source_refresh_continuation_claim_and_readback(test_client, two_s
         "items": 5,
         "continuation_cursor": json.dumps({"kind": "issue", "page": 6, "until": claim["window_end"]}),
     }
+    job = await db_session.get(ProductOperation, (two_sources["tenant"], created["job_id"]))
+    job.request = {**job.request, "story_publication_required": True}
+    await db_session.commit()
     assert (await test_client.post(path + "/finish", json={**partial, "batch_id": None, "items": None})).status_code == 422
     finished = await test_client.post(path + "/finish", json=partial)
     assert finished.status_code == 200, finished.text
@@ -317,6 +320,11 @@ async def test_source_refresh_continuation_claim_and_readback(test_client, two_s
     assert datetime.fromisoformat(observed.json()["backfill"]["cutoff"]) == datetime.fromisoformat(selected["body"]["cutoff"])
     assert (await test_client.post(path + "/finish", json=partial)).status_code == 200
     assert (await test_client.post(path + "/export", json=lease)).status_code == 409
+    # Old partial story jobs must not monopolize publication recovery either.
+    job.request = {**job.request, "story_publication_required": True}
+    await db_session.commit()
+    pickup = await test_client.post("/internal/v1/collection-jobs/pickup", json={"cell_id": "cell-one"})
+    assert pickup.status_code == 200 and pickup.json() == {"job": None}
 
     resumed = {
         **selected,
@@ -1029,6 +1037,58 @@ async def test_managed_native_collection(test_client, db_session, source_member,
     assert provider_reads == [*expected_reads, "/gitlab/api/v4/projects/5"]
     assert source["state"]["exchanges"] == source["state"]["revocations"]
     assert await db_session.get(ConnectorOperationContext, (source_member.org_id, handle)) is not None
+
+    # Collection and export use distinct operations. Managed GitLab must retain
+    # the original verified home across that handoff and persisted retries.
+    tenant = source_member.org_id
+    job = await db_session.get(ProductOperation, (tenant, selected["job_id"]))
+    grant_path = f"/v1/products/{job.product_id}/projects/{job.project_id}/collection-grants"
+    for grant_id in job.request["grant_ids"]:
+        original = await db_session.get(ConnectorCollectionGrant, (tenant, grant_id))
+        binding = await db_session.get(ProductSourceBinding, (tenant, original.binding_id))
+        exported = await test_client.post(
+            grant_path,
+            json={
+                "binding_id": binding.id,
+                "binding_generation": binding.generation,
+                "binding_revision": binding.revision,
+                "cell_id": original.cell_id,
+                "consumer": original.consumer,
+                "purpose": "export",
+            },
+            headers={"Idempotency-Key": "native-export-" + binding.id, "If-Profile-Revision": str(selected["product"].revision)},
+        )
+        assert exported.status_code == 201, exported.text
+    lease = {key: claim[key] for key in ("attempt_id", "lease_fence")}
+    receipt = {"batch_id": "12345678-1234-1234-1234-123456789abc", "content_digest": "a" * 64, "items": 1}
+    finished = await test_client.post(worker_path + "/finish", json={**lease, "state": "succeeded", **receipt})
+    assert finished.status_code == 200, finished.text
+    for _ in range(2):
+        continuation = await test_client.post(worker_path + "/export", json=lease)
+        assert continuation.status_code == 200, continuation.text
+        assert continuation.json()["receipt"] == receipt
+        authorized = await test_client.post(
+            worker_path + "/publication-authority", headers={"Authorization": "Bearer " + continuation.json()["publication_token"]}
+        )
+        assert authorized.status_code == 200, authorized.text
+    job = await db_session.get(ProductOperation, (tenant, job.id), populate_existing=True)
+    native_child = await db_session.get(ProductOperation, (tenant, request["operation_id"]))
+    native_export = next(
+        child
+        for child in [await db_session.get(ProductOperation, (tenant, child_id)) for child_id in job.request["export_children"]]
+        if child.binding_id == selected["binding"].id
+    )
+    assert "managed_home_revision" not in native_export.request
+    for field, invalid in (("state", "failed"), ("receipt", {**receipt, "items": 2}), ("binding_generation", 999)):
+        before = getattr(native_child, field)
+        setattr(native_child, field, invalid)
+        await db_session.commit()
+        assert (await test_client.post(worker_path + "/export", json=lease)).status_code == 404
+        setattr(native_child, field, before)
+        await db_session.commit()
+    native_child.request = {**native_child.request, "managed_home_revision": "retired-home-revision"}
+    await db_session.commit()
+    assert (await test_client.post(worker_path + "/export", json=lease)).status_code == 404
 
 
 @pytest.mark.asyncio

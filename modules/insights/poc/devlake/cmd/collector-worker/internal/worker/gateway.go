@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -182,7 +183,7 @@ func (gateway *Gateway) call(ctx context.Context, method, path string, input, ou
 				return collection.ErrDisabled
 			}
 		}
-		return ErrWork
+		return traceError("http_"+strconv.Itoa(response.StatusCode), ErrWork)
 	}
 	content, err := io.ReadAll(io.LimitReader(response.Body, 12*1024*1024+1))
 	if err != nil || len(content) > 12*1024*1024 || json.Unmarshal(content, output) != nil {

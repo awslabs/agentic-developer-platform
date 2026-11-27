@@ -44,3 +44,7 @@
 /* Keep the investigation controls on the capability's surface. */
 .devops-card-run { border: 0; margin: 0; padding: 0; min-width: 0; }
 .devops-card-run > .devops-panel { border: 0; background: transparent; box-shadow: none; padding: 0; }
+.devops-workload-fields { display: grid; gap: 12px; border: 0; padding: 0; min-width: 0; }
+.devops-workload-fields legend { font-weight: 600; margin-bottom: 12px; }
+.devops-workload-fields > label { display: grid; gap: 6px; }
+.devops-workload-fields input:not([type=checkbox]), .devops-workload-fields select { width: 100%; min-width: 0; box-sizing: border-box; }

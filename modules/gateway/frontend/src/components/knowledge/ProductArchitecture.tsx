@@ -8,6 +8,7 @@ import { SavedArchitectureViews } from './SavedArchitectureViews';
 import type { ArchitectureView } from '@/services/knowledge';
 import { ProductExplore } from './ProductExplore';
 import { ProductGuidesPanel } from './ProductGuidesPanel';
+import { ProductKnowledgeAnswer } from './ProductKnowledgeAnswer';
 
 export function ProductArchitecture({ productId, projectId, embeddedView }: { productId: string; projectId: string; embeddedView?: 'map' | 'guides' }) {
   const [selectedTab, setView] = useState<'map' | 'guides'>('map');
@@ -38,8 +39,9 @@ export function ProductArchitecture({ productId, projectId, embeddedView }: { pr
         <Button variant={view === 'map' ? 'primary' : 'secondary'} aria-pressed={view === 'map'} onClick={() => setView('map')}>Map</Button>
         <Button variant={view === 'guides' ? 'primary' : 'secondary'} aria-pressed={view === 'guides'} onClick={() => setView('guides')}>Guides</Button>
       </nav>}
-      <Link className="text-blue-600 underline dark:text-blue-400" to={`/chat?${new URLSearchParams({ product: productId, project: projectId })}`}>Ask about this Product</Link>
+      <Link className="text-blue-600 underline dark:text-blue-400" to={`/chat?${new URLSearchParams({ product: productId, project: projectId })}`}>Open Product chat</Link>
     </div>
+    <ProductKnowledgeAnswer key={`answer:${productId}`} productId={productId} />
     {view === 'map' && <SavedArchitectureViews key={productId} productId={productId} revision={savedRevision} onSelect={setSelectedView} />}
     {view === 'map' ? <ProductExplore key={`${productId}:${selectedView?.id ?? ''}`} sourceIds={selectedView?.product_id === productId ? selectedView.source_ids : undefined} onSaved={() => setSavedRevision(value => value + 1)} productId={productId} refreshKey={revision} onRefresh={refresh} emptyState={<div className="mt-3 space-y-3">
       <p>{settingsError ? 'Indexing settings could not be checked. Refresh to try again.'
