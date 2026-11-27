@@ -400,7 +400,22 @@ def script_input(value):
             "port",
             "allowed_cidrs",
         }
-        require(set(payload) == required)
+        require(set(payload) - {"private_api_dns", "provider_private_ips"} == required)
+        if "private_api_dns" in payload:
+            require(type(payload["private_api_dns"]) is bool)
+        if "provider_private_ips" in payload:
+            peers = payload["provider_private_ips"]
+            require(isinstance(peers, list) and 0 < len(peers) <= 64)
+            try:
+                require(
+                    all(
+                        isinstance(ip, str) and ipaddress.IPv4Address(ip).is_private
+                        for ip in peers
+                    )
+                    and peers == sorted(set(peers))
+                )
+            except ValueError:
+                require(False)
     else:
         require(payload.get("action") in {"join", "finalize"})
         fields = {

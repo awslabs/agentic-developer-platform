@@ -11,11 +11,12 @@ import ipaddress
 import json
 import re
 import shlex
+import socket
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 from harness_jobs.execution import CallOutcome, read_call
@@ -1037,6 +1038,50 @@ async def execute(context, action, *, provider_type=None):
         await sky.aclose()
 
 
+async def provider_private_routes(provider, inventory):
+    """Preserve actual allocation peers when a management route covers them."""
+    hybrid = provider.plan.hybrid
+    allowed = [ipaddress.IPv4Network(c) for c in hybrid["allowed_cidrs"]]
+    peers = {
+        str(address)
+        for instance in inventory["instances"]
+        for raw in instance["addresses"]
+        if (address := ipaddress.ip_address(raw)).version == 4
+        and address.is_private
+        and any(address in network for network in allowed)
+    }
+    if not peers:
+        return []
+    require(len(peers) <= 64, "Provider peer address inventory exceeds its bound")
+    # A peer /32 may preserve provider traffic, but must not hide an actual
+    # management destination. Use current EKS DNS and all signed gateway aliases.
+    destinations = {
+        hybrid["gateway"]["tunnel_ip"],
+        hybrid["gateway"]["endpoint"],
+        *(node["gateway_vpc_ip"] for node in hybrid["nodes"]),
+        *(node["node_tunnel_ip"] for node in hybrid["nodes"]),
+    }
+    try:
+        answers = await asyncio.to_thread(
+            socket.getaddrinfo,
+            urlsplit(provider.plan.data["endpoint"]).hostname,
+            443,
+            socket.AF_INET,
+            socket.SOCK_STREAM,
+        )
+    except OSError:
+        raise OperationRefused(
+            "EKS API addresses unavailable for provider peer routing"
+        ) from None
+    require(answers, "EKS API addresses unavailable for provider peer routing")
+    destinations.update(answer[4][0] for answer in answers)
+    require(
+        peers.isdisjoint(destinations),
+        "Provider peer address collides with an actual management destination",
+    )
+    return sorted(peers)
+
+
 async def submit(provider, action):
     context, plan = provider.context, provider.plan
     kind = "delete_cluster" if action == "down" else action
@@ -1134,21 +1179,10 @@ async def submit(provider, action):
             len(current) == 1 and current[0]["state"] == "RUNNING",
             "Original allocated instance is not running",
         )
-        # A broad WireGuard route must never steal the provider-local network.
-        private = [
-            ipaddress.IPv4Address(a)
-            for a in current[0]["addresses"]
-            if ipaddress.ip_address(a).version == 4
-            and ipaddress.ip_address(a).is_private
-        ]
-        require(
-            not any(
-                a in ipaddress.IPv4Network(c)
-                for a in private
-                for c in plan.hybrid["allowed_cidrs"]
-            ),
-            "WireGuard routes overlap the compute private network",
-        )
+        # The maintained node helper preserves these exact physical peer routes
+        # before adding WireGuard; neither the signed tunnel scope nor the
+        # provider allocation changes. Later steps retain the same collision check.
+        provider.private_route_ips = await provider_private_routes(provider, inventory)
     if kind.startswith("cleanup-node-"):
         require(
             not any(inventory[k] for k in provider.kinds),
@@ -1312,6 +1346,11 @@ async def node_input(provider, call, index):
             "gateway_endpoint": gateway["endpoint"],
             "port": gateway["port"],
             "allowed_cidrs": h["allowed_cidrs"],
+            **(
+                {"provider_private_ips": provider.private_route_ips}
+                if getattr(provider, "private_route_ips", None)
+                else {}
+            ),
             **(
                 {"private_api_dns": h["private_api_dns"]}
                 if "private_api_dns" in h

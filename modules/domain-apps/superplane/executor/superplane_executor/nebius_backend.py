@@ -27,7 +27,7 @@ SCOPE_FIELDS = {
 BINDING_FIELDS = {"provider", "credential_id", "tenant_id", "project_id", "region"}
 SCRIPT_DIGESTS = {
     "hybrid_node": "bbafee3607cfb36a8d3526f4a738559c6e421e92bf0ae0520964591756bc8f7e",
-    "hybrid_wireguard": "913ea6b431853da6b2d2c9f0a050c66afd24cb947daee139464e785e328af52e",
+    "hybrid_wireguard": "7bac84892b03acc505b78e9d9b82ead1ffe4dc35157ea0fa61680b41e093267b",
 }
 
 
@@ -96,7 +96,7 @@ def private_input(scope, script, value):
             value.get("role") == "node" and value.get("action") in {"add", "verify"}
         )
         require(
-            set(value) - {"private_api_dns"}
+            set(value) - {"private_api_dns", "provider_private_ips"}
             == {
                 "operation_id",
                 "role",
@@ -114,6 +114,19 @@ def private_input(scope, script, value):
         require(
             "private_api_dns" not in value or type(value["private_api_dns"]) is bool
         )
+        if "provider_private_ips" in value:
+            peers = value["provider_private_ips"]
+            require(isinstance(peers, list) and 0 < len(peers) <= 64)
+            try:
+                require(
+                    all(
+                        isinstance(ip, str) and ipaddress.IPv4Address(ip).is_private
+                        for ip in peers
+                    )
+                    and peers == sorted(set(peers))
+                )
+            except ValueError:
+                require(False)
     else:
         require(value.get("action") in {"join", "finalize"})
         fields = {
