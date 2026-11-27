@@ -1074,7 +1074,8 @@ async def test_managed_native_collection(test_client, db_session, source_member,
     job = await db_session.get(ProductOperation, (tenant, job.id), populate_existing=True)
     native_child = await db_session.get(ProductOperation, (tenant, request["operation_id"]))
     native_export = next(
-        child for child in [await db_session.get(ProductOperation, (tenant, child_id)) for child_id in job.request["export_children"]]
+        child
+        for child in [await db_session.get(ProductOperation, (tenant, child_id)) for child_id in job.request["export_children"]]
         if child.binding_id == selected["binding"].id
     )
     assert "managed_home_revision" not in native_export.request
