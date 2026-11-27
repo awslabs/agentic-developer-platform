@@ -1,0 +1,205 @@
+"""Original no-effect cleanup preserves intent history without provider writes."""
+
+# ruff: noqa: F811
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+from harness_jobs.identity import OperationRefused
+from superplane_executor.skypilot import SkyPilot
+
+from app.models.controller_workload_submission import ControllerWorkloadSubmission
+from app.services import nebius_execution as neo
+from tests.test_nebius_execution_postgres import (
+    nebius_run as nebius_run,
+    registered as registered,
+    lifecycle as lifecycle,
+    installation_postgres_url as installation_postgres_url,
+    ledger as ledger,
+)
+
+pytest_plugins = ("tests.test_controller_deployment_postgres",)
+
+
+@pytest.fixture(autouse=True)
+async def workload_table(nebius_run):
+    async with nebius_run.sessions.kw["bind"].begin() as connection:
+        await connection.run_sync(ControllerWorkloadSubmission.__table__.create)
+
+
+@pytest.mark.parametrize("lost_intent", [False, True])
+@pytest.mark.parametrize("down_status", ["SUCCEEDED", "FAILED"])
+async def test_failed_launch_no_effect_cleanup_preserves_absent_journal(
+    nebius_run, monkeypatch, lost_intent, down_status
+):
+    c = nebius_run
+    c.launch_status = "FAILED"
+    c.empty_launch = True
+    c.down_status = down_status
+    reconcile = neo.reconcile_unstarted_hybrid
+    monkeypatch.setattr(
+        neo, "reconcile_unstarted_hybrid", AsyncMock(return_value=(False, False))
+    )
+    await c.invoke("launch")
+    await c.invoke("down")
+    if lost_intent:
+        submit_recorded = neo.submit_recorded
+
+        async def old_cleanup(provider, selected, index, **kwargs):
+            await submit_recorded(provider, selected, index, unused_cleanup=False)
+
+        monkeypatch.setattr(neo, "submit_recorded", old_cleanup)
+        with pytest.raises(OperationRefused, match="WireGuard node key"):
+            await c.invoke("cleanup-node-0")
+        monkeypatch.setattr(neo, "submit_recorded", submit_recorded)
+    monkeypatch.setattr(neo, "reconcile_unstarted_hybrid", reconcile)
+    before = list(c.provider_calls)
+    if not lost_intent:
+        await c.invoke("cleanup-node-0")
+        assert c.provider_calls[len(before) :].count("/internal/nebius/inventory") == 1
+    for attempt in range(3):
+        start = len(c.provider_calls)
+        result = await c.invoke()
+        if lost_intent and attempt == 0:
+            assert c.provider_calls[start:].count("/internal/nebius/inventory") == 1
+        if result["operation_state"] == "failed":
+            break
+    assert result["operation_state"] == "failed"
+    assert result["cleanup_confirmed"] is True
+    assert result["budget_released"] is False
+    cleanup = next(
+        item for item in result["requests"] if item["action"] == "cleanup-node-0"
+    )
+    assert cleanup["status"] == "ABSENT" and cleanup["request_id"] is None
+    assert not cleanup["observed"]
+    assert not any(
+        path in {"/launch", "/down", "/internal/nebius/hybrid-action"}
+        for path in c.provider_calls[len(before) :]
+    )
+    assert c.cloud.commands == {} and c.hybrid_requests == {}
+    async with c.connections.connect() as connection:
+        rows = await connection.fetch(
+            "SELECT operation_kind,request_id FROM controller_provider_requests WHERE operation_id=$1",
+            c.operation_id,
+        )
+        assert len(rows) == 3
+        assert (
+            next(row for row in rows if row["operation_kind"] == "cleanup-node-0")[
+                "request_id"
+            ]
+            is None
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT outcome FROM harness_provider_call_intent WHERE operation_id=$1 AND operation_kind='cleanup-node-0'",
+                c.operation_id,
+            )
+            == "absent: No hybrid submission; original terminal down and fresh compute absence"
+        )
+        assert await connection.fetchval(
+            "SELECT closed_at IS NOT NULL FROM harness_operation_leases WHERE operation_id=$1",
+            c.operation_id,
+        )
+        assert (
+            await connection.fetchval("SELECT state FROM operation_budget_reservations")
+            == "retained"
+        )
+
+
+async def test_successful_launch_before_hybrid_setup_cleans_without_gateway_command(
+    nebius_run,
+):
+    c = nebius_run
+    await c.invoke("launch")
+    await c.invoke("down")
+    await c.invoke("cleanup-node-0")
+    await c.invoke("cleanup-node-1")
+    result = await c.invoke()
+    assert result["operation_state"] == "failed" and result["cleanup_confirmed"]
+    assert [
+        item["status"]
+        for item in result["requests"]
+        if item["action"].startswith("cleanup-node-")
+    ] == ["ABSENT", "ABSENT"]
+    assert c.cloud.commands == {} and c.hybrid_requests == {}
+
+
+@pytest.mark.parametrize(
+    "barrier",
+    [
+        "present",
+        "metadata",
+        "workload",
+        "active-request",
+        "native-intent",
+        "missing-launch-handle",
+    ],
+)
+async def test_unstarted_cleanup_refuses_any_remaining_exposure(
+    nebius_run, monkeypatch, barrier
+):
+    c = nebius_run
+    c.launch_status = "FAILED"
+    c.empty_launch = True
+    monkeypatch.setattr(
+        neo, "reconcile_unstarted_hybrid", AsyncMock(return_value=(False, False))
+    )
+    await c.invoke("launch")
+    await c.invoke("down")
+    if barrier == "present":
+        c.cloud.exists = True
+    elif barrier == "active-request":
+        monkeypatch.setattr(SkyPilot, "status", AsyncMock(return_value="RUNNING"))
+    elif barrier == "native-intent":
+        async with c.connections.connect() as connection:
+            await connection.execute(
+                "INSERT INTO harness_provider_call_intent(idempotency_key,operation_id,org_id,workspace_id,job_id,attempt_id,fence_token,provider,operation_kind,target,stage) SELECT 'orphan-hybrid-intent',operation_id,org_id,workspace_id,job_id,attempt_id,fence_token,provider,'wireguard-node-0',target,'intended' FROM harness_provider_call_intent WHERE operation_id=$1 AND operation_kind='launch'",
+                c.operation_id,
+            )
+    elif barrier == "missing-launch-handle":
+        async with c.connections.connect() as connection:
+            await connection.execute(
+                "UPDATE controller_provider_requests SET request_id=NULL WHERE operation_id=$1 AND operation_kind='launch'",
+                c.operation_id,
+            )
+    elif barrier == "metadata":
+        async with c.connections.connect() as connection:
+            raw = await connection.fetchval(
+                "SELECT observation FROM controller_execution_accounting WHERE operation_id=$1",
+                c.operation_id,
+            )
+            data = json.loads(raw) if isinstance(raw, str) else raw
+            data["nebius_execution"]["steps"] = {
+                "wireguard-node-0": {"state": "uncertain"}
+            }
+            await connection.execute(
+                "UPDATE controller_execution_accounting SET observation=$2::json WHERE operation_id=$1",
+                c.operation_id,
+                json.dumps(data),
+            )
+    else:
+        async with c.connections.connect() as connection:
+            raw = await connection.fetchval(
+                "SELECT request_payload FROM harness_operations WHERE operation_id=$1",
+                c.operation_id,
+            )
+            request = json.loads(raw) if isinstance(raw, str) else raw
+            await connection.execute(
+                "INSERT INTO controller_workload_submissions(operation_id,kind,namespace,name,org_id,workspace_id,allocation_id,plan_digest,step_key,attempt_id,fence_token,body,body_sha256) VALUES($1,'Pod','fixture','fixture',$2,$3,$4,$5,'fixture','fixture',1,'{}',$5)",
+                c.operation_id,
+                str(c.org_id),
+                str(c.workload_id),
+                request["parameters"]["allocation_id"],
+                "a" * 64,
+            )
+    with pytest.raises(OperationRefused):
+        await c.invoke("cleanup-node-0")
+    async with c.connections.connect() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM harness_provider_call_intent WHERE operation_id=$1 AND operation_kind='cleanup-node-0'",
+                c.operation_id,
+            )
+            == 0
+        )
+    assert c.cloud.commands == {}
