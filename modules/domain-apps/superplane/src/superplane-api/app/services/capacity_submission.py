@@ -9,6 +9,29 @@ checks remain in force; this does not retry a provider call or protect against p
 
 import asyncio
 from datetime import UTC, datetime
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+def _log_cancelled_failure(error):
+    # Read code metadata only: exception messages, source lines and frame locals
+    # can contain provider credentials. Do not pass exc_info to the logger.
+    frames, trace = [], error.__traceback__
+    for _ in range(32):
+        if trace is None:
+            break
+        code = trace.tb_frame.f_code
+        frames.append(
+            f"{code.co_filename.rsplit('/', 1)[-1][-80:]}:"
+            f"{code.co_name[:80]}:{trace.tb_lineno}"
+        )
+        trace = trace.tb_next
+    logger.error(
+        "Cancelled request submission failed exception_type=%s frames=%s",
+        type(error).__name__[:80],
+        ",".join(frames[-8:]),
+    )
 
 
 async def complete_submission(submit, *, deadline):
@@ -38,5 +61,7 @@ async def complete_submission(submit, *, deadline):
             except Exception:
                 break
         if not task.cancelled():
-            task.exception()  # retrieve any failure even though cancellation wins
+            error = task.exception()
+            if error is not None:
+                _log_cancelled_failure(error)
         raise
