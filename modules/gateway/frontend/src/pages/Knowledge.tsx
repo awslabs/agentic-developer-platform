@@ -5,6 +5,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { ProductKnowledge } from '@/components/knowledge/ProductKnowledge';
+import { ProductKnowledgeWorkspace } from '@/components/knowledge/ProductKnowledgeWorkspace';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
@@ -52,6 +53,7 @@ function formatDate(dateStr: string | null): string {
 
 export default function Knowledge({ productId, projectId }: { productId?: string; projectId?: string }) {
   const { user } = useAuth();
+  if (productId && projectId) return <ProductKnowledgeWorkspace key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} projectId={projectId} />;
   if (productId) return <ProductKnowledge key={`${user?.orgId}:${user?.id}:${productId}`} productId={productId} />;
   return <KnowledgeContent key={`${user?.orgId}:${user?.id}:${productId ?? 'personal'}:${projectId ?? ''}`} productId={productId} projectId={projectId} />;
 }

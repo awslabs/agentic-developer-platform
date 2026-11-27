@@ -9,8 +9,9 @@ import type { ArchitectureView } from '@/services/knowledge';
 import { ProductExplore } from './ProductExplore';
 import { ProductGuidesPanel } from './ProductGuidesPanel';
 
-export function ProductArchitecture({ productId, projectId }: { productId: string; projectId: string }) {
-  const [view, setView] = useState<'map' | 'guides'>('map');
+export function ProductArchitecture({ productId, projectId, embeddedView }: { productId: string; projectId: string; embeddedView?: 'map' | 'guides' }) {
+  const [selectedTab, setView] = useState<'map' | 'guides'>('map');
+  const view = embeddedView ?? selectedTab;
   const [configuration, setConfiguration] = useState<ProductContextConfigurationView | null>(null);
   const [settingsError, setSettingsError] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -30,13 +31,13 @@ export function ProductArchitecture({ productId, projectId }: { productId: strin
   const current = configuration?.product_id === productId ? configuration : null;
   const canSetUp = current?.can_configure && (current.availability.structure || current.availability.documentation);
   const refresh = () => setRevision(value => value + 1);
-  const sourcesLink = <Link className="text-blue-600 underline dark:text-blue-400" to={workspacePath(productId, projectId, 'knowledge')}>View sources and indexing status</Link>;
+  const sourcesLink = <Link className="text-blue-600 underline dark:text-blue-400" to={`${workspacePath(productId, projectId, 'knowledge')}?view=sources`}>View sources and indexing status</Link>;
   return <div>
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <nav aria-label="Architecture views" className="flex gap-2">
+      {!embeddedView && <nav aria-label="Architecture views" className="flex gap-2">
         <Button variant={view === 'map' ? 'primary' : 'secondary'} aria-pressed={view === 'map'} onClick={() => setView('map')}>Map</Button>
         <Button variant={view === 'guides' ? 'primary' : 'secondary'} aria-pressed={view === 'guides'} onClick={() => setView('guides')}>Guides</Button>
-      </nav>
+      </nav>}
       <Link className="text-blue-600 underline dark:text-blue-400" to={`/chat?${new URLSearchParams({ product: productId, project: projectId })}`}>Ask about this Product</Link>
     </div>
     {view === 'map' && <SavedArchitectureViews key={productId} productId={productId} revision={savedRevision} onSelect={setSelectedView} />}

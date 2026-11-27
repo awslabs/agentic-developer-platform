@@ -8,7 +8,7 @@ vi.mock('@/services/knowledge', () => ({ getProductMap: vi.fn(), saveArchitectur
 
 const architecture: ProductMap = {
   schema_version: 1, product_id: 'product-a',
-  groups: [{ id: 'repository:source-a', source_id: 'source-a', name: 'repo-a',
+  groups: [{ id: 'repository:source-a', source_id: 'source-a', name: 'repo-a', source_url: 'https://github.com/example/app',
     analyzed_revision: 'rev-a', publication_id: 'published-a' }],
   components: [
     { id: 'source-a:a', group_id: 'repository:source-a', source_id: 'source-a', record_id: 'a',
@@ -37,6 +37,7 @@ it('uses keyboard-accessible component buttons, follows supported calls and show
   await userEvent.keyboard('{Enter}');
   expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('Defines start in src/service.py');
   expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('version v1, bytes 0–3');
+  expect(screen.getByRole('link', { name: 'Open file at indexed revision' })).toHaveAttribute('href', 'https://github.com/example/app/blob/rev-a/src/service.py#L2');
   await userEvent.click(screen.getByRole('button', { name: 'Follow call to finish' }));
   expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('Defines finish');
   expect(screen.getByText(/No outgoing calls are shown/)).toBeInTheDocument();
@@ -67,7 +68,7 @@ it('discards an old Product response and clears its selection on switch', async 
   const view = render(<ProductExplore productId="product-a" />);
   view.rerender(<ProductExplore productId="product-b" />);
   complete(architecture);
-  await waitFor(() => expect(getProductMap).toHaveBeenCalledWith('product-b', expect.any(AbortSignal)));
+  await waitFor(() => expect(getProductMap).toHaveBeenCalledWith('product-b', expect.any(AbortSignal), { overview: true, directory: '', source_id: undefined }));
   expect(await screen.findByText(/No current architecture has been verified/)).toBeInTheDocument();
   expect(screen.queryByText('repo-a')).not.toBeInTheDocument();
 });
@@ -143,4 +144,29 @@ it('does not render saved sources after they disappear from the authorized map',
   expect(await screen.findByText(/Some saved repositories are no longer available/)).toBeVisible();
   expect(screen.queryByRole('group', { name: 'Repository architecture diagram' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Save view' })).not.toBeInTheDocument();
+});
+
+it('starts with modules and keeps file and call drill-down bound to the selected repository', async () => {
+  const overview: ProductMap = { ...architecture, edges: [], inventory: [
+    { path: 'modules/gateway', name: 'modules/gateway', type: 'directory', file_count: 4055, source_id: 'source-a', component_id: 'source-a:a', support: false },
+    { path: '.github', name: '.github', type: 'directory', file_count: 85, source_id: 'source-a', component_id: 'source-a:b', support: true },
+  ] };
+  vi.mocked(getProductMap).mockImplementation(async (_product, _signal, options) => {
+    if (!options?.overview) return architecture;
+    if (options.directory) return { ...overview, inventory: [{ path: 'modules/gateway/api.py', name: 'api.py', type: 'file', file_count: 1, source_id: 'source-a', component_id: 'source-a:a', support: false }] };
+    return overview;
+  });
+  render(<ProductExplore productId="product-a" />);
+  await screen.findByRole('button', { name: 'Open modules/gateway' });
+  expect(screen.getByText('4,055 indexed source files · Explore module')).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'Repository architecture diagram' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Open modules/gateway' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Inspect modules/gateway/api.py' }));
+  expect(screen.getByRole('article', { name: 'Component evidence' })).toHaveTextContent('rev-a');
+  await userEvent.click(screen.getByRole('button', { name: 'Inspect calls in this module' }));
+  await screen.findByRole('group', { name: 'Repository architecture diagram' });
+  expect(getProductMap).toHaveBeenLastCalledWith('product-a', expect.any(AbortSignal), { overview: false, directory: 'modules/gateway', source_id: 'source-a' });
+  await userEvent.click(screen.getByRole('button', { name: 'All modules' }));
+  await screen.findByRole('button', { name: 'Open modules/gateway' });
+  expect(screen.queryByRole('article', { name: 'Component evidence' })).not.toBeInTheDocument();
 });

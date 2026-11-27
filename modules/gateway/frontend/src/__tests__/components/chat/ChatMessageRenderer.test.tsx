@@ -329,5 +329,5 @@ it('opens the authorized architecture view only after an assistant answer comple
   expect(screen.queryByLabelText('Product architecture answer')).not.toBeInTheDocument();
   rerender(<ChatMessageRenderer message={{ ...message, status: 'complete' }} />);
   expect(await screen.findByText(/No current architecture has been verified/)).toBeVisible();
-  expect(getProductMap).toHaveBeenCalledWith(product, expect.any(AbortSignal));
+  expect(getProductMap).toHaveBeenCalledWith(product, expect.any(AbortSignal), { overview: true, directory: '', source_id: undefined });
 });

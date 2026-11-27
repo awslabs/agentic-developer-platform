@@ -23,7 +23,10 @@ import type {
 export interface ProductMap {
   schema_version: number;
   product_id: string;
-  groups: Array<{ id: string; source_id: string; name: string; analyzed_revision: string; publication_id: string; indexed_at?: string | null }>;
+  directory?: string;
+  inventory?: Array<{ path: string; name: string; type: 'directory' | 'file'; file_count: number;
+    source_id: string; component_id: string; support: boolean }>;
+  groups: Array<{ id: string; source_id: string; name: string; source_url?: string; analyzed_revision: string; publication_id: string; indexed_at?: string | null }>;
   components: Array<{ id: string; group_id: string; source_id: string; record_id: string; type: string;
     name: string; file: string; line?: number; responsibility: string; analyzed_revision: string;
     origin: string; coverage: Record<string, unknown>; evidence_refs: Array<{
@@ -33,8 +36,9 @@ export interface ProductMap {
     max_nodes: number; truncated: boolean };
 }
 
-export async function getProductMap(productId: string, signal?: AbortSignal): Promise<ProductMap> {
-  const result = await apiClient.get<ProductMap>(`/agent-context/products/${encodeURIComponent(productId)}/map`, signal);
+export async function getProductMap(productId: string, signal?: AbortSignal, options?: { overview: boolean; directory: string; source_id?: string }): Promise<ProductMap> {
+  const query = options ? `?${new URLSearchParams({ overview: String(options.overview), directory: options.directory, ...(options.source_id ? { source_id: options.source_id } : {}) })}` : '';
+  const result = await apiClient.get<ProductMap>(`/agent-context/products/${encodeURIComponent(productId)}/map${query}`, signal);
   if (result?.product_id !== productId || result.schema_version !== 1 || !Array.isArray(result.groups)
       || !Array.isArray(result.components) || !Array.isArray(result.edges) || !result.coverage) {
     throw new Error('Product map changed or is unavailable. Refresh to retry.');

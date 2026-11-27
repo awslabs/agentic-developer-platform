@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import text
 
 from src.auth.dependencies import get_current_user
+from src.knowledge.architecture_inventory import inventory_window, validate_directory
 from src.knowledge.product_access import require_product_access
 from src.knowledge.product_sources import current_grant
 from src.shared.database import get_db
@@ -35,6 +36,7 @@ def group_map(product_id, sources, *, max_nodes=200):
                 "analyzed_revision": source["source_revision"],
                 "publication_id": source["publication_id"],
                 "indexed_at": source.get("indexed_at"),
+                **({"source_url": source["source_ref"]} if source.get("source_ref") else {}),
             }
         )
         revisions.add(source["source_revision"])
@@ -137,7 +139,7 @@ MAP_ROWS = (
 )
 
 
-async def map_record_window(db, scope, max_nodes):
+async def map_record_window(db, scope, max_nodes, directory=None):
     # Resolve the current, authorized publication before touching its records.
     # A fixed publication ID lets PostgreSQL use the ordered map index rather
     # than sorting the entire graph across an otherwise unbounded join.
@@ -156,11 +158,16 @@ async def map_record_window(db, scope, max_nodes):
     if len(publications) != 1:
         return [], True
     scope = {**scope, "publication": publications[0]["publication_id"]}
+    directory_filter = ""
+    if directory:
+        scope = {**scope, "directory_prefix": directory + "/"}
+        directory_filter = " AND starts_with(r.payload->>'file',:directory_prefix) "
     rows = list(
         (
             await db.execute(
                 text(
                     MAP_ROWS
+                    + directory_filter
                     + """
         AND p.id=CAST(:publication AS uuid)
         ORDER BY (r.kind='edge' AND r.relation_type='calls') DESC NULLS LAST,
@@ -173,16 +180,18 @@ async def map_record_window(db, scope, max_nodes):
         .mappings()
         .all()
     )
-    if len(rows) <= MAX_UNDERSTANDING_RECORDS and sum(row["kind"] == "entity" for row in rows) <= max_nodes:
+    window_truncated = len(rows) > MAX_UNDERSTANDING_RECORDS or sum(row["kind"] == "entity" for row in rows) > max_nodes
+    if not directory and not window_truncated:
         return rows, False
     if len({row["publication_id"] for row in rows}) != 1:
         return [], True
     # A large file inventory must not crowd every call out of the diagram.
     # Keep a bounded connected sample, with every endpoint still read through
     # the original Product/current-publication predicate.
-    calls = [row for row in rows if row["kind"] == "edge" and row["relation_type"] == "calls"][: max(1, max_nodes // 2)]
+    all_calls = [row for row in rows if row["kind"] == "edge" and row["relation_type"] == "calls"]
+    calls = all_calls[: max(1, max_nodes // 2)]
     if not calls:
-        return rows[:MAX_UNDERSTANDING_RECORDS], True
+        return rows[:MAX_UNDERSTANDING_RECORDS], window_truncated
     ids = sorted({row[key] for row in calls for key in ("from_id", "to_id")})[:max_nodes]
     nodes = list(
         (
@@ -200,12 +209,37 @@ async def map_record_window(db, scope, max_nodes):
         .all()
     )
     selected = {row["record_id"] for row in nodes}
-    return [*nodes, *[row for row in calls if row["from_id"] in selected and row["to_id"] in selected]], True
+    files = []
+    if directory and len(nodes) < max_nodes:
+        files = list(
+            (
+                await db.execute(
+                    text(
+                        MAP_ROWS
+                        + """ AND p.id=CAST(:publication AS uuid)
+            AND r.kind='entity' AND r.payload->>'type'='file'
+            AND r.payload->>'file'=ANY(CAST(:files AS text[])) ORDER BY r.record_id LIMIT :file_limit"""
+                    ),
+                    {
+                        **scope,
+                        "files": sorted({row["payload"].get("file") for row in nodes if row["payload"].get("file")}),
+                        "file_limit": max_nodes - len(nodes),
+                    },
+                )
+            )
+            .mappings()
+            .all()
+        )
+    files = [row for row in files if row["record_id"] not in selected]
+    return [*files, *nodes, *[row for row in calls if row["from_id"] in selected and row["to_id"] in selected]], window_truncated or len(
+        all_calls
+    ) > len(calls)
 
 
-async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nodes=200):
+async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nodes=200, overview=False, directory="", source_id=None):
     if type(max_nodes) is not int or not 1 <= max_nodes <= 200:
         raise HTTPException(422, "Invalid map bounds")
+    validate_directory(directory)
     await require_product_access(gateway_db, actor, product_id, lock=True)
     candidates = (
         (
@@ -223,6 +257,8 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
     sources = []
     omitted = 0
     for candidate in candidates[:50]:
+        if source_id is not None and candidate["asset_id"] != source_id:
+            continue
         try:
             grant = await current_grant(gateway_db, actor.org_id, product_id, candidate["product_source"], lock=True)
         except HTTPException:
@@ -237,9 +273,16 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
         ):
             omitted += 1
             continue
-        rows, truncated = await map_record_window(
-            context_db, {"tenant": actor.org_id, "product": product_id, "asset": candidate["asset_id"]}, max_nodes
-        )
+        scope = {"tenant": actor.org_id, "product": product_id, "asset": candidate["asset_id"]}
+        inventory = []
+        if overview:
+            rows, truncated, inventory = await inventory_window(context_db, scope, max_nodes, directory, MAP_SCOPE_FROM, MAP_SCOPE_WHERE, MAP_ROWS)
+        else:
+            rows, truncated = (
+                await map_record_window(context_db, scope, max_nodes, directory)
+                if directory
+                else await map_record_window(context_db, scope, max_nodes)
+            )
         if not rows:
             omitted += 1
             continue
@@ -282,6 +325,7 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
         sources.append(
             {
                 "asset_id": candidate["asset_id"],
+                "source_ref": candidate.get("source_ref"),
                 "name": candidate.get("display_name")
                 or candidate["product_source"].get("name")
                 or candidate.get("source_ref")
@@ -290,6 +334,7 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
                 "indexed_at": rows[0]["indexed_at"].isoformat(),
                 "source_revision": rows[0]["source_revision"],
                 "records": rows,
+                "inventory": inventory,
                 "truncated": truncated,
                 "coverage": {
                     "status": "partial"
@@ -299,6 +344,16 @@ async def read_product_map(context_db, gateway_db, actor, product_id, *, max_nod
             }
         )
     result = group_map(product_id, sources, max_nodes=max_nodes)
+    if overview:
+        result["inventory"] = [
+            {**entry, "source_id": source["asset_id"], "component_id": f"{source['asset_id']}:{entry['record_id']}"}
+            for source in sources
+            for entry in source["inventory"]
+            if any(component["id"] == f"{source['asset_id']}:{entry['record_id']}" for component in result["components"])
+        ]
+        result["directory"] = directory
+        result["coverage"]["omissions"] = [item for item in result["coverage"]["omissions"] if item != "dynamic_calls_unknown"]
+        result["coverage"]["status"] = "partial" if result["coverage"]["omissions"] else "complete"
     if omitted or len(candidates) > 50:
         result["coverage"]["status"] = "partial"
         result["coverage"]["omissions"] = sorted(
@@ -313,9 +368,14 @@ async def get_product_map(
     product_id: str,
     response: Response,
     max_nodes: int = 200,
+    overview: bool = False,
+    directory: str = "",
+    source_id: str | None = None,
     context_db=Depends(get_agent_context_db),
     gateway_db=Depends(get_db),
     actor=Depends(get_current_user),
 ):
     response.headers["Cache-Control"] = "no-store"
-    return await read_product_map(context_db, gateway_db, actor, product_id, max_nodes=max_nodes)
+    return await read_product_map(
+        context_db, gateway_db, actor, product_id, max_nodes=max_nodes, overview=overview, directory=directory, source_id=source_id
+    )

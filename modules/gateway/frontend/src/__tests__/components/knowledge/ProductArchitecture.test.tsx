@@ -25,7 +25,7 @@ it.each([
   render(<MemoryRouter><ProductArchitecture productId="product" projectId="project" /></MemoryRouter>);
   expect(await screen.findByText(new RegExp(message.replaceAll('.', '\\.')))).toBeVisible();
   expect(Boolean(screen.queryByRole('button', { name: 'Architecture indexing settings' }))).toBe(settings);
-  expect(screen.getByRole('link', { name: 'View sources and indexing status' })).toHaveAttribute('href', '/products/product/projects/project/knowledge');
+  expect(screen.getByRole('link', { name: 'View sources and indexing status' })).toHaveAttribute('href', '/products/product/projects/project/knowledge?view=sources');
 });
 
 it('does not interpret a failed configuration read as disabled indexing', async () => {

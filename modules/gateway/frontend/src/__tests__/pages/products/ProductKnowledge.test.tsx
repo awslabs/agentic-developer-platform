@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import ProductOverview from '@/pages/products/ProductOverview';
 import { getProduct, listProductScopes } from '@/services/products';
-import { listAssets, createAsset, listProductKnowledgeSources, listProductGuides, getProductMap } from '@/services/knowledge';
+import { listAssets, createAsset, listProductKnowledgeSources, listProductGuides, getProductMap, getProductContextConfiguration } from '@/services/knowledge';
 
 vi.mock('@/pages/products/ProductSources', () => ({ default: () => null }));
 
@@ -18,7 +18,7 @@ vi.mock('@/services/products', async (importOriginal) => ({
   getProduct: vi.fn(), listProductScopes: vi.fn(),
 }));
 vi.mock('@/services/knowledge', () => ({ listAssets: vi.fn(), createAsset: vi.fn(),
-  listProductGuides: vi.fn(), getProductMap: vi.fn(), getProductContextConfiguration: vi.fn().mockRejectedValue(new Error('unavailable')),
+  listProductGuides: vi.fn(), getProductMap: vi.fn(), listArchitectureViews: vi.fn().mockResolvedValue([]), getProductContextConfiguration: vi.fn().mockRejectedValue(new Error('unavailable')),
   listProductKnowledgeSources: vi.fn().mockResolvedValue({ product_id: 'product-one', items: [], after: null }),
 }));
 
@@ -31,6 +31,7 @@ function renderProduct(path = '/products/product-one/projects/project-a') {
 describe('Product Context tab', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(getProductContextConfiguration).mockRejectedValue(new Error('unavailable'));
     vi.mocked(listProductGuides).mockResolvedValue({ guides: [] });
     vi.mocked(getProductMap).mockImplementation(async productId => ({ schema_version: 1, product_id: productId,
       groups: [], components: [], edges: [], coverage: { status: 'partial', omissions: ['no_current_publications'],
@@ -46,11 +47,15 @@ describe('Product Context tab', () => {
     vi.mocked(createAsset).mockResolvedValue({ id: 'new-information' } as Awaited<ReturnType<typeof createAsset>>);
   });
 
-  it('loads one shared Product collection only when the tab opens', async () => {
+  it('opens indexed guides first and loads the shared source collection only on Sources', async () => {
     renderProduct();
     const tab = await screen.findByRole('button', { name: 'Knowledge' });
     expect(listAssets).not.toHaveBeenCalled();
     await userEvent.click(tab);
+    expect(await screen.findByText('No guides have been indexed yet.')).toBeVisible();
+    expect(listAssets).not.toHaveBeenCalled();
+    expect(listProductGuides).toHaveBeenCalledWith('product-one', {}, expect.any(AbortSignal));
+    await userEvent.click(screen.getByRole('button', { name: 'Sources', exact: true }));
     await screen.findByText('No sources yet. Add a source or enable automatic profile ingestion.');
     expect(listAssets).toHaveBeenCalledWith({ scope: 'product', productId: 'product-one', page: 1, pageSize: 20 });
     expect(screen.queryByRole('complementary', { name: 'Product summary' })).not.toBeInTheDocument();
@@ -60,14 +65,16 @@ describe('Product Context tab', () => {
   it('retains Product Context when switching delivery Projects and reopening the workspace', async () => {
     const view = renderProduct();
     await userEvent.click(await screen.findByRole('button', { name: 'Knowledge' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sources', exact: true }));
     await screen.findByRole('button', { name: 'Add source' });
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Project' }), 'project-b');
     await waitFor(() => expect(getProduct).toHaveBeenCalledWith('product-one', 'project-b'));
     expect(await screen.findByRole('button', { name: 'Knowledge' })).toHaveAttribute('aria-current', 'page');
+    await userEvent.click(screen.getByRole('button', { name: 'Sources', exact: true }));
     await screen.findByRole('button', { name: 'Add source' });
     expect(vi.mocked(listAssets).mock.calls.every(([params]) => params?.scope === 'product' && params.productId === 'product-one' && !('project_id' in params))).toBe(true);
     view.unmount();
-    renderProduct('/products/product-one/projects/project-b/knowledge');
+    renderProduct('/products/product-one/projects/project-b/knowledge?view=sources');
     expect(await screen.findByRole('button', { name: 'Knowledge' })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByRole('button', { name: 'Add source' })).toBeInTheDocument();
   });
@@ -75,6 +82,7 @@ describe('Product Context tab', () => {
   it('creates information for the Product from its tab', async () => {
     renderProduct();
     await userEvent.click(await screen.findByRole('button', { name: 'Knowledge' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Sources', exact: true }));
     await userEvent.click(screen.getByRole('button', { name: 'Add source' }));
     await userEvent.type(screen.getByLabelText('Link'), 'https://docs.example.com/overview');
     const buttons = screen.getAllByRole('button', { name: 'Add information' });

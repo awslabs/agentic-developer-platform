@@ -29,7 +29,7 @@ export function ProductChatContext({ productId, projectId }: { productId: string
     return () => { current = false; window.removeEventListener('focus', refresh); };
   }, [productId, projectId]);
   const knowledgePath = projectId
-    ? `/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/knowledge`
+    ? `/products/${encodeURIComponent(productId)}/projects/${encodeURIComponent(projectId)}/knowledge?view=sources`
     : `/products/${encodeURIComponent(productId)}`;
   let status = 'Accounting status could not be checked. Knowledge search may be unavailable.';
   if (!projectId) status = 'Select a Project to use Product knowledge in Chat.';

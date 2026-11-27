@@ -15,7 +15,7 @@ describe('Product Chat context', () => {
   it('shows Product, Project and source inventory without promising retrieval success', async () => {
     render(view());
     expect(await screen.findByText('Example · Base')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Knowledge sources & indexing dates' })).toHaveAttribute('href', '/products/product-a/projects/project-a/knowledge');
+    expect(screen.getByRole('link', { name: 'Knowledge sources & indexing dates' })).toHaveAttribute('href', '/products/product-a/projects/project-a/knowledge?view=sources');
     expect(screen.getByRole('status')).toHaveTextContent('Each answer shows its evidence');
   });
   it('explains unresolved accounting and refreshes when returning to Chat', async () => {

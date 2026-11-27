@@ -125,11 +125,11 @@ describe('production Product routes', () => {
     expect(await screen.findByRole('heading', { name: 'Architecture' })).toBeVisible();
     expect(await screen.findByText(/Architecture indexing is unavailable in this deployment/)).toBeVisible();
     expect(screen.getByRole('button', { name: 'Architecture', exact: true })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'View sources and indexing status' })).toHaveAttribute('href', '/products/product-1/projects/project-1/knowledge');
+    expect(screen.getByRole('link', { name: 'View sources and indexing status' })).toHaveAttribute('href', '/products/product-1/projects/project-1/knowledge?view=sources');
     await userEvent.selectOptions(screen.getByLabelText('Project'), 'project-2');
     await waitFor(() => expect(getProduct).toHaveBeenLastCalledWith('product-1', 'project-2'));
     expect(screen.getByLabelText('Current route')).toHaveTextContent('/products/product-1/projects/project-2/architecture');
-    expect(getProductMap).toHaveBeenCalledWith('product-1', expect.any(AbortSignal));
+    expect(getProductMap).toHaveBeenCalledWith('product-1', expect.any(AbortSignal), { overview: true, directory: '', source_id: undefined });
     expect(screen.queryByRole('button', { name: 'Architecture indexing settings' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Profile', exact: true }));
     await userEvent.click(screen.getByRole('button', { name: 'Architecture', exact: true }));
