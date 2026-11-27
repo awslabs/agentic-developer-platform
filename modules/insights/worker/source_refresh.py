@@ -158,6 +158,11 @@ def source_router(authority, sink, *, enabled, interval_seconds, selection, cloc
 
                 def resume_job(old, grant_id=feed["grant_id"], story_history=story_history):
                     observed = selected_native.observe(old["job_id"])
+                    # Service readback separates expired publication authority
+                    # from the durable collection state. Only completed work
+                    # has a window or continuation to recover here.
+                    if observed.get("state") == "expired" and observed.get("collection_state") != "succeeded":
+                        return None
                     backfill = observed.get("backfill")
                     if not isinstance(backfill, dict) or type(backfill.get("complete")) is not bool:
                         raise ValueError("native completion readback unavailable")

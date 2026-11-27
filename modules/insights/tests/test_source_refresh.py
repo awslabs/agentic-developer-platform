@@ -198,6 +198,63 @@ class SourceRefreshTest(unittest.TestCase):
         self.assertEqual(denied.json()["feeds"], [])
         self.assertEqual(len(admissions), 4)
 
+    def test_expired_service_publication_preserves_original_window(self):
+        self.enabled = True
+        scope = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a",
+                 "cell_id": "cell-a", "generation": "1", "interval_seconds": 600,
+                 "feeds": [{"source_id": "source-a", "grant_id": "source-a", "binding_generation": 2,
+                            "feed": "pipeline.runs.v1"}]}
+        admissions, readbacks = [], {}
+
+        def gateway_opener(request, timeout):
+            self.assertTrue(request.get_header("Authorization", "").startswith("AWS4-HMAC-SHA256 "))
+            path = urlsplit(request.full_url).path
+            if path.endswith("/insights-selections"):
+                response = {"items": [scope], "next_cursor": None}
+            elif path.endswith("/insights-admission"):
+                admissions.append((json.loads(request.data), request.get_header("Idempotency-key")))
+                job_id = "service-job-" + str(len(admissions))
+                readbacks[job_id] = {"job_id": job_id, "product_id": "product-a", "project_id": "project-a",
+                                     "state": "running", "created_at": self.now.isoformat()}
+                response = {"job_id": job_id}
+            else:
+                response = readbacks[path.split("/")[-2]]
+            return io.BytesIO(json.dumps(response).encode())
+
+        service = ServiceGateway("https://gateway.example", "us-east-1", opener=gateway_opener,
+                                 credentials=Credentials("fixture-key", "fixture-secret"))
+        router = source_router(self.authority, self.sink, enabled=lambda: self.enabled,
+                               interval_seconds=lambda: 600, selection=lambda: scope,
+                               clock=lambda: self.now, opener=self.admit, service_gateway=service)
+        self.assertEqual(router.run_service_tick("cell-a")["feeds"][0]["job_id"], "service-job-1")
+        original = admissions[0][0]
+        old_slots = {key: raw for key, raw in self.storage.objects.items()
+                     if json.loads(raw).get("job_id") == "service-job-1"}
+        readbacks["service-job-1"].update(
+            state="expired", collection_state="succeeded", reason="collection_authority_expired",
+            publication_required=True, publication_recovery={"expired": True, "expires_at": self.now.isoformat()},
+            backfill={"complete": True, "cutoff": original["cutoff"], "window_end": self.now.isoformat()})
+        self.now += timedelta(minutes=40)
+        recovered = router.run_service_tick("cell-a")["feeds"][0]
+        self.assertEqual((recovered["state"], recovered["job_id"]), ("started", "service-job-2"))
+        self.assertIsNone(recovered["source_watermark"])
+        self.assertEqual(admissions[1][0]["cutoff"], original["cutoff"])
+        self.assertEqual(admissions[1][0]["mode"], original["mode"])
+        self.assertNotIn("continuation_cursor", admissions[1][0])
+        self.assertNotEqual(admissions[0][1], admissions[1][1])
+        self.assertEqual(router.run_service_tick("cell-a")["feeds"][0]["job_id"], "service-job-2")
+        self.assertEqual(len(admissions), 2)
+        self.assertEqual({key: self.storage.objects[key] for key in old_slots}, old_slots)
+
+        # Ordinary expired attempts without a completed collection keep their
+        # existing fresh-slot behavior and do not require publication metadata.
+        readbacks["service-job-2"].update(state="expired", collection_state="running",
+                                         reason="collection_authority_expired")
+        self.now += timedelta(minutes=40)
+        self.assertEqual(router.run_service_tick("cell-a")["feeds"][0]["job_id"], "service-job-3")
+        self.assertEqual(len(admissions), 3)
+        self.assertNotEqual(admissions[2][0]["cutoff"], original["cutoff"])
+
     def test_ci_12_03_restart_resumes_previous_claim_without_deleting_state(self):
         self.enabled = True
         scope = {"tenant_id": "tenant-a", "project_id": "project-a", "product_id": "product-a",
