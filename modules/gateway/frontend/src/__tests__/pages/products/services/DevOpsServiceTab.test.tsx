@@ -63,16 +63,20 @@ describe('DevOps simple setup', () => {
     vi.mocked(listDevOpsResults).mockResolvedValue({ items: [] });
     vi.mocked(listOwnerGrants).mockResolvedValue({ items: [] });
   });
-  it.each([false, true])('retains the completed Task card through configuration refresh (new revision: %s)', async changed => {
+  it.each(['identical', 'revision', 'access'] as const)('retains the completed Task card and refreshes operation reads only for changed configuration (%s)', async change => {
     view();
     await screen.findByRole('button', { name: 'Complete setup Task' });
+    await waitFor(() => expect(listDevOpsRuns).toHaveBeenCalledTimes(1));
     const current = configuration('project-one');
-    current.value.revision = changed ? 3 : 2;
+    if (change === 'revision') current.value.revision = 3;
+    if (change === 'access') current.value.gaps = ['execution_delegation'];
     vi.mocked(getDevOpsConfiguration).mockResolvedValue(current as never);
     await userEvent.click(screen.getByRole('button', { name: 'Complete setup Task' }));
     expect(await screen.findByText('Task ready')).toBeVisible();
     expect(screen.getByText(`Incident revision ${current.value.revision}`)).toBeVisible();
     expect(screen.queryByText('Task running')).not.toBeInTheDocument();
+    expect(listDevOpsRuns).toHaveBeenCalledTimes(change === 'identical' ? 1 : 2);
+    expect(listDevOpsResults).toHaveBeenCalledTimes(change === 'identical' ? 1 : 2);
   });
   it('keeps user edits when a completed Task refreshes current configuration', async () => {
     view(); const panel = await edit();

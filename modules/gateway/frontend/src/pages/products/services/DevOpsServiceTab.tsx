@@ -84,7 +84,9 @@ function DevOpsConfigurationView({ productId, projectId, tenantId }: Props) {
           || current.value.settings.profile_ref.record_id !== productId))) throw { status: 403 };
       hadConfiguration.current ||= Boolean(current);
       setOptions(choices);
-      setConfiguration(current);
+      // A completed setup Task also refreshes on page load. Preserve in-flight
+      // report reads when its readback is identical, including access metadata.
+      setConfiguration(previous => keepSetupMounted && sameConsentScope(previous, current) ? previous : current);
       if (preserveEdits) { setStale(true); return; }
       setCapabilities(current?.value.settings.capabilities ?? (choices.capabilities.includes('investigation') ? ['investigation'] : []));
       const saved = current?.value.settings.devops;
