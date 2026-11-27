@@ -581,6 +581,127 @@ class SourceRefreshTest(unittest.TestCase):
                          ("complete", True, 0))
         self.assertEqual(complete["freshness_seconds"], 3 * 60)
 
+    def completed_unpublished_job(self):
+        self.enabled = True
+        created = self.now
+        self.assertEqual(self.tick().json()["feeds"][0]["state"], "started")
+        original = json.loads(self.requests[0].data)
+        self.authority.jobs["job-1"] = "succeeded"
+        self.publication_recovery = {"expires_at": (created + timedelta(minutes=30)).isoformat(), "expired": False}
+        get = self.authority.get
+
+        def unpublished(path, token):
+            result = get(path, token)
+            if path.endswith("/collection-jobs/job-1"):
+                result.update(created_at=created.isoformat(), publication_required=True,
+                              publication_recovery=self.publication_recovery,
+                              backfill={"complete": True, "cutoff": original["cutoff"], "window_end": created.isoformat()})
+            return result
+
+        self.authority.get = unpublished
+        return original
+
+    def test_expired_publication_readmits_original_window_without_rewriting_history(self):
+        original = self.completed_unpublished_job()
+        old = {key: raw for key, raw in self.storage.objects.items()
+               if json.loads(raw).get("job_id") == "job-1"}
+        self.now += timedelta(minutes=10)
+        waiting = self.tick().json()["feeds"][0]
+        self.assertEqual(waiting["reason"], "publication_pending")
+        self.assertEqual(len(self.requests), 1)
+        self.publication_recovery["expired"] = True
+        self.now += timedelta(minutes=30)
+        resumed = self.tick().json()["feeds"][0]
+        self.assertEqual((resumed["state"], resumed["job_id"], resumed["handoff"]), ("started", "job-2", "pending"))
+        self.assertIsNone(resumed["source_watermark"])
+        replacement = json.loads(self.requests[1].data)
+        self.assertEqual(replacement["cutoff"], original["cutoff"])
+        self.assertEqual(replacement["grant_ids"], original["grant_ids"])
+        self.assertNotIn("continuation_cursor", replacement)
+        self.assertNotEqual(self.requests[0].get_header("Idempotency-key"), self.requests[1].get_header("Idempotency-key"))
+        self.assertEqual(self.tick().json()["feeds"][0]["job_id"], "job-2")
+        self.assertEqual(len(self.requests), 2)
+        self.assertTrue(old)
+        self.assertEqual({key: self.storage.objects[key] for key in old}, old)
+        self.assertFalse(any(key.endswith("freshness.json") for _, key in self.storage.objects))
+
+    def test_expired_publication_readmission_still_requires_native_authority(self):
+        self.completed_unpublished_job()
+        self.now += timedelta(minutes=40)
+        self.publication_recovery["expired"] = True
+
+        def denied(request, timeout):
+            self.requests.append(request)
+            raise HTTPError(request.full_url, 403, "revoked", {}, None)
+
+        self.admit = denied
+        self.mount()
+        stopped = self.tick().json()["feeds"][0]
+        self.assertEqual((stopped["state"], stopped["reason"]), ("stopped", "revoked"))
+        self.now += timedelta(minutes=10)
+        self.assertEqual(self.tick().json()["feeds"][0]["reason"], "revoked")
+        self.assertEqual(len(self.requests), 2)
+        self.assertFalse(any(key.endswith("freshness.json") for _, key in self.storage.objects))
+
+    def test_expired_publication_concurrent_claim_preserves_one_successor(self):
+        original = self.completed_unpublished_job()
+        old = {key: raw for key, raw in self.storage.objects.items()
+               if json.loads(raw).get("job_id") == "job-1"}
+        self.now += timedelta(minutes=40)
+        self.publication_recovery["expired"] = True
+        self.selection["feeds"][0]["grant_id"] = "renewed-grant"
+        first_client = self.client
+        self.mount()
+        atomic_put = self.storage.put_object
+        competing = []
+
+        def race(**request):
+            if json.loads(request["Body"]).get("state") == "claimed":
+                # A second controller commits before the first conditional write.
+                self.storage.put_object = atomic_put
+                competing.append(self.tick().json()["feeds"][0])
+            return atomic_put(**request)
+
+        self.storage.put_object = race
+        with self.assertRaisesRegex(RuntimeError, "immutable object already exists"):
+            first_client.post("/internal/v2/sources/slots/tick",
+                              headers={"Authorization": "Bearer fixture-token"})
+        self.assertEqual(competing[0]["job_id"], "job-2")
+        self.assertEqual(self.tick().json()["feeds"][0]["job_id"], "job-2")
+        self.assertEqual(len(self.requests), 2)
+        replacement = json.loads(self.requests[1].data)
+        self.assertEqual(replacement["cutoff"], original["cutoff"])
+        self.assertEqual(replacement["grant_ids"], ["renewed-grant"])
+        self.assertEqual({key: self.storage.objects[key] for key in old}, old)
+        self.assertFalse(any(key.endswith("freshness.json") for _, key in self.storage.objects))
+
+    def test_publication_expiry_readback_must_be_valid_and_elapsed(self):
+        for deadline in ("invalid", "2026-11-20T12:00:00", "2026-11-21T12:00:00+00:00"):
+            with self.subTest(deadline=deadline):
+                self.setUp()
+                self.completed_unpublished_job()
+                self.now += timedelta(minutes=40)
+                self.publication_recovery = {"expired": True, "expires_at": deadline}
+                stopped = self.tick().json()["feeds"][0]
+                self.assertEqual(stopped["reason"], "invalid_readback")
+                self.assertEqual(len(self.requests), 1)
+
+    def test_expired_publication_refuses_changed_cutoff(self):
+        self.completed_unpublished_job()
+        self.publication_recovery["expired"] = True
+        self.now += timedelta(minutes=40)
+        get = self.authority.get
+
+        def changed(path, token):
+            result = get(path, token)
+            if path.endswith("/collection-jobs/job-1"):
+                result["backfill"]["cutoff"] = self.now.isoformat()
+            return result
+
+        self.authority.get = changed
+        self.assertEqual(self.tick().json()["feeds"][0]["reason"], "invalid_readback")
+        self.assertEqual(len(self.requests), 1)
+
     def test_long_backfill_keeps_next_window_contiguous(self):
         self.enabled = True
         initial = self.now
