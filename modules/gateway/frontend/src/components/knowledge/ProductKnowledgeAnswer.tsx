@@ -4,18 +4,29 @@ import remarkGfm from 'remark-gfm';
 import { Button } from '@/components/ui/Button';
 import { askProductKnowledge, listProductGuides, type ProductAnswer, type ProductGuide } from '@/services/knowledge';
 import { GuideSection, guideProse } from './GuideSection';
+import { sourceLabel } from './sourceLabel';
 
 export function ProductKnowledgeAnswer({ productId }: { productId: string }) {
   const [open, setOpen] = useState(false);
   const [question, setQuestion] = useState('');
+  const [source, setSource] = useState('');
+  const [sources, setSources] = useState<ProductGuide[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<{ productId: string; answer: ProductAnswer; guides: ProductGuide[] } | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => {
-    setResult(null); setQuestion(''); setError(''); setBusy(false); setOpen(false);
+    setResult(null); setQuestion(''); setSource(''); setSources([]); setError(''); setBusy(false); setOpen(false);
     return () => request.current?.abort();
   }, [productId]);
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    void listProductGuides(productId, {}, controller.signal)
+      .then(value => { if (!controller.signal.aborted) setSources(value.guides); })
+      .catch(() => { if (!controller.signal.aborted) setSources([]); });
+    return () => controller.abort();
+  }, [productId, open]);
 
   async function ask() {
     request.current?.abort();
@@ -23,7 +34,7 @@ export function ProductKnowledgeAnswer({ productId }: { productId: string }) {
     setBusy(true); setError(''); setResult(null);
     try {
       const [answer, guides] = await Promise.all([
-        askProductKnowledge(productId, question.trim(), controller.signal),
+        askProductKnowledge(productId, question.trim(), controller.signal, source ? [source] : []),
         listProductGuides(productId, {}, controller.signal).catch(() => ({ guides: [] })),
       ]);
       if (!controller.signal.aborted) setResult({ productId, answer, guides: guides.guides });
@@ -39,6 +50,14 @@ export function ProductKnowledgeAnswer({ productId }: { productId: string }) {
     <Button variant="secondary" aria-expanded={open} onClick={() => setOpen(value => !value)}>Ask Knowledge</Button>
     {open && <div className="mt-3 rounded-lg border p-4">
       <form onSubmit={event => { event.preventDefault(); if (question.trim() && !busy) void ask(); }}>
+        <label htmlFor="knowledge-question-source" className="block font-medium">Answer using</label>
+        <select id="knowledge-question-source" value={source} disabled={busy}
+          onChange={event => { setSource(event.target.value); setResult(null); setError(''); }}
+          className="my-2 w-full rounded border px-3 py-2 dark:bg-gray-900">
+          <option value="">All Product sources</option>
+          {[...new Map(sources.map(guide => [guide.source_id, guide])).values()].map(guide =>
+            <option key={guide.source_id} value={guide.source_id}>{sourceLabel(guide.source_name || 'Repository')}</option>)}
+        </select>
         <label htmlFor="knowledge-question" className="block font-medium">What do you want to understand?</label>
         <textarea id="knowledge-question" value={question} onChange={event => setQuestion(event.target.value)} maxLength={4096}
           placeholder="Explain a workflow, find a calculation, or locate where to change behavior."
