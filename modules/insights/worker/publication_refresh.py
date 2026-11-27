@@ -6,7 +6,9 @@ from insights.datasets import catalog, publisher, story_trace
 
 
 PAGE_SIZE = 100
-REPAIR_PAGES = 2
+# Repair advances its saved cursor across refreshes; leave time for new publications.
+REPAIR_PAGE_SIZE = 10
+REPAIR_PAGES = 1
 MAX_SECONDS = 30
 
 
@@ -36,7 +38,7 @@ def refresh(sink, *, tenant_id, project_id, product_id, authorized, clock=time.m
 
     for _ in range(REPAIR_PAGES):
         within_budget()
-        cursor = sink.repair_pending_admissions(tenant_id, project_id, product_id, limit=PAGE_SIZE)
+        cursor = sink.repair_pending_admissions(tenant_id, project_id, product_id, limit=REPAIR_PAGE_SIZE)
         if cursor is None:
             break
 

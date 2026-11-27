@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from insights.datasets import catalog, publisher, story_trace
 from publication_refresh import refresh
+from story_trace import source_grants
 
 
 class Publication(BaseModel):
@@ -41,10 +42,8 @@ def dataset_router(authority, sink, *, enabled):
                         or committed[0]["receipt"].get("admission_id") != admission_id):
                     raise ValueError("committed admission for product required")
                 sources.update(committed[0]["sources"])
-            return bool(sources) and all(
-                source not in ("adp.profile", "adp.catalog") and authority.grant(
-                    token, actor, scope.tenant_id, scope.project_id, scope.product_id, source)
-                for source in sources)
+            return bool(sources) and not sources.intersection(("adp.profile", "adp.catalog")) and source_grants(
+                authority, token, actor, scope.tenant_id, scope.project_id, scope.product_id, sources)
 
         def authorized(manifest):
             if any(manifest[field] != getattr(scope, field)
