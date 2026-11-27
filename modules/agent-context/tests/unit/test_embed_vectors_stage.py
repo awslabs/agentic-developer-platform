@@ -55,7 +55,7 @@ def test_embedding_concurrency_is_bounded_and_results_keep_source_order(monkeypa
     monkeypatch.setattr(client, "embed", embed)
     chunks = [str(i) for i in range(70)]
     assert list(client.embed_many(chunks)) == [[float(i)] for i in range(70)]
-    assert 1 < peak <= 8
+    assert 1 < peak <= 4
     assert sorted(calls, key=int) == chunks
 
 

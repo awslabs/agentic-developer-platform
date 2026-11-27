@@ -123,7 +123,7 @@ class LiteLLMEmbeddingClient:
 
     def embed_many(self, chunks: list[str]):
         """Bound in-flight requests and preserve chunk order without retries."""
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=4) as pool:
             for start in range(0, len(chunks), 32):
                 yield from pool.map(self.embed, chunks[start:start + 32])
 
