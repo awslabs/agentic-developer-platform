@@ -155,6 +155,9 @@ def render(deployment, certificate, key, ca, now=None):
     spec.setdefault("volumes", []).append(
         {"name": "chat-tls", "secret": {"secretName": NAME, "defaultMode": 0o440}}
     )
+    # This endpoint shares the Gateway's private AWS and Redis dependencies.
+    # Preserve explicit placement; otherwise use the native network pool.
+    spec.setdefault("nodeSelector", {"karpenter.sh/nodepool": "general-purpose"})
     spec["containers"] = [container]
     labels = {"app.kubernetes.io/name": NAME}
     items = [
@@ -203,6 +206,7 @@ def render(deployment, certificate, key, ca, now=None):
                     "metadata": {
                         "labels": labels,
                         "annotations": {
+                            "karpenter.sh/do-not-disrupt": "true",
                             # Match the ordinary Python gateway: the CloudWatch
                             # controller otherwise enables Java injection, whose
                             # init container fails restricted Pod Security.
