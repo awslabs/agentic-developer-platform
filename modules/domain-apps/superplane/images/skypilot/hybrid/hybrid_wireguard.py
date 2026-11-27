@@ -88,6 +88,142 @@ def route_conflicts(routes, allowed):
         )
 
 
+def provider_private_ips(value):
+    addresses = value.get("provider_private_ips", [])
+    require(
+        isinstance(addresses, list)
+        and len(addresses) <= 64
+        and all(isinstance(a, str) for a in addresses)
+        and addresses == sorted(set(addresses)),
+        "Invalid owned provider peer addresses",
+    )
+    if not addresses:
+        return []
+    forbidden = {
+        value[k]
+        for k in (
+            "gateway_vpc_ip",
+            "node_tunnel_ip",
+            "gateway_tunnel_ip",
+            "gateway_endpoint",
+        )
+    }
+    for address in addresses:
+        require(
+            ipv4(address) == address
+            and ipaddress.IPv4Address(address).is_private
+            and address not in forbidden,
+            "Provider peer collides with the selected hybrid network",
+        )
+    return addresses
+
+
+def provider_route_code(route, action):
+    """A persistent hook may add/delete its exact route, never replace one."""
+    return "\n".join(
+        [
+            "import json,subprocess",
+            "r=" + repr(route),
+            "rows=json.loads(subprocess.check_output(['ip','-j','route','show','exact',r['destination']]))",
+            "if len(rows)>1 or any(v.get('dev')!=r['dev'] or v.get('gateway')!=r.get('gateway') for v in rows): raise RuntimeError('Owned provider peer route changed')",
+            "args=['ip','route'," + repr(action) + ",r['destination']]",
+            "if r.get('gateway'): args+=['via',r['gateway']]",
+            "args+=['dev',r['dev']]",
+            "if "
+            + ("not rows" if action == "add" else "rows")
+            + ": subprocess.run(args,check=True)",
+        ]
+    )
+
+
+def provider_route_hooks(value, marker):
+    """Preserve observed owned peers through the physical path before wg0."""
+    addresses = provider_private_ips(value)
+    if not addresses:
+        return ""
+    saved_path = marker.with_suffix(".provider-routes.json")
+    if saved_path.exists():
+        require(
+            not saved_path.is_symlink()
+            and saved_path.stat().st_uid == 0
+            and saved_path.stat().st_mode & 0o077 == 0,
+            "Provider route marker must remain private",
+        )
+        saved = json.loads(saved_path.read_text())
+        require(
+            saved["provider_private_ips"] == addresses, "Owned provider roster changed"
+        )
+        routes = saved["routes"]
+    else:
+        interfaces = json.loads(run(["ip", "-j", "-4", "address", "show"])[0])
+        own = {
+            a["local"]
+            for i in interfaces
+            for a in i.get("addr_info", [])
+            if a.get("family") == "inet"
+        }
+        allowed = [ipaddress.IPv4Network(c) for c in value["allowed_cidrs"]]
+        routes = []
+        for address in addresses:
+            if address in own or not any(
+                ipaddress.IPv4Address(address) in c for c in allowed
+            ):
+                continue
+            current = json.loads(run(["ip", "-j", "route", "get", address])[0])
+            require(
+                len(current) == 1
+                and current[0].get("dev") not in {None, "wg0", "dummy0", "lo"}
+                and current[0].get("type", "unicast") == "unicast",
+                "Original provider peer physical route unavailable",
+            )
+            path = current[0]
+            require(
+                re.fullmatch(r"[A-Za-z0-9_.:-]{1,15}", path["dev"]),
+                "Invalid provider interface",
+            )
+            route = {
+                "destination": address + "/32",
+                "dev": path["dev"],
+                "gateway": ipv4(path["gateway"]) if path.get("gateway") else None,
+            }
+            exact = json.loads(
+                run(["ip", "-j", "route", "show", "exact", route["destination"]])[0]
+            )
+            require(
+                len(exact) <= 1
+                and all(
+                    v.get("dev") == route["dev"]
+                    and v.get("gateway") == route["gateway"]
+                    for v in exact
+                ),
+                "Existing provider peer route differs",
+            )
+            route["owned"] = not exact
+            routes.append(route)
+        save(saved_path, {"provider_private_ips": addresses, "routes": routes})
+    hooks = []
+    for route in routes:
+        if not route["owned"]:
+            continue
+        # Apply before wg-quick and use the identical guarded command on reboot.
+        run(["python3", "-c", provider_route_code(route, "add")])
+        for hook, action in (("PreUp", "add"), ("PostDown", "del")):
+            command = "python3 -c " + shlex.quote(
+                "exec(" + repr(provider_route_code(route, action)) + ")"
+            )
+            hooks.append(hook + " = " + command + "\n")
+    return "".join(hooks)
+
+
+def verify_provider_routes(value):
+    for address in provider_private_ips(value):
+        rows = json.loads(run(["ip", "-j", "route", "get", address])[0])
+        require(
+            len(rows) == 1 and rows[0].get("dev") not in {None, "wg0", "dummy0"},
+            "Owned provider peer route was diverted into WireGuard",
+        )
+
+
 def private_dns_hooks(value):
     if not value.get("private_api_dns"):
         return ""
@@ -164,7 +300,7 @@ def node(value, marker):
     )
     private = key_path.read_text().strip()
     peer = public_key(run(["wg", "pubkey"], data=private + "\n")[0])
-    dns_hooks = private_dns_hooks(value)
+    dns_hooks = provider_route_hooks(value, marker) + private_dns_hooks(value)
     text = (
         "[Interface]\nAddress = "
         + value["node_tunnel_ip"]
@@ -211,6 +347,7 @@ def node(value, marker):
         run(["ip", "link", "add", "dummy0", "type", "dummy"])
     run(["ip", "address", "replace", value["gateway_vpc_ip"] + "/32", "dev", "dummy0"])
     run(["ip", "link", "set", "dummy0", "up"])
+    verify_provider_routes(value)
     return {"status": "node-configured", "node_public_key": peer, "verified": False}
 
 
@@ -513,6 +650,8 @@ def restore_gateway():
 
 
 def verify(value):
+    if value["role"] == "node":
+        verify_provider_routes(value)
     key = public_key(
         value["node_public_key"]
         if value["role"] == "gateway"
@@ -585,7 +724,12 @@ def main():
         if value.get("role") == "gateway" and value.get("action") == "route":
             fields |= {"pod_cidr", "remote_pod_cidr"}
         require(
-            set(value) - ({"private_api_dns"} if value.get("role") == "node" else set())
+            set(value)
+            - (
+                {"private_api_dns", "provider_private_ips"}
+                if value.get("role") == "node"
+                else set()
+            )
             == common | fields,
             "WireGuard input must contain only the documented public peer fields",
         )

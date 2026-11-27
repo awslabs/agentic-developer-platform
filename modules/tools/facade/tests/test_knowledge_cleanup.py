@@ -51,7 +51,7 @@ def test_completed_stateless_read_closes_without_another_provider_call(tool, sch
 
 
 @pytest.mark.parametrize("fault,tool", [
-    (fault, tool) for tool in ["knowledge___search", *ATLASSIAN_READS]
+    (fault, tool) for tool in ["knowledge___search", "knowledge___explain", *ATLASSIAN_READS]
     for fault in ["unknown", "failed", "sibling", "untracked"]
     if fault != "failed" or tool not in ATLASSIAN_READS
 ])
@@ -117,3 +117,24 @@ def test_private_credentials_are_refused_before_generic_cleanup_tracking(tool, m
     with pytest.raises(HTTPException, match="private_credential_delivery_required") as failure:
         store.claim(None, uuid4(), tool, {}, authority())
     assert failure.value.status_code == 409
+
+
+def test_confirmed_explanation_closes_original_execution_after_classification_fix(monkeypatch):
+    import tools_facade.executions as executions
+
+    tool = "knowledge___explain"
+    store, decision = ExecutionStore(clock=lambda: 1000), authority()
+    key, operation, _ = store.claim(None, uuid4(), tool, {"question": "How does this work?"}, decision)
+    identifier = UUID(operation["operation_execution_id"]["S"])
+    store.dispatched(key)
+    store.confirmed(key, {"result": {"content": [{"type": "text", "text": "Cited evidence"}]}})
+    # Reproduce the retained closing state from before the read classification fix.
+    with monkeypatch.context() as old:
+        old.setattr(executions, "STATELESS_READ_TOOLS", STATELESS_READ_TOOLS - {tool})
+        old.setattr(executions, "SYNCHRONOUS_TOOLS", executions.SYNCHRONOUS_TOOLS - {tool})
+        store.close(identifier, tool, decision)
+        assert store.confirm_closed(identifier, tool, decision)["cleanup_status"] == "unknown"
+    assert store.confirm_closed(identifier, tool, decision)["cleanup_status"] == "confirmed"
+    row = read_row(store, identifier)
+    assert row["accepted_operations"]["N"] == "1" and row["unresolved_operations"]["N"] == "0"
+    assert row["cleanup_evidence"]["S"] == "all_operations_settled"

@@ -33,7 +33,10 @@ def image_patch(document, path, container, expected, candidate):
     if parent['name'] != container or parent['image'] != expected:
         raise ValueError('Live container or image changed; refusing stale promotion')
     patch = [
-        {'op': 'test', 'path': '/metadata/resourceVersion', 'value': document['metadata']['resourceVersion']},
+        # KEDA updates status/resourceVersion while no configuration changes.
+        # Fence replacement and every spec change without racing those updates.
+        {'op': 'test', 'path': '/metadata/uid', 'value': document['metadata']['uid']},
+        {'op': 'test', 'path': '/spec', 'value': document['spec']},
         {'op': 'test', 'path': path, 'value': expected},
     ]
     if document['kind'] == 'ScaledJob':
@@ -94,7 +97,7 @@ def main():
             value_at(desired, t[2].rsplit('/', 1)[0])['image'] = candidate
             if d['kind'] == 'ScaledJob':
                 desired['spec']['rollout'] = {**d['spec'].get('rollout', {}), 'strategy': 'gradual'}
-            if after['spec'] != desired['spec']:
+            if after['metadata']['uid'] != d['metadata']['uid'] or after['spec'] != desired['spec']:
                 raise RuntimeError('Unexpected concurrent template change')
         Path('ingestion-promotion-receipt.json').write_text(json.dumps({
             'previous': common or None, 'previous_by_target': expected,

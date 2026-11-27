@@ -544,7 +544,7 @@ class IsolatedParserRunner:
         # --- Stage 1: Fetch (dependency preparation) ---
 
         # Detect languages from the clone
-        from scip_indexer import detect_languages
+        from scip_indexer import _consolidate_languages, detect_languages
 
         detected = detect_languages(clone_path)
         if not detected:
@@ -681,7 +681,9 @@ class IsolatedParserRunner:
                 duration_seconds=time.time() - start_time,
             )
 
-        if any(result.language not in lang_list for result in validated.languages):
+        # Output labels name shared indexer families; input grants remain raw languages.
+        admitted_families = set(_consolidate_languages(lang_list))
+        if any(result.language not in admitted_families for result in validated.languages):
             raise CapabilityDeniedError("Parser output contains a language outside its grant")
 
         # Collect validated .scip files

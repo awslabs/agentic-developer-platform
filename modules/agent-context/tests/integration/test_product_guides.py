@@ -145,6 +145,27 @@ def test_snapshot_generation_excludes_git_links_and_nontext(tmp_path, monkeypatc
     assert result.omitted_files == 1
 
 
+def test_large_repository_generates_bounded_guide_with_explicit_coverage(tmp_path, monkeypatch):
+    import requests
+    from capability_plan import hash_source
+    from guide_adapters import generate_snapshot_guide
+
+    (tmp_path / "data.csv").write_text("large dataset\n" * 30000)
+    (tmp_path / "README.md").write_text("# Service\n")
+    (tmp_path / "service.py").write_text("def serve():\n    return 1\n")
+    post = Mock(return_value=Mock(status_code=200, json=lambda: {"choices": [{
+        "finish_reason": "stop", "message": {"content": "## Service\n[source](service.py#L1-L2)"},
+    }]}))
+    monkeypatch.setattr(requests, "post", post)
+    result = generate_snapshot_guide(snapshot=str(tmp_path), source_revision="revision-a",
+                                    source_hash=hash_source(str(tmp_path)), budget_seconds=15,
+                                    base_url="http://model.invalid", model="wiki-model")
+    payload = json.loads(post.call_args.kwargs["json"]["messages"][1]["content"])
+    assert [item["path"] for item in payload["files"]] == ["README.md", "service.py"]
+    assert payload["omitted_files"] == result.omitted_files == 1
+    assert sum(len(item["content"].encode()) for item in payload["files"]) <= 256 * 1024
+
+
 @pytest.mark.parametrize("result_kind", ["bare_prose", "wrong_revision", "wrong_hash"])
 def test_unqualified_generation_cannot_be_stamped_current(tmp_path, monkeypatch, result_kind):
     import job_client

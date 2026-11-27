@@ -750,3 +750,51 @@ def test_inventory_covers_gpu_cluster_and_security_group(plugin):
     provider.items["SecurityGroup"] = []
     with pytest.raises(plugin.Refusal):
         plugin.inventory(value, provider, handle(value["cluster_name"]))
+
+
+@pytest.mark.parametrize(
+    "invalid", [None, "public", "duplicate", "command", "dns-type", "noncanonical"]
+)
+def test_wireguard_public_peer_route_contract_matches_executor(plugin, invalid):
+    value = action()
+    value["script"] = "hybrid_wireguard"
+    value["script_sha256"] = json.loads(
+        (SOURCE.parent / "hybrid/manifest.json").read_text()
+    )["hybrid_wireguard"]
+    value["input"] = {
+        "operation_id": value["operation_id"],
+        "role": "node",
+        "action": "add",
+        "gateway_vpc_ip": "10.0.80.10",
+        "gateway_vpc_cidr": "10.0.0.0/16",
+        "node_tunnel_ip": "10.210.0.2",
+        "gateway_public_key": "example",
+        "gateway_tunnel_ip": "10.210.0.1",
+        "gateway_endpoint": "198.51.100.10",
+        "port": 51820,
+        "allowed_cidrs": ["10.0.0.0/16", "10.210.0.1/32"],
+        "private_api_dns": True,
+        "provider_private_ips": ["10.0.0.14", "10.0.0.47"],
+    }
+    if invalid == "public":
+        value["input"]["provider_private_ips"] = ["8.8.8.8"]
+    elif invalid == "duplicate":
+        value["input"]["provider_private_ips"] = ["10.0.0.14", "10.0.0.14"]
+    elif invalid == "command":
+        value["input"]["provider_private_ips"] = ["10.0.0.14; id"]
+    elif invalid == "dns-type":
+        value["input"]["private_api_dns"] = "true"
+    elif invalid == "noncanonical":
+        value["input"]["provider_private_ips"] = ["10.0.0.47", "10.0.0.14"]
+    from superplane_executor.nebius_backend import private_input
+    from harness_jobs.identity import OperationRefused
+
+    if invalid:
+        with pytest.raises(plugin.Refusal):
+            plugin.script_input(value)
+        with pytest.raises(OperationRefused):
+            private_input(value, "hybrid_wireguard", value["input"])
+    else:
+        code, payload = plugin.script_input(value)
+        assert code == (SOURCE.parent / "hybrid/hybrid_wireguard.py").read_bytes()
+        assert private_input(value, "hybrid_wireguard", payload) == value["input"]
