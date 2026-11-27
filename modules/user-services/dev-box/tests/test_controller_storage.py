@@ -1055,3 +1055,28 @@ async def test_reaper_drops_reaped_storage_from_the_quotas_retained_disk_counter
     assert await reap_orphaned_snapshots(controller_database, ec2, "example-deployment") == 1
     async with controller_database() as db:
         assert await retained_storage_gb(db) == 80
+
+
+@pytest.mark.asyncio
+async def test_failed_image_upgrade_retreats_to_original_template_and_workspace(controller_database):
+    from src.shared.models.dev_box import DevBoxTemplate
+
+    await admit_replace(controller_database, progress="admitted", target_recorded=None)
+    async with controller_database.begin() as db:
+        box = await db.get(DevBox, "box")
+        previous = await db.get(DevBoxTemplate, box.template_id)
+        db.add(DevBoxTemplate(id="new-template", name=previous.name, revision="r2", profile=previous.profile,
+                             instance_size=previous.instance_size, disk_gb=previous.disk_gb,
+                             image_ref="ami-new", approved=True))
+        await db.flush()
+        box.template_id, box.template_revision = "new-template", "r2"
+    ec2 = RefusingWorkspaceEC2(attached_to=None, replacement_visible=False)
+    template = LAUNCH.LaunchTemplate("lt", "2", "us-east-1", account_id="000000000000",
+                                     revision="r2", image_id="ami-new", disk_gb=40, kms_key_arn="kms-example",
+                                     instance_size="t3.small")
+    assert await LAUNCH.reconcile_setup(controller_database, ec2, "replace", "worker", template)
+    operation, box, _, _ = await read(controller_database)
+    assert operation.status == "failed"
+    assert (box.template_id, box.template_revision, box.machine_generation) == ("template", "r1", 1)
+    assert (box.status, box.desired_state) == ("stopped", "stopped")
+    assert ec2.volume["VolumeId"] == "vol-owned"

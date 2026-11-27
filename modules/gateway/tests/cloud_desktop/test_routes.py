@@ -3339,3 +3339,36 @@ async def test_direct_setup_checks_crew_policy_before_creating_or_replaying(data
     async with database() as db:
         assert await db.scalar(select(func.count()).select_from(DevBox)) == int(existing)
         assert await db.scalar(select(func.count()).select_from(DevBoxOperation)) == int(existing)
+
+
+@pytest.mark.asyncio
+async def test_replace_uses_new_approved_image_and_preserves_owned_workspace(database, monkeypatch):
+    from dataclasses import replace
+
+    http, setup, ec2, launch_template, scan_once = await boot_workspace(database, monkeypatch)
+    identifier = setup["desktop_id"]
+    ec2.volume["Files"] = {"draft.txt": "kept across image upgrade"}
+    assert http.post(f"/cloud-desktops/{identifier}/stop", headers={"Idempotency-Key": "upgrade-stop"}).status_code == 202
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", launch_template, "stop-worker")
+    async with database.begin() as db:
+        box = await db.get(DevBox, identifier)
+        previous = await db.get(DevBoxTemplate, box.template_id)
+        db.add(DevBoxTemplate(id="upgrade-template", name=previous.name, revision="r2", profile=previous.profile,
+                              instance_size=previous.instance_size, disk_gb=previous.disk_gb,
+                              image_ref="ami-upgraded", approved=True))
+    upgraded = replace(launch_template, revision="r2", image_id="ami-upgraded")
+    response = http.post(f"/cloud-desktops/{identifier}/replace", headers={"Idempotency-Key": "upgrade-replace"})
+    assert response.status_code == 202, response.text
+    async with database() as db:
+        box = await db.get(DevBox, identifier)
+        assert (box.template_id, box.template_revision) == ("upgrade-template", "r2")
+    ec2.lose_response = False
+    await scan_once(database, ec2, FakeSSM(), "test-deployment", upgraded, "upgrade-worker")
+    operation = http.get(f"/cloud-desktops/{identifier}/operations/{response.json()['operation_id']}").json()
+    assert operation["status"] == "succeeded", operation
+    assert ec2.volume["Files"] == {"draft.txt": "kept across image upgrade"}
+    assert ec2.volume["Attachments"][0]["InstanceId"] == "i-example-replacement"
+    async with database() as db:
+        instances = list(await db.scalars(select(DevBoxInstance).order_by(DevBoxInstance.machine_generation)))
+        assert [row.template_revision for row in instances] == ["r1", "r2"]
+        assert instances[-1].image_ref == "ami-upgraded"

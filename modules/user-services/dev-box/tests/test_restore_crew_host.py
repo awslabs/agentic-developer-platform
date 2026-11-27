@@ -612,3 +612,79 @@ def test_main_resume_passes_the_edge_origin_to_configure_and_names_refusals(host
     # A refusal prints the class and its fixed message, not the class alone (dev 2026-10-20).
     RESTORE.report_refusal(RESTORE.InvalidCheckpoint("untrusted Crew host directory"))
     assert capsys.readouterr().err.strip() == "Crew host restore refused: InvalidCheckpoint: untrusted Crew host directory"
+
+
+@pytest.mark.parametrize("failed_unit", [
+    "adp-crew.service", "adp-crew-host.service",
+    "adp-crew-checkpoint-final.service", "adp-crew-checkpoint.timer",
+])
+def test_failed_activation_recovers_in_same_boot_without_replacing_workspace(host, failed_unit):
+    root, home, scope, grant, opener = host
+    calls = []
+
+    def fail_once(command, *, check):
+        calls.append(command)
+        if command == ["systemctl", "start", failed_unit]:
+            raise subprocess.CalledProcessError(1, command)
+
+    common = dict(root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(),
+                  agent_gid=os.getgid(), opener=opener)
+    with pytest.raises(subprocess.CalledProcessError):
+        RESTORE.ensure_host(scope, grant, run=fail_once, **common)
+    assert not (root / "crew-ready").exists()
+    assert not (root / "crew-restore.json").exists()
+    original = (home / "memory.db").read_bytes()
+    (home / "owner-note.txt").write_text("keep my work")
+    assert RESTORE.ensure_host(scope, None, run=lambda *a, **k: None, **common) == "resumed"
+    assert (home / "memory.db").read_bytes() == original
+    assert (home / "owner-note.txt").read_text() == "keep my work"
+
+
+@pytest.mark.parametrize("point", ["before_ready_receipt", "after_ready_receipt"])
+def test_process_death_during_activation_recovers_idempotently(host, monkeypatch, point):
+    root, home, scope, grant, opener = host
+    common = dict(root=root, home=home, uid=os.getuid(), agent_uid=os.getuid(),
+                  agent_gid=os.getgid(), opener=opener)
+
+    class ProcessDeath(BaseException):
+        pass
+
+    publish = RESTORE._publish
+
+    def interrupted_publish(path, *args):
+        if path.name == "crew-ready" and point == "before_ready_receipt":
+            raise ProcessDeath
+        return publish(path, *args)
+
+    def interrupted_start(*args, **kwargs):
+        raise ProcessDeath
+
+    monkeypatch.setattr(RESTORE, "_publish", interrupted_publish)
+    with pytest.raises(ProcessDeath):
+        RESTORE.ensure_host(scope, grant, run=interrupted_start, **common)
+    monkeypatch.setattr(RESTORE, "_publish", publish)
+    original = (home / "memory.db").read_bytes()
+    started = []
+    verdict = RESTORE.ensure_host(scope, None, run=lambda command, **k: started.append(command), **common)
+    assert verdict == ("resumed" if point == "before_ready_receipt" else "ready")
+    assert len(started) == 4 and all(command[:2] == ["systemctl", "start"] for command in started)
+    assert (home / "memory.db").read_bytes() == original
+
+
+@pytest.mark.parametrize("foreign", ["checkpoint", "symlink", "writable"])
+def test_partial_activation_never_adopts_an_untrusted_restore_receipt(host, foreign):
+    root, home, scope, grant, opener = host
+    partial = root / "crew-restore.json"
+    value = {"checkpoint_id": scope["checkpoint_id"], "manifest_sha256": scope["manifest_sha256"]}
+    if foreign == "checkpoint":
+        value["checkpoint_id"] = "other-checkpoint"
+    if foreign == "symlink":
+        partial.symlink_to(root / "crew-host.json")
+    else:
+        partial.write_text(json.dumps(value))
+        partial.chmod(0o666 if foreign == "writable" else 0o600)
+    with pytest.raises((ValueError, OSError)):
+        RESTORE.ensure_host(scope, grant, root=root, home=home, uid=os.getuid(),
+                            agent_uid=os.getuid(), agent_gid=os.getgid(), opener=opener,
+                            run=lambda *a, **k: pytest.fail("untrusted receipt cannot start services"))
+    assert partial.exists() and not (root / "crew-ready").exists()
