@@ -191,18 +191,30 @@ async def test_unicode_sources_match_real_published_history(test_client, db_sess
         bindings[1].kind = "repository"
     if selection == "ongoing":
         bindings = bindings[:1]
-        db_session.add(ProductInsightsPolicy(
-            tenant_id=member.org_id, product_id=product_id, project_id=project_id,
-            enabled=True, feeds=[{"feed": "gitlab", "mode": "pipeline.runs.v1",
-                                  "binding_id": bindings[0].id, "binding_generation": bindings[0].generation}],
-        ))
+        db_session.add(
+            ProductInsightsPolicy(
+                tenant_id=member.org_id,
+                product_id=product_id,
+                project_id=project_id,
+                enabled=True,
+                feeds=[{"feed": "gitlab", "mode": "pipeline.runs.v1", "binding_id": bindings[0].id, "binding_generation": bindings[0].generation}],
+            )
+        )
         for number in range(105):
             unrelated = {**root.identity, "record_id": f"unrelated-{number}"}
-            db_session.add(ConnectorEvidenceDependency(
-                tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
-                identity_hash=descriptor_digest(unrelated), identity=unrelated, revision=1,
-                policy_refs=[], depends_on=[], state="active",
-            ))
+            db_session.add(
+                ConnectorEvidenceDependency(
+                    tenant_id=member.org_id,
+                    project_id=project_id,
+                    cell_id="example-cell",
+                    identity_hash=descriptor_digest(unrelated),
+                    identity=unrelated,
+                    revision=1,
+                    policy_refs=[],
+                    depends_on=[],
+                    state="active",
+                )
+            )
     await db_session.commit()
     if selection == "single":
         bindings = bindings[:1]
@@ -986,12 +998,20 @@ async def test_malicious_and_oversized_queries_are_rejected_before_worker(test_c
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("denial", [
-    None, "foreign_product", "foreign_project", "opaque_audience", "retired_realm", "shared_policy", "revoked_dependency", "source_access",
-])
-async def test_private_pipeline_history_requires_exact_project_and_current_access(
-    db_session, member, monkeypatch, history_selection, denial
-):
+@pytest.mark.parametrize(
+    "denial",
+    [
+        None,
+        "foreign_product",
+        "foreign_project",
+        "opaque_audience",
+        "retired_realm",
+        "shared_policy",
+        "revoked_dependency",
+        "source_access",
+    ],
+)
+async def test_private_pipeline_history_requires_exact_project_and_current_access(db_session, member, monkeypatch, history_selection, denial):
     product_id, project_id, bindings, realm, root = history_selection
     cell = await db_session.get(ConnectorCell, (member.org_id, "example-cell"))
     cell.audience = "private"
@@ -1003,11 +1023,12 @@ async def test_private_pipeline_history_requires_exact_project_and_current_acces
     elif denial == "opaque_audience":
         expression = "private:other-audience"
     realm.descriptor = {
-        "version": 1, "audience_expression": expression,
-        "policies": [{"ref": ref, "revision": 1,
-                      "visibility": "shared" if denial == "shared_policy" else "private",
-                      "audience_expression": expression}
-                     for ref in (realm.source_policy_ref, realm.evidence_policy_ref)],
+        "version": 1,
+        "audience_expression": expression,
+        "policies": [
+            {"ref": ref, "revision": 1, "visibility": "shared" if denial == "shared_policy" else "private", "audience_expression": expression}
+            for ref in (realm.source_policy_ref, realm.evidence_policy_ref)
+        ],
     }
     realm.descriptor_digest = descriptor_digest(realm.descriptor)
     if denial == "retired_realm":
@@ -1017,51 +1038,72 @@ async def test_private_pipeline_history_requires_exact_project_and_current_acces
     if denial == "source_access":
         monkeypatch.setattr(routes, "connection_access", AsyncMock(return_value=None))
     await db_session.commit()
-    sources = await routes.pipeline_sources(
-        db_session, member, product_id, project_id, binding_ids=[bindings[0].id], references=[root.identity]
-    )
+    sources = await routes.pipeline_sources(db_session, member, product_id, project_id, binding_ids=[bindings[0].id], references=[root.identity])
     assert (sources is not None) == (denial is None)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("provider", ["gitlab", "github"])
-async def test_full_pipeline_page_authorizes_each_graph_and_canonical_attempt_identity(
-    db_session, member, monkeypatch, history_selection, provider
-):
+async def test_full_pipeline_page_authorizes_each_graph_and_canonical_attempt_identity(db_session, member, monkeypatch, history_selection, provider):
     product_id, project_id, bindings, realm, root = history_selection
     binding = bindings[0]
     binding.provider = provider
-    repository = {**root.identity, "record_type": binding.kind, "record_id": binding.native_id,
-                  "record_revision": binding.observed.get("source_revision") or str(binding.revision)}
-    db_session.add(ConnectorEvidenceDependency(
-        tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
-        identity_hash=descriptor_digest(repository), identity=repository,
-        revision=1, policy_refs=[], depends_on=[], state="active",
-    ))
+    repository = {
+        **root.identity,
+        "record_type": binding.kind,
+        "record_id": binding.native_id,
+        "record_revision": binding.observed.get("source_revision") or str(binding.revision),
+    }
+    db_session.add(
+        ConnectorEvidenceDependency(
+            tenant_id=member.org_id,
+            project_id=project_id,
+            cell_id="example-cell",
+            identity_hash=descriptor_digest(repository),
+            identity=repository,
+            revision=1,
+            policy_refs=[],
+            depends_on=[],
+            state="active",
+        )
+    )
     references = []
     for number in range(1000, 1100):
         identity = {**root.identity, "record_id": f"github:{number}:2" if provider == "github" else str(number)}
         native = {**identity, "record_type": "pipeline" if provider == "gitlab" else "workflow_run"}
-        db_session.add(ConnectorEvidenceDependency(
-            tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
-            identity_hash=descriptor_digest(native), identity=native,
-            revision=1, policy_refs=[], depends_on=[repository], state="active",
-        ))
-        db_session.add(ConnectorEvidenceDependency(
-            tenant_id=member.org_id, project_id=project_id, cell_id="example-cell",
-            identity_hash=descriptor_digest(identity), identity=identity,
-            revision=1, policy_refs=[], depends_on=[native], state="active",
-        ))
+        db_session.add(
+            ConnectorEvidenceDependency(
+                tenant_id=member.org_id,
+                project_id=project_id,
+                cell_id="example-cell",
+                identity_hash=descriptor_digest(native),
+                identity=native,
+                revision=1,
+                policy_refs=[],
+                depends_on=[repository],
+                state="active",
+            )
+        )
+        db_session.add(
+            ConnectorEvidenceDependency(
+                tenant_id=member.org_id,
+                project_id=project_id,
+                cell_id="example-cell",
+                identity_hash=descriptor_digest(identity),
+                identity=identity,
+                revision=1,
+                policy_refs=[],
+                depends_on=[native],
+                state="active",
+            )
+        )
         references.append({**identity, **({"run_id": str(number), "run_attempt": 2} if provider == "github" else {})})
     await db_session.commit()
-    assert await routes.pipeline_sources(db_session, member, product_id, project_id,
-                                         binding_ids=[binding.id], references=references) is not None
+    assert await routes.pipeline_sources(db_session, member, product_id, project_id, binding_ids=[binding.id], references=references) is not None
     # A changed immutable revision must still be denied, including on GitHub attempts.
     references[-1] = {**references[-1], "record_revision": "unregistered-revision"}
-    assert await routes.pipeline_sources(db_session, member, product_id, project_id,
-                                         binding_ids=[binding.id], references=references) is None
+    assert await routes.pipeline_sources(db_session, member, product_id, project_id, binding_ids=[binding.id], references=references) is None
     references[-1] = {**references[-1], "record_revision": root.identity["record_revision"]}
     binding.native_id = "another-repository"
     await db_session.commit()
-    assert await routes.pipeline_sources(db_session, member, product_id, project_id,
-                                         binding_ids=[binding.id], references=references) is None
+    assert await routes.pipeline_sources(db_session, member, product_id, project_id, binding_ids=[binding.id], references=references) is None

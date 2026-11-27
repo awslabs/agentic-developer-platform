@@ -363,7 +363,8 @@ async def current_dependency_access(
             return False
         selections = {
             (identity["record_type"], identity["record_id"])
-            for identity in identities if selection_identities is None or identity in selection_identities
+            for identity in identities
+            if selection_identities is None or identity in selection_identities
             if identity["source_connection_id"] == source and identity["record_type"] in get_args(KINDS)
         }
         if selections:
@@ -392,12 +393,17 @@ async def pipeline_policy_access(
     except (KeyError, TypeError):
         return False
     connections = {binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id for binding in bindings}
-    roots = [{
-        "tenant_id": actor.org_id, "project_id": project_id,
-        "source_connection_id": binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id,
-        "record_type": binding.kind, "record_id": binding.native_id,
-        "record_revision": (binding.observed or {}).get("source_revision") or str(binding.revision),
-    } for binding in bindings]
+    roots = [
+        {
+            "tenant_id": actor.org_id,
+            "project_id": project_id,
+            "source_connection_id": binding.installation_id or binding.credential_id or binding.managed_gitlab_product_id,
+            "record_type": binding.kind,
+            "record_id": binding.native_id,
+            "record_revision": (binding.observed or {}).get("source_revision") or str(binding.revision),
+        }
+        for binding in bindings
+    ]
     try:
         latest = await _latest_dependencies(db, actor.org_id, project_id, cell.id, [*roots, *references])
     except HTTPException:
@@ -417,6 +423,7 @@ async def pipeline_policy_access(
         # Legacy selections may have no registered binding root. Returned
         # evidence must always have a complete, current dependency graph.
         from src.products.connector_policy import descriptor_digest
+
         registered_roots = [root for root in roots if descriptor_digest(root) in latest]
         for root in [*registered_roots, *references]:
             if root["source_connection_id"] not in connections:
@@ -507,8 +514,9 @@ async def pipeline_sources(
         if not connection_id:
             return None
         enrolled = [feed for feed in feeds if feed.get("binding_id") == binding.id and feed.get("mode") == "pipeline.runs.v1"]
-        if enrolled and (len(enrolled) != 1 or enrolled[0].get("feed") != binding.provider
-                         or enrolled[0].get("binding_generation") != binding.generation):
+        if enrolled and (
+            len(enrolled) != 1 or enrolled[0].get("feed") != binding.provider or enrolled[0].get("binding_generation") != binding.generation
+        ):
             return None
         sources.append(
             json.dumps(
