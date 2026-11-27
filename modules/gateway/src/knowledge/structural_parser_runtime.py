@@ -96,7 +96,8 @@ def job_name(authority):
 def job_manifest(authority, selected):
     name = job_name(authority)
     label = {"app.kubernetes.io/name": "product-structural-parser", "adp.io/parser-attempt": name}
-    transfer = json.dumps(selected, separators=(",", ":"))
+    # JSONB does not preserve object key order between start and status calls.
+    transfer = json.dumps(selected, sort_keys=True, separators=(",", ":"))
 
     def container(name, command, mounts):
         return {

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +120,12 @@ class LiteLLMEmbeddingClient:
         )
         resp.raise_for_status()
         return resp.json()["data"][0]["embedding"]
+
+    def embed_many(self, chunks: list[str]):
+        """Bound in-flight requests and preserve chunk order without retries."""
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for start in range(0, len(chunks), 32):
+                yield from pool.map(self.embed, chunks[start:start + 32])
 
 
 def discover_source_files(clone_path: str, max_files: int = 500) -> list[Path]:
@@ -375,8 +382,10 @@ def embed_code_repo(
             if not chunks:
                 continue
             embedded_files += 1
-            for idx, chunk in enumerate(chunks):
-                embedding = embedding_client.embed(chunk)
+            embeddings = (embedding_client.embed_many(chunks)
+                          if isinstance(embedding_client, LiteLLMEmbeddingClient)
+                          else map(embedding_client.embed, chunks))
+            for idx, (chunk, embedding) in enumerate(zip(chunks, embeddings, strict=True)):
                 if first_embedding is None:
                     first_embedding = embedding
                 vectors.append(

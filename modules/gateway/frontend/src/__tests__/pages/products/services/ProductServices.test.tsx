@@ -243,7 +243,6 @@ describe('Security configuration', () => {
     vi.mocked(saveSecurityConfiguration).mockResolvedValue({ value: { ...ready, revision: 3 }, etag: '"five"' } as never);
     render(<SecurityConfiguration productId="product-one" projectId="project-one" />);
     const threat = within(await screen.findByRole('region', { name: 'Threat modeling setup' }));
-    await userEvent.click(threat.getByText('Edit setup'));
     await userEvent.click(threat.getByText('Advanced threat modeling settings'));
     await within(threat.getByLabelText('Workspace for threat_model')).findByRole('option', { name: /Security connection/ });
     await userEvent.click(threat.getByLabelText('Allow on-demand assessments'));
